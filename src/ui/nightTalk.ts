@@ -3,10 +3,10 @@ import { plainLine } from '../story/script/s9';
 import type { TalkExchange } from '../story/script/s7night';
 import { button, el } from './menus';
 
-// Night 7's talk on the board after "Everyone, together." (beta spec §11.2, S7.4, beta stage 12): the dev's line, as
-// their caption typed it, written on the board in their mono hand, and the three replies; every reply is fine. Its
-// answer is typed in the dev's caption (the caller's). The dev's layer (the lift's terminal look, 22-lift.css). Esc or
-// Close leaves it unanswered for now: the board still has it.
+// Night 7's talk on the board after "Everyone, together." (beta spec §11.2, S7.4 "Board UI, handwritten", beta stage
+// 12): the dev's line, as their caption typed it, written on a paper card pinned to the board's cork in their blue pen
+// (the board's own hand, 17-duty-board.css), and the three replies as the board's buttons; every reply is fine. Its
+// answer is typed in the dev's caption (the caller's). Esc or Close leaves it unanswered for now: the board still has it.
 
 export class NightTalkPanel {
   private readonly root: HTMLElement;
@@ -21,15 +21,17 @@ export class NightTalkPanel {
     const doc = (this.doc = uiRoot.ownerDocument);
     this.root = uiRoot.appendChild(el(doc, 'div', 'dev-screen night-talk'));
     this.root.hidden = true;
-    const box = (this.box = el(doc, 'div', 'dev-screen-box night-talk-box'));
+    const box = (this.box = el(doc, 'div', 'night-talk-box'));
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     box.tabIndex = -1;
-    this.said = el(doc, 'div', 'dev-out-line dev-said night-talk-dev');
+    const card = el(doc, 'div', 'night-talk-card');
+    this.said = el(doc, 'div', 'night-talk-dev');
     this.replies = el(doc, 'div', 'night-talk-replies');
-    const foot = el(doc, 'div', 'dev-foot');
-    foot.append(button(doc, BOARD_CLOSE, () => this.close(), 'dev-button night-talk-close'));
-    box.append(this.said, this.replies, foot);
+    const foot = el(doc, 'div', 'night-talk-foot');
+    foot.append(button(doc, BOARD_CLOSE, () => this.close(), 'duty-button night-talk-close'));
+    card.append(this.said, this.replies);
+    box.append(card, foot);
     this.root.append(box);
   }
 
@@ -44,7 +46,7 @@ export class NightTalkPanel {
     this.box.setAttribute('aria-label', BOARD_TABS.message);
     this.said.textContent = plainLine(x.dev);
     this.replies.replaceChildren(...x.replies.map((r, i) => {
-      const b = button(this.doc, r, () => this.reply(i), 'dev-button night-talk-reply');
+      const b = button(this.doc, r, () => this.reply(i), 'duty-button night-talk-reply');
       b.setAttribute('data-reply', String(i));
       return b;
     }));

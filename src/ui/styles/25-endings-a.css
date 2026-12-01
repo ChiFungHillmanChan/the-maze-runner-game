@@ -1,5 +1,6 @@
 /* The endings' special screens (ui/endingFx; beta spec §17.10, beta stage 11), and the dev's caption over a filming
-   scene. The screens sit over the picture and the dev's caption, under the scene's overlay (z 18): its bars, card and
+   scene. The screens sit over the picture, the dev's caption and the special screens (24-endings-b.css: put up in the
+   picture, these are how it is seen; z 15 < 16 < 17, beta 15b), under the scene's overlay (z 18): its bars, card and
    fade cover them, so whatever stands near an edge stands inside the bars (--cutscene-bar and --cutscene-subs, which
    Game.showScene keeps on the run's UI). None of it takes the pointer. */
 .endfx {
@@ -37,9 +38,11 @@
 }
 
 /* The power light, in the bezel's foot at the right. */
+/* The power light at the bezel's bottom left (beta 15b): at the right it sat in the scene's skip hint. */
 .endfx-monitor-led {
   position: absolute;
-  right: calc(var(--endfx-bezel) + 4%);
+  left: calc(var(--endfx-bezel) + 4%);
+  right: auto;
   bottom: calc(var(--endfx-bezel) / 2 - 3px);
   width: 6px;
   height: 6px;
@@ -73,13 +76,10 @@
 
 /* Recycle Bin's bar on the tunnel's ceiling: near the top centre, under the top bar, its label over a thin track that
    fills in pink (the dev's doing). */
-.endfx-bar {
-  position: absolute;
-  top: max(var(--cutscene-bar, 0px) + var(--s-5), 18 * var(--vh));
-  left: 50%;
-  transform: translateX(-50%);
+/* The `_cut/` bar's one look (ui/cutBar, beta 15b): the dev's plate, its label over a thin track, the fill in pink.
+   Recycle Bin's (.endfx-bar, here) and Release's (.es-cutbar, 24-endings-b.css) only say where it stands. */
+.cut-bar {
   box-sizing: border-box;
-  width: min(var(--endfx-bar-w), calc(100% - 2 * var(--s-5)));
   padding: 7px 12px 10px;
   border-radius: 3px;
   background: var(--c-dev-bg);
@@ -88,7 +88,7 @@
   text-align: center;
 }
 
-.endfx-bar-label {
+.cut-bar-label {
   margin-bottom: 6px;
   letter-spacing: 0.03em;
   white-space: nowrap;
@@ -96,49 +96,40 @@
   text-overflow: ellipsis;
 }
 
-.endfx-bar-track {
+.cut-bar-track {
   height: var(--endfx-bar-h);
   border-radius: 1px;
   background: var(--c-endfx-track);
   overflow: hidden;
 }
 
-.endfx-bar-fill {
+.cut-bar-fill {
   width: 0;
   height: 100%;
   background: var(--c-dev-pink);
 }
 
-/* A slip of board text pinned up (Stand-In's notes, Off the Map's log): the board's paper and mono, its lines as written,
-   at the lower centre over the subtitles and the skip ring's row (6px up, 30px tall), so on touch it clears Skip too. */
+/* Recycle Bin's: on the tunnel's ceiling, centred under the scene's top bar. */
+.endfx-bar {
+  position: absolute;
+  top: max(var(--cutscene-bar, 0px) + var(--s-5), 18 * var(--vh));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(var(--endfx-bar-w), calc(100% - 2 * var(--s-5)));
+}
+
+/* A slip of board text (Stand-In's notes, Off the Map's log): the dev's slip (17-voice.css .dev-slip, beta 15b: the run's
+   patch slip's look), its lines as written, at the lower centre over the subtitles and the skip ring's row (6px up,
+   30px tall), so on touch it clears Skip too. */
 .endfx-slip {
   position: absolute;
   left: 50%;
   bottom: calc(max(var(--cutscene-bar, 0px), var(--cutscene-subs, 0px), 52px) + 6px + 30px + var(--s-2));
-  transform: translateX(-50%) rotate(-0.8deg);
-  box-sizing: border-box;
+  transform: translateX(-50%);
   max-width: calc(100% - 2 * var(--s-4) - var(--safe-left) - var(--safe-right));
-  padding: 14px 14px 11px;
-  background: var(--c-slip);
-  color: var(--c-dev-ink);
-  font: 500 var(--endfx-slip-size)/1.45 var(--font-mono);
+  font-size: var(--endfx-slip-size);
   white-space: pre;
   overflow: hidden;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-}
-
-/* Its pin, in the dev's pink. */
-.endfx-slip::before {
-  content: '';
-  position: absolute;
-  top: 4px;
-  left: 50%;
-  width: 7px;
-  height: 7px;
-  margin-left: -3.5px;
-  border-radius: 50%;
-  background: var(--c-dev-pink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 /* Not Responding: the screen black, and a system's message in its middle, in the system's own type. */
@@ -198,7 +189,15 @@
   opacity: 0;
 }
 
-/* The dev's caption while a scene films. Out of one it sits under the overlay (z 16 < 18) and a scene's top bar hid its
+/* Beta 15b: over the void the scene's cream skip hint was white on white: a dark pill behind it while the void is up. */
+.game-ui:has(> .endfx > .endfx-white:not([hidden])) .cutscene-skip {
+  padding: 3px 4px 3px 10px;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0.85;
+}
+
+/* The dev's caption while a scene films. Out of one it sits under the overlay (z 15 < 18) and a scene's top bar hid its
    words; while one films it stands over the bars and every screen above, under the blackout's veil (z 20), up in the top
    bar where the compass was (put away with the rest of the HUD by 14-scene-touch.css), and as wide as the screen less its
    edges, the corner stacks being away too: at 568x320 that is 536px, some 80 characters a line. This rule only lifts the

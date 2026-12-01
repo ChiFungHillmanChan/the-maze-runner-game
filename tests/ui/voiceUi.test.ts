@@ -114,6 +114,7 @@ test('the slip: the header, a line a patch with its tag apart, yours underlined;
   const root = mount();
   const s = new PatchSlip(root as unknown as HTMLElement);
   const slip = root.find('patch-slip')!;
+  expect(slip.className).toBe('patch-slip dev-slip'); // beta 15b: its paper is the shared slip's
   expect(slip.hidden).toBe(true);
   s.show(NOTE);
   expect([slip.hidden, slip.classes.has('up'), s.showing]).toEqual([false, false, true]);

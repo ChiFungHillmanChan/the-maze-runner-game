@@ -1,6 +1,7 @@
 import { ALL_NOTES, AXED_FOLDER, CLEAR_NOTES, CUT_BAR, SHIP_NOTES, STRIKE_ERROR, UNINSTALL, UNINSTALL_STEP } from '../story/script/s5b';
 import { BOARD_LINES, BOARD_TABS } from '../story/script/s18';
 import { GAME_NAME } from './menus';
+import { cutBar } from './cutBar';
 
 // The special screens of the Stay and Dev endings (spec §17.10, beta stage 12): 2D pictures put over the world by a
 // scene's `screen` cues (story/scene) and by the night itself (Release's `_cut/` bar across the sky at the last build).
@@ -114,13 +115,15 @@ export class EndingScreens {
 
   private make(layer: HTMLElement, id: ScreenId, state: string): Shown & { el: HTMLElement } {
     const doc = layer.ownerDocument, f = this.facts();
-    const el = div(doc, `ending-screen es-${id}`);
+    const el = div(doc, id === 'slip' ? 'ending-screen es-slip dev-slip' : `ending-screen es-${id}`); // the slip: the run's patch slip's paper
     const s: Shown & { el: HTMLElement } = { el, state, t: 0 };
     switch (id) {
       case 'cutbar': {
-        el.append(div(doc, 'es-cutbar-label', CUT_BAR.replace('{n}', String(f.cut))));
-        const bar = el.appendChild(div(doc, 'es-bar'));
-        s.fill = bar.appendChild(div(doc, 'es-bar-fill'));
+        // The shared `_cut/` bar (ui/cutBar), filling this screen's box: the sky across the top (.es-cutbar).
+        const bar = cutBar(doc);
+        bar.label.textContent = CUT_BAR.replace('{n}', String(f.cut));
+        el.append(bar.root);
+        s.fill = bar.fill;
         break;
       }
       case 'slip':

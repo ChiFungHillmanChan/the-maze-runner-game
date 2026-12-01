@@ -85,6 +85,7 @@ test("the texts: Strike's error, the folder, the last notes (Release's count fil
   facts.cut = 3;
   s.set('slip', 'ship');
   expect(layer.one('es-slip-line').textContent).toBe('EMPTIED  _cut/ (3 items)');
+  expect(layer.one('es-slip').className.split(' ')).toContain('dev-slip'); // beta 15b: the run's patch slip's look
   s.set('slip', 'all');
   expect(layer.all('es-slip-line').map((e) => e.textContent)).toEqual([ALL_NOTES]); // one slip: the new state replaces it
   s.set('slip', 'clear');
@@ -101,11 +102,11 @@ test("the texts: Strike's error, the folder, the last notes (Release's count fil
 test("the `_cut/` bar fills in its 10 s; the uninstall bar moves 1% each 1.5 s and never reaches 100", () => {
   const { s, layer } = rig();
   s.set('cutbar', 'on');
-  expect(layer.one('es-cutbar-label').textContent).toBe('Emptying _cut/ (11 items)');
+  expect(layer.one('es-cutbar').one('cut-bar-label').textContent).toBe('Emptying _cut/ (11 items)');
   s.step(CUTBAR_FOR / 2);
-  expect(layer.one('es-cutbar').one('es-bar-fill').style.width).toBe('50.0%');
+  expect(layer.one('es-cutbar').one('cut-bar-fill').style.width).toBe('50.0%');
   s.step(CUTBAR_FOR);
-  expect(layer.one('es-cutbar').one('es-bar-fill').style.width).toBe('100.0%');
+  expect(layer.one('es-cutbar').one('cut-bar-fill').style.width).toBe('100.0%');
   s.set('uninstall', 'on');
   expect([layer.one('es-window-title').textContent, layer.one('es-window-body').textContent]).toEqual([UNINSTALL.title, UNINSTALL.body]);
   expect(layer.one('es-window-pct').textContent).toBe('0%');

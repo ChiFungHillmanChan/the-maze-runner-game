@@ -418,3 +418,39 @@ describe('BS-9: the card fits the hour, and stands down where the day no longer 
   });
 });
 
+
+describe('a beta run (15b): the missions graph is gone, and the night is for staying up', () => {
+  const night: TimePoint = { day: 3, phase: 'night', t: 40 };
+  const day3: TimePoint = { day: 3, phase: 'day', t: 100 };
+  const TODO = 'At night: leave the base, get seen by a Husk, run back.';
+  const beta = (todo: string | null, over: Partial<GuideInput> = {}) => guideFor(input({ beta: { todo }, ...over }));
+
+  test("the night's card is today's first TODO not done, under the board's head; never sleep", () => {
+    const g = beta(TODO, { tp: night });
+    expect([g.source, g.label, g.title, g.steps, g.target, g.mission]).toEqual(['todo', 'Today', 'TODO · day 3', [{ text: TODO, state: 'now' }], null, null]);
+    // Every TODO done: no card at all, never the old bedroll line.
+    const done = beta(null, { tp: night });
+    expect([done.source, done.steps]).toEqual(['none', []]);
+    for (const tp of [night, day3, { day: 3, phase: 'dusk', t: 10 } as TimePoint]) {
+      expect(JSON.stringify(beta(TODO, { tp }))).not.toMatch(/bedroll|Sleep/);
+      expect(JSON.stringify(beta(null, { tp }))).not.toMatch(/bedroll|Sleep/);
+    }
+  });
+
+  test('by day the TODO leads free time; the board until it is read, and the duty, still come first', () => {
+    expect([beta(TODO, { tp: day3 }).source, beta(TODO, { tp: day3 }).steps[0].text]).toEqual(['todo', TODO]);
+    expect(beta(TODO, { tp: day3, duties: duties() }).steps[0].text).toBe('Read the duty board');
+    expect(beta(null, { tp: day3 }).source).toBe('free'); // nothing left on the card: free time, as before
+  });
+
+  test('no old mission is the card, its title or its fallback: every mission open, none shows', () => {
+    const open = doneThrough('arrival'); // "Earn your place" open in the old story
+    expect(guideFor(input({ flags: open })).source).toBe('mission'); // the old story's run
+    const g = beta(null, { flags: open });
+    expect([g.source, g.mission]).toEqual(['free', null]);
+    expect(beta(null, { flags: open, held: true }).source).toBe('none');
+    // The story's objective keeps the card, with no old mission's title beside it.
+    const s = beta(null, { flags: open, story: story('Find the lift.') });
+    expect([s.source, s.title, s.mission, s.steps[0].text]).toEqual(['story', '', null, 'Find the lift.']);
+  });
+});

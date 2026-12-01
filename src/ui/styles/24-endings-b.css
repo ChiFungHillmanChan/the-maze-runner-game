@@ -1,5 +1,7 @@
-/* Beta stage 12: the endings' special screens (ui/endingScreens, §17.10). Under the scene's bars, subtitles and fade
-   (z 17), over the world; they take no input. The dev's layer: mono, cream on near-black. */
+/* Beta stage 12: the endings' special screens (ui/endingScreens, §17.10). Over the world and the dev's caption, under
+   the endings' effects (25-endings-a.css: they are put up in the picture, the effects are how it is seen) and the
+   scene's bars, subtitles and fade (z 16 < 17 < 18; beta 15b). They take no input. The dev's layer: mono, cream on
+   near-black. */
 
 .ending-screens {
   position: absolute;
@@ -16,18 +18,9 @@
   inset: 0;
 }
 
-/* Release's sky and the tunnel's ceiling: a long bar across the top. */
+/* Release's sky: the shared `_cut/` bar (ui/cutBar, its look 25-endings-a.css `.cut-bar`), long across the top. */
 .es-cutbar {
   inset: calc(14vh + var(--safe-top)) 8vw auto 8vw;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
-}
-
-.es-cutbar-label {
-  font-size: clamp(13px, 2.2vw, 20px);
-  letter-spacing: 0.04em;
 }
 
 .es-bar {
@@ -42,20 +35,18 @@
   background: var(--c-es-pink);
 }
 
-/* The last patch notes: one slip, top left, as the build's patch slip sits. */
+/* The last patch notes: the dev's slip (17-voice.css .dev-slip, beta 15b: the run's patch slip's look), top left, inside
+   the scene's top bar (--cutscene-bar, which Game.showScene keeps; the bar hid it). */
 .es-slip {
-  inset: calc(18px + var(--safe-top)) auto auto calc(18px + var(--safe-left));
+  inset: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 18px) auto auto calc(18px + var(--safe-left));
   max-width: min(560px, calc(100vw - 36px));
-  padding: 12px 16px;
-  border: 1px solid var(--c-es-edge);
-  background: var(--c-es-bg);
   font-size: clamp(13px, 1.8vw, 17px);
   white-space: pre-wrap;
 }
 
-/* Release's title screen: the logo above you. */
+/* Release's title screen: the logo above you, under the scene's top bar (beta 15b: at 9vh the bar cut it). */
 .es-title {
-  inset: calc(9vh + var(--safe-top)) 0 auto 0;
+  inset: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 4vh) 0 auto 0;
   text-align: center;
 }
 
@@ -302,26 +293,126 @@
   color: var(--c-es-pink);
 }
 
-/* Night 7's talk on the board (ui/nightTalk): the dev's line, and three replies stacked. */
+/* Night 7's talk on the board (ui/nightTalk, S7.4 "Board UI, handwritten"; beta 15b): a paper card pinned to the
+   board's cork, the dev's line in their blue pen, the three replies stacked as the board's buttons, Close under it. */
+.night-talk-box {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--c-cork-edge);
+  border-radius: var(--r-1);
+  background: var(--c-cork);
+  box-shadow: var(--sh-journal-sheet);
+  outline: none;
+}
+
+.night-talk-card {
+  padding: 14px 16px;
+  border: 1px solid var(--c-cast-card-line);
+  border-radius: 2px;
+  background: var(--c-cast-card);
+  color: var(--c-ink);
+  box-shadow: var(--sh-cast-card);
+}
+
 .night-talk-dev {
   margin-bottom: 12px;
+  color: var(--c-dev-pen);
+  font: var(--font-hand);
+  font-size: 20px;
+  line-height: 1.35;
 }
 
 .night-talk-replies {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
 }
 
 .night-talk-reply {
+  margin: 0;
   text-align: left;
+}
+
+.night-talk-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.night-talk-close {
+  margin: 0;
 }
 
 .touch-input .editor-cell {
   min-height: 34px;
 }
 
+/* Beta 15b: on a phone the grid takes the height at the left, square cells, and the head, hint and tools stand beside
+   it (two buttons a row), so Done is never below the fold. */
+@media (max-height: 500px) {
+  .night-talk-box {
+    padding: 8px;
+  }
+
+  .night-talk-card {
+    padding: 10px 12px;
+  }
+
+  .night-talk-dev {
+    margin-bottom: 8px;
+    font-size: 17px;
+  }
+
+  .editor-box {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr auto;
+    column-gap: 12px;
+    width: min(680px, 100%);
+  }
+
+  .editor-box > .dev-screen-head {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .editor-grid {
+    grid-column: 1;
+    grid-row: 1 / 6;
+    width: calc((100vh - var(--safe-top) - var(--safe-bottom) - 76px) * 9 / 7);
+    margin: 0;
+  }
+
+  .editor-hint {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .editor-note {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .editor-tools {
+    display: grid;
+    grid-column: 2;
+    grid-row: 5;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .editor-cell,
+  .touch-input .editor-cell {
+    min-height: 0;
+  }
+}
+
 .touch-input .night-talk-reply,
+.touch-input .night-talk-close,
 .touch-input .editor-tools .dev-button {
   min-height: 44px;
 }

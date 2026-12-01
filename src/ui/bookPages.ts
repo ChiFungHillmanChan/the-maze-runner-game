@@ -96,7 +96,8 @@ export function mapHtml(book: EndingsBook): string {
   });
   const nodes = web.nodes.map((n) => {
     const r = n.end ? 16 : 11;
-    const text = n.label.map((line, i) => `<tspan x="${n.x}" y="${n.y + r + 13 + i * 12}">${esc(line)}</tspan>`).join('');
+    // The lines step in ems from just under the node (beta 15b), so a phone's bigger label keeps them apart.
+    const text = n.label.map((line, i) => (i === 0 ? `<tspan x="${n.x}" y="${n.y + r + 3}" dy="0.8em">` : `<tspan x="${n.x}" dy="1.1em">`) + `${esc(line)}</tspan>`).join('');
     const cls = `book-node ${n.found ? 'found' : 'unfound'} book-g-${n.group}${n.end ? ' end' : ''}`;
     const page = n.found ? ` data-page="ending:${n.id}"` : '';
     return `<g class="${cls}"${page}><circle cx="${n.x}" cy="${n.y}" r="${r}"/><text class="book-label">${text}</text></g>`;

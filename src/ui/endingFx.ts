@@ -1,4 +1,5 @@
 import { NO_SCREENS, type FxScreens } from '../story/endingFx';
+import { cutBar } from './cutBar';
 
 // The endings' special screens (beta spec §17.10; beta stage 11): Not Responding's black screen, Sunset's photo-mode
 // camera, Swap's monitor, a slip of board text, Recycle Bin's ceiling bar, MAZE!!'s credits and White's void. The scene
@@ -71,16 +72,15 @@ export class EndingFxView {
     svg.append(path);
     this.cameraEl.append(svg);
 
-    // Recycle Bin's bar on the tunnel's ceiling: its label over a thin track.
-    this.barEl = div(doc, 'endfx-bar', true);
-    this.barLabel = div(doc, 'endfx-bar-label');
-    const track = div(doc, 'endfx-bar-track');
-    this.barFill = div(doc, 'endfx-bar-fill');
-    track.append(this.barFill);
-    this.barEl.append(this.barLabel, track);
+    // Recycle Bin's bar on the tunnel's ceiling: the shared `_cut/` bar (ui/cutBar), its label over a thin track.
+    const bar = cutBar(doc, 'endfx-bar');
+    this.barEl = bar.root;
+    this.barEl.hidden = true;
+    this.barLabel = bar.label;
+    this.barFill = bar.fill;
 
     // A slip of board text, its lines as written.
-    this.slipEl = div(doc, 'endfx-slip', true);
+    this.slipEl = div(doc, 'endfx-slip dev-slip', true); // the run's patch slip's paper (17-voice.css .dev-slip)
 
     // Not Responding: black, and the system's message in the middle.
     this.crashEl = div(doc, 'endfx-crash', true);

@@ -513,10 +513,11 @@ export class Journal {
     this.sketchStale = true;
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
+    if (this.pageSeven) held++; // beta 15b: page 7, once printed, counts, out of seven
     for (const c of story.missions.cards) if (isMissionCard(c)) open++;
     for (const c of story.missions.more) if (isMissionCard(c)) open++;
     this.syncCounts(tabCounts({
-      pagesHeld: held, pagesTotal: CONFIG.PAGES, peopleMet: people.length, missionsOpen: open, endingsReached: reachedCount(this.book),
+      pagesHeld: held, pagesTotal: CONFIG.PAGES + (this.pageSeven ? 1 : 0), peopleMet: people.length, missionsOpen: open, endingsReached: reachedCount(this.book),
     }));
     this.draw();
   }

@@ -7,6 +7,7 @@ import type { StepAt, TaskDef, TaskId, TaskStep } from '../people/tasks';
 import type { StoryHud, StoryTarget } from '../story/beat';
 import { isMissionId, type MissionId, type PinId } from '../story/ids';
 import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
+import { BOARD_LINES } from '../story/script/s18';
 import { homeTarget } from '../story/targets';
 import { PLACE } from '../ui/taskHud';
 
@@ -23,7 +24,7 @@ export type GuideLabel = 'Today' | 'Now';
  * Which source the card speaks for (§4's order): GameUi hides what the card already shows (the task panel, the duty line).
  * `none` is no card at all (NO_CARD): GameUi puts the card away.
  */
-export type GuideSource = 'story' | 'home' | 'task' | 'duty' | 'run' | 'mission' | 'free' | 'none';
+export type GuideSource = 'story' | 'home' | 'task' | 'duty' | 'run' | 'mission' | 'todo' | 'free' | 'none';
 
 export interface GuideStep {
   text: string;
@@ -124,6 +125,13 @@ export interface GuideInput {
    * is open. A pinned person's card (SP-6) is no mission, so the card keeps to the missions and the HUD pin shows it.
    */
   pin: PinId | null;
+  /**
+   * A beta run's day (beta stage 15b), or absent (or null) for the old story's: `todo` is today's first TODO line not
+   * done (story/todos nextTodo), or null with every line done. The old missions graph is gone in the beta (spec §1), so
+   * no mission is the card or its title; the card's free time is the TODO (fromTodo), and the night is never sleep
+   * (§6 rewards staying up 21:00–06:00, P7 punishes sleeping): with the TODO done, the night has no card.
+   */
+  beta?: { todo: string | null } | null;
 }
 
 /** The home call starts this many seconds before the day ends, and runs on through dusk. */
@@ -230,7 +238,7 @@ const titleOf = (id: MissionId | null): string => MISSIONS.find((m) => m.id === 
 function fromStory(i: GuideInput): Guide | null {
   const s = i.story;
   if (!s?.objective) return null;
-  const mission = s.target?.mission ?? firstOpen(i.flags, i.tp.day);
+  const mission = s.target?.mission ?? (i.beta ? null : firstOpen(i.flags, i.tp.day));
   return { title: titleOf(mission), label: 'Now', steps: one(s.objective), how: null, target: plain(s.target), source: 'story', mission };
 }
 
@@ -298,6 +306,7 @@ function fromDuty(i: GuideInput): Guide | null {
  * story's place only when it is that mission's.
  */
 function fromMission(i: GuideInput): Guide | null {
+  if (i.beta) return null; // the beta's day has no missions graph
   const day = i.tp.day, t = i.story?.target;
   const isOpen = (id: PinId | null | undefined): id is MissionId => isMissionId(id) && missionStatus(id, i.flags, day) === 'open';
   const pointed = isOpen(t?.mission) ? t.mission : null;
@@ -307,6 +316,17 @@ function fromMission(i: GuideInput): Guide | null {
   return {
     title: titleOf(id), label: 'Today', steps: one(step), how: null, target: pointed === id ? plain(t) : null, source: 'mission', mission: id,
   };
+}
+
+/**
+ * 5b. A beta run's TODO (§5.1): today's first line not done, under the board's head (`TODO · day 3`), with no key and no
+ * place (the board says where each is done). Not at dawn, which keeps its own line.
+ */
+function fromTodo(i: GuideInput): Guide | null {
+  const todo = i.beta?.todo ?? null;
+  if (todo === null || i.tp.phase === 'dawn') return null;
+  const title = BOARD_LINES.todo.replace('{day}', String(i.tp.day));
+  return { title, label: 'Today', steps: one(todo), how: null, target: null, source: 'todo', mission: null };
 }
 
 /** A meal this close (s) is worth waiting for: the card names it as coming. */
@@ -356,8 +376,11 @@ function inYard(p: { readonly x: number; readonly z: number }): boolean {
   return c >= 0 && isYard(c);
 }
 
-/** No card: nothing to say (guideFor, a held night with no objective and no mission open). The one object, so no frame makes one. */
-const NO_CARD: Guide = Object.freeze({ title: '', label: 'Now', steps: [], how: null, target: null, source: 'none', mission: null });
+/**
+ * No card: nothing to say (guideFor, a held night with no objective and no mission open; GameUi, out in the grey zone).
+ * The one object, so no frame makes one.
+ */
+export const NO_CARD: Guide = Object.freeze({ title: '', label: 'Now', steps: [], how: null, target: null, source: 'none', mission: null });
 
 /**
  * What the Today card says now: the first of §4's sources that applies. While the story holds the gates or the night
@@ -370,5 +393,8 @@ export function guideFor(i: GuideInput): Guide {
   const urgent = fromStory(i) ?? fromHome(i);
   if (urgent) return urgent;
   if (i.held) return fromMission(i) ?? NO_CARD;
-  return fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? freeTime(i);
+  const work = fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? fromTodo(i);
+  if (work) return work;
+  // A beta night with the TODO done: no card, never the old bedroll line.
+  return i.beta && i.tp.phase === 'night' ? NO_CARD : freeTime(i);
 }

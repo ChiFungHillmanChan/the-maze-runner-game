@@ -34,7 +34,9 @@ import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
-import { arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
+import type { DevSave } from '../story/devlog';
+import { devNote, nextTodo } from '../story/todos';
+import { NO_CARD, arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
 import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength } from './guidePath';
 import type { InputFrame } from './input';
@@ -175,6 +177,27 @@ export interface HudPin {
   where: string | null;
 }
 
+/**
+ * A beta run's part in the HUD (beta stage 15b), which Game sets; null (the old story's run, the tests) keeps the old
+ * story's HUD. In a beta run the old mission board's pin never shows (the missions graph is gone, spec §1).
+ */
+export interface BetaHud {
+  /** Today's first TODO line not done (story/todos nextTodo), or null with none: the Today card's free time and night. */
+  todo(day: number): string | null;
+  /** You are out in the grey zone: the Today card, its trail and the line under it are put away (nothing there is the base's). */
+  inGrey(): boolean;
+  /** Page 7 is printed (the terminal, StorySave.lift.door): the pages chip counts it, out of seven. */
+  pageSeven(): boolean;
+}
+
+/**
+ * The Today card's TODO in a beta run (BetaHud.todo): today's first line not done, or null with none, and null once the
+ * dev knows you are human (the Today tab is then their note, and nothing on it is required: §5).
+ */
+export function betaTodo(dev: DevSave, day: number, idles: number): string | null {
+  return devNote(dev, day) === null ? nextTodo(dev, day, idles) : null;
+}
+
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
 export interface UiRun {
   world: World;
@@ -246,6 +269,8 @@ export class GameUi {
    * Husks' footprints on the corner map and the journal's at each map tick.
    */
   glow: GlowView | null = null;
+  /** A beta run's part in the HUD (BetaHud), or null for the old story's. */
+  beta: BetaHud | null = null;
   /** Touch mode (setTouch). */
   private touch = false;
   private readonly hud: Hud;
@@ -472,8 +497,9 @@ export class GameUi {
    * all, as the card offers neither (guideFor), and a guide with nothing to say (`none`) puts the card away.
    */
   updateHud(tp: TimePoint, dt = 0): void {
-    const { player, run, night } = this.r;
-    const guide = this.stepGuide(tp, dt);
+    const { player, run, night } = this.r, beta = this.beta;
+    const grey = beta?.inGrey() === true, seven = beta?.pageSeven() === true;
+    const guide = grey ? NO_CARD : this.stepGuide(tp, dt);
     const task = guide.source === 'task';
     this.taskHud.absorb(task);
     const lineInCard = guide.source === 'run' || ((task || guide.source === 'duty') && this.runLine === null);
@@ -484,20 +510,21 @@ export class GameUi {
       day: hudDay(tp),
       phase: tp.phase,
       phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
-      pages: run.pages.filter(Boolean).length,
+      pages: run.pages.filter(Boolean).length + (seven ? 1 : 0),
+      pagesOf: seven ? CONFIG.PAGES + 1 : CONFIG.PAGES,
       prompt: this.use && this.promptFor(this.use),
       toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null,
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
-      duty: lineInCard || this.storyHolds() ? null : this.runLine ?? this.duty,
+      duty: lineInCard || grey || this.storyHolds() ? null : this.runLine ?? this.duty,
       story: this.storyView.hud,
       clockHeld: this.clockHeld,
       clock: hudClock(tp, this.clockHeld),
       guide: guide.source === 'none' ? null : guide,
       where,
       task: task ? this.taskHud.state : null,
-      pin: this.hudPin(guide),
+      pin: beta ? null : this.hudPin(guide),
       glow: (this.glow?.level ?? 0) > 0,
     });
     this.toasts.length = 0;
@@ -534,7 +561,7 @@ export class GameUi {
     k.held = held;
     return (this.guide = guideFor({
       tp, player, story, held, duties: this.r.duties?.guideView(tp, player) ?? null,
-      runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
+      runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin, beta: this.beta ? { todo: this.beta.todo(tp.day) } : null,
     }));
   }
 

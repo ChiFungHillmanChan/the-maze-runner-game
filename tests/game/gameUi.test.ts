@@ -747,3 +747,47 @@ test("a breakable piece's use reads its own prompt and verb", () => {
 test("the truck's use reads its own prompt and verb", () => {
   expect(useText({ kind: 'truck', act: 'drive', prompt: 'Drive the truck', verb: 'Drive' })).toEqual({ prompt: 'Drive the truck', verb: 'Drive' });
 });
+
+test("a beta run (15b): no old mission pin, the night's card is the TODO, page 7 counts once printed, the grey puts the card away", () => {
+  const tp: TimePoint = { day: 3, phase: 'night', t: 40 };
+  const people = livePeople(newPeople());
+  const player = { x: 0, z: 0, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 };
+  const board = stationSpot('board', tp.day, 1, 0);
+  let view: DutyGuideView = { duty: null, label: null, known: false, done: false, runDay: false, task: null, start: null, board };
+  const duties = { runner: { run: null }, guideView: () => view };
+  const paths: (readonly GuidePoint[] | null)[] = [];
+  const state = newRun();
+  const ui = gameUi({ people, player, duties, run: state, trail: { setPath: (p: readonly GuidePoint[] | null) => paths.push(p) } } as unknown as Partial<UiRun>);
+  const hud = fakes.Hud.last;
+  const flags: Record<string, number> = {};
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('whisper') + 1)) flags[mission(id)] = 1;
+  for (const [flag, day] of Object.entries(flags)) setFlag(people, flag, day);
+  ui.storyView = { hud: null, board: missionBoard({ flags, day: tp.day, book: {}, warnings: [], pin: null, today: null, tonight: null }), missions: EMPTY_TAB, overheard: [] };
+  // The old story's run, as before: by day with the duty board unread, the pinned mission shows beside the card.
+  view = { ...view, duty: 'woodcutter', label: 'Woodcutting with Bram' };
+  ui.updateHud({ day: 3, phase: 'day', t: 10 }, 1);
+  expect(hud.state.pin).not.toBeNull();
+  view = { ...view, duty: null, label: null };
+  let todo: string | null = 'At night: leave the base, get seen by a Husk, run back.', grey = false, seven = false;
+  ui.beta = { todo: () => todo, inGrey: () => grey, pageSeven: () => seven };
+  ui.updateHud(tp, 1);
+  const guide = () => hud.state.guide as Guide | null;
+  expect([hud.state.pin, guide()?.source, guide()?.title, guide()?.steps[0].text]).toEqual([null, 'todo', 'TODO · day 3', todo]);
+  expect([hud.state.pages, hud.state.pagesOf]).toEqual([0, 6]);
+  // Every line done: no card by night (never the old bedroll line).
+  todo = null;
+  ui.updateHud(tp, 1);
+  expect(guide()).toBeNull();
+  // By day, the board until it is read, and its trail; out in the grey, no card and no trail.
+  view = { ...view, duty: 'woodcutter', label: 'Woodcutting with Bram' };
+  ui.updateHud({ day: 3, phase: 'day', t: 10 }, 1);
+  expect([guide()?.steps[0].text, hud.state.where]).toEqual(['Read the duty board', expect.stringMatching(/duty board/)]);
+  grey = true;
+  ui.updateHud({ day: 3, phase: 'day', t: 10 }, 1);
+  expect([guide(), hud.state.where, hud.state.duty, paths.at(-1)]).toEqual([null, null, null, null]);
+  // Page 7 printed: counted, out of seven.
+  seven = true;
+  state.pages.fill(true);
+  ui.updateHud(tp, 1);
+  expect([hud.state.pages, hud.state.pagesOf]).toEqual([7, 7]);
+});

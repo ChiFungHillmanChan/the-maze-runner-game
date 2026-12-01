@@ -450,7 +450,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | strike | A piece of charcoal | "Together, the build can't move you. And they remembered." |
 | clear | An empty name plate | "Deleted is deleted. Everyone needs zero shots." |
 | idle | An alarm clock | "Two still minutes and they restart. What would three still days do?" |
-| axed | Folder `forgotten_names_final_v3` | "Nobody watching, nobody making. Watch something with them." |
+| axed | Folder "forgotten_names_final_v3" | "Nobody watching, nobody making. Watch something with them." (the name in quotes, as the floppy's: its backticks showed in the game; changed by review-ui) |
 | scare | A message slip, struck through | "Don't tell them. Show them." |
 | dc | A small floating piece of wall | "Two broken minutes is enough to reach the sealed zone." |
 

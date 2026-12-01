@@ -101,7 +101,7 @@ import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
 import { afterMovie } from './endingMovies';
-import { GameUi, type UiRun } from './gameUi';
+import { GameUi, betaTodo, type UiRun } from './gameUi';
 import { GlowFlow } from './glowFlow';
 import { GreySystem } from './grey';
 import { RoomSystem } from './roomSystem';
@@ -761,6 +761,9 @@ export class Game {
         look: new GreyView(this.view.scene),
       });
       this.systems.push(this.grey);
+      this.ui.beta = { // beta 15b: the HUD's beta part (the Today card's TODO, the grey zone, page 7)
+        todo: (day) => betaTodo(this.betaLog.dev, day, this.story.idles), inGrey: () => this.grey.inside, pageSeven: () => this.story.lift.door && this.story.name !== null,
+      };
       // Beta stage 13: your room (its shelves' keepsakes, their close-up, the logs put down), before the story.
       this.room = new RoomSystem({
         player: this.player, story: this.story, kv: opts.kv, eye: () => this.view.camera.position,

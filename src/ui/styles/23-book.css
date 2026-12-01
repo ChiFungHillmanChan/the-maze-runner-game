@@ -302,6 +302,11 @@
   border-bottom-style: dashed;
 }
 
+/* The journal's book (beta 15b): the web as large as the pane holds under the page bar (a finger's 44 px) and the head. */
+.journal-endings .book-map {
+  max-height: calc(var(--map) - 1.9em - 48px);
+}
+
 /* The title's book: the page under the bar, the map at a height of its own. */
 .menu-endings .endings-book {
   min-height: min(60vh, 440px);
@@ -336,8 +341,22 @@
     min-height: 0;
   }
 
+  /* Beta 15b: the title's book on a phone: no heading (the page names itself), and the map no taller than leaves the
+     page bar, its head and Close in view. Its labels bigger, as the web is drawn small. */
+  .menu-endings .endings-title {
+    display: none;
+  }
+
   .menu-endings .book-map {
-    max-height: 56vh;
+    max-height: calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom));
+  }
+
+  .book-label {
+    font-size: 20px;
+  }
+
+  .book-node.unfound .book-label {
+    font-size: 17px;
   }
 }
 
@@ -351,6 +370,7 @@
    the bar and the label in that colour, the name in the serif, and under what comes after, the keepsake's silhouette on
    a shelf's outline: the first time it settles onto the shelf as the card comes up. */
 .ending-card-bar {
+  align-self: stretch;
   height: 8px;
   background: var(--g, var(--c-group-out));
 }
@@ -473,8 +493,14 @@
   font: 13px/1.2 var(--font-dev);
 }
 
-.touch-mode .keepsake-closeup-keys {
+/* No keys on touch. The close-up lives over the run's UI layer, not in it, so the page's own touch class tells it. */
+html.touch-input .keepsake-closeup-keys {
   display: none;
+}
+
+/* Beta 15b: the touch buttons step aside while it is up: Put it back is the one button. */
+.game-ui.keepsake-up > .touch {
+  visibility: hidden;
 }
 
 /* The run's HUD steps aside for the close-up, as it does for a scene (14-scene-touch.css). */
@@ -637,10 +663,12 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
+/* Beside the name, past its last letter (beta 15b: on the logo's corner it sat on the S). */
 .title-folder {
   position: absolute;
   top: -0.02em;
-  right: 0.1em;
+  left: calc(100% + 0.12em);
+  right: auto;
   width: 0.8em;
   color: #d8b36a;
 }
@@ -670,6 +698,12 @@
   color: var(--c-faint);
 }
 
+/* Beta 15b: the scenes' row (the tiles and their names) stands a line up while the test's number shows, which keeps
+   the corner under it, so the number never touches the last tile's name. */
+.menu-title:has(.title-test:not([hidden])) .title-scenes {
+  margin-bottom: 22px;
+}
+
 /* Grass beyond: along the backdrop's foot, over the reel and under its shade (which keeps the column readable). */
 .title-grass {
   position: absolute;
@@ -693,6 +727,16 @@
   .title-test {
     bottom: calc(6px + var(--safe-bottom));
     font-size: 11px;
+  }
+
+  .menu-title:has(.title-test:not([hidden])) .title-scenes {
+    margin-bottom: 16px;
+  }
+
+  /* Beta 15b: a phone has no line to spare: while "reinstalled" stands under the logo the tagline steps out, so the
+     menu's last entry stays above the foot. */
+  .menu-title:has(.title-reinstalled:not([hidden])) .menu-tag {
+    display: none;
   }
 
   .title-reinstalled {

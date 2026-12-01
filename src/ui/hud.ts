@@ -32,6 +32,8 @@ export interface HudState {
   phaseProgress: number;
   /** Pages held. */
   pages: number;
+  /** Of how many: the build's six (CONFIG.PAGES) when absent; seven once the terminal has printed page 7 (beta 15b). */
+  pagesOf?: number;
   prompt: string | null;
   /** A toast to start this frame, or null. */
   toast: string | null;
@@ -225,7 +227,7 @@ export class Hud {
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
   private shown = {
-    strip: '', head: '', hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
+    strip: '', head: '', hand: '', moon: false, pages: '', stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
     pin: null as string | null, glow: false, prompt: null as string | null, countdown: null as string | null, warn: false,
     meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
@@ -363,7 +365,8 @@ export class Hud {
     if (warn !== shown.warn) this.countdownEl.classList.toggle('warn', (shown.warn = warn));
     this.clockBar.update(clock);
 
-    if (s.pages !== shown.pages) this.pagesText.textContent = `Pages ${(shown.pages = s.pages)} / ${CONFIG.PAGES}`;
+    const pages = `Pages ${s.pages} / ${s.pagesOf ?? CONFIG.PAGES}`;
+    if (pages !== shown.pages) this.pagesText.textContent = shown.pages = pages;
 
     const stamina = s.stamina >= 1 ? 'full' : s.stamina.toFixed(3);
     if (stamina !== shown.stamina) {

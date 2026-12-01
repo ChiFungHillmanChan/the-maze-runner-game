@@ -402,3 +402,11 @@ test('while the roots glow the HUD says so under the pin; false, or no glow give
   hud.update(state(null));
   expect(line.hidden).toBe(true);
 });
+
+test('beta 15b: the pages chip counts out of pagesOf when given (page 7 printed), else the build six', () => {
+  const { hud, root } = built();
+  hud.update({ ...state(null), pages: 2 });
+  expect(root.find('hud-pages')!.textContent).toBe('Pages 2 / 6');
+  hud.update({ ...state(null), pages: 7, pagesOf: 7 });
+  expect(root.find('hud-pages')!.textContent).toBe('Pages 7 / 7');
+});
