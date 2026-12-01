@@ -219,7 +219,10 @@ describe("Kit's route by the ladder (spec §9.3)", () => {
   // Walls. (Before stage 11 the ending came on that morning's first step.)
   test('No Walls: the day after the fifth fix is flat, its morning a scene, and its dusk the ending, once a pass', () => {
     const r = rig({ ladder: 5 });
-    expect(r.step().cues).toEqual([{ kind: 'scene', id: 'nowall.morning', site: { crowd: expect.any(Array) } }]);
+    // Its camera starts and ends at your eye (the scene's `site` anchor, your spot): with no `site` it could not be placed
+    // and was skipped in the run (beta stage 14).
+    const { x, z, yaw } = r.player;
+    expect(r.step().cues).toEqual([{ kind: 'scene', id: 'nowall.morning', site: { site: { x, z, yaw }, crowd: expect.any(Array) } }]);
     expect(r.story.climbKept.flatPass).toBe(r.dev.pass);
     expect(r.step().cues).not.toContainEqual({ kind: 'scene', id: 'nowall.morning' });
     expect(r.story.climbKept.nowallPass).toBe(-1);
