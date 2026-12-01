@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { tpAt } from '../../src/core/hours';
 import {
-  MAX_REACTIONS, buildCall, caughtLine, devHistory, duskLines, lineTemplate, lunchLines, nightLine, openerLine, pickPool, saidEntry, stageLine,
+  MAX_REACTIONS, buildCall, caughtLine, devHistory, duskLines, lineTemplate, lunchLines, nightLine, openerLine, pickPool, saidEntry, saidThisPass, stageLine,
   type DevLine, type VoiceCtx,
 } from '../../src/story/devLines';
 import { appendEntry, entryAt, newDev, type DevSave, type LogKind } from '../../src/story/devlog';
@@ -189,4 +189,23 @@ describe('the Log tab (§17.1)', () => {
     log(d, tpAt(1, '12:00'), 'said', 'open.wake', 'b');
     expect(devHistory(d).map((r) => r.text)).toEqual(['…OK. Bot, get up.']);
   });
+});
+
+test("day 1's S2 dusk lines are said once a pass: a replayed day 1 dusks from the pools, a new pass says them again", () => {
+  const dev = newDev();
+  const c: VoiceCtx = { dev, seed: 5, stage: 'b', nameOf: defaultNameOf };
+  const say = (l: DevLine): void => {
+    const e = saidEntry(l);
+    appendEntry(dev, entryAt(dev, tpAt(1, '18:00'), 'said', e.subject, e.place));
+  };
+  appendEntry(dev, entryAt(dev, tpAt(1, '17:00'), 'todo', 'x'));
+  const first = duskLines(c, 1, 'North', {});
+  expect([first[0]!.id, buildCall(c, 1).id]).toEqual(['open.dusk1', 'open.build1']);
+  first.forEach(say);
+  say(buildCall(c, 1));
+  expect([saidThisPass(dev, 'open.dusk1'), saidThisPass(dev, 'open.build1'), saidThisPass(dev, 'open.wake')]).toEqual([true, true, false]);
+  expect(duskLines(c, 1, 'North', {})[0]!.id).toMatch(/^dusk\.open\.\d+$/);
+  expect(buildCall(c, 1).id).toMatch(/^dusk\.build\.\d+$/);
+  const next = { ...dev, pass: dev.pass + 1 };
+  expect(saidThisPass(next, 'open.dusk1')).toBe(false);
 });
