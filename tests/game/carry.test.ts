@@ -20,11 +20,11 @@ const live = (): SaveData => {
 };
 
 test('DAY1_CARRY: the one list of what the dev remembers of a run, keys of its story block', () => {
-  expect([...DAY1_CARRY]).toEqual(['test', 'idles', 'climbKept', 'husks']); // stage 05: the stack cap, No Walls' pass, the bench; stage 06: the run's Husks
+  expect([...DAY1_CARRY]).toEqual(['test', 'idles', 'climbKept', 'husks', 'tool']); // stage 05: the stack cap, No Walls' pass, the bench; stage 06: the run's Husks; stage 10: the delete tool
   for (const k of DAY1_CARRY) expect(k in newStory()).toBe(true);
   // One place: no other file spells the list out.
   const carry = readFileSync(new URL('../../src/game/carry.ts', import.meta.url), 'utf8');
-  expect(carry.match(/\['test', 'idles', 'climbKept', 'husks'\]/g)).toHaveLength(1);
+  expect(carry.match(/\['test', 'idles', 'climbKept', 'husks', 'tool'\]/g)).toHaveLength(1);
 });
 
 test("a rollback: the run's own last dawn save, the dev's memory carried from the run as it stands, the opener set", () => {
@@ -69,6 +69,17 @@ test("the run's Husks (beta stage 06): a rollback and Back to day 1 carry each H
   expect(husks.catches.ivo).toBe(2);
   expect(day1Save(now, 'crash').story!.husks).toEqual(husks);
   expect(reinstallSave(1, undefined, 2, 'clear').story!.husks).toEqual(newStory().husks);
+});
+
+test('the delete tool (beta stage 10): a rollback and Back to day 1 keep it and its deletions; a Reinstall starts without', () => {
+  const tool = { v: 1 as const, taken: true, shots: 15, deleted: [{ who: 'kit' as const, day: 3 }], locked: null };
+  const now: SaveData = { ...live(), story: { ...live().story!, tool } };
+  const last: SaveData = { ...startSave(99, 'woman', 7), cycle: 3, story: newStory() };
+  const back = rollbackSave(last, now, null).story!.tool;
+  expect(back).toEqual(tool);
+  expect(back.deleted).not.toBe(tool.deleted); // a copy
+  expect(day1Save(now, 'crash').story!.tool).toEqual(tool);
+  expect(reinstallSave(1, undefined, 2, 'clear').story!.tool).toEqual(newStory().tool);
 });
 
 test("the dev's log (SaveData.dev): a rollback keeps the run's, Back to day 1 starts a new pass of it, a Reinstall starts none (Too Soon: Humanity 5)", () => {
