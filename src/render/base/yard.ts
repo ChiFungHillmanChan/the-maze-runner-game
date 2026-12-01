@@ -296,7 +296,7 @@ function winch(s: Solid): void {
   for (const sg of [-1, 1]) {
     const x = sg * FRAME_X, top = v3(x, DRUM_Y, 0);
     for (const sz of [-1, 1]) strut(s, 'wood', v3(x, 0, sz * FOOT), top, T, wood);
-    s.box('wood', x, 0, 0, T, T, 2 * FOOT, wood); // the ground sill along z
+    s.box('wood', x, 0, 0, T, T, 2 * FOOT - T, wood); // the ground sill along z, butting the sills along x (no shared faces)
     const tz = FOOT * (1 - 0.3 / DRUM_Y); // where the legs stand at y 0.3, for the tie
     strut(s, 'wood', v3(x, 0.3, -tz), v3(x, 0.3, tz), 0.08, wood);
     s.box('stone', x, DRUM_Y - 0.06, 0, T, 0.12, 0.14, { color: IRON }); // the bearing block on its top

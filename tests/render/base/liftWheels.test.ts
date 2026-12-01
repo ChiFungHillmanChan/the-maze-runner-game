@@ -44,6 +44,33 @@ describe('LiftWheels (part 3)', () => {
     w.dispose();
   });
 
+  test('turn(travel) over several travels equals wheelTurns about each pivot, from the rest vertices', () => {
+    const w = make();
+    w.turn(0);
+    const rest = copy(w, 'position'), restN = copy(w, 'normal');
+    const m = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3();
+    for (const travel of [0.05, 0.9, 3.3, 7.5, 0.9]) {
+      w.turn(travel);
+      const p = copy(w, 'position'), n = copy(w, 'normal'), t = wheelTurns(travel);
+      for (const [range, angle, pivot] of [[w.sheave, t.sheave, at(SHEAVE_AT)], [w.drum, t.drum, at(DRUM_AT)]] as const) {
+        m.makeRotationAxis(axle, angle);
+        for (let i = range.start; i < range.start + range.count; i++) {
+          a.fromArray(rest, i * 3).sub(pivot).applyMatrix4(m).add(pivot);
+          expect(a.distanceTo(b.fromArray(p, i * 3)), `travel ${travel}`).toBeLessThan(1e-5);
+          a.fromArray(restN, i * 3).transformDirection(m);
+          expect(a.distanceTo(b.fromArray(n, i * 3)), `travel ${travel}`).toBeLessThan(1e-5);
+        }
+      }
+    }
+    w.dispose();
+  });
+
+  test('its rewritten attributes are dynamic', () => {
+    const w = make();
+    for (const name of ['position', 'normal'] as const) expect((w.geometry.getAttribute(name) as THREE.BufferAttribute).usage).toBe(THREE.DynamicDrawUsage);
+    w.dispose();
+  });
+
   test('the same travel always gives the same vertices', () => {
     const a = make(), b = make();
     a.turn(5);

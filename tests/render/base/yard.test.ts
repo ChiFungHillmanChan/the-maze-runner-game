@@ -287,6 +287,26 @@ describe('the yard things', () => {
     expect(s.triangles).toBeLessThanOrEqual(3000);
   });
 
+  test("the winch's ground sills butt: no two overlap in volume (shared faces would z-fight)", () => {
+    const boxes: { frame: string; min: number[]; max: number[] }[] = [];
+    const real = Solid.prototype.box;
+    const spy = vi.spyOn(Solid.prototype, 'box').mockImplementation(function (this: Solid, slot, x, y, z, w, h, d, o) {
+      // Ground sills of the winch: wood, standing on y 0, 0.1 high, axis-aligned.
+      if (slot === 'wood' && y === 0 && h === 0.1) boxes.push({ frame: JSON.stringify((this as unknown as { frame: THREE.Matrix4 }).frame.elements), min: [x - w / 2, y, z - d / 2], max: [x + w / 2, y + h, z + d / 2] });
+      return real.call(this, slot, x, y, z, w, h, d, o);
+    });
+    thing(one('cage'));
+    spy.mockRestore();
+    expect(boxes.length).toBe(4); // two sills along z, two along x
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        if (boxes[i].frame !== boxes[j].frame) continue;
+        const overlap = [0, 1, 2].every((k) => Math.min(boxes[i].max[k], boxes[j].max[k]) - Math.max(boxes[i].min[k], boxes[j].min[k]) > 1e-9);
+        expect(overlap, `sills ${i} and ${j}`).toBe(false);
+      }
+    }
+  });
+
   test('each prop stands on the ground: its lowest vertex within 2 cm of it, so nothing floats or sinks (seats and bedroll too)', () => {
     const lowest = (s: Solid): number => Math.min(...allVerts(s).map((v) => v.y));
     for (const p of BASE_PROPS.filter(isYard)) expect(Math.abs(lowest(thing(p))), p.id).toBeLessThanOrEqual(0.02);

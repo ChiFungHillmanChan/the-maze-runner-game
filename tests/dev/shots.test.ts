@@ -6,7 +6,8 @@ import { BASE_PROPS, BASE_SOLIDS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
 import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, cellXY, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
-import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
+import { BENCH_SEED, CAMPFIRE, SETTLE_MS, yawToward } from '../../src/dev/bench';
+import { cageAt } from '../../src/game/baseLife';
 import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
@@ -37,7 +38,7 @@ import { allRisen } from '../../src/dev/shots';
 import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
-import { LIFT_AT, LIFT_VIEWS } from '../../src/dev/shots';
+import { LIFT_AT, LIFT_TIMES, LIFT_VIEWS } from '../../src/dev/shots';
 import { THIRD_NOT_ASKED, TP_AT, TP_LEAD, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, filmStep, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
 import { PlayerFigure, STILL_SPEED, playerGait } from '../../src/render/playerFigure';
@@ -2080,5 +2081,13 @@ describe("the lift's views (base detail, part 3): the car up with its crates by 
     expect(Math.abs(x)).toBeGreaterThan(4);
     expect(Math.abs(z)).toBeGreaterThan(4);
     expect(Math.hypot(x, z)).toBeLessThan(9);
+  });
+
+  test("each view's clock, once it has settled, is in the state its name says: lift-load mid-rise with the load riding, lift-close with the crates by the hatch", () => {
+    // Every view settles for SETTLE_MS with the clock running, so the picture is taken that much later than the jump.
+    const at = (t: number) => cageAt({ day: 7, phase: 'day', t: t + SETTLE_MS / 1000 });
+    expect(at(LIFT_TIMES.load)).toMatchObject({ load: true, crates: false });
+    expect(at(LIFT_TIMES.close)).toMatchObject({ load: false, crates: true });
+    expect(LIFT_TIMES.load).toBe(66); // the cage-rise view's moment, not the rise's end
   });
 });

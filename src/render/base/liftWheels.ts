@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mergeParts, part, type Part } from '../props';
-import { AXLE, DRUM_AT, SHEAVE_AT, SHEAVE_R, turnedFrame, wheelTurns } from './lift';
+import { AXLE, COIL_R, DRUM_AT, SHEAVE_AT, SHEAVE_R, turnedFrame } from './lift';
 
 const IRON = 0x3a3c3e;
 const RIM = 0x55585a;
@@ -93,6 +93,8 @@ export class LiftWheels extends THREE.Mesh {
   readonly sheave: Range;
   readonly drum: Range;
   private readonly wheels: readonly Wheel[];
+  /** Each wheel's radius for the rope's run over it, in the order of `wheels`: its turn is -travel / radius (lift.wheelTurns). */
+  private readonly radii: readonly number[] = [SHEAVE_R, COIL_R];
   private readonly restPosition: Float32Array;
   private readonly restNormal: Float32Array;
   private readonly turning = new THREE.Matrix4();
@@ -115,6 +117,9 @@ export class LiftWheels extends THREE.Mesh {
       { range: this.sheave, pivot: new THREE.Vector3(SHEAVE_AT[0], SHEAVE_AT[1], SHEAVE_AT[2]) },
       { range: this.drum, pivot: new THREE.Vector3(DRUM_AT[0], DRUM_AT[1], DRUM_AT[2]) },
     ];
+    // Rewritten on every move of the car: a hint to the driver that these buffers are not static.
+    (geo.getAttribute('position') as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
+    (geo.getAttribute('normal') as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
     this.restPosition = (geo.getAttribute('position').array as Float32Array).slice();
     this.restNormal = (geo.getAttribute('normal').array as Float32Array).slice();
     // One sphere for every pose: a sphere per part about its pivot (a turn keeps every distance from it), merged.
@@ -136,12 +141,13 @@ export class LiftWheels extends THREE.Mesh {
   turn(travel: number): void {
     if (travel === this.turned) return;
     this.turned = travel;
-    const angles = wheelTurns(travel), geo = this.geometry;
+    const geo = this.geometry;
     const position = geo.getAttribute('position') as THREE.BufferAttribute, normal = geo.getAttribute('normal') as THREE.BufferAttribute;
     const pos = position.array as Float32Array, nor = normal.array as Float32Array;
-    const m = this.turning, v = this.v;
-    for (const [i, w] of this.wheels.entries()) {
-      m.makeRotationAxis(this.axle, i === 0 ? angles.sheave : angles.drum);
+    const m = this.turning, v = this.v, wheels = this.wheels;
+    for (let i = 0; i < wheels.length; i++) {
+      const w = wheels[i];
+      m.makeRotationAxis(this.axle, -travel / this.radii[i]); // as lift.wheelTurns: the sheave's, then the drum's
       const p = w.pivot;
       for (let j = w.range.start, end = j + w.range.count; j < end; j++) {
         const k = j * 3;

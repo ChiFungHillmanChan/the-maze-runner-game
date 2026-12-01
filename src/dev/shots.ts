@@ -315,7 +315,7 @@ export const TP_VIEWS = ['tp-wall', 'tp-orbit', 'tp-arrival', 'tp-trailer', 'tp-
 /**
  * Part 3's lift close-ups (base detail), shot in first person on any page: from LIFT_AT, in the clear north-west quarter,
  * looking at the hatch low, the winch in front, the headframe, the sheave and the car behind them. lift-close is day 7
- * once the car is up and its crates are set by the hatch; lift-load is the car's last stretch up, with its load lashed
+ * once the car is up and its crates are set by the hatch; lift-load is the car mid-rise, with its load lashed
  * inside and the wheels turned mid-run. Appended after TP_VIEWS; shot before the ending's views, as every view is
  * (shotOrder).
  */
@@ -1744,6 +1744,14 @@ const CAGE_RISING: TimePoint = { day: 7, phase: 'day', t: 66 };
 /** By the fields, looking at field1 over its near edge; and by the hatch, looking at it. */
 const FIELDS_AT = { x: 26, z: -23, toX: 30, toZ: -34 };
 const CAGE_AT = { x: -4, z: 8 };
+/**
+ * When the lift's two close-ups are taken, in seconds into day 7. lift-load is the middle of the rise, the same moment as
+ * cage-rise, not its end: the view settles for SETTLE_MS with the clock running, and the load must still be riding then.
+ */
+export const LIFT_TIMES = {
+  close: CONFIG.CAGE.riseAt + CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 20,
+  load: CONFIG.CAGE.riseAt + CONFIG.CAGE.hatch + 0.5 * CONFIG.CAGE.liftSeconds,
+} as const;
 /** The lift's close-ups stand in the clear north-west quarter, off both cross paths, 7 m from the hatch (the origin). */
 export const LIFT_AT = { x: -4.5, z: -5.5 };
 
@@ -3309,8 +3317,8 @@ function views(): Record<ShotName, View> {
     'tp-trailer': thirdOnly(asked, tpScene('trailer', 'tp-trailer')),
     'tp-climb': thirdOnly(asked, tpScene('arrival', 'tp-climb')),
     // The lift's (LIFT_VIEWS): the car up with its crates by the hatch, and its last stretch up with the load lashed in.
-    'lift-close': liftAt(CONFIG.CAGE.riseAt + CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 20),
-    'lift-load': liftAt(CONFIG.CAGE.riseAt + CONFIG.CAGE.hatch + 0.875 * CONFIG.CAGE.liftSeconds),
+    'lift-close': liftAt(LIFT_TIMES.close),
+    'lift-load': liftAt(LIFT_TIMES.load),
   };
 }
 

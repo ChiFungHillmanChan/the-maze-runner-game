@@ -444,6 +444,22 @@ describe('the base, built (spec §5.3)', () => {
     expect(own()).toEqual({ draws: 3, casting: 2 });
     v.pose(CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 1, true);
     expect(own()).toEqual({ draws: 5, casting: 4 });
+    // The load riding in the car: the car 2/2, the rope 1/0, the crates 1/1 and the wheels 1/1, the leaves gone.
+    v.pose(CONFIG.CAGE.hatch + 0.875 * CONFIG.CAGE.liftSeconds, false, true);
+    expect(own()).toEqual({ draws: 5, casting: 4 });
+    v.dispose();
+  });
+
+  test("the rope reaches the dark as soon as the leaves part, though the car is not yet drawn", () => {
+    const v = new CageView();
+    const rope = v.getObjectByName('cageRope') as THREE.Mesh, car = v.getObjectByName('cageCar')!;
+    for (const s of [0.5, 1, 1.5, 1.99]) {
+      v.pose(s, false); // the leaves part-open (open in (0,1)), and the car still hidden
+      expect(car.visible, `at ${s}`).toBe(false);
+      expect(box(rope).min.y, `at ${s}`).toBeLessThanOrEqual(0.05);
+    }
+    v.pose(0, false); // shut: the rope ends at the leaves
+    expect(box(rope).min.y).toBeGreaterThan(0.05);
     v.dispose();
   });
 
@@ -531,7 +547,7 @@ describe('the base, built (spec §5.3)', () => {
     expect(map.offset.y).toBe(0);
     // The map is 8 x 8 diagonal strands, light and dark.
     const data = map.image.data as Uint8Array;
-    expect(new Set(Array.from({ length: 64 }, (_, k) => data[k * 4])).size).toBe(2);
+    expect(new Set(Array.from({ length: 64 }, (_, k) => data[k * 4]))).toEqual(new Set([255, 215]));
     v.dispose();
   });
 

@@ -666,7 +666,7 @@ function ropeTwist(): THREE.DataTexture {
   const n = 8, data = new Uint8Array(n * n * 4);
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
-      const at = (j * n + i) * 4, v = (i + j) % n < n / 2 ? 255 : 170;
+      const at = (j * n + i) * 4, v = (i + j) % n < n / 2 ? 255 : 215; // the dark strand is only a little darker: it meets the static rope run (render/base/yard) at the sheave
       data[at] = data[at + 1] = data[at + 2] = v;
       data[at + 3] = 255;
     }
@@ -747,7 +747,7 @@ export class CageView extends THREE.Group {
     if (open !== shown.open || lift !== shown.lift) {
       this.car.visible = lift > 0;
       // The rise starts the whole car, its yoke too, under the mouth: nothing shows above the dark before the car would.
-      this.setCar(LEAF_Y - RISE * (1 - lift), open < 1, 0.02);
+      this.setCar(LEAF_Y - RISE * (1 - lift), open <= 0, 0.02); // the rope reaches the dark as soon as the leaves part, car or none
     }
     if (crates !== shown.crates || riding !== shown.load || (riding && lift !== shown.lift)) {
       if (crates) this.crates.position.set(...CRATE_CORNER);
