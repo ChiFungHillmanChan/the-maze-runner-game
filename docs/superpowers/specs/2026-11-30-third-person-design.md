@@ -16,11 +16,13 @@ Some players don't like first person. Third person lets them see themselves: "ju
    - **Aim:** it looks at the pivot.
    - **Crouching:** a crouch lowers the pivot by as much as the first-person eye drops.
    - **Pitch:** the mouse pitch swings the camera up and down around the pivot. The camera's down-angle is 13° minus the player's pitch, clamped to −10°…+65°. *(my call)*
+   - **Narrow screens:** on a screen narrower than 16:9, a third-person talk frame and a third-person scene frame open their vertical fov to keep a 16:9 frame's width: 2·atan(tan(fov/2)·(16/9)/aspect), the tangent opened 1.5 times at most. Only the fov changes, so the walls measured from that place still hold. The plain chase and every first-person frame keep their own fov. *(my call, R26)*
 4. **Your body.**
    - **Bodies:** Man is `Casual_Male` and Woman is `Casual_Female`. Both wear the player palette, which no one in the cast wears: skin `0xc89a72`, hair `0x2a1a10`, shirt `0x4e6070`, trousers `0x3e3a34`, accent `0x3a2a1e`, iris `0x3a2414`. *(my call: the preview's palette)*
    - **Dress:** the body is dressed as near people are, with the attire layers and the face layer.
    - **Motions:** the legs keep pace with the ground. The body's speed is how far it really moved over the ground since the last frame, over that frame's time, so walking into a wall stands, and a scene's "you" walks as fast as the scene moves it. Crouched, it plays crouchWalk, held still under 0.3 m/s. Standing, under 0.3 m/s it plays idle; otherwise it plays walk or jog, whichever needs the rate nearer 1. The two part at 1.61 m/s, the geometric mean of their natural speeds. A walk goes up to jog only past 1.69 m/s, and a jog drops back to walk only under 1.53 m/s, so a speed at the line does not flicker. A clip plays at the speed ÷ its natural speed, clamped to 0.5–2.2. The natural speeds are measured on the kit with the people's proportions on, and a test pins them: walk 1.03 m/s, jog 2.53 m/s, crouchWalk 1.02 m/s. These are the mean of the two bodies, which are within 5% of each other. So walking (4 m/s) jogs at 1.58×, a crouch (1.8 m/s) steps at 1.76×, and a slow 1.2 m/s step walks at 1.17×; the planted foot slides by under 0.1 m/s at each. A sprint (7 m/s) jogs at the 2.2× clamp, and the foot slides by 1.3–1.6 m/s. *(my call, R18)* A change of clip plays only once it has been picked two frames running. So a jump in where you are put, such as a scene's cut, its start off your spot, the hand-back or a reload, reads as one frame of speed and plays no step, and neither does one long frame. A real start or stop plays one frame later. *(my call, R23)*
    - **Shadow:** it casts a shadow on High, by the same rule as people.
+   - **While it loads:** third person places the chase from the run's first frame, and your body appears once it is in (your figure built and the people's compile settled or past its deadline). A scene waits for it, so the opening's black holds meanwhile. A frame is drawn first person only if the people's kit failed, or came without your body, or its compile deadline passed with no body; a body landing later brings third person back. *(my call, R27)*
 5. **Facing.**
    - **Walking:** the body turns to face the way it walks, at up to 12 rad/s. *(my call)*
    - **Standing:** it eases to the camera's facing, so the mouse turns "you and the camera together".
@@ -33,16 +35,18 @@ Some players don't like first person. Third person lets them see themselves: "ju
    - **Touch:** looks as today and has no orbit. *(my call)*
 7. **Walls.**
    - **The cut:** the arm from the pivot to the camera is cut where it meets a wall, door or prop, including moving ones (the `WallBox` boxes along the arm), and the camera stays 0.3 m clear.
+   - **Corners:** a line behind you that passes only through a box's 0.3 m margin and comes out again does not cut the arm. It cuts where it meets the box itself, or where it ends inside the margin. So sliding off a corner keeps the chase. *(my call, the corner rule)*
+   - **Trunks and posts:** a box no more than 0.8 m across on both sides does not cut the arm where the line crosses it. The camera never ends inside one grown by 0.3 m: where it would, it stops just short, at once as for walls, and an arm easing out passes it in one step when the cut leaves room beyond. A trunk right at your back can then stand between the camera and your body. *(my call, R28)*
    - **Easing:** the camera comes in at once and eases back out at no more than 4 m/s.
-   - **Shortest arm:** 0.5 m. Below 0.7 m the body is hidden, because the camera is inside your head. *(my call)*
-   - **People:** the arm is not cut by people. A frame drawn from the chase camera (play, a talk's two-shot, a scene's third camera) leaves out anyone whose axis the camera stands within 0.6 m of, flat, and no more than 0.3 m above their head top: 1.75 m standing, 1.55 m sitting, 0.49 m lying, by the motion they play. Their figure and face are not drawn, so neither is their name tag, which shows only over a figure drawn. They are drawn again the frame the camera is clear. First person draws people exactly as before, even when you stand inside one. *(R19)*
+   - **Shortest arm:** 0.5 m. An arm that would be shorter is not clamped to 0.5 m: that frame is drawn in first person, the body hidden, in play and in a scene alike. *(my call, R1)* Below 0.7 m the body is hidden too, because the camera is inside your head. *(my call)*
+   - **People:** the arm is not cut by people. A frame drawn from the chase camera (play, a talk's two-shot, a scene's third camera) leaves out anyone whose axis the camera stands within 0.6 m of, flat, and no more than 0.3 m above their head top: 1.75 m standing, 1.55 m sitting, 0.49 m lying, by the motion they play. Their figure and face are not drawn, so neither is their name tag, which shows only over a figure drawn. They are drawn again the frame the camera is clear. First person draws people exactly as before, even when you stand inside one. *(my call, R19)*
 8. **The lantern.**
    - **Third person:** it hangs at your right hand: 0.25 m right of the body, 1.0 m up and 0.15 m ahead, by the body's facing. *(my call)*
    - **First person:** it stays on the camera.
    - **Always lit:** it is always in the scene, so the light count never changes.
 9. **Talking in third person.**
    - **Framing:** a two-shot from the side. The camera stands 2.0 m from the midpoint between you and the partner, at eye height. It is 55° off the line through you both, on the side behind you, and it looks at the midpoint 1.2 m up. 55° is the smallest multiple of 5° at which the sight line to the partner's eyes clears your real head by 0.1 m, on either side, for both bodies, at every talk distance. *(my call, revised R16)*
-   - **Side:** your right first. If walls stand in the way, your left. If both are blocked, the talk is drawn in first person. *(my call, revised R16)*
+   - **Side:** your right first. If walls stand in the way, or anything stands on the camera's flat line to your head or to the partner's (no margin; trunks and posts count here), your left. If both are blocked, the talk is drawn in first person. *(my call, revised R16)*
    - **Pitch:** `meetEyes` takes its pitch from the eye height, not the camera's y.
 10. **Hiding in the vines.** While you are hidden, the view goes to first person and the body is hidden. It comes back when you leave. *(my call)*
 11. **Scenes in third person** (the "video").
@@ -53,7 +57,10 @@ Some players don't like first person. Third person lets them see themselves: "ju
       - the camera is that key pushed back the way the chase does, cut by walls the same way.
     - **`trailer` (the cage coming up):** hand-made third-person keys. The camera is above and behind you in the cage, looking down at you as the cage rises to the light.
     - **`arrival`:** hand-made third-person keys. The chase camera follows behind you as you step out.
-    - **Hand-back:** the chase camera blends from the scene's last camera over 0.6 s.
+    - **Hand-back:** the chase camera blends from the scene's last camera over 0.6 s. A skipped scene, or one that could not be placed, hands back with a plain cut. *(my call, R8)*
+    - **A New Game's start:** each frame is black, as the trailer's own opening fade draws it, from the run's first frame until the trailer starts, in both views. Nothing opens under that black. *(my call, R15, R17)*
+    - **Back to back:** when a scene ends and another is due at once (one already waiting, or one the story cues as the first ends, as the arrival after the trailer), each frame until it starts is that same black, in both views. A lone scene hands back as above. *(my call, R25)*
+    - **The HUD:** while a scene films, the play HUD is hidden in both views: the crosshair, the compass, the top stacks, the prompts, the bottom stack and the toast. A say line in play keeps it. *(my call, R24)*
     - **First person:** scenes stay exactly as today.
 
 ## Non-goals
@@ -66,7 +73,7 @@ Some players don't like first person. Third person lets them see themselves: "ju
 ## Constraints
 
 - **Public repo:** no local paths, usernames or keys in commits. Main auto-deploys to Cloudflare, so merge only green work, only when the owner says so. Work on `feat/third-person` and open a PR.
-- **First person unchanged:** with `view: 'first'`, every frame must be exactly as today. The existing first-person and scene tests must stay green unchanged.
+- **First person unchanged:** with `view: 'first'`, every frame must be exactly as today. The existing first-person and scene tests must stay green unchanged. Two later changes apply to both views: the HUD hidden while a scene films (R24), and the black between two scenes back to back (R25).
 - **Frame cost:** the camera rig and the body allocate nothing per frame.
 - **Auto's graphics probe** (`src/render/gfx/probe.ts`) belongs to the graphics session. That session says the probe should draw a third-person frame, and it will make that change itself once this lands. The change is not in this plan.
 - **Coordination:** the graphics session also owns `src/main.ts` enterRun, `src/ui/graphicsFlow.ts` and the graphics card. The pick goes between `title.newGame` and `flow.firstStart`/`enterRun`, so tell that session before touching those files.

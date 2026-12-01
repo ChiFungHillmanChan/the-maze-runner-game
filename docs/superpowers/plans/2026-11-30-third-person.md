@@ -27,20 +27,13 @@
 - **Talk framing:** an arm of 1.8 m, the camera 0.55 m right of a pivot at eye height, looking at the partner's eyes.
 - **First person exactly as today:** with `view: 'first'`, every frame is as it is today. The existing first-person and scene tests stay green unchanged. Settings fixtures gain the new field; that is the only edit to them.
 - **No per-frame allocation:** the camera rig and the body allocate nothing per frame.
-- **Public repo leak scan:** every commit step runs `git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'` and it must print `0`. Stage files by name only. Never commit keys, `.env` files, local paths or usernames.
-- **Commit trailers:** every commit message ends with these two lines:
-  ```
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
-  ```
+- **Public repo leak scan:** every commit step runs the repo's leak scan; it must print `0`. Stage files by name only. Never commit keys, `.env` files, local paths or usernames.
+- **Commit trailers:** end every commit message with your session's attribution lines.
 - **Hands off:** don't touch `enterRun`'s body in `src/main.ts`, `src/ui/graphicsFlow.ts`, `src/ui/graphicsCard.ts` or `src/render/gfx/probe.ts`. The graphics session owns them.
 - **Pick order (graphics session, binding):** the start pick shows **after** the graphics card's Play, inside `flow.firstStart`'s callback, never over the card. The card's Play must still stop Auto's measuring. The chain is `flow.firstStart(() => showPick(() => enterRun(() => startRun(...))))`. Continue on a save without a body works the same way: the pick comes before `enterRun`, and `enterRun` stays intact.
 - **enterRun's gesture (graphics session, binding):** `titleMusic(false); flow.stopMeasuring();` stay inside enterRun's gesture, before `buildRun`. Don't move them, and add no path that reaches `buildRun` without them.
 - **Branch:** work on `feat/third-person`. Never push or merge to `main`, which auto-deploys. Open a PR only when the owner asks.
-- **Browser runs:**
-  - Never use save slots 1–2; use a throwaway Chrome profile; never port 5391.
-  - Wrap node and Chrome commands in `arch -arm64`. Never use `/usr/local/bin/timeout`.
-  - Before any GPU shot, run `pgrep -il 'hearthstone|battle.net|steam'`. If a game is running, skip the GPU step and report it as skipped.
+- **Browser runs:** follow the repo's browser-testing rules; skip GPU steps while the machine is in use and say so.
 - **Temporary files:** pictures and scripts go in `<tmp>` (the session's temporary folder), never in the repo.
 
 ## Review Focus
@@ -168,12 +161,11 @@
 
   ```bash
   git add src/core/save.ts src/config.ts src/game/runFlow.ts src/game/Game.ts src/ui/menus.ts tests/core/save.test.ts tests/game/runFlow.test.ts tests/game/game.test.ts tests/ui/uiGallery.test.ts
-  git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'   # must print 0
+  # run the repo's leak scan; it must print 0
   git commit -F - <<'EOF'
   feat(save): the player's body on the save and the view in Settings (third person by default)
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
+  <end the message with your session's attribution lines>
   EOF
   ```
 
@@ -289,19 +281,18 @@
   Run: `npm test && npm run typecheck`
   Expected: PASS.
 
-  Run: `arch -arm64 node scripts/ui-shots.mjs --out <tmp>/ui-pick --only pick`
+  Run: `node scripts/ui-shots.mjs --out <tmp>/ui-pick --only pick`
   Expected: pictures at 1440×900 and the touch sizes. The card is readable, its two groups are clear, and nothing is clipped at 844×390.
 
 - [ ] **Step 5: Commit**
 
   ```bash
   git add src/ui/startPick.ts src/ui/styles/06-menus.css src/dev/uiGalleryFixtures.ts src/main.ts tests/ui/startPick.test.ts tests/ui/uiGallery.test.ts
-  git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'   # must print 0
+  # run the repo's leak scan; it must print 0
   git commit -F - <<'EOF'
   feat(ui): the start pick (man or woman, third or first person) after the graphics card's Play
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
+  <end the message with your session's attribution lines>
   EOF
   ```
 
@@ -492,12 +483,11 @@
 
   ```bash
   git add src/config.ts src/core/wallBoxes.ts src/ui/nameTags.ts src/game/chase.ts tests/game/chase.test.ts
-  git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'   # must print 0
+  # run the repo's leak scan; it must print 0
   git commit -F - <<'EOF'
   feat(game): the chase camera's maths: pose, wall cut, eases, orbit and facing (pure)
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
+  <end the message with your session's attribution lines>
   EOF
   ```
 
@@ -599,12 +589,11 @@
 
   ```bash
   git add src/render/playerFigure.ts src/render/people.ts tests/render/playerFigure.test.ts
-  git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'   # must print 0
+  # run the repo's leak scan; it must print 0
   git commit -F - <<'EOF'
   feat(render): the player's own figure, dressed as the people are, in the player palette
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
+  <end the message with your session's attribution lines>
   EOF
   ```
 
@@ -647,8 +636,8 @@
 
 - [ ] **Step 0: Capture the first-person baseline before any wiring**
 
-  Check the owner isn't gaming (see Global Constraints), then run:
-  `arch -arm64 node scripts/shots.mjs --out <tmp>/tp-base --presets low,high --only corridor-afternoon,people-talk,hide-night,shaft`
+  Skip this step while the machine is in use, and say so (see Global Constraints). Otherwise run:
+  `node scripts/shots.mjs --out <tmp>/tp-base --presets low,high --only corridor-afternoon,people-talk,hide-night,shaft`
   Expected: `<tmp>/tp-base/luma.json` exists, with `calls` for each view.
 
 - [ ] **Step 1: Write the failing tests**
@@ -733,12 +722,11 @@
 
   ```bash
   git add src/game/input.ts src/render/scene.ts src/game/people.ts src/game/Game.ts src/ui/controls.ts tests/game/input.test.ts tests/render/scene.test.ts tests/game/people.test.ts tests/game/game.test.ts tests/ui/controls.test.ts
-  git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'   # must print 0
+  # run the repo's leak scan; it must print 0
   git commit -F - <<'EOF'
   feat(game): third person in play: the chase camera, your body, the right-button orbit and the lantern in your hand
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
+  <end the message with your session's attribution lines>
   EOF
   ```
 
@@ -862,12 +850,11 @@
 
   ```bash
   git add src/story/scene.ts src/story/scenes/opening.ts src/game/Game.ts tests/story/scene.test.ts tests/story/opening.test.ts tests/game/game.test.ts
-  git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'   # must print 0
+  # run the repo's leak scan; it must print 0
   git commit -F - <<'EOF'
   feat(story): scenes in third person: you on screen, the cage coming up and the arrival hand-made, the hand-back blended
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
+  <end the message with your session's attribution lines>
   EOF
   ```
 
@@ -910,9 +897,9 @@
   Run: `npm test && npm run typecheck`
   Expected: PASS.
 
-  Check the owner isn't gaming, then run:
-  - `arch -arm64 node scripts/shots.mjs --out <tmp>/tp-first --presets low,high --only corridor-afternoon,people-talk,hide-night,shaft`
-  - `arch -arm64 node scripts/shots.mjs --out <tmp>/tp-shots --presets low,high --query 'view=third' --only corridor-afternoon,people-talk,hide-night,shaft,tp-wall,tp-orbit,tp-arrival`
+  Skip the shots while the machine is in use, and say so. Otherwise run:
+  - `node scripts/shots.mjs --out <tmp>/tp-first --presets low,high --only corridor-afternoon,people-talk,hide-night,shaft`
+  - `node scripts/shots.mjs --out <tmp>/tp-shots --presets low,high --query 'view=third' --only corridor-afternoon,people-talk,hide-night,shaft,tp-wall,tp-orbit,tp-arrival`
 
   Expected:
   - **First person:** `<tmp>/tp-first/luma.json` matches `<tmp>/tp-base/luma.json` from Task 5 Step 0, with equal `calls` and every mean within 1%.
@@ -921,7 +908,7 @@
 
 - [ ] **Step 5: The browser smoke**
 
-  Write a throwaway-profile script in `<tmp>` on the model of `scripts/shots.mjs`: port 5199, slot 3 only, with pictures in `<tmp>/tp-smoke`. Run it with `arch -arm64 node`. It checks:
+  Write a script in `<tmp>` on the model of `scripts/shots.mjs`, following the repo's browser-testing rules, with pictures in `<tmp>/tp-smoke`. Run it with `node`. It checks:
   - **A fresh profile.** New Game in slot 3 shows the graphics card, then Play shows the pick, and nothing appears over the card. Start (Woman, Third) plays the trailer with her in the car, then the arrival from behind her.
   - **In play:**
     - you walk and sprint, and the body turns;
@@ -939,11 +926,10 @@
 
   ```bash
   git add src/dev/shots.ts src/main.ts tests/dev/shots.test.ts
-  git diff --cached | grep -cE '^\+.*(/Us[e]rs/|/priv[a]te/tmp|scr[a]tchpad|hillm[a]n)'   # must print 0
+  # run the repo's leak scan; it must print 0
   git commit -F - <<'EOF'
   feat(dev): third-person shots (?view=third) and the harness pages pinned to first person otherwise
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01ERkp74iUqC1Bnj8jXgrad2
+  <end the message with your session's attribution lines>
   EOF
   ```
