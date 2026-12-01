@@ -178,20 +178,22 @@ const FADE_STOP = 6;
  * the voice by ±`rattle` (the voice's own audio-rate signal, not a slow wobble).
  *
  * Levels: the formants pass at most 4/π of the squared-off voice, so formants and rasp together peak near 0.8, and
- * the envelope peaks at `level`, so under 0.6 reaches the panner.
+ * the envelope peaks at `level`, so about 0.7 reaches the panner (the graph is float: nothing clips there). `level`
+ * is set so the fallback is as loud as the old shriek: an octave down, the loudness meter weighs it lighter, so it
+ * needs more gain (measured as for ROAR_LEVEL: -24.2 LUFS at 0.7, so 0.9 puts it at -22.0 against the old -21.9).
  */
 const SHRIEK = {
   from: 210, peak: 480, rise: 0.25, sag: 400, sagAt: 0.6, to: 150,
   detune: [-4, 4],
   formants: [[900, 5, 0.3], [2600, 7, 0.22]] as const,
   raspBand: 1800, rasp: 0.1, raspTail: 0.18, rattle: 0.07,
-  attack: 0.04, level: 0.7,
+  attack: 0.04, level: 0.9,
 };
 /**
  * A recorded roar's level at the panner, set so a roar is as loud as the synth scream it replaces. Measured with
- * scripts/loudness.mjs's K-weighting on an offline render (listener 3 m away, pitch 1, length 1.6 s): the old scream's
- * short-term max was -21.9 LUFS; the three roars at 0.7 were -13.1, -13.9 and -13.1, so 0.26 puts them at -21.7, -22.5
- * and -21.7. The retuned fallback measures -24.4: an octave down, the meter weighs it lighter.
+ * scripts/loudness.mjs's K-weighting (short-term max) on offline renders in Chrome (listener 3 m away, pitch 1,
+ * length 1.6 s): the old shriek -21.9 LUFS; the three roars at 0.7 -13.1, -13.9 and -13.1, and at 0.26 -21.7, -22.4
+ * and -21.4.
  */
 export const ROAR_LEVEL = 0.26;
 
