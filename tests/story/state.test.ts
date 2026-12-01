@@ -22,6 +22,8 @@ const full = (): StorySave => ({
   test: 4,
   idles: 2,
   opener: 'crash',
+  climb: { up: { x: 4, z: -69.5, y: 32, sit: false }, stacks: [{ cell: 70, n: 12 }], carry: 'log', gloves: true },
+  climbKept: { stackCap: true, nowallPass: 1, bench: { x: 4, z: -69.6, y: 32 } },
 });
 
 describe('readStory', () => {
