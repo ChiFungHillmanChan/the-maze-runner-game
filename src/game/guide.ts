@@ -263,13 +263,18 @@ function fromTask(i: GuideInput): Guide | null {
   return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task', mission: null };
 }
 
-/** 4. Today's duty not done: the board until it is read, then the nearest station with its work; on a run day, the run. */
+/**
+ * 4. Today's duty not done: the board until it is read, then the nearest station with its work; on a run day, the run,
+ * until dusk. At dusk the gates are closing and the run is over for the day whatever its count: out in the maze the card
+ * is the way home (fromHome), and in the Yard the evening is the missions' (the council is called at the dusk fire) and
+ * the fire's.
+ */
 function fromDuty(i: GuideInput): Guide | null {
   const d = i.duties;
   if (!d) return null;
   if (d.runDay) {
     const line = i.runLine;
-    if (line === null || line === RUN_DONE) return null;
+    if (i.tp.phase === 'dusk' || line === null || line === RUN_DONE) return null;
     return { title: RUN_TITLE, label: 'Today', steps: one(line), how: null, target: null, source: 'run', mission: null };
   }
   if (d.duty === null || d.done) return null;

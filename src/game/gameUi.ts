@@ -280,7 +280,7 @@ export class GameUi {
   /** What the guide was last worked out from that makes it due at once when it changes: a task's count, the story's lines. */
   private readonly guideKey = {
     run: null as TaskRun | null, step: -1, progress: -1, carrying: false, objective: null as string | null, target: null as string | null, touch: false,
-    pin: null as string | null,
+    pin: null as string | null, held: false,
   };
   /** The trail's path now (null for none), its length from its second point on, and what it was laid for. */
   private path: GuidePoint[] | null = null;
@@ -503,15 +503,17 @@ export class GameUi {
   /**
    * The guide, worked out afresh GUIDE_TICK s after the last time, or at once when what the card counts or quotes has
    * changed: the task running, its step, count or load, the story's objective or the place it points at, touch mode, the
-   * board's pin, and on a run day the run line it shows. Else the last one, so nothing is made on most frames.
+   * board's pin, the story taking or letting go of the night or the gates (else the day's run stays on the card for a
+   * tick as the exit night begins), and on a run day the run line it shows. Else the last one, so nothing is made on
+   * most frames.
    */
   private stepGuide(tp: TimePoint, dt: number): Guide {
     const { player, people } = this.r, story = this.storyView.hud, k = this.guideKey;
     const task = this.r.duties?.runner.run ?? null, objective = story?.objective ?? null, target = story?.target?.label ?? null;
-    const pin = this.storyView.board.pinned;
+    const pin = this.storyView.board.pinned, held = this.storyHolds();
     this.guideIn -= dt;
     const due = this.guide === null || this.guideIn <= 0 || task !== k.run || objective !== k.objective || target !== k.target || this.touch !== k.touch
-      || pin !== k.pin
+      || pin !== k.pin || held !== k.held
       || (task !== null && (task.stepIndex !== k.step || task.progress !== k.progress || task.carrying !== k.carrying))
       || (this.guide.source === 'run' && this.guide.steps[0]?.text !== this.runLine);
     if (!due) return this.guide!;
@@ -524,8 +526,9 @@ export class GameUi {
     k.target = target;
     k.touch = this.touch;
     k.pin = pin;
+    k.held = held;
     return (this.guide = guideFor({
-      tp, player, story, held: this.storyHolds(), duties: this.r.duties?.guideView(tp, player) ?? null,
+      tp, player, story, held, duties: this.r.duties?.guideView(tp, player) ?? null,
       runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
     }));
   }

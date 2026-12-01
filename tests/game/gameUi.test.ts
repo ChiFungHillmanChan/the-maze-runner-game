@@ -242,9 +242,13 @@ test("BS-9: while the story holds the night or the gates the card offers no run 
   const ui = gameUi({ people, run: state, duties: { runner: { run: null }, guideView: () => view } } as unknown as Partial<UiRun>), hud = fakes.Hud.last;
   ui.runLine = 'Run: zone E · landmarks 0/3';
   ui.duty = 'Duty: Woodcutting with Bram';
-  // Any dusk of a run day: the card is the run's, so the line is not said twice.
-  ui.updateHud(tp, 0.016);
+  // A run day, by day: the card is the run's, so the line is not said twice.
+  const day: TimePoint = { day: 41, phase: 'day', t: 100 };
+  ui.updateHud(day, 0.016);
   expect([(hud.state.guide as Guide).source, hud.state.duty]).toEqual(['run', null]);
+  // At its dusk the gates are closing and the card is the evening's (SM2-2); the run's count is the chip under it.
+  ui.updateHud(tp, 1);
+  expect([(hud.state.guide as Guide).source, hud.state.duty]).toEqual(['free', 'Run: zone E · landmarks 0/3']);
   // The story holds the night (the exit night's stand, the gun's line, below the roots), no mission open: no card, and
   // the run's line does not come back as the chip under where the card was.
   ui.clockHeld = true;
@@ -261,8 +265,34 @@ test("BS-9: while the story holds the night or the gates the card offers no run 
   expect([(hud.state.guide as Guide).source, (hud.state.guide as Guide).title, hud.state.duty]).toEqual(['mission', 'Twenty bullets', null]);
   // Let go (a reload to the dawn before): the day is the day's again.
   state.gatesHeld = false;
-  ui.updateHud(tp, 1);
+  ui.updateHud(day, 1);
   expect([(hud.state.guide as Guide).source, hud.state.duty]).toEqual(['run', null]);
+});
+
+test("the story taking or letting go of the night turns the card on that very frame, not a guide tick later (the final browser pass, SM2-1)", () => {
+  const tp: TimePoint = { day: 41, phase: 'day', t: 100 };
+  const people = livePeople(newPeople());
+  const view: DutyGuideView = { duty: null, label: null, known: false, done: false, runDay: true, task: null, start: null, board: stationSpot('board', tp.day, 1, 0) };
+  const state = newRun();
+  const ui = gameUi({ people, run: state, duties: { runner: { run: null }, guideView: () => view } } as unknown as Partial<UiRun>), hud = fakes.Hud.last;
+  ui.runLine = 'Run: zone A · landmarks 0/3';
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('council') + 1)) setFlag(people, mission(id), 1);
+  ui.updateHud(tp, 0.016);
+  expect((hud.state.guide as Guide).source).toBe('run');
+  // The story takes the gates (the stolen gun's line by day, as the exit night does at its dusk): one frame later the
+  // card is the mission's, with no run on it.
+  state.gatesHeld = true;
+  ui.updateHud(tp, 0.016);
+  expect([(hud.state.guide as Guide).source, (hud.state.guide as Guide).title]).toEqual(['mission', 'The exit']);
+  // The stand: the clock is held and the gates let go in one step, and the card stays the story's.
+  state.gatesHeld = false;
+  ui.clockHeld = true;
+  ui.updateHud(tp, 0.016);
+  expect((hud.state.guide as Guide).source).toBe('mission');
+  // Let go: the run's card is back on that frame too.
+  ui.clockHeld = false;
+  ui.updateHud(tp, 0.016);
+  expect((hud.state.guide as Guide).source).toBe('run');
 });
 
 /**
