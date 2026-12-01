@@ -8,6 +8,7 @@ import {
 } from '../../src/ui/hud';
 import { MiniMap } from '../../src/ui/miniMap';
 import { TaskHud } from '../../src/ui/taskHud';
+import { filmedAway } from './css';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -149,6 +150,24 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
   expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text', 'hud-guide-steps', 'hud-guide-bar', 'hud-guide-foot']);
   expect(classes(root.find('hud-guide-foot')!)).toEqual(['hud-guide-how', 'hud-guide-where']);
   expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
+});
+
+test('R24: every part of the HUD is one a filming scene puts away: the clock, the Today card, the task panel, the compass, the pages, the map, the meters, the prompt, the chips, the toast', () => {
+  const { root } = built();
+  // As GameUi builds them into the run's UI: the HUD, then the mini map and the task panel into its stacks.
+  new MiniMap(root as unknown as HTMLElement, () => {});
+  new TaskHud(root as unknown as HTMLElement);
+  const away = filmedAway();
+  // Each of the run UI's children these build is named by the rule, so none is left on the film.
+  expect(root.kids).toHaveLength(6);
+  for (const part of root.kids) expect(part.className.split(' ').some((c) => away.includes(c)), part.className).toBe(true);
+  // And each piece sits in a part that goes: none is mounted on the run's UI by itself, where the rule would miss it.
+  const inAway = (cls: string): boolean => root.kids.some((part) => part.className.split(' ').some((c) => away.includes(c)) && part.find(cls) !== undefined);
+  for (const piece of [
+    'hud-day', 'hud-objective', 'hud-duty', 'task-hud', 'hud-compass', 'hud-pages', 'mini-map', 'hud-story-meter', 'prompt',
+    'hud-hide', 'hud-crouch', 'hud-stamina', 'hud-items', 'toast',
+  ]) expect(inAway(piece), piece).toBe(true);
+  expect(away).toContain('crosshair'); // GameUi's own
 });
 
 test('the countdown writes only when its text changes, at most once a second, and warns at dusk', () => {

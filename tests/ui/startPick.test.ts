@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import type { SaveData, Settings } from '../../src/core/save';
+import type { PlayerBody, SaveData, Settings } from '../../src/core/save';
+import { menuStarts, type MenuStartDeps } from '../../src/ui/menuStarts';
 import { PICK_COPY, StartPick, pickForNew, pickForSave, type PickDeps, type StartChoice } from '../../src/ui/startPick';
+import { source } from '../dev/mainPages';
 
 // The start pick on just enough of a DOM to build it and click it (Node has none).
 
@@ -8,6 +10,7 @@ class El {
   className = '';
   textContent = '';
   hidden = false;
+  inert = false;
   disabled = false;
   type = '';
   readonly attrs: Record<string, string> = {};
@@ -15,6 +18,9 @@ class El {
   parent: El | null = null;
   private readonly listeners = new Map<string, ((e: { stopPropagation(): void; key?: string }) => void)[]>();
   constructor(readonly ownerDocument: Doc, readonly tag = 'div') {}
+  get children(): El[] {
+    return this.kids;
+  }
   setAttribute(k: string, v: string): void {
     this.attrs[k] = v;
   }
@@ -207,4 +213,122 @@ test('pickForSave: a save without a body asks once, keeps the body, and goes wit
   expect(go).toHaveBeenCalledExactlyOnceWith(kept);
   expect(settings.view).toBe('first');
   expect(log).toEqual(['stop', 'show', 'keep', 'keepBody', 'go']);
+});
+
+// What is under the pick while it is up, and the pick once a run or the title takes over (M1).
+
+test('while the pick is up, what is up under it (the title, the end screen) takes no focus; it is given back as the pick goes, by Start or by hide', () => {
+  const title = ui.appendChild(new El(doc)); // up: the title the pick came over
+  const shut = ui.appendChild(Object.assign(new El(doc), { hidden: true })); // the pause menu, down
+  const held = ui.appendChild(Object.assign(new El(doc), { inert: true })); // inert already: another's to give back
+  pick.show({ body: null, view: 'third' }, done);
+  expect([title.inert, shut.inert, held.inert, root().inert]).toEqual([true, false, true, false]);
+  click(PICK_COPY.man);
+  click(PICK_COPY.start);
+  expect(done).toHaveBeenCalledOnce();
+  expect([title.inert, shut.inert, held.inert]).toEqual([false, false, true]);
+  // Shown again, then hidden from outside (startRun, toTitle): the same, and a stale Start does nothing.
+  pick.show({ body: 'woman', view: 'first' }, done);
+  expect(title.inert).toBe(true);
+  pick.hide();
+  expect([pick.isOpen, title.inert, held.inert]).toEqual([false, false, true]);
+  click(PICK_COPY.start);
+  expect(done).toHaveBeenCalledOnce();
+  pick.hide(); // down already: nothing changes
+  expect(title.inert).toBe(false);
+});
+
+test('main.ts: startRun and toTitle put the pick down, so it is never left over a run or the title (M1)', () => {
+  const main = source('main.ts');
+  const body = (name: string): string => {
+    const start = main.indexOf(`\nfunction ${name}(`);
+    expect(start, name).toBeGreaterThan(-1);
+    return main.slice(start, main.indexOf('\n}\n', start));
+  };
+  const run = body('startRun');
+  expect(run).toContain('pick.hide();');
+  expect(run.indexOf('pick.hide();')).toBeLessThan(run.indexOf('buildRun('));
+  expect(body('toTitle')).toContain('pick.hide();');
+  // The title's and the end screen's starts are menuStarts', with main.ts's own startRun and enterRun (I4).
+  expect(main).toMatch(/const starts = menuStarts\(\{[^]*?\n {2}enterRun,\n {2}startRun,\n/);
+  expect(main).toContain('newGame: (s, text) => starts.newGame(s, text),');
+  expect(main).toContain('continueGame: (s) => starts.continueGame(s),');
+  expect(main).toContain('newGame: () => starts.again(slot, title.seedText),');
+  expect(main).not.toMatch(/pickFor(New|Save)\(/);
+});
+
+// The menus' starts (ui/menuStarts, I4): the body picked on the real card is the one startRun is given.
+
+function starts(stored: SaveData | null, firstRunDone = true) {
+  const log: string[] = [];
+  const settings = { view: 'third' } as Settings;
+  const runs: Parameters<MenuStartDeps['startRun']>[] = [];
+  const kept: [number, PlayerBody][] = [];
+  const d: MenuStartDeps = {
+    pick: { pick, settings, keepSettings: () => void log.push('keepSettings'), stopMeasuring: () => void log.push('stop') },
+    firstStart: (go) => {
+      log.push('card');
+      if (firstRunDone) go();
+    },
+    enterRun: (build) => {
+      log.push('enter');
+      build();
+    },
+    startRun: (...args) => void runs.push(args),
+    seed: (text) => (text === '' ? 99 : Number(text)),
+    load: () => stored,
+    keepBody: (slot, save, body) => {
+      kept.push([slot, body]);
+      return { ...save, body };
+    },
+    lost: () => void log.push('lost'),
+  };
+  return { s: menuStarts(d), log, runs, kept, settings };
+}
+
+test('New Game: the card where due, the pick, then startRun in enterRun with the body and view picked', () => {
+  const { s, log, runs, settings } = starts(null);
+  s.newGame(2, '12');
+  expect(pick.isOpen).toBe(true);
+  expect(runs).toEqual([]);
+  click(PICK_COPY.woman);
+  click(PICK_COPY.first);
+  click(PICK_COPY.start);
+  expect(runs).toEqual([[2, 12, null, null, 'woman']]);
+  expect(settings.view).toBe('first');
+  expect(log).toEqual(['card', 'stop', 'keepSettings', 'enter']);
+  // Not yet past the first-start card: nothing until its Play.
+  const late = starts(null, false);
+  late.s.newGame(1, '');
+  expect([pick.isOpen, late.log]).toEqual([false, ['card']]);
+});
+
+test('Continue: a save with a body runs as saved with no pick; one without asks, keeps the body on the slot, and runs the kept save; a lost save goes back to the title', () => {
+  const SAVED = { seed: 7, day: 3, body: 'woman' } as unknown as SaveData;
+  const a = starts(SAVED);
+  a.s.continueGame(1);
+  expect(pick.isOpen).toBe(false);
+  expect(a.runs).toEqual([[1, 7, SAVED]]);
+  expect(a.runs[0][2]!.body).toBe('woman');
+  const BARE = { seed: 8, day: 1 } as unknown as SaveData;
+  const b = starts(BARE);
+  b.s.continueGame(3);
+  expect(pick.isOpen).toBe(true);
+  click(PICK_COPY.man);
+  click(PICK_COPY.start);
+  expect(b.kept).toEqual([[3, 'man']]);
+  expect(b.runs).toEqual([[3, 8, { ...BARE, body: 'man' }]]);
+  const c = starts(null);
+  c.s.continueGame(1);
+  expect([pick.isOpen, c.runs, c.log]).toEqual([false, [], ['card', 'lost']]);
+});
+
+test("the end screen's New Game: the pick with no card before it, then startRun in the won run's slot with the body picked", () => {
+  const { s, log, runs } = starts(null, false); // the card is never asked, done or not
+  s.again(2, '');
+  expect(pick.isOpen).toBe(true);
+  click(PICK_COPY.man);
+  click(PICK_COPY.start);
+  expect(runs).toEqual([[2, 99, null, null, 'man']]);
+  expect(log).toEqual(['stop', 'keepSettings', 'enter']);
 });

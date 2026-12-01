@@ -414,19 +414,14 @@ test('checkScene flags an actor that starts or ends inside a BASE_SOLID, and a c
 
 // --- Third person -------------------------------------------------------------------------------------------------
 
-test('with no third track, "you" stands at the camera\'s ground point facing its way (how fast its legs go is your figure\'s own: R18)', () => {
-  const k0 = { t: 0, eye: { ref: 'player' as const, up: 0.6 }, look: { ref: 'player' as const, fwd: 4 } }; // a crouched key: you still stand on the ground
+test('with no third track a frame has no "you" and no third camera: third person films it as written (R29)', () => {
+  const k0 = { t: 0, eye: { ref: 'player' as const, up: 0.6 }, look: { ref: 'player' as const, fwd: 4 } };
   const k1 = { t: 2, eye: { ref: 'player' as const, right: 3 }, look: { ref: 'player' as const, right: 3, fwd: 4, up: 3 } };
   const s = scene({ camera: [k0, k1] });
   for (const t of [0, 0.01, 0.5, 1, 1.5, 2, 5]) {
     const f = sceneFrame(s, t, A);
-    expect([f.you.x, f.you.y, f.you.z], `t ${t}`).toEqual([f.cam.x, 0, f.cam.z]);
-    expect(f.you.yaw, `t ${t}`).toBeCloseTo(Math.atan2(f.cam.lookX - f.cam.x, -(f.cam.lookZ - f.cam.z)), 12);
-    expect(f.third, `t ${t}`).toBeNull();
+    expect([f.you, f.third], `t ${t}`).toEqual([null, null]);
   }
-  // A key looking straight down has no facing of its own: you face its eye's anchor's way.
-  const down = scene({ camera: [{ t: 0, eye: { ref: 'player' }, look: { ref: 'player', up: 0 } }] });
-  expect(sceneFrame(down, 1, A).you.yaw).toBeCloseTo(player.yaw, 12);
 });
 
 test('a third track places "you" from its keys (feet at up, 0 when left out) and films from its own camera keys', () => {
@@ -444,7 +439,7 @@ test('a third track places "you" from its keys (feet at up, 0 when left out) and
       camera,
     },
   });
-  const you = (t: number) => sceneFrame(s, t, A).you;
+  const you = (t: number) => sceneFrame(s, t, A).you!; // a third track's frame has one
   const at0 = resolveAt({ ref: 'player' }, A), at2 = resolveAt({ ref: 'player', fwd: 3 }, A), at4 = resolveAt({ ref: 'player', fwd: 3, right: 5 }, A);
   expect(you(0)).toEqual({ x: at0.x, y: 0.4, z: at0.z, yaw: player.yaw });
   expect(you(2)).toMatchObject({ x: at2.x, y: 0, z: at2.z, yaw: player.yaw + 4 });

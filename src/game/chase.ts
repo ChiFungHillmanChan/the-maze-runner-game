@@ -3,7 +3,7 @@ import { segmentEntry, type WallBox } from '../core/wallBoxes';
 
 // The third-person chase camera's maths (view 2): a camera behind and above you on an arm from a pivot over your head,
 // that pitch swings round the pivot, right-button orbits, and walls, doors and props (moving ones too) cut short. Also
-// the body's turn, the lantern's hand, a talk's two-shot from the side, a scene key pushed back as the chase, and the
+// the body's turn, the lantern's hand, a talk's two-shot from the side, the ease into a scene filmed as written, and the
 // hand-back blend from a scene's last camera. Pure: no three, no DOM. Game hands `cam` to the scene kit's placeCamera.
 //
 // Yaw is a Player's: 0 faces −z, increasing clockwise, so forward is (sin yaw, −cos yaw) and right is (cos yaw, sin yaw).
@@ -17,6 +17,10 @@ const DOWN = C.down * DEG, DOWN_MIN = C.pitchMin * DEG, DOWN_MAX = C.pitchMax * 
 export const PIVOT_Y = C.headTop + C.overHead - C.back * Math.tan(DOWN);
 /** The full arm from the pivot to the camera: `back` m flat on the 13° line. The orbit's constant radius. */
 export const ARM = C.back / Math.cos(DOWN);
+/** The frame a third-person talk or scene is made for: 16:9. */
+const WIDE = 16 / 9;
+/** How far wideFov may open a fov: its half-angle's tangent at most this many times the given one's. */
+const WIDE_CAP = 1.5;
 /** The talk's camera from the midpoint between you: `talk.dist` m flat, `talk.angle`° off your line, this far back along it and aside. */
 const TALK_BACK = C.talk.dist * Math.cos(C.talk.angle * DEG), TALK_ASIDE = C.talk.dist * Math.sin(C.talk.angle * DEG);
 
@@ -31,8 +35,9 @@ export interface SceneYou { x: number; y: number; z: number; yaw: number }
 
 /**
  * The chase camera's state: the eased arm, the orbit and its return, the hand-back blend and the body's facing. Each
- * placing call (follow, talk, scene) writes `cam` and `hand` and says whether it placed the camera; false means draw that
- * frame from the first-person eye with the body hidden. All of it is made here, once: no call allocates.
+ * placing call (follow, talk) writes `cam` and `hand` and says whether it placed the camera; false means draw that
+ * frame from the first-person eye with the body hidden. film and ease always place it. All of it is made here, once: no
+ * call allocates.
  */
 export class ChaseRig {
   /** The camera as placed: valid after a placing call returned true, or after film. */
@@ -98,15 +103,18 @@ export class ChaseRig {
 
   /**
    * The chase behind `p`, whose eye is at `eye` (a crouch lowers the pivot with it): the orbit's return steps, the arm is
-   * cut by `boxes` and eased, and under `minArm` it answers false (draw first person; a running hand-back blend ends, as
-   * the view has already jumped). Otherwise it places the camera, blended from a scene's last one while a hand-back runs,
-   * and hangs the hand by the body's facing.
+   * cut by `boxes` and eased, never left in any box's margin (marginStop: on past it, or short of it; R28, A), and under
+   * `minArm` it answers false (draw first person; a running hand-back blend ends, as the view has already jumped).
+   * Otherwise it places the camera, blended from a scene's last one while a hand-back runs, and hangs the hand by the
+   * body's facing. A blend frame whose camera would stand in a box's margin ends the blend there: that frame and the rest
+   * are the chase's own (A).
    */
   follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number): boolean {
     this.stepOrbit(dt);
     const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
-    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw);
-    this.arm = easeArm(this.arm, ARM * armCut(p.x, p.z, dirX, dirZ, ARM * Math.cos(down), boxes), dt);
+    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
+    const cut = armCut(p.x, p.z, dirX, dirZ, reach, boxes);
+    this.arm = ARM * marginStop(p.x, p.z, dirX, dirZ, reach, easeArm(this.arm, ARM * cut, dt) / ARM, cut, boxes);
     this.shownArm = this.arm;
     if (this.arm < C.minArm) {
       this.blendT = -1;
@@ -116,8 +124,12 @@ export class ChaseRig {
     if (this.blendT >= 0) {
       this.blendT += dt;
       const u = this.blendT / C.sceneBlend;
-      if (u >= 1) this.blendT = -1;
-      else blendCam(this.from, this.cam, u, this.cam);
+      if (u >= 1 || !blendClear(this.from, this.cam, u, p.x, p.z, boxes)) this.blendT = -1;
+      else {
+        blendCam(this.from, this.cam, u, this.cam);
+        // The body from `bodyArm` out only: a blend from a scene's last camera (at your eye) starts inside your head (R29).
+        this.shownArm = Math.min(this.arm, fromPivot(this.cam, p.x, pivotHeight(eye), p.z));
+      }
     }
     handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
     return true;
@@ -127,8 +139,9 @@ export class ChaseRig {
    * A talk as a two-shot from the side (R16): with `d` the way from you to the partner and M the midpoint between you,
    * the camera stands `talk.dist` m from M, `talk.angle`° off the line through you both on the side behind you, at
    * `eye`, and looks at M `talk.lookUp` m up; the body turns to the partner. Your right first; if walls stand in it (the
-   * flat line from M to the camera, grown by `clear`, meets a box) your left; if both, it answers false and the talk is
-   * drawn first person. A talk framing is never cut short. The chase arm is left as it was. A hand-back blend still
+   * flat line from M to the camera, grown by `clear`, meets a box, or the camera's line to your head or to the partner's
+   * meets one as it stands, a thin one too: nothing may stand between the camera and a face) your left; if both, it
+   * answers false and the talk is drawn first person. A talk framing is never cut short. The chase arm is left as it was. A hand-back blend still
    * running ends (R14): the talk is on screen now, so after it the chase is placed plainly, never blended from a
    * scene's stale camera.
    */
@@ -148,7 +161,7 @@ export class ChaseRig {
     // Your right of the way to the partner is (−dz, dx): the right side first, then the left.
     for (let side = 1; side >= -1; side -= 2) {
       const x = mx - dx * TALK_BACK - dz * TALK_ASIDE * side, z = mz - dz * TALK_BACK + dx * TALK_ASIDE * side;
-      if (!talkClear(mx, mz, x, z, boxes)) continue;
+      if (!talkClear(mx, mz, x, z, boxes) || !sightClear(x, z, p.x, p.z, boxes) || !sightClear(x, z, partnerX, partnerZ, boxes)) continue;
       const c = this.cam;
       c.x = x;
       c.y = eye;
@@ -167,20 +180,18 @@ export class ChaseRig {
   }
 
   /**
-   * A scene's first-person `key` pushed back as the chase: the key's facing and pitch, a pivot over its point at the
-   * height its eye over `you`'s feet gives, and the arm cut by `boxes` with no ease, at the key's fov. A key looking
-   * straight up or down has no facing of its own: the chase goes behind `you`'s. Under `minArm` it answers false. The
-   * hand hangs at `you`.
+   * A frame of the ease into a scene filmed as written (R29): the camera `u` (0..1, smoothed) of the way from the one
+   * startEase was given (the camera third person drew last) to the scene's `to`. Its arm, for the body, is how far the
+   * camera stands from the pivot over `p` (at `eye`), so the body is drawn only from `bodyArm` out, never from inside
+   * your head. The hand hangs at `p`, by the body's facing. False, placing nothing, when that camera would stand in the
+   * margin of one of `boxes` (A): the ease ends there, and the scene's own camera is drawn.
    */
-  scene(you: Readonly<SceneYou>, key: Readonly<ChaseCam>, boxes: readonly WallBox[]): boolean {
-    const lx = key.lookX - key.x, ly = key.lookY - key.y, lz = key.lookZ - key.z, flat = Math.sqrt(lx * lx + lz * lz);
-    const yaw = flat > 1e-9 ? Math.atan2(lx, -lz) : you.yaw, down = chaseDown(Math.atan2(ly, flat));
-    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw);
-    const arm = ARM * armCut(key.x, key.z, dirX, dirZ, ARM * Math.cos(down), boxes);
-    this.shownArm = arm;
-    if (arm < C.minArm) return false;
-    this.pose(key.x, you.y + pivotHeight(key.y - you.y), key.z, dirX, dirZ, down, arm, key.fov);
-    handPoint(you.x, you.y, you.z, you.yaw, this.hand);
+  ease(p: Readonly<ChaseFrom>, eye: number, to: Readonly<ChaseCam>, u: number, boxes: readonly WallBox[]): boolean {
+    this.blendT = -1;
+    if (!blendClear(this.from, to, u, p.x, p.z, boxes)) return false;
+    blendCam(this.from, to, u, this.cam);
+    this.shownArm = fromPivot(this.cam, p.x, pivotHeight(eye), p.z);
+    handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
     return true;
   }
 
@@ -195,6 +206,12 @@ export class ChaseRig {
   blendFrom(from: Readonly<ChaseCam>): void {
     copyCam(from, this.from);
     this.blendT = 0;
+  }
+
+  /** Starts the ease into a scene filmed as written (ease): from `from`, the camera third person drew last (R29). */
+  startEase(from: Readonly<ChaseCam>): void {
+    copyCam(from, this.from);
+    this.blendT = -1;
   }
 
   /** The chase as new: the arm out full, no orbit and no blend, the body facing `bodyYaw`. */
@@ -250,24 +267,111 @@ export function pivotHeight(eye: number): number {
 /**
  * The share (0..1) of the flat arm from (px, pz) along (dirX, dirZ) over `reach` m that is left before the first box,
  * each grown by `clear`. A pivot inside a grown box measures from the raw box instead, and one inside the raw box too
- * ignores it (the player is already past that wall's face).
+ * ignores it (the player is already past that wall's face). A line that passes only through a box's margin and comes
+ * out again does not cut (the corner rule, I1): it cuts only if it meets the box itself or ends inside the margin. So a
+ * body sliding off a corner, its back line clipping the corner's margin, keeps its arm instead of dropping into its head.
+ * A thin box (a trunk, a post: see isThin) never cuts (R28). marginStop then keeps the camera's own place out of every
+ * margin: a thin box's, and one a line only passes through (A).
  */
 export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach: number, boxes: readonly WallBox[]): number {
   const bx = px + dirX * reach, bz = pz + dirZ * reach;
   let share = 1;
   for (let i = 0; i < boxes.length; i++) {
-    let entry = segmentEntry(px, pz, bx, bz, boxes[i], C.clear);
-    if (entry === 0) entry = segmentEntry(px, pz, bx, bz, boxes[i], 0);
+    const b = boxes[i];
+    if (isThin(b)) continue;
+    let entry = segmentEntry(px, pz, bx, bz, b, C.clear);
+    if (entry === Infinity) continue;
+    const raw = segmentEntry(px, pz, bx, bz, b, 0);
+    if (entry === 0) entry = raw;
+    else if (raw === Infinity && !within(b, bx, bz, C.clear)) continue; // through the margin only, and out again
     if (entry === 0) continue;
     if (entry < share) share = entry;
   }
   return share;
 }
 
+/** Whether (x, z) is inside box `b` grown by `grow` on every side (its edge counts). */
+function within(b: Readonly<WallBox>, x: number, z: number, grow: number): boolean {
+  return x >= b.minX - grow && x <= b.maxX + grow && z >= b.minZ - grow && z <= b.maxZ + grow;
+}
+
+/** Whether box `b` is thin: both its flat sides at most `CHASE.thin` (a trunk, a post). Walls, doors and big props are not. */
+export function isThin(b: Readonly<WallBox>): boolean {
+  return b.maxX - b.minX <= C.thin && b.maxZ - b.minZ <= C.thin;
+}
+
+/**
+ * The share `s` (at most `cut`) of the flat arm from (px, pz) along (dirX, dirZ) over `reach` m, moved off every box it
+ * would end in, grown by `clear`, thin or not (R28, A): on past the box while `cut` allows (an arm easing out passes a
+ * trunk, or the corner of a margin its line only grazes (I1), in one step), else back to just short of it. armCut lets
+ * a line pass through a thin box or a margin; this keeps the camera's own place out of them, wherever the ease or another
+ * box's cut leaves it. A box holding the pivot itself is ignored, as armCut does; one whose margin holds the pivot (you
+ * by a wall's end, inside the square of its margin's corner) keeps that margin all the same: the camera goes on past it
+ * or, with no room past it, to no arm at all (first person).
+ */
+export function marginStop(px: number, pz: number, dirX: number, dirZ: number, reach: number, s: number, cut: number, boxes: readonly WallBox[]): number {
+  const bx = px + dirX * reach, bz = pz + dirZ * reach;
+  let t = s;
+  for (let pass = 0; pass <= boxes.length; pass++) {
+    const i = marginAt(px + (bx - px) * t, pz + (bz - pz) * t, px, pz, boxes);
+    if (i < 0) return t;
+    const exit = 1 - segmentEntry(bx, bz, px, pz, boxes[i], C.clear);
+    if (!(exit < cut)) break;
+    t = exit;
+  }
+  t = s;
+  for (let pass = 0; pass <= boxes.length; pass++) {
+    const i = marginAt(px + (bx - px) * t, pz + (bz - pz) * t, px, pz, boxes);
+    if (i < 0) return t;
+    t = segmentEntry(px, pz, bx, bz, boxes[i], C.clear);
+  }
+  return t;
+}
+
+/**
+ * The index of a box (not holding the pivot at (px, pz)) whose margin, `clear` all round, the flat point (x, z) is
+ * inside, by more than a hair; −1 when none.
+ */
+function marginAt(x: number, z: number, px: number, pz: number, boxes: readonly WallBox[]): number {
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (within(b, px, pz, 0)) continue;
+    const g = C.clear - 1e-9;
+    if (x > b.minX - g && x < b.maxX + g && z > b.minZ - g && z < b.maxZ + g) return i;
+  }
+  return -1;
+}
+
+/**
+ * Whether a blend `u` of the way from camera `from` to `to` (blendCam's smoothstep) stands clear of every box's margin,
+ * as marginStop measures it from the pivot at (px, pz) (A).
+ */
+function blendClear(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: number, px: number, pz: number, boxes: readonly WallBox[]): boolean {
+  const k = smooth01(u), r = 1 - k;
+  return marginAt(from.x * r + to.x * k, from.z * r + to.z * k, px, pz, boxes) < 0;
+}
+
 /** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */
 export function talkClear(mx: number, mz: number, x: number, z: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
   for (let i = 0; i < boxes.length; i++) if (segmentEntry(mx, mz, x, z, boxes[i], C.clear) !== Infinity) return false;
   return true;
+}
+
+/** Whether the flat line from (x, z) to (tx, tz) meets none of `boxes` as they stand (no margin): a face seen from a camera. */
+export function sightClear(x: number, z: number, tx: number, tz: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
+  for (let i = 0; i < boxes.length; i++) if (segmentEntry(x, z, tx, tz, boxes[i], 0) !== Infinity) return false;
+  return true;
+}
+
+/**
+ * The vertical fov (degrees) that keeps a 16:9 frame's width at `fov` on a screen of `aspect` (R26): narrower than 16:9,
+ * 2·atan(tan(fov/2)·(16/9)/aspect), the tangent at most 1.5 times fov's; at 16:9 or wider, `fov` as it is. Game draws a
+ * third-person talk and a third-person scene frame at it; never a first-person frame or the plain chase.
+ */
+export function wideFov(fov: number, aspect: number): number {
+  if (!(aspect < WIDE)) return fov;
+  const t = Math.tan((fov * DEG) / 2);
+  return (2 * Math.atan(Math.min((t * WIDE) / aspect, WIDE_CAP * t))) / DEG;
 }
 
 /** The arm this frame: in to `cut` at once, out toward it at `outSpeed` at most. */
@@ -302,6 +406,12 @@ export function blendCam(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: nu
   out.lookZ = from.lookZ * r + to.lookZ * s;
   out.fov = from.fov * r + to.fov * s;
   return out;
+}
+
+/** How far camera `c` stands from the pivot (px, py, pz), in metres. */
+function fromPivot(c: Readonly<ChaseCam>, px: number, py: number, pz: number): number {
+  const dx = c.x - px, dy = c.y - py, dz = c.z - pz;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /** `from` copied into `to`, field by field. */

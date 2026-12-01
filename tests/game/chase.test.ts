@@ -3,9 +3,14 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
-  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, pivotHeight, stepYaw,
-  type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
+  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, sightClear, stepYaw, talkClear, marginStop, wideFov,
+  type ChaseCam, type ChaseFrom, type Spot3,
 } from '../../src/game/chase';
+import { liveBoxSource } from '../../src/game/collision';
+import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
+import { N, cellCenter, cellIdx } from '../../src/core/grid';
+import { isYard } from '../../src/core/sectors';
+import { createWorld } from '../../src/core/world';
 import { segmentHitsBox } from '../../src/ui/nameTags';
 
 // The chase camera's maths (game/chase): the pose behind and above you, the wall cut, the arm's eases, the right-button
@@ -150,6 +155,310 @@ test('a pivot inside a grown box measures from the raw box, and one inside the r
   expect(r.cam.z).toBeCloseTo(3.2, 6);
 });
 
+/** Whether the camera stands inside box `b` (raw): never, for a placed chase. */
+const insideBox = (c: ChaseCam, b: WallBox): boolean => c.x > b.minX && c.x < b.maxX && c.z > b.minZ && c.z < b.maxZ;
+const WALK = { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false };
+/**
+ * The real player step with forward held among `boxes`, the chase following each frame, the yaw turned by `turn(p)` a
+ * frame after the step: the frames drawn first person and the frames the camera stood inside a box.
+ */
+const walkPast = (p: PlayerState, boxes: WallBox[], frames: number, turn: (p: PlayerState) => number) => {
+  const r = fresh(), src = () => boxes;
+  r.reset(p.yaw);
+  let firstPerson = 0, inBox = 0;
+  for (let i = 0; i < frames; i++) {
+    stepPlayer(p, WALK, src, dt);
+    p.yaw += turn(p);
+    if (!r.follow(p, CONFIG.PLAYER.eye, boxes, dt)) firstPerson++;
+    else if (boxes.some((b) => insideBox(r.cam, b))) inBox++;
+  }
+  return { firstPerson, inBox };
+};
+/** A player at (x, z) facing `yaw`. */
+const standing = (x: number, z: number, yaw: number): PlayerState => Object.assign(newPlayer(0), { x, z, yaw, pitch: 0 });
+
+test('a line through a box\'s margin only, out again, does not cut the arm; one meeting the box, or ending in the margin, does (I1)', () => {
+  // A pillar too wide to be thin (1 m by 0.4 m), so only the corner rule decides.
+  const pillar = { minX: -0.8, maxX: 0.2, minZ: 1, maxZ: 1.4, line: 'x' as const, moving: false };
+  const wall = { ...pillar, minX: -2, maxX: 2 };
+  expect(isThin(pillar)).toBe(false);
+  expect(armCut(0.45, 0, 0, 1, 3.2, [pillar])).toBe(1); // 0.25 m beside the pillar: through its margin and out
+  expect(armCut(0.45, 0, 0, 1, 3.2, [wall])).toBeCloseTo(0.7 / 3.2, 9); // the box itself: cut 0.3 m short of it
+  expect(armCut(0.45, 0, 0, 1, 1.5, [pillar])).toBeCloseTo(0.7 / 1.5, 9); // ends inside the margin: cut at the margin
+  expect(armCut(-1.05, 0, 0, 1, 3.2, [pillar])).toBe(1); // the other side, the same
+  expect(armCut(0.5, -2, 0, 1, 4.5, [pillar])).toBe(1); // the line on the margin's very edge, passing it
+});
+
+test('touching a wall end on a quick turn round it never draws first person, nor puts the camera in the wall (I1)', () => {
+  // The review's case: a 4 m wall end, 0.6 m thick; you walk east touching its south face, then turn 90° north round its
+  // end in 0.25, 0.5 or 1 s. The back line then clips the end's margin while the body slides off the corner.
+  const wall = { minX: -4, maxX: 0, minZ: -0.3, maxZ: 0.3, line: 'x' as const, moving: false };
+  for (const gap of [0, 0.05, 0.1]) for (const seconds of [0.25, 0.5, 1]) {
+    let turned = 0;
+    const per = Math.PI / 2 / (seconds * 60);
+    const seen = walkPast(standing(-3, 0.3 + CONFIG.PLAYER.radius + gap, Math.PI / 2), [wall], 240, (p) => {
+      if (p.x <= -0.1 || turned >= Math.PI / 2) return 0;
+      turned += per;
+      return -per;
+    });
+    expect(seen, `gap ${gap}, ${seconds} s`).toEqual({ firstPerson: 0, inBox: 0 });
+  }
+});
+
+test('brushing a trunk with forward held never draws first person, nor puts the camera in the trunk (I1)', () => {
+  // A 0.6 m trunk; you walk at it from 4 m off at a spread of facings and offsets, slide round it and on.
+  const trunk = { minX: -0.3, maxX: 0.3, minZ: -0.3, maxZ: 0.3, line: 'x' as const, moving: false };
+  let walks = 0;
+  for (let off = -0.9; off <= 0.9; off += 0.05) for (let deg = -20; deg <= 20; deg += 5) {
+    const yaw = Math.PI / 2 + deg * DEG; // eastward, give or take
+    const seen = walkPast(standing(-4, off, yaw), [trunk], 180, () => 0);
+    expect(seen, `offset ${off.toFixed(2)}, ${deg}°`).toEqual({ firstPerson: 0, inBox: 0 });
+    walks++;
+  }
+  expect(walks).toBeGreaterThan(300);
+});
+
+/** The flat distance from camera `c` to box `b` (0 inside it). */
+const gapTo = (c: Readonly<ChaseCam>, b: Readonly<WallBox>): number =>
+  Math.hypot(Math.max(b.minX - c.x, 0, c.x - b.maxX), Math.max(b.minZ - c.z, 0, c.z - b.maxZ));
+/** The camera's least flat distance to any of `boxes`. */
+const nearest = (c: Readonly<ChaseCam>, boxes: readonly WallBox[]): number => boxes.reduce((m, b) => Math.min(m, gapTo(c, b)), Infinity);
+/** `clear`, less float slack: no camera placed may stand nearer a box than this. */
+const CLEAR = CONFIG.CHASE.clear - 1e-9;
+
+test('the camera swinging off a wall end, the turn made in 1 to 10 frames, never comes within clear of it; where the line only grazes the end\'s margin the arm still comes out full (A, I1)', () => {
+  // The re-review's case: you 0.6, 1 or 1.5 m east of a 0.6 m wall's end, the back line due west into its end face (the
+  // arm cut short), then swung north off it by up to 0.4 rad. The arm, easing out from that cut, used to ease through the
+  // end's margin, the line having passed it by: the camera came to 2 mm from the wall.
+  const wall: WallBox = { minX: -4, maxX: 0, minZ: -0.3, maxZ: 0.3, line: 'x', moving: false };
+  let runs = 0, grazed = 0;
+  for (const px of [0.6, 1, 1.5]) for (const frames of [1, 4, 10]) for (let k = 0; k <= 100; k++) {
+    const a = k * 0.004, r = fresh(), p: ChaseFrom = { x: px, z: 0, yaw: Math.PI / 2, pitch: 0 };
+    r.reset(p.yaw);
+    for (let i = 0; i < 30; i++) r.follow(p, CONFIG.PLAYER.eye, [wall], dt);
+    let near = Infinity;
+    for (let i = 0; i < 90; i++) {
+      p.yaw = Math.PI / 2 + a * Math.min(1, (i + 1) / frames);
+      if (r.follow(p, CONFIG.PLAYER.eye, [wall], dt)) near = Math.min(near, gapTo(r.cam, wall));
+    }
+    expect(near, `${px} m off, turned in ${frames} frames by ${a.toFixed(3)} rad`).toBeGreaterThanOrEqual(CLEAR);
+    // Settled, the arm is all the line allows: a margin it only passes through holds nothing in.
+    const dirX = -Math.sin(p.yaw), dirZ = Math.cos(p.yaw), reach = ARM * Math.cos(chaseDown(0));
+    if (armCut(p.x, p.z, dirX, dirZ, reach, [wall]) === 1 && segmentEntry(p.x, p.z, p.x + dirX * reach, p.z + dirZ * reach, wall, CONFIG.CHASE.clear) !== Infinity) {
+      grazed++;
+      expect(r.arm, `${px} m off, ${a.toFixed(3)} rad`).toBe(ARM);
+    }
+    runs++;
+  }
+  expect(runs).toBe(909);
+  expect(grazed).toBeGreaterThan(50);
+});
+
+/** A deterministic stream of numbers in [0, 1). */
+const stream = (seed: number) => (): number => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+
+test('standing beside the real maze\'s and Yard\'s walls and turning, the camera (the chase\'s, or a talk\'s from the side) never comes within clear of a wall, door, prop or trunk, thin or not (A)', () => {
+  // The re-review's look-round: a spot 0.35 to 0.85 m from a wall or big box, a turn at 0.5 to 3.5 rad/s for 3 s, a
+  // pitch of up to ±0.3 rad. Before the fix: a camera within 0.1 m of a wall once per 191 s, the nearest 27 mm.
+  const world = createWorld(5), src = liveBoxSource(world, { day: 1, phase: 'day', t: 100 }, 1), next = stream(31337);
+  const R = CONFIG.PLAYER.radius;
+  const talker = fresh();
+  let stands = 0, placed = 0, talks = 0, near = Infinity, at = '';
+  while (stands < 1500) {
+    const c = cellIdx(Math.floor(next() * N), Math.floor(next() * N)), m = cellCenter(c);
+    const x = m.x + (next() - 0.5) * 4, z = m.z + (next() - 0.5) * 4, here = src(x, z);
+    const p0 = { x, z, minX: x, maxX: x, minZ: z, maxZ: z };
+    if (here.some((b) => gapTo({ ...p0, y: 0, lookX: 0, lookY: 0, lookZ: 0, fov: 0 }, b) < R)) continue;
+    if (!here.some((b) => !isThin(b) && gapTo({ ...p0, y: 0, lookX: 0, lookY: 0, lookZ: 0, fov: 0 }, b) < R + 0.5)) continue;
+    stands++;
+    const p: ChaseFrom = { x, z, yaw: next() * Math.PI * 2, pitch: (next() - 0.5) * 0.6 }, rate = (next() < 0.5 ? -1 : 1) * (0.5 + next() * 3);
+    const r = fresh();
+    r.reset(p.yaw);
+    for (let i = 0; i < 180; i++) {
+      p.yaw += rate * dt;
+      const boxes = src(p.x, p.z);
+      if (!r.follow(p, CONFIG.PLAYER.eye, boxes, dt)) continue;
+      placed++;
+      const d = Math.min(nearest(r.cam, boxes), nearest(r.cam, src(r.cam.x, r.cam.z)));
+      if (d < near) [near, at] = [d, `${isYard(c) ? 'Yard' : 'maze'} (${x.toFixed(2)}, ${z.toFixed(2)}) frame ${i}`];
+      // A talk here, with someone 1.5 m the way you face: its side camera is as clear.
+      if (i % 30 !== 0 || !talker.talk(p, CONFIG.PLAYER.eye, p.x + Math.sin(p.yaw) * 1.5, p.z - Math.cos(p.yaw) * 1.5, boxes)) continue;
+      talks++;
+      const t = Math.min(nearest(talker.cam, boxes), nearest(talker.cam, src(talker.cam.x, talker.cam.z)));
+      if (t < near) [near, at] = [t, `a talk at (${x.toFixed(2)}, ${z.toFixed(2)}) frame ${i}`];
+    }
+  }
+  expect(near, at).toBeGreaterThanOrEqual(CLEAR);
+  expect(placed).toBeGreaterThan(150_000); // most frames are third person: the check is not vacuous
+  expect(talks).toBeGreaterThan(1000);
+});
+
+test('beside a shift wall sliding into place at nightfall, the camera never comes within clear of it or any other box (A)', () => {
+  // Wave 1 slides the night's shift walls over SHIFT_DURATION s from nightfall. You stand clear beside one, turning, as
+  // it moves; each frame's boxes are where the walls stand at that frame's time, as Game queries them.
+  const world = createWorld(5), next = stream(4242), at = (t: number) => liveBoxSource(world, { day: 1, phase: 'night', t }, 0);
+  const R = CONFIG.PLAYER.radius, start = 2;
+  const pivotClear = (x: number, z: number, boxes: readonly WallBox[]) => boxes.every((b) => gapTo({ x, y: 0, z, lookX: 0, lookY: 0, lookZ: 0, fov: 0 }, b) >= CONFIG.CHASE.clear);
+  let stands = 0, placed = 0, near = Infinity, where = '';
+  for (let tries = 0; stands < 80 && tries < 200_000; tries++) {
+    const c = cellIdx(10 + Math.floor(next() * (N - 20)), 10 + Math.floor(next() * (N - 20)));
+    if (isYard(c)) continue;
+    const m = cellCenter(c), x = m.x + (next() - 0.5) * 4, z = m.z + (next() - 0.5) * 4;
+    const now = at(start)(x, z), later = at(start + 3)(x, z);
+    const moving = now.filter((b) => b.moving && gapTo({ x, y: 0, z, lookX: 0, lookY: 0, lookZ: 0, fov: 0 }, b) < 2.5);
+    if (moving.length === 0 || !pivotClear(x, z, now) || now.some((b) => gapTo({ x, y: 0, z, lookX: 0, lookY: 0, lookZ: 0, fov: 0 }, b) < R)) continue;
+    if (!moving.some((b) => !later.some((l) => l.minX === b.minX && l.maxX === b.maxX && l.minZ === b.minZ && l.maxZ === b.maxZ))) continue; // it moves
+    stands++;
+    const p: ChaseFrom = { x, z, yaw: next() * Math.PI * 2, pitch: 0 }, rate = (next() < 0.5 ? -1 : 1) * (0.5 + next() * 2);
+    const r = fresh();
+    r.reset(p.yaw);
+    for (let i = 0; i < 300; i++) {
+      p.yaw += rate * dt;
+      const src = at(start + i * dt), boxes = src(p.x, p.z);
+      if (!pivotClear(p.x, p.z, boxes)) break; // the wall has reached you: in play it pushes you aside
+      if (!r.follow(p, CONFIG.PLAYER.eye, boxes, dt)) continue;
+      placed++;
+      const d = Math.min(nearest(r.cam, boxes), nearest(r.cam, src(r.cam.x, r.cam.z)));
+      if (d < near) [near, where] = [d, `(${x.toFixed(2)}, ${z.toFixed(2)}) frame ${i}`];
+    }
+  }
+  expect(stands).toBe(80);
+  expect(near, where).toBeGreaterThanOrEqual(CLEAR);
+  expect(placed).toBeGreaterThan(5000);
+});
+
+test('the hand-back blend and the ease into a scene filmed as written end, the camera the chase\'s or the scene\'s own, on a frame that would stand in a box\'s margin (A)', () => {
+  // A trunk 1.5 m behind you: the chase's line passes it (R28), so a blend from your eye out to the chase would cross it.
+  const trunk = trunkAt(0, 1.5);
+  const eye: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 70 };
+  const twin = fresh();
+  twin.follow(P0, 1.7, [trunk], dt);
+  const chase = { ...twin.cam };
+  expect(gapTo(chase, trunk)).toBeGreaterThanOrEqual(CLEAR);
+  // The hand-back: blended frames until the one that would stand in the trunk's margin, the chase itself from there.
+  rig.reset(0);
+  rig.blendFrom(eye);
+  let blended = 0, ended = -1;
+  for (let i = 0; i < 40; i++) {
+    expect(rig.follow(P0, 1.7, [trunk], dt)).toBe(true);
+    expect(gapTo(rig.cam, trunk), `frame ${i}`).toBeGreaterThanOrEqual(CLEAR);
+    const plain = FIELDS.every((k) => Math.abs(rig.cam[k] - chase[k]) < 1e-9);
+    if (!plain) {
+      expect(ended, `frame ${i}`).toBe(-1); // never blended again once ended
+      blended++;
+    } else if (ended < 0) ended = i;
+  }
+  expect(blended).toBeGreaterThan(0); // it does start blended, from your eye
+  expect(ended).toBeGreaterThan(0);
+  expect(ended).toBeLessThan(Math.ceil(CONFIG.CHASE.sceneBlend * 60) - 1); // ended early, at the trunk
+  // The ease in: placed while clear, then false from the first frame that would stand in the margin.
+  rig.startEase(chase);
+  let eased = 0;
+  for (let i = 1; i <= 36; i++) {
+    const u = i / 36;
+    if (!rig.ease(P0, 1.7, eye, u, [trunk])) break;
+    expect(gapTo(rig.cam, trunk), `u ${u}`).toBeGreaterThanOrEqual(CLEAR);
+    eased++;
+  }
+  expect(eased).toBeGreaterThan(0);
+  expect(eased).toBeLessThan(35);
+  // With nothing in the way it eases all the way.
+  rig.startEase(chase);
+  for (let i = 1; i <= 36; i++) expect(rig.ease(P0, 1.7, eye, i / 36, [])).toBe(true);
+});
+
+/** A square trunk `side` m across centred at (x, z). */
+const trunkAt = (x: number, z: number, side = 0.6): WallBox => ({ minX: x - side / 2, maxX: x + side / 2, minZ: z - side / 2, maxZ: z + side / 2, line: 'x', moving: false });
+/** Whether the camera stands inside box `b` grown by `clear`, by more than a hair. */
+const inMargin = (c: ChaseCam, b: WallBox): boolean => {
+  const g = CONFIG.CHASE.clear - 1e-6;
+  return c.x > b.minX - g && c.x < b.maxX + g && c.z > b.minZ - g && c.z < b.maxZ + g;
+};
+
+test('a box is thin when both its flat sides are at most CHASE.thin (0.8 m): trunks and posts, not walls or big props (R28)', () => {
+  expect(CONFIG.CHASE.thin).toBe(0.8);
+  expect(isThin(trunkAt(0, 0, 0.5))).toBe(true);
+  expect(isThin(trunkAt(0, 0, 0.8))).toBe(true); // the forest's widest trunk, r 0.4
+  expect(isThin({ ...trunkAt(0, 0, 0.8), maxX: 0.41 })).toBe(false);
+  expect(isThin({ ...trunkAt(0, 0, 0.2), maxZ: 0.5 })).toBe(true); // 0.2 by 0.6
+  expect(isThin(wallAt(2))).toBe(false);
+});
+
+test('a trunk between you and the camera leaves the arm full: thin things do not pull the camera in (R28)', () => {
+  for (const z of [0.5, 1, 1.5, 2, 2.4]) {
+    const r = fresh();
+    expect(r.follow(P0, 1.7, [trunkAt(0, z)], dt), `trunk at ${z}`).toBe(true);
+    expect(r.arm, `trunk at ${z}`).toBe(ARM);
+    expect(r.bodyShown).toBe(true);
+    expect(armCut(0, 0, 0, 1, 3.2, [trunkAt(0, z)])).toBe(1);
+  }
+  // A wall at the same place still cuts as now.
+  const w = fresh(); w.follow(P0, 1.7, [wallAt(1.5)], dt);
+  expect(w.arm).toBeCloseTo((ARM * 1.2) / 3.2, 9);
+});
+
+test('a camera place inside a trunk\'s margin stops just short of it, at once; it never ends in one (R28)', () => {
+  // The full arm ends 3.2 m back flat: a 0.6 m trunk at 3.3 holds that place in its margin (2.7…3.9 with clear).
+  const r = fresh();
+  expect(r.follow(P0, 1.7, [], dt)).toBe(true);
+  expect(r.follow(P0, 1.7, [trunkAt(0, 3.3)], dt)).toBe(true);
+  expect(r.cam.z).toBeCloseTo(2.7, 9);
+  expect(r.arm).toBeCloseTo((ARM * 2.7) / 3.2, 9);
+  expect(inMargin(r.cam, trunkAt(0, 3.3))).toBe(false);
+  // As the trunk moves out past the end, the arm follows it out; never in its margin.
+  for (let z = 3.3; z <= 4.2; z += 0.05) {
+    expect(r.follow(P0, 1.7, [trunkAt(0, z)], dt)).toBe(true);
+    expect(inMargin(r.cam, trunkAt(0, z)), `trunk at ${z}`).toBe(false);
+  }
+  expect(r.arm).toBe(ARM);
+  // marginStop on its own: back to the trunk's margin when the cut allows nothing past it.
+  expect(marginStop(0, 0, 0, 1, 3.2, 1, 1, [trunkAt(0, 3.3)])).toBeCloseTo(2.7 / 3.2, 9);
+  expect(marginStop(0, 0, 0, 1, 3.2, 0.5, 1, [trunkAt(0, 3.3)])).toBe(0.5); // not in it: as it is
+});
+
+test('an arm easing out passes a trunk in one step, never stopping in its margin; short of it when a wall behind leaves no room (R28)', () => {
+  const r = fresh();
+  r.follow(P0, 1.7, [wallAt(1)], dt); // a wall pulls the arm in to 0.7 m flat
+  expect(r.cam.z).toBeCloseTo(0.7, 9);
+  const trunk = trunkAt(0, 1.6); // margin 1.0…2.2 m back
+  let jumps = 0, last = r.cam.z;
+  for (let i = 0; i < 90; i++) {
+    expect(r.follow(P0, 1.7, [trunk], dt)).toBe(true);
+    expect(inMargin(r.cam, trunk), `frame ${i}`).toBe(false);
+    if (r.cam.z - last > 0.5) jumps++;
+    last = r.cam.z;
+  }
+  expect(jumps).toBe(1);
+  expect(r.arm).toBe(ARM);
+  // A wall right behind the trunk (its margin starting inside the trunk's): the arm stays short of the trunk.
+  const s = fresh();
+  s.follow(P0, 1.7, [wallAt(1)], dt);
+  for (let i = 0; i < 90; i++) s.follow(P0, 1.7, [trunk, wallAt(2.3)], dt);
+  expect(s.cam.z).toBeCloseTo(1.0, 9);
+  expect(inMargin(s.cam, trunk)).toBe(false);
+});
+
+test('wideFov keeps a 16:9 frame\'s width on a narrower screen, its tangent at most 1.5 times; 16:9 and wider as they are (R26)', () => {
+  const tan = (deg: number): number => Math.tan((deg * DEG) / 2);
+  /** The horizontal half-angle's tangent a vertical fov gives at `aspect`: the frame's width. */
+  const width = (fov: number, aspect: number): number => tan(fov) * aspect;
+  expect(wideFov(70, 16 / 9)).toBe(70);
+  expect(wideFov(70, 21 / 9)).toBe(70);
+  expect(wideFov(50, 2)).toBe(50);
+  for (const fov of [45, 50, 55, 70]) {
+    for (const aspect of [16 / 10, 3 / 2, 4 / 3]) {
+      expect(width(wideFov(fov, aspect), aspect), `${fov}° at ${aspect.toFixed(3)}`).toBeCloseTo(width(fov, 16 / 9), 9);
+      expect(tan(wideFov(fov, aspect))).toBeLessThanOrEqual(1.5 * tan(fov) + 1e-12);
+    }
+    // At 1:1 and on a phone held upright, the cap: 1.5 times the tangent, the width then short of 16:9's.
+    for (const aspect of [1, 9 / 16]) expect(tan(wideFov(fov, aspect)), `${fov}° at ${aspect}`).toBeCloseTo(1.5 * tan(fov), 9);
+  }
+  expect(wideFov(70, 16 / 10)).toBeCloseTo(75.77, 2);
+  expect(wideFov(70, 4 / 3)).toBeCloseTo(86.07, 2);
+  expect(wideFov(70, 1)).toBeCloseTo(92.81, 2);
+  expect(wideFov(70, Number.NaN)).toBe(70);
+});
+
 test('one box query at the pivot covers the whole arm', () => { expect(ARM + CONFIG.CHASE.clear).toBeLessThan(CONFIG.CELL); });
 
 test('right held orbits (yaw unlimited, pitch within the clamp); let go, it is back behind in 0.35 s the short way round', () => {
@@ -270,6 +579,40 @@ test('a talk turns the body to a partner off to one side; walls on your right pu
   expect([same.cam.x, same.cam.z]).toEqual([expect.closeTo(TALK_ASIDE, 9), expect.closeTo(TALK_BACK, 9)]);
 });
 
+test('a side counts as walled when the camera\'s line to your head or the partner\'s meets a box, thin ones too (R16)', () => {
+  // The review's post: the partner 2.0 m north, a 0.2 m post 0.8 m east and 0.15 m south of you. Your right (east)
+  // camera stands at (TALK_ASIDE, TALK_BACK − 1): its line to you meets the post, so the talk goes to your left (west).
+  const post: WallBox = { minX: 0.7, maxX: 0.9, minZ: 0.05, maxZ: 0.25, line: 'z', moving: false };
+  const r = fresh();
+  expect(r.talk(P0, 1.6, 0, -2, [post])).toBe(true);
+  expect([r.cam.x, r.cam.z]).toEqual([expect.closeTo(-TALK_ASIDE, 9), expect.closeTo(TALK_BACK - 1, 9)]);
+  expect(segmentHitsBox(TALK_ASIDE, TALK_BACK - 1, 0, 0, post)).toBe(true); // the right camera's line to you
+  // A smaller post nearer you, 0.5 m east and 0.05 m south, 0.1 m across: clear of the midpoint line's margin, so only
+  // the line to your head walls the right.
+  const small: WallBox = { minX: 0.45, maxX: 0.55, minZ: 0, maxZ: 0.1, line: 'z', moving: false };
+  expect(talkClear(0, -1, TALK_ASIDE, TALK_BACK - 1, [small])).toBe(true);
+  expect(sightClear(TALK_ASIDE, TALK_BACK - 1, 0, 0, [small])).toBe(false);
+  const q = fresh();
+  expect(q.talk(P0, 1.6, 0, -2, [small])).toBe(true);
+  expect(q.cam.x).toBeCloseTo(-TALK_ASIDE, 9);
+  // A post on the line from the right camera to the partner only: the left again.
+  const t = (TALK_ASIDE * 0.6) / TALK_ASIDE;
+  const px = TALK_ASIDE * (1 - t), pz = (TALK_BACK - 1) * (1 - t) - 2 * t; // 60% of the way to the partner
+  const near: WallBox = { minX: px - 0.05, maxX: px + 0.05, minZ: pz - 0.05, maxZ: pz + 0.05, line: 'z', moving: false };
+  expect(segmentHitsBox(TALK_ASIDE, TALK_BACK - 1, 0, -2, near)).toBe(true);
+  const s = fresh();
+  expect(s.talk(P0, 1.6, 0, -2, [near])).toBe(true);
+  expect(s.cam.x).toBeCloseTo(-TALK_ASIDE, 9);
+  // The same post mirrored onto the left as well: walled both sides, so first person.
+  const mirror = (b: WallBox): WallBox => ({ ...b, minX: -b.maxX, maxX: -b.minX });
+  expect(fresh().talk(P0, 1.6, 0, -2, [post, mirror(post)])).toBe(false);
+  // A post clear of all three lines leaves the right as it was.
+  const clearPost: WallBox = { minX: 2.6, maxX: 2.8, minZ: 1.4, maxZ: 1.6, line: 'z', moving: false };
+  const c = fresh();
+  expect(c.talk(P0, 1.6, 0, -2, [clearPost])).toBe(true);
+  expect(c.cam.x).toBeCloseTo(TALK_ASIDE, 9);
+});
+
 test('a talk ends a running hand-back blend: after it the chase is placed plainly, never from a stale camera (R14)', () => {
   const plain = fresh();
   plain.reset(0);
@@ -294,46 +637,49 @@ test('a talk leaves the pulled-in chase arm as it was (Review Focus 5)', () => {
   rig.follow(P0, 1.7, [], dt); expect(rig.arm).toBeLessThanOrEqual(pulled + 4 * dt + 1e-9);
 });
 
-test('a scene key is pushed back as the chase at the key\'s fov, cut by walls, and under 0.5 m it is not placed', () => {
-  const you: SceneYou = { x: 0, y: 0, z: 0, yaw: 0 };
-  const key: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 50 };
-  expect(rig.scene(you, key, [])).toBe(true);
-  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(2.65, 9), expect.closeTo(3.2, 9)]);
-  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([0, expect.closeTo(PIVOT_Y, 9), 0]);
-  expect(rig.cam.fov).toBe(50);
-  expect(rig.bodyShown).toBe(true);
-  expect(rig.scene(you, key, [wallAt(2)])).toBe(true);
-  expect(rig.cam.z).toBeCloseTo(1.7, 9);
-  expect(rig.scene(you, key, [])).toBe(true); // no ease: the next key is at full arm at once
-  expect(rig.cam.z).toBeCloseTo(3.2, 9);
-  rig.follow(P0, 1.7, [wallAt(1.2)], dt); // the chase arm pulled in
-  const pulled = rig.arm;
-  expect(rig.scene(you, key, [])).toBe(true); // a scene neither eases from the chase arm nor moves it
-  expect(rig.cam.z).toBeCloseTo(3.2, 9);
-  expect(rig.arm).toBe(pulled);
-  expect(fresh().scene(you, key, [wallAt(0.75)])).toBe(false);
-});
-
-test('a scene key\'s facing, pitch and height over the feet carry into the chase', () => {
-  const you: SceneYou = { x: 2, y: 0.5, z: 1, yaw: Math.PI / 2 };
-  const rise = Math.tan(-20 * DEG) * 4; // looking 20° down, 4 m along +x
-  const key: ChaseCam = { x: 2, y: 0.5 + 1.0, z: 1, lookX: 6, lookY: 0.5 + 1.0 + rise, lookZ: 1, fov: 60 };
-  expect(rig.scene(you, key, [])).toBe(true);
-  expect(yawOf(rig.cam)).toBeCloseTo(Math.PI / 2, 9);
-  expect(downOf(rig.cam)).toBeCloseTo(33 * DEG, 9);
-  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([2, expect.closeTo(0.5 + pivotHeight(1.0), 9), 1]);
-  expect(armOf(rig.cam)).toBeCloseTo(ARM, 9);
-  expect(rig.hand).toEqual({ x: expect.closeTo(2.15, 9), y: expect.closeTo(1.5, 9), z: expect.closeTo(1.25, 9) });
-});
-
-test('a scene key looking straight down or up has no facing of its own: the chase goes behind you', () => {
-  const you: SceneYou = { x: 1, y: 0, z: -2, yaw: 0.7 };
-  for (const [lookY, down] of [[-3, 65], [5, -10]] as const) {
-    const key: ChaseCam = { x: 1, y: 1.7, z: -2, lookX: 1, lookY, lookZ: -2, fov: 70 };
-    expect(rig.scene(you, key, [])).toBe(true);
-    expect(yawOf(rig.cam), `${lookY}`).toBeCloseTo(0.7, 9);
-    expect(downOf(rig.cam), `${lookY}`).toBeCloseTo(down * DEG, 9);
+test('the ease into a scene filmed as written blends from the camera third person drew last to the scene\'s, and shows the body only from bodyArm out (R29)', () => {
+  const twin = fresh();
+  twin.follow(P0, 1.7, [], dt);
+  const chase = { ...twin.cam };
+  const eye: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 70 }; // the scene's key at your eye
+  rig.bodyYaw = 0.4;
+  rig.startEase(chase);
+  const pivot = { x: 0, y: pivotHeight(1.7), z: 0 };
+  const off = (c: ChaseCam): number => Math.hypot(c.x - pivot.x, c.y - pivot.y, c.z - pivot.z);
+  let shown = 0;
+  for (const u of [0, 0.25, 0.5, 0.75, 0.9, 1]) {
+    expect(rig.ease(P0, 1.7, eye, u, [])).toBe(true);
+    const want = blendCam(chase, eye, u, { ...eye });
+    for (const k of FIELDS) expect(rig.cam[k], `u ${u}, ${k}`).toBeCloseTo(want[k], 9);
+    expect(rig.bodyShown, `u ${u}`).toBe(off(rig.cam) >= CONFIG.CHASE.bodyArm);
+    if (rig.bodyShown) shown++;
+    expect(rig.hand, `u ${u}`).toEqual(handPoint(0, 0, 0, 0.4, { x: 0, y: 0, z: 0 }));
   }
+  expect(shown).toBeGreaterThanOrEqual(3); // out at the chase's end
+  rig.ease(P0, 1.7, eye, 0, []);
+  expect(rig.bodyShown).toBe(true);
+  rig.ease(P0, 1.7, eye, 1, []);
+  expect(rig.bodyShown).toBe(false); // at your eye: inside your head
+  // A crouch lowers the pivot the ease measures from, as the chase's does.
+  rig.ease(P0, 1.0, { ...eye, y: 1.0 }, 1, []);
+  expect(rig.bodyShown).toBe(false);
+});
+
+test('the hand-back blend from a scene\'s last camera at your eye shows the body only once the blended camera is bodyArm from the pivot (R29)', () => {
+  const eye: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 70 };
+  const pivot = { x: 0, y: pivotHeight(1.7), z: 0 };
+  rig.reset(0);
+  rig.blendFrom(eye);
+  const seen: boolean[] = [];
+  for (let t = 0; t < CONFIG.CHASE.sceneBlend + 0.1; t += dt) {
+    expect(rig.follow(P0, 1.7, [], dt)).toBe(true);
+    const off = Math.hypot(rig.cam.x - pivot.x, rig.cam.y - pivot.y, rig.cam.z - pivot.z);
+    expect(rig.bodyShown, `t ${t.toFixed(3)}`).toBe(off >= CONFIG.CHASE.bodyArm);
+    seen.push(rig.bodyShown);
+  }
+  expect(seen[0]).toBe(false); // the first frame is still at your eye
+  expect(seen.at(-1)).toBe(true);
+  expect(seen.indexOf(true)).toBe(seen.lastIndexOf(false) + 1); // hidden, then shown for good: once
 });
 
 test('film takes a hand-made camera as it is and hangs the lantern at you', () => {
@@ -400,7 +746,7 @@ test('chase.ts imports no three and no DOM, and the rig allocates nothing per ca
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const name of [
     'function chaseDown(', 'function pivotHeight(', 'function armCut(', 'function easeArm(', 'function stepYaw(',
-    'function handPoint(', 'function blendCam(', 'look(', 'face(', 'follow(', 'talk(', 'scene(', 'film(', 'blendFrom(', 'reset(',
+    'function handPoint(', 'function blendCam(', 'function fromPivot(', 'function marginStop(', 'function marginAt(', 'function blendClear(', 'function sightClear(', 'function wideFov(', 'look(', 'face(', 'follow(', 'talk(', 'ease(', 'film(', 'blendFrom(', 'startEase(', 'reset(',
   ]) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);

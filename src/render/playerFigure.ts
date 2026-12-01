@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CONFIG } from '../config';
 import type { PlayerBody } from '../core/save';
 import { hashKey } from '../core/rng';
 import type { BodyId, Palette } from '../people/bodies';
@@ -18,7 +19,9 @@ import type { Tier } from './quality';
 // face layer of its own, but in the player's palette, which nobody in the cast wears. It has the people's proportions:
 // its head and fists are scaled after every step of its mixer (applyProportions), as a near person's are. Its legs keep
 // pace with the ground (R18): the clip and its rate follow how fast the body really moves (playerGait), a change of clip
-// only once it has held for GAIT_HOLD frames, so a jump plays no step (R23). Shown false
+// only once it has held for GAIT_HOLD frames, so a jump plays no step (R23), and a speed past any real gait (JUMP_SPEED)
+// reads as none and counts for nothing, so two jumps running play none either (M2). Shown again after it was hidden, it
+// plays the gait its speed says from that first frame, cut to it with no fade out of what it played before (M3). Shown false
 // (first person, or the camera inside the head), the body is not visible and its face layer holds no face, so three
 // passes both by in the colour pass and the shadow map alike: it costs nothing.
 
@@ -65,6 +68,12 @@ export const GAIT_HYSTERESIS = 0.05;
  * Holding a crouch still, or stepping, counts as a gait of its own (crouchWalk held is not crouchWalk stepping).
  */
 export const GAIT_HOLD = 2;
+/**
+ * A ground speed past any real gait (m/s): twice the sprint. A frame that reads more was a jump in where the body is put,
+ * not a step (M2): it reads as 0 and counts for nothing toward GAIT_HOLD, so a cut and back on the next frame (two jumps
+ * running, as the opening's trailer to its arrival) plays no step either.
+ */
+export const JUMP_SPEED = 2 * CONFIG.PLAYER.sprint;
 
 /** A motion and the rate its clip plays at (its action's timeScale). */
 export interface Gait {
@@ -112,6 +121,8 @@ export class PlayerFigure extends THREE.Group {
   private readonly picked: Gait = { motion: 'idle', rate: 1 };
   private pendingKind = -1;
   private pendingFrames = 0;
+  /** The body was hidden at the last update, or never shown since it was built: the next shown frame cuts to its gait (M3). */
+  private hidden = true;
 
   constructor(private readonly body: PlayerBody) {
     super();
@@ -160,6 +171,7 @@ export class PlayerFigure extends THREE.Group {
       crouchWalk: mixer.clipAction(crouchWalk),
     };
     this.built = { ...dressed, mixer, actions, action: null };
+    this.hidden = true; // a new figure: its first shown frame cuts to its gait
   }
 
   // ---- per call
@@ -179,9 +191,12 @@ export class PlayerFigure extends THREE.Group {
   update(x: number, y: number, z: number, yaw: number, crouched: boolean, shown: boolean, dt: number): void {
     this.seconds += dt;
     this.castingFor = tierCasts(this.toldTier) ? this.castingFor + dt : 0;
+    let jumped = false;
     if (dt > 0) {
       const dx = x - this.lastX, dz = z - this.lastZ;
-      this.speed = Number.isNaN(dx) ? 0 : Math.sqrt(dx * dx + dz * dz) / dt;
+      const speed = Number.isNaN(dx) ? 0 : Math.sqrt(dx * dx + dz * dz) / dt;
+      jumped = speed > JUMP_SPEED;
+      this.speed = jumped ? 0 : speed;
     }
     this.lastX = x;
     this.lastZ = z;
@@ -192,13 +207,22 @@ export class PlayerFigure extends THREE.Group {
       this.faces.begin();
       this.faces.end();
       this.pendingFrames = 0; // a pick half-held when it went is not held on its first frame back
+      this.hidden = true;
       return;
     }
     b.root.visible = true;
     b.root.position.set(x, y, z);
     b.root.rotation.y = figureYaw(yaw);
-    if (dt > 0) this.choose(crouched);
-    this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
+    if (this.hidden) {
+      // Shown again (or for the first time): the gait its speed says now, at once, with nothing of a stale clip faded out.
+      this.hidden = false;
+      playerGait(this.speed, crouched, this.gait.motion, this.gait);
+      this.pendingFrames = 0;
+      this.cutTo(b, this.gait.motion).timeScale = this.gait.rate;
+    } else {
+      if (dt > 0 && !jumped) this.choose(crouched);
+      this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
+    }
     b.mixer.update(dt);
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
@@ -236,6 +260,24 @@ export class PlayerFigure extends THREE.Group {
     const next = b.actions[motion];
     if (next === b.action) return next;
     fadeInto(b.action, next, FADE, false);
+    b.action = next;
+    return next;
+  }
+
+  /**
+   * Plays `motion` at full weight at once, every other action stopped and any fade on it ended (M3): no crossfade out of
+   * a clip the body played before it was hidden. The motion playing already goes on where it is; another starts from
+   * its start. It returns its action.
+   */
+  private cutTo(b: Built, motion: PlayerMotion): THREE.AnimationAction {
+    const a = b.actions, next = a[motion];
+    if (a.idle !== next) a.idle.stop();
+    if (a.walk !== next) a.walk.stop();
+    if (a.jog !== next) a.jog.stop();
+    if (a.crouchWalk !== next) a.crouchWalk.stop();
+    if (next !== b.action || !next.isRunning()) fadeInto(null, next, 0, false);
+    next.stopFading();
+    next.enabled = true;
     b.action = next;
     return next;
   }
