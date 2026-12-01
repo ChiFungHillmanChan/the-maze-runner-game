@@ -494,11 +494,12 @@ describe('giving it back', () => {
 describe('the walk out: a body\'s width between any two, and everyone in the shot (BG-12)', () => {
   /** A body's width: twice the room a person keeps (CONFIG.PEOPLE.radius). */
   const BODY = 2 * CONFIG.PEOPLE.radius;
-  /** The endings whose people walk out and down the landing (ending 4's file past Hollis, and are not these). */
+  /** The endings whose people walk out and down the landing; and with ending 4's, who walk on past Hollis as you stay. */
   const OUT = [1, 2, 20] as const;
-  /** Everyone walks: nineteen in 1 and 2, and the eighteen who are not Hollis in 20, where he is at her door. */
+  const SPACED = [...OUT, 4] as const;
+  /** Everyone walks: nineteen in 1 and 2, and the eighteen who are not Hollis in 4, where he stops, and in 20, where he is at her door. */
   const ALL: Ending = { out: [...MEMORY_PEOPLE.filter((id) => id !== 'hollis'), 'hollis'], stayed: [], lost: [] };
-  const full = (n: (typeof OUT)[number]): AnchorCtx => anchorsOf(n, movieSite(n, world, n === 20 ? BELOW : undefined, ALL));
+  const full = (n: (typeof SPACED)[number]): AnchorCtx => anchorsOf(n, movieSite(n, world, n === 20 ? BELOW : undefined, ALL));
   const walkers = (f: SceneFrame, a: AnchorCtx) => f.actors.filter((x) => a.site.crowd!.includes(x.who));
   /** How far out of the door's line a point is. */
   const outOf = (p: { x: number; z: number }, a: AnchorCtx): number => {
@@ -531,7 +532,7 @@ describe('the walk out: a body\'s width between any two, and everyone in the sho
   const whole = (f: SceneFrame, p: { x: number; z: number }, aspect: number): boolean => parts(f, p, aspect).every(Boolean);
   const WIDE = 16 / 9, SQUARE = 4 / 3;
 
-  test.each(OUT)("ending %i: with everyone walking, any two people have a body's width of ground between them, in every frame", (n) => {
+  test.each(SPACED)("ending %i: with everyone walking, any two people have a body's width of ground between them, in every frame", (n) => {
     const s = scene(n), a = full(n);
     expect(a.site.crowd!.length).toBeGreaterThanOrEqual(18);
     for (let t = 0; t <= s.length; t += 0.25) {
@@ -585,7 +586,38 @@ describe('the walk out: a body\'s width between any two, and everyone in the sho
     expect(walkers(sceneFrame(s, cut - 0.1, a), a).every((p) => p.motion === 'walk')).toBe(true);
   });
 
-  test.each(OUT)('ending %i: nobody is in the picture past the flat of the landing before the black', (n) => {
+  // Ending 4's were a block 0.55 m apart in the doorway, filing out past the eye at arm's length and on over the landing's
+  // edge. They stand out on the landing as the walk out's do, on the other side of the way through from Hollis.
+  test('ending 4, from where you stay inside the door: none of the rest is at the lens or on his side of the way through; they set off as his first line is read, and are all in the picture from when he turns to go', () => {
+    const s = scene(4), a = full(4);
+    expect(walkers(sceneFrame(s, 0, a), a)).toHaveLength(18);
+    const d = resolveAt({ ref: 'exit' }, a);
+    /** How far across the door's line a point is, to the right going out. */
+    const across = (p: { x: number; z: number }): number => (p.x - d.x) * Math.cos(d.yaw) + (p.z - d.z) * Math.sin(d.yaw);
+    for (let t = 0; t <= s.length; t += 0.25) {
+      const f = sceneFrame(s, t, a), rest = walkers(f, a);
+      const hollis = f.actors.find((x) => x.who === 'hollis')!;
+      expect(outOf(f.cam, a), `at ${t} s`).toBeLessThan(0);
+      expect(Math.min(...rest.map((p) => Math.hypot(p.x - f.cam.x, p.z - f.cam.z))), `at ${t} s`).toBeGreaterThan(3);
+      // Out of the door, and a body's width of ground clear of his side of it: none stands behind him, or in his way down.
+      expect(Math.min(...rest.map((p) => outOf(p, a))), `at ${t} s`).toBeGreaterThan(BODY);
+      expect(Math.max(...rest.map((p) => across(p))), `at ${t} s`).toBeLessThanOrEqual(across(hollis) - 2 * BODY + 1e-6);
+    }
+    // "Stayed, so the rest could go": they go while it is up, and walk until the black.
+    const first = s.lines[0], goes = s.marks.find((m) => m.who === 'hollis')!.t;
+    const black = s.cues.filter((c) => c.kind === 'fade' && c.to === 1).at(-1)!.t;
+    const up = Math.max(CONFIG.SCENES.readMin, first.text.length / CONFIG.SCENES.readRate);
+    expect(walkers(sceneFrame(s, first.t, a), a).every((p) => p.motion === 'idle')).toBe(true);
+    for (const t of [first.t + up - 0.1, goes, black]) expect(walkers(sceneFrame(s, t, a), a).every((p) => p.motion === 'walk'), `at ${t} s`).toBe(true);
+    for (let t = goes; t <= black; t += 0.25) {
+      const f = sceneFrame(s, t, a);
+      for (const aspect of [WIDE, SQUARE]) {
+        expect(walkers(f, a).filter((p) => !whole(f, p, aspect)).map((p) => p.who), `at ${t} s, on a screen ${aspect.toFixed(2)} wide`).toEqual([]);
+      }
+    }
+  });
+
+  test.each(SPACED)('ending %i: nobody is in the picture past the flat of the landing before the black', (n) => {
     const s = scene(n), a = full(n);
     const black = s.cues.filter((c) => c.kind === 'fade' && c.to === 1).at(-1)!.t;
     for (let t = 0; t <= black; t += 0.25) {

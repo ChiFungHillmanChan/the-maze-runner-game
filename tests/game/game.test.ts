@@ -45,7 +45,8 @@ import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '.
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
 import { climbSite } from '../../src/story/deepSites';
 import { exitSites, standLayout } from '../../src/story/exitStand';
-import { makeExitBeats } from '../../src/story/beats/exit';
+import { makeExitBeats, REFUSED } from '../../src/story/beats/exit';
+import { readFor } from '../../src/story/scene';
 import { heldLine, peopleCards, peopleRows } from '../../src/ui/peopleTab';
 import { catchSite, movieSite } from '../../src/story/movies';
 import { canvasClickLocks } from '../../src/game/pause';
@@ -81,7 +82,7 @@ import { huskMaterials } from '../../src/render/husk/materials';
 import { huskShape } from '../../src/render/husk/shape';
 import { disposeObjects, setChosenSource, skyView } from '../../src/render/scene';
 import { BODY_IDS } from '../../src/people/bodies';
-import { CAST } from '../../src/people/cast';
+import { CAST, type NpcId } from '../../src/people/cast';
 import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { GraphicsController } from '../../src/render/gfx/controller';
 import { Finish } from '../../src/render/gfx/finish';
@@ -2861,6 +2862,60 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(r.ended).toHaveLength(1);
     expect(r.ended[0]).toMatchObject({ won: true, endingNo: 2 });
     expect([r.deaths, r.deathEndings]).toEqual([[], []]);
+  });
+
+  // NF-3 at the stand, both halves together: the cut that ends a person takes the line being said off the strip (Game's
+  // `cut`), and the exit's beat counts that line as over, so what waited behind it is said then and stands.
+  test("Mara refuses at the stand and is shot while her words are up: the strip is empty at once, the next Husk down says its line then and not after her words' time, and a line that waited behind another is said at the next cut (NF-3)", () => {
+    const { r, g, layout } = standRig();
+    const b = r.ui.blackout;
+    // The strip is the scene overlay's (DOM): what Game hands it, kept.
+    type Line = { who: string | null; text: string } | null;
+    const own = g as unknown as { showScene(f: { live: Line }): void; hideScene(): void };
+    let live: Line = null;
+    vi.spyOn(own, 'showScene').mockImplementation((f) => void (live = f.live));
+    vi.spyOn(own, 'hideScene').mockImplementation(() => void (live = null));
+    const person = (id: NpcId) => layout.people.find((p) => p.id === id)!;
+    const husk = (id: NpcId) => layout.husks.find((h) => h.id === huskOf(id))!;
+    /** One shot from the stand at `at`, chest high, and two frames of a tenth of a second: the step that hears it, and the next drawn. */
+    const fire = (at: { x: number; z: number }): void => {
+      const dx = at.x - g.player.x, dz = at.z - g.player.z;
+      Object.assign(g.player, { yaw: Math.atan2(dx, -dz), pitch: Math.atan2(1.2 - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) });
+      r.input.next = { fire: true };
+      r.tick(100);
+      r.tick(100);
+    };
+    const targets = () => (r.ui.storyView as { hud: { gun: { targets: ShotTarget[] } } }).hud.gun.targets.filter((t) => t.kind === 'person').map((t) => t.id);
+
+    // She is asked, and refuses: her words are up, with a second and a half of their reading time still to run.
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'lowerGun' });
+    r.input.next = { interact: true };
+    r.tick(100);
+    r.tick(100);
+    expect(live).toEqual({ who: 'Mara', text: REFUSED });
+    expect(readFor(REFUSED)).toBeGreaterThan(1.5);
+
+    // Shot while they are up: the cut, and the strip is empty in the next frame drawn. It stays so as the black lifts.
+    expect(targets()).toContain('mara');
+    fire(person('mara'));
+    expect([b.active, targets().includes('mara')]).toEqual([true, false]);
+    expect(live).toBeNull();
+    b.finish();
+    r.tick(100);
+    expect(live).toBeNull();
+
+    // Half a second after her words went up, a Husk goes down: its line is said then, not once her time has run.
+    fire(husk('ivo'));
+    expect(live).toEqual({ who: 'Ivo', text: HUSK_HOLDS.ivo });
+    // The next one's waits behind it. Somebody else is shot: Ivo's goes with the cut, and the one waiting is up, and stays.
+    fire(husk('cass'));
+    expect(live).toEqual({ who: 'Ivo', text: HUSK_HOLDS.ivo });
+    fire(person('rook'));
+    expect([b.active, targets().includes('rook')]).toEqual([true, false]);
+    expect(live).toEqual({ who: 'Cass', text: HUSK_HOLDS.cass });
+    b.finish();
+    r.tick(100);
+    expect(live).toEqual({ who: 'Cass', text: HUSK_HOLDS.cass });
   });
 
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {
