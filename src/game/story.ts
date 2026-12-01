@@ -123,8 +123,6 @@ export class StorySystem implements RunSystem {
   private stood21 = false;
   /** The name entry a beat asked for (its suggestion), waiting while a scene or a talk is up (P4-X17); null with none. */
   private nameAsked: string | null = null;
-  /** An old save that passed the test unnamed is owed one name entry, at the first safe moment (P4-X17). */
-  private nameOwed: boolean;
   /** The endings' movies (stage 10): an ending reached for the first time waits on its movie, which plays as any scene does. */
   readonly movies: EndingMovies;
   /** The people's view-only cards for the board (SP-6), made again only when what they read changes. */
@@ -181,7 +179,6 @@ export class StorySystem implements RunSystem {
     this.beyond = createBeyond(p.world.exit);
     p.kit.scene.add(this.beyond.group);
     this.openingSaved = openingSeen(people.state);
-    this.nameOwed = story.name === null && hasFlag(people.state, mission('test'));
     this.setAct();
   }
 
@@ -390,20 +387,16 @@ export class StorySystem implements RunSystem {
   }
 
   /**
-   * The name entry opens once it is asked for and no scene or talk is up (P4-X17): a beat's ask waits for them, and an
-   * old save that passed the test unnamed is asked once, by day in the base with no panel or fade up. It answers with a
-   * `named` input, which the name beat takes.
+   * The name entry opens once it is asked for and no scene or talk is up (P4-X17): a beat's ask waits for them. It
+   * answers with a `named` input, which act1's name.take beat keeps. Nothing asks in act 1 any more (beta stage 01):
+   * the `nameEntry` cue is the script terminal's to send (stage 07), and an old save is no longer owed a name.
    */
   private askName(c: StoryCtx): void {
     const { names, cutscene, people } = this.p;
     if (names.isOpen || cutscene.filming() || people.talkingTo !== null) return;
-    if (this.nameAsked === null && this.nameOwed && this.story.name === null && c.tp.phase === 'day' && c.player.inBase && !this.panelUp()) {
-      this.nameAsked = suggestName(c.seed);
-    }
     const suggestion = this.nameAsked;
     if (suggestion === null) return;
     this.nameAsked = null;
-    this.nameOwed = false;
     names.open(suggestion, (name) => this.queue({ kind: 'named', name }));
   }
 

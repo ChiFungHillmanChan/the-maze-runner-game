@@ -1617,7 +1617,7 @@ describe('the story wired in (Task 12)', () => {
   });
 
   // SL-10. Spec 8: "Your letter is the first letter of the name you typed. Before that day the box cannot be opened."
-  test('a Phase 3 save with the trial passed has no name: it is asked for one on its first day in the base (P4-X17), and its box is not keyed before that (SL-10)', () => {
+  test('a Phase 3 save with the trial passed has no name, and is not asked for one any more (beta stage 01); its box is not keyed without a name (SL-10)', () => {
     const old: SaveData = { ...startSave(5), cycle: 5 };
     delete old.story;
     becomeRunner(old.runner, 3, 25);
@@ -1630,22 +1630,11 @@ describe('the story wired in (Task 12)', () => {
     Object.assign(g.player, boxSite().spot);
     r.tick(0);
     r.tick();
-    expect(fakes.Names.last).toBeNull(); // not at dawn: by day
-    expect(keyUse()).toBe(false); // at the box with no letter of your own: nothing to key
     g.clock.jumpTo({ day: 6, phase: 'day', t: 5 });
     r.tick();
     r.tick();
-    const names = fakes.Names.last as { isOpen: boolean; suggestion: string | null; type(name: string): void } | null;
-    expect(names?.isOpen).toBe(true);
-    expect(names?.suggestion).toBe(suggestName(5));
-    expect(keyUse()).toBe(false);
-    names!.type('Sable');
-    r.tick();
-    expect(g.story.name).toBe('Sable');
-    expect(hasFlag(g.people, F.named)).toBe(true);
-    r.tick();
-    r.tick();
-    expect(keyUse()).toBe(true); // named: the box takes a password, S first
+    expect(fakes.Names.last).toBeNull(); // by day in the base: still no entry
+    expect(keyUse()).toBe(false); // at the box with no letter of your own: nothing to key
   });
 
   // Two runs built: 0.4 s alone, once 1.1 s cold.

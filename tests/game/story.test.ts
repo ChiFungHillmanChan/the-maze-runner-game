@@ -877,50 +877,24 @@ test('a name entry asked for during a talk or a scene waits, and opens once neit
   expect(r.names.opened).toBe(3);
 });
 
-test('an old save that passed the test unnamed is asked for a name once, at the first safe moment: by day, in the base, nothing up (P4-X17)', () => {
+test('an old save that passed the test unnamed is no longer owed a name (beta stage 01): the entry opens only when asked, and its name is kept', () => {
   const people = livePeople(newPeople());
   for (const id of ['trailer', 'arrival', 'place', 'test'] as const) setFlag(people, mission(id), 2);
   const p = probe();
-  const nameBeat = makeAct1Beats().find((b) => b.id === 'act1.name')!; // the beat the name goes to
-  const r = rig({ beats: [p.beat, nameBeat], people, tp: { day: 3, phase: 'night', t: 40 } });
-  r.step();
-  expect(r.names.opened).toBe(0); // at night
-  r.tp.phase = 'day';
-  Object.assign(r.player, westOfYard(5));
-  r.step();
-  expect(r.names.opened).toBe(0); // out of the base
+  const nameTake = makeAct1Beats().find((b) => b.id === 'act1.nameTake')!; // the beat the name goes to
+  const r = rig({ beats: [p.beat, nameTake], people, tp: { day: 3, phase: 'day', t: 40 } });
   Object.assign(r.player, cellCenter(YARD_CENTRE));
-  for (const up of [r.ui.journal, r.ui.board, r.ui.pageOverlay, r.ui.exitPanel]) {
-    up.isOpen = true;
-    r.step();
-    up.isOpen = false;
-  }
-  r.ui.blackout.active = true;
-  r.step();
-  r.ui.blackout.active = false;
-  expect(r.names.opened).toBe(0); // a menu or a fade up
-  r.cutscene.playing = 'found';
-  r.step();
-  r.cutscene.end();
-  expect(r.crowd.talkTo('rook')).toBe(true);
-  r.step();
-  r.crowd.endTalk();
-  expect(r.names.opened).toBe(0); // a scene, then a talk
+  for (let i = 0; i < 5; i++) r.step();
+  expect(r.names.opened).toBe(0);
+  // Asked (as the terminal will, stage 07): the entry opens, and the name typed is the story's.
+  p.cues.push([{ kind: 'nameEntry', suggestion: suggestName(SEED) }]);
   r.step();
   expect(r.names.opened).toBe(1);
-  expect(r.names.suggestion).toBe(suggestName(SEED));
   r.names.type('Sable');
   r.step();
   expect(p.heard.at(-1)).toContainEqual({ kind: 'named', name: 'Sable' });
   expect(r.story.name).toBe('Sable');
   expect(hasFlag(r.people, F.named)).toBe(true);
-  for (let i = 0; i < 5; i++) r.step();
-  expect(r.names.opened).toBe(1); // once
-  // A save with a name, or one short of the test, is never asked.
-  const named = rig({ beats: [], people, story: { ...newStory(), name: 'Ash' } });
-  const fresh = rig({ beats: [] });
-  for (const s of [named, fresh]) for (let i = 0; i < 3; i++) s.step();
-  expect(named.names.opened + fresh.names.opened).toBe(0);
 });
 
 test("the Husk and end cues reach the night and the run's end with the cue's own values", () => {
