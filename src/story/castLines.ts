@@ -81,7 +81,8 @@ export function leadLine(c: LeadCtx): string | null {
   switch (c.id) {
     case 'rook': {
       if (c.trust < TRUST_LOW) return S9['rook.trustlow'];
-      if (!first || !morning) return null;
+      // Day 1 starts at 12:00, 30 minutes before lunch: his first talk that day is the morning's all day (§16.3; beta 15a).
+      if (!first || !(morning || (c.day === 1 && c.phase === 'day'))) return null;
       if (unnamedCame(c.roster, c.day)) return S9['rook.unnamed'];
       if (devNote(c.dev, c.day) !== null) return S9['rook.todo_none'];
       const todo = nextTodo(c.dev, c.day, c.idles);

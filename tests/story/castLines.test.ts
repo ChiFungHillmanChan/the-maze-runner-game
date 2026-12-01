@@ -24,6 +24,11 @@ describe('the lead lines', () => {
     expect(leadLine(ctx('rook', { day: 1 }))).toBe("Board's up. Today it wants: talk to every character once.");
     expect(leadLine(ctx('rook', { trust: 20 }))).toBe("You've been doing things that get people hurt. Stop.");
     expect(leadLine(ctx('rook', { ct: LUNCH_START + 1 }))).toBeNull(); // the afternoon
+    // Day 1 starts at 12:00 (§16.3, "Rook tells you to look at the duty board"): his first talk that day is the morning's,
+    // all day; not at dusk (beta 15a).
+    expect(leadLine(ctx('rook', { day: 1, ct: LUNCH_START + 200 }))).toBe("Board's up. Today it wants: talk to every character once.");
+    expect(leadLine(ctx('rook', { day: 1, ct: LUNCH_START + 200, phase: 'dusk' }))).toBeNull();
+    expect(leadLine(ctx('pell', { day: 1, ct: LUNCH_START + 200 }))).toBeNull(); // Pell's map line stays the morning's
     const talked = newDev();
     log(talked, 2, 'talk', 'rook', 5);
     expect(leadLine(ctx('rook', { dev: talked }))).toBeNull(); // not the first talk
