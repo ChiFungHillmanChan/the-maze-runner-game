@@ -148,6 +148,14 @@ export function saveRoom(kv: KV | null, room: Room): boolean {
   return write(kv, ROOM_KEY, mergeRooms(loadRoom(kv), room));
 }
 
+/**
+ * Writes the room's placed things as `placed`, exactly (beta stage 13: a thing picked up again leaves the room, the
+ * last one too, which saveRoom's merge would keep), and the stored shelf as it is. False when storage refused.
+ */
+export function savePlaced(kv: KV | null, placed: readonly PlacedItem[]): boolean {
+  return write(kv, ROOM_KEY, { shelf: loadRoom(kv).shelf, placed: placed.slice(0, MAX_PLACED) });
+}
+
 // ---- the test record ----
 
 /** The test record in `raw`: a test number 0..MAX_TEST (0 when it does not read) and an ending id or null. */

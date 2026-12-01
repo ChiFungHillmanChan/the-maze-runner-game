@@ -34,6 +34,7 @@ import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
 import { GREY_SKY, GREY_VIEW } from '../render/grey/greySky';
 import { GreyView } from '../render/grey/greyView';
+import { roomLook } from '../render/roomView';
 import { HuskGlowLayer } from '../render/husk/glowLayer';
 import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
@@ -93,6 +94,8 @@ import { afterMovie } from './endingMovies';
 import { GameUi, type UiRun } from './gameUi';
 import { GlowFlow } from './glowFlow';
 import { GreySystem } from './grey';
+import { RoomSystem } from './roomSystem';
+import { KeepsakeCloseUp } from '../ui/keepsakeCloseUp';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { KeypadPrompt } from './keypadPrompt';
@@ -369,6 +372,8 @@ export class Game {
   readonly loadWindow: LoadWindow;
   /** The grey zone outside the outer wall (beta stage 09, game/grey): stage 08's ways out call Game.grey.enterGrey(from). */
   readonly grey: GreySystem;
+  /** Beta stage 13: your room's keepsakes and the things put down in it (game/roomSystem). */
+  readonly room: RoomSystem;
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
   /**
@@ -732,6 +737,19 @@ export class Game {
         look: new GreyView(this.view.scene),
       });
       this.systems.push(this.grey);
+      // Beta stage 13: your room (its shelves' keepsakes, their close-up, the logs put down), before the story.
+      this.room = new RoomSystem({
+        player: this.player, story: this.story, kv: opts.kv, eye: () => this.view.camera.position,
+        look: roomLook(this.view.scene, () => this.view.camera), log: (kind, subject) => this.betaLog.logEvent(kind, subject),
+        closeUp: () => (this.ui.root.ownerDocument ? new KeepsakeCloseUp(this.opts.uiRoot, this.ui.root) : null),
+        release: () => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.freeLock();
+        },
+        relock: () => this.control.requestLock(),
+      });
+      this.systems.push(this.room);
       // Beta stage 07: the lift, before the story that shares its run (makeBeats) and opens its panels.
       const release = (): void => {
         this.input.releaseAll();

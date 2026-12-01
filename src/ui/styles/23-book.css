@@ -415,3 +415,85 @@
     height: 44px;
   }
 }
+
+/* A keepsake's close-up (ui/keepsakeCloseUp; render/roomView turns the keepsake over the dimmed room): at the foot of
+   the screen, the keepsake's name in the serif, its hint typed in the dev's mono, and Put it back with its keys. Over
+   the run's HUD, which steps aside while it is up (`keepsake-up`), and under the menus. */
+.keepsake-closeup {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-closeup);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(16px + var(--safe-left));
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.keepsake-closeup-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(640px, 100%);
+  text-align: center;
+  pointer-events: auto;
+}
+
+.keepsake-closeup-name {
+  margin: 0;
+  font: 500 32px/1.15 var(--font-serif);
+  color: var(--c-dev-text);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.7);
+}
+
+.keepsake-closeup-hint {
+  min-height: 2.9em;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--c-dev-bg);
+  color: var(--c-dev-text);
+  font: 15px/1.45 var(--font-dev);
+  white-space: pre-wrap;
+}
+
+.keepsake-closeup-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.keepsake-closeup-keys {
+  color: var(--c-dev-dim);
+  font: 13px/1.2 var(--font-dev);
+}
+
+.touch-mode .keepsake-closeup-keys {
+  display: none;
+}
+
+/* The run's HUD steps aside for the close-up, as it does for a scene (14-scene-touch.css). */
+.game-ui.keepsake-up > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring, .tool-hud, .cut-plate) {
+  display: none;
+}
+
+@media (max-height: 500px) {
+  .keepsake-closeup {
+    padding-bottom: calc(10px + var(--safe-bottom));
+  }
+
+  .keepsake-closeup-box {
+    gap: 6px;
+  }
+
+  .keepsake-closeup-name {
+    font-size: 22px;
+  }
+
+  .keepsake-closeup-hint {
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+}
