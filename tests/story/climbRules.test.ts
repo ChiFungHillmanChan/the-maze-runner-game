@@ -22,12 +22,15 @@ const build = (dev: DevSave, d: number): void => {
   recordBuild(dev, note, changed);
 };
 
+/** Day `d`'s climb for the next step: a finished top walked on days 1 to 4; from day 5 a white-model wall (§9.3 step 5). */
+const rung = (dev: DevSave, d: number): void => (d >= 5 ? log(dev, day(d), 'wall', 'white') : log(dev, day(d), 'climb', 'e1'));
+
 describe('the climb ladder (spec §9.3)', () => {
   test('a step for each P1 fix, one a night: raised, spikes, the air wall, the chalk wiped, no walls', () => {
     const dev = newDev();
     expect(ladderStep(dev)).toBe(0);
     for (let d = 1; d <= 6; d++) {
-      log(dev, day(d), 'climb', 'e1');
+      rung(dev, d);
       build(dev, d);
       expect(ladderStep(dev)).toBe(Math.min(5, d));
     }
@@ -50,7 +53,7 @@ describe('the climb ladder (spec §9.3)', () => {
   test('No Walls is due the morning after the fifth fix, once a pass', () => {
     const dev = newDev();
     for (let d = 1; d <= 5; d++) {
-      log(dev, day(d), 'climb', 'e1');
+      rung(dev, d);
       build(dev, d);
     }
     expect(noWallsDue(dev, night(5, 100), -1)).toBe(false);

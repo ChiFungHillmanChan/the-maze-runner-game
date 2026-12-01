@@ -29,7 +29,9 @@ const H = CONFIG.WALL_H;
 /** Five, or `n`, P1 fixes in `dev` on nights 1..n (a walk on a finished top each day, the night's first build). */
 function fixes(dev: DevSave, n: number): void {
   for (let d = 1; d <= n; d++) {
-    appendEntry(dev, entryAt(dev, { day: d, phase: 'day', t: 100 }, 'climb', 'e1', undefined, 1));
+    // Steps 1 to 4 on a finished top; the fifth on a white-model wall (§9.3).
+    if (d >= 5) appendEntry(dev, entryAt(dev, { day: d, phase: 'day', t: 100 }, 'wall', 'white', undefined, 1));
+    else appendEntry(dev, entryAt(dev, { day: d, phase: 'day', t: 100 }, 'climb', 'e1', undefined, 1));
     const { note, changed } = runBuild(dev, { seed: SEED, day: d, build: 1, registry: new PatchRegistry() });
     recordBuild(dev, note, changed);
   }
