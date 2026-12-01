@@ -74,6 +74,11 @@ export class HuskSystem implements RunSystem {
   private noneUntil = -Infinity;
   /** A Husk is near enough to hear a call (the prompt and the mouth button show). */
   private near = false;
+  /**
+   * The plates and the ring were put away at the last draw (a scene, a pause or talk, the journal open): Q held then is
+   * not a call. The journal's own Q turns its tabs while play goes on under it.
+   */
+  private hidden = false;
   private readonly speakers: LineHusk[] = [];
   private readonly poses: PlatePose[] = [];
   private readonly text: PlateText = { plate: '', named: false, line: null, slow: false, flash: false };
@@ -219,7 +224,7 @@ export class HuskSystem implements RunSystem {
     const line = lineNow(this.lines, sp, pl.x, pl.z, this.now, this.p.story.husks.extra, this.p.seed);
     if (line) this.said.set(line.id, line);
     // The ring: open on the press, picked while held, called on the release.
-    const held = (f.input.callHeld ?? false) || (this.callRing?.touchHeld ?? false);
+    const held = !this.hidden && ((f.input.callHeld ?? false) || (this.callRing?.touchHeld ?? false));
     if (held && !this.wasHeld) this.open(views, pl);
     else if (held && this.ringFor !== null) {
       const h = views.find((v) => v.id === this.ringFor);
@@ -288,6 +293,7 @@ export class HuskSystem implements RunSystem {
       q.drawn = night.drawnAt(i);
     }
     this.plates?.update(poses, camera, night.walls, hidden, this.textOf);
+    this.hidden = hidden;
     if (hidden && this.ringFor !== null) this.close();
     const ring = this.callRing;
     if (!ring) return;

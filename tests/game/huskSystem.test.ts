@@ -171,6 +171,21 @@ describe('calling a name (§7.6, §17.8)', () => {
     expect(r.logEvent).not.toHaveBeenCalledWith('callright', expect.anything());
   });
 
+  test("Q held with the journal open (or a scene, a pause) turns the journal's tabs: no ring, no call", () => {
+    const r = nightRig();
+    r.sys.learn('ivo.tube');
+    r.sys.drawPlates(new THREE.PerspectiveCamera(), true);
+    r.sys.step(frame(r.player, { callHeld: true }));
+    expect(r.sys.ringOpen).toBe(false);
+    r.sys.step(frame(r.player));
+    r.sys.drawPlates(new THREE.PerspectiveCamera(), false);
+    r.sys.step(frame(r.player, { callHeld: true }));
+    expect(r.sys.ringOpen).toBe(true);
+    r.sys.drawPlates(new THREE.PerspectiveCamera(), true); // a scene starts: the ring closes with no call
+    r.sys.step(frame(r.player));
+    expect([r.sys.ringOpen, r.flow.husks[0].mode]).toEqual([false, expect.not.stringMatching('called')]);
+  });
+
   test("a wrong name: it lunges, 15% faster till dawn, and the log has it; a Husk out of earshot hears nothing", () => {
     const r = nightRig();
     expect(r.sys.callName(0, 'cass')).toBe('wrong');
