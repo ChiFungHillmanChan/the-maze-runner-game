@@ -164,6 +164,22 @@ test("a run day: the run's own line, until the run is done", () => {
   expect(guideFor(input({ duties: runDay, runLine: null })).source).toBe('free');
 });
 
+test("at dusk a run day's card is the evening's: the gates are closing, so the mission done at the fire leads, else the fire (the final browser pass, SM2-2)", () => {
+  const runDay = duties({ duty: null, label: null, runDay: true });
+  const dusk: TimePoint = { day: LATE, phase: 'dusk', t: 5 };
+  const line = 'Run: zone A with Mara · landmarks 0/1';
+  // By day the run is the day's work, the council open or not.
+  expect(guideFor(input({ duties: runDay, runLine: line, flags: doneThrough('exit') })).source).toBe('run');
+  // At dusk in the Yard the council's own hour has come: the card says so.
+  const g = guideFor(input({ tp: dusk, duties: runDay, runLine: line, flags: doneThrough('box') }));
+  expect([g.source, g.title, g.steps[0]?.text]).toEqual(['mission', 'The council', 'Tell Rook the way out is found, at the evening fire.']);
+  // With no mission open, the fire.
+  const free = guideFor(input({ tp: dusk, duties: runDay, runLine: line, flags: doneThrough('everyname') }));
+  expect([free.source, free.steps[0]?.text]).toEqual(['free', 'Sit by the campfire with the others']);
+  // Out in the maze at dusk the card is the way home, as before.
+  expect(guideFor(input({ tp: dusk, player: MAZE, duties: runDay, runLine: line })).source).toBe('home');
+});
+
 test('the call home: out in the maze from the last minute of day through dusk, to the nearest gate; at night, the vines', () => {
   const at = (phase: TimePoint['phase'], t: number, over: Partial<GuideInput> = {}) => guideFor(input({ tp: { day: LATE, phase, t }, player: MAZE, ...over }));
   expect(at('day', CONFIG.DAY - 61).source).toBe('free');
@@ -358,7 +374,7 @@ describe('BS-9: the card fits the hour, and stands down where the day no longer 
     // The walk: the story holds the gates and the night, and points at the exit door for the mission (beats/exit).
     const door = { x: 0, z: -400, label: 'exit door', mission: 'final' as const };
     const walk = input({ tp: dusk, held: true, story: story(null, door), flags: doneThrough('council'), duties: runDay, runLine: RUN });
-    expect(guideFor({ ...walk, held: false }).source).toBe('run'); // any other dusk of a run day
+    expect(guideFor({ ...walk, tp: DAY, held: false }).source).toBe('run'); // by day, a run day's card is the run's
     const w = guideFor(walk);
     expect([w.source, w.mission, w.title, w.target?.label]).toEqual(['mission', 'final', 'The exit', 'exit door']);
     // The stand: the gun is up, the door is open and the mission done; no objective, no place.
