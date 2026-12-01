@@ -368,7 +368,7 @@ vi.mock('../../src/render/scene', async (orig) => {
       return {
         keepSkyFog() {}, showSky() {}, renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() },
         sunDir: new THREE.Vector3(), start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {},
-        followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {}, placeEye() {},
+        followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {}, placeEye() {}, placeCamera() {}, dimLights() {},
         placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
         dispose() {}, draw: () => renderer.render(scene, camera), compile: () => renderer.compileAsync(scene, camera),
       };
@@ -448,18 +448,27 @@ export function rig(over: RigOver = {}) {
   } as unknown as GameOptions;
   const game = new Game(opts);
   const ui = fakes.Ui.last, input = fakes.Input.last;
+  // A scene films as in the browser, but its letterbox and hand-back are DOM (ui/cutscene): stood in for, as
+  // tests/game/game.test.ts's filmed() does. The scenes played are kept, in order.
+  const own = game as unknown as { showScene(f: unknown): void; hideScene(): void; handBackFade(level: number): void };
+  vi.spyOn(own, 'showScene').mockImplementation(() => {});
+  vi.spyOn(own, 'hideScene').mockImplementation(() => {});
+  vi.spyOn(own, 'handBackFade').mockImplementation(() => {});
+  const scenes: string[] = [];
   let now = 1000;
   /** One frame `ms` real milliseconds after the last. */
   const tick = (ms = 100): void => {
     now += ms;
     frames.shift()?.(now);
+    const playing = game.cutscene.playingId;
+    if (playing !== null && scenes.at(-1) !== playing) scenes.push(playing);
   };
   game.start();
   tick(0);
   tick();
 
   const r = {
-    game, kv, ui, input, reached, deaths, restarts, book, tick,
+    game, kv, ui, input, reached, deaths, restarts, book, scenes, tick,
     /** The endings reached so far, by id. */
     get ids(): BookId[] {
       return reached.map((e) => e.id);
@@ -486,7 +495,8 @@ export function rig(over: RigOver = {}) {
      * its dawn crossed by the clock (the dawn's work and save, as the bedroll's sleep has them), then the morning.
      */
     sleepTo(day: number, t = 30): void {
-      while (game.clock.day < day) {
+      for (let guard = 0; game.clock.day < day; guard++) {
+        if (guard > 2 * day + 4) throw new Error(`the clock never reached day ${day} (on day ${game.clock.day}, ${game.clock.timePoint().phase}, black ${ui.blackout.active})`);
         const d = game.clock.day;
         game.clock.jumpTo({ day: d, phase: 'night', t: PHASE_LENGTH.night - 0.05 });
         tick();
@@ -532,6 +542,14 @@ export function rig(over: RigOver = {}) {
         input.next = { forward: 1 };
         tick(ms);
       }
+    },
+    /** A black that is no ending's (a fall's flash, a cut) let come and go, as the browser's fade would: frames after. */
+    passBlack(n = 5): void {
+      for (let i = 0; i < 20 && ui.blackout.active && reached.length === 0; i++) {
+        ui.blackout.finish();
+        tick();
+      }
+      for (let i = 0; i < n; i++) tick();
     },
     /** The fade on the ending's name let come, and what the run does under it (the reload or the restart). */
     black(): string | null {
