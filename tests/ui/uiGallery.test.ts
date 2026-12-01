@@ -501,6 +501,10 @@ test("beta stage 12: the special screens, the editor and night 7's talk say the 
   expect(ed.querySelectorAll('.ed-rough').length).toBe(6); // the five walls and the door
   const talk = at('night-talk');
   expect(talk.querySelectorAll('.night-talk-reply').map((b) => b.textContent)).toEqual(['They waited for you.', "You could've told me.", 'Juno was still waiting.']);
+  // Beta 15b: on the board's paper, the dev's line in their pen, the replies the board's buttons.
+  expect(talk.querySelector('.night-talk-box .night-talk-card .night-talk-dev')).not.toBeNull();
+  expect(talk.querySelector('.night-talk-reply')?.className).toBe('duty-button night-talk-reply');
+  expect(talk.querySelector('.dev-screen-box')).toBeNull();
 });
 
 test("beta stage 11: the endings' screens show what their scene puts up, over the filming overlay", () => {

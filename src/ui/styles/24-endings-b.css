@@ -293,19 +293,58 @@
   color: var(--c-es-pink);
 }
 
-/* Night 7's talk on the board (ui/nightTalk): the dev's line, and three replies stacked. */
+/* Night 7's talk on the board (ui/nightTalk, S7.4 "Board UI, handwritten"; beta 15b): a paper card pinned to the
+   board's cork, the dev's line in their blue pen, the three replies stacked as the board's buttons, Close under it. */
+.night-talk-box {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--c-cork-edge);
+  border-radius: var(--r-1);
+  background: var(--c-cork);
+  box-shadow: var(--sh-journal-sheet);
+  outline: none;
+}
+
+.night-talk-card {
+  padding: 14px 16px;
+  border: 1px solid var(--c-cast-card-line);
+  border-radius: 2px;
+  background: var(--c-cast-card);
+  color: var(--c-ink);
+  box-shadow: var(--sh-cast-card);
+}
+
 .night-talk-dev {
   margin-bottom: 12px;
+  color: var(--c-dev-pen);
+  font: var(--font-hand);
+  font-size: 20px;
+  line-height: 1.35;
 }
 
 .night-talk-replies {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
 }
 
 .night-talk-reply {
+  margin: 0;
   text-align: left;
+}
+
+.night-talk-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.night-talk-close {
+  margin: 0;
 }
 
 .touch-input .editor-cell {
@@ -315,6 +354,19 @@
 /* Beta 15b: on a phone the grid takes the height at the left, square cells, and the head, hint and tools stand beside
    it (two buttons a row), so Done is never below the fold. */
 @media (max-height: 500px) {
+  .night-talk-box {
+    padding: 8px;
+  }
+
+  .night-talk-card {
+    padding: 10px 12px;
+  }
+
+  .night-talk-dev {
+    margin-bottom: 8px;
+    font-size: 17px;
+  }
+
   /* Beta 15b: Release's title below the last patch notes' slip (top left), which it overlapped on a phone. */
   .es-title {
     inset: calc(64px + var(--safe-top)) 0 auto 0;
@@ -365,6 +417,7 @@
 }
 
 .touch-input .night-talk-reply,
+.touch-input .night-talk-close,
 .touch-input .editor-tools .dev-button {
   min-height: 44px;
 }

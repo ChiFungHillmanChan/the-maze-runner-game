@@ -109,3 +109,14 @@ test("the title: the scenes' row stands clear of the test's number below it; a p
   const folder = rule('.title-folder');
   expect([folder.left, folder.right]).toEqual(['calc(100% + 0.12em)', 'auto']);
 });
+
+test("night 7's talk is on the board (S7.4 'Board UI, handwritten'): cork, a paper card, the dev's line in their pen", () => {
+  const box = rule('.night-talk-box');
+  expect([box.background, box.border]).toEqual(['var(--c-cork)', '1px solid var(--c-cork-edge)']);
+  const card = rule('.night-talk-card');
+  expect([card.background, card.color]).toEqual(['var(--c-cast-card)', 'var(--c-ink)']);
+  const dev = rule('.night-talk-dev');
+  expect([dev.color, dev.font]).toEqual(['var(--c-dev-pen)', 'var(--font-hand)']);
+  expect(css).not.toMatch(/\.night-talk-box[^{]*\{[^}]*--font-mono/);
+  expect(rule('.night-talk-dev', COMPACT)['font-size']).toBe('17px');
+});
