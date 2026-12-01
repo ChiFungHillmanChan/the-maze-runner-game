@@ -4,8 +4,8 @@ import { MazeVoice } from './mazeMusic';
 import { MUSIC } from './musicCue';
 import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 
-// Every sound in the game, synthesised with WebAudio: the only audio files are the base music's pieces, played once
-// decoded (decode, basePlay). AudioEngine only makes sounds; when to make them is soundscape.ts's job (ruling R16), and
+// Every sound in the game is synthesised with WebAudio except the files: the base music's pieces and the Husk's recorded
+// roars, played once decoded (decode, basePlay, setRoars). AudioEngine only makes sounds; when to make them is soundscape.ts's job (ruling R16), and
 // the music's is its director's.
 //
 // - Nothing is built until unlock(), which must run inside a user gesture: it resumes the context there (made at idle
@@ -171,7 +171,9 @@ const FADE_STOP = 6;
  * its level, and only the glide and the envelope shape it.
  *
  * A Husk's scream at pitch 1. The voice: Hz `from`, up to `peak` by `rise` s, sagging to `sag` by `sagAt` of its
- * length, falling to `to` at the end; the two saws sit `detune` cents apart. The throat: two formants [Hz, Q, level].
+ * length, falling to `to` at the end; the two saws sit `detune` cents apart, so close that their beat stays under 3 Hz
+ * at the peak (480 Hz × 8 cents is about 2.2 Hz): a slow swell, where a wider gap would beat at laugh rate an octave
+ * down. The throat: two formants [Hz, Q, level].
  * The breath: noise in a band at `raspBand` Hz, swelling from `rasp` to `raspTail` as the scream dies, and rattled by
  * the voice by ±`rattle` (the voice's own audio-rate signal, not a slow wobble).
  *
@@ -180,7 +182,7 @@ const FADE_STOP = 6;
  */
 const SHRIEK = {
   from: 210, peak: 480, rise: 0.25, sag: 400, sagAt: 0.6, to: 150,
-  detune: [-13, 11],
+  detune: [-4, 4],
   formants: [[900, 5, 0.3], [2600, 7, 0.22]] as const,
   raspBand: 1800, rasp: 0.1, raspTail: 0.18, rattle: 0.07,
   attack: 0.04, level: 0.7,
@@ -191,12 +193,12 @@ const SHRIEK = {
  * short-term max was -21.9 LUFS; the three roars at 0.7 were -13.1, -13.9 and -13.1, so 0.26 puts them at -21.7, -22.5
  * and -21.7. The retuned fallback measures -24.4: an octave down, the meter weighs it lighter.
  */
-const ROAR_LEVEL = 0.26;
+export const ROAR_LEVEL = 0.26;
 
 /**
  * Which recorded roar a scream plays, of `n`: a hash of where it stands (to a tenth of a metre) and how many screams
- * there have been, so it is the same for the same inputs but spreads over every variant, and no two in a row repeat
- * by rule alone.
+ * there have been, so it is the same for the same inputs and spreads over every variant by position and count. It is a
+ * spread, not a no-repeat rule: back-to-back screams from one spot can pick the same roar.
  */
 export function roarPick(pos: SoundPos, count: number, n: number): number {
   let h = 0x811c9dc5; // FNV-1a over the three integers' bytes
@@ -679,7 +681,7 @@ export class AudioEngine {
     if (g) this.moveDuck(g, before);
   }
 
-  /** A base piece's file as an AudioBuffer. Rejects before the graph, and never throws. */
+  /** A sound file (a base piece, a Husk roar) as an AudioBuffer. Rejects before the graph, and never throws. */
   decode(bytes: ArrayBuffer): Promise<AudioBuffer> {
     const g = this.g;
     if (!g) return Promise.reject(new Error('no audio graph yet'));

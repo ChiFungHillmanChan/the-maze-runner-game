@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Levels one piece of the base music to an even loudness and encodes it as AAC .m4a, with macOS afconvert (no ffmpeg):
+// Levels one sound file (a piece of the base music, or with --mono a Husk roar) to an even loudness and encodes it as AAC .m4a, with macOS afconvert (no ffmpeg):
 //
 //   node scripts/level-music.mjs <in> <out.m4a> [--lufs -20] [--tp -1.5] [--max 125] [--fade 2] [--kbps 96] [--start 0] [--mono]
 //

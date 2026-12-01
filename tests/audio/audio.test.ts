@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { AudioEngine, TOOLS, heartbeatBpm, roarPick } from '../../src/audio/audio';
+import { AudioEngine, ROAR_LEVEL, TOOLS, heartbeatBpm, roarPick } from '../../src/audio/audio';
 import { MUSIC } from '../../src/audio/musicCue';
 import { FakeAudioContext, FakeParam, built, forbidValueWrites, lastCtx, made, nodes, resetFake, unlockNow, type FakeNode } from './fakeAudio';
 
@@ -1213,6 +1213,11 @@ test('the fallback scream has no waver or flutter: no oscillator drives any gain
     // Neither saw's detune moves from its fixed offset.
     expect((saw.detune as FakeParam).events).toHaveLength(0);
   }
+  // The two saws sit so close that their beat is a slow swell, never a laugh: under 3 Hz at the curve's peak.
+  const peak = Math.max(...saws.flatMap((saw) => (saw.frequency as FakeParam).events.map(([, v]) => v)));
+  const [d0, d1] = saws.map((saw) => (saw.detune as FakeParam).value);
+  expect(d0).not.toBe(d1);
+  expect(peak * (2 ** (Math.abs(d1 - d0) / 1200) - 1)).toBeLessThan(3);
 });
 
 /** An engine with three recorded roars set, and the roars. */
@@ -1257,6 +1262,23 @@ test('with roars set, a scream plays one of them where it stands', () => {
   expect(Math.max(...out.events.map(([, v]) => v))).toBeGreaterThan(0);
   expect(out.settles()).toBe(0);
   expect(Math.max(...out.events.map(([, , t]) => t))).toBeLessThanOrEqual(end);
+  // The roar feeds that gain and nothing else, and the gain follows today's envelope: attack, hold to 60%, fall to 30% by 85%, 0 at the end.
+  const fed = calls(played[0], 'connect').map(([to]) => to);
+  expect(fed).toHaveLength(1);
+  expect(fed[0]).toBe(outs[0]); // identity, not deep equality: the fake nodes are proxies
+  const len = cue.length;
+  const shape = out.events.map(([method, v, t]) => [method, v, t] as const);
+  const want = [
+    ['setValueAtTime', 0, start], ['linearRampToValueAtTime', ROAR_LEVEL, start + 0.04],
+    ['setValueAtTime', ROAR_LEVEL, start + len * 0.6], ['linearRampToValueAtTime', ROAR_LEVEL * 0.3, start + len * 0.85],
+    ['linearRampToValueAtTime', 0, end],
+  ] as const;
+  expect(shape).toHaveLength(want.length);
+  shape.forEach(([method, v, t], i) => {
+    expect(method).toBe(want[i][0]);
+    expect(v).toBeCloseTo(want[i][1], 9);
+    expect(t).toBeCloseTo(want[i][2], 9);
+  });
 });
 
 test('a story scream with roars is cut by hushStory', () => {
