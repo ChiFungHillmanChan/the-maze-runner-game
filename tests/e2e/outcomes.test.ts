@@ -216,19 +216,20 @@ describe("the rescue's outcome `hurt` (spec 9.2 mission 9, 9.5 and 7.1)", () => 
   });
 });
 
-describe('the newcomer the rescue brings (spec 9.3: Tove comes at the dawn chapter 3 opens; 5.2: a wayfinder finds her at a gate at dawn)', () => {
-  /** The morning the whisperers open: Tove has come that day, and her card is up. */
-  const come = (way: Branch): PlayRig => {
-    const r = morningAfter(way);
-    expect(flagsOf(r)[cameFlag('tove')]).toBe(flagsOf(r)[mission('rescue')] + 1);
+describe('the newcomer (beta stage 04: Tove comes on day 2, the rescue or not; 5.2: a wayfinder finds her at a gate at dawn)', () => {
+  /** Day 2's morning of a New Game: Tove has come that day, and her card is up. */
+  const come = (): PlayRig => {
+    const r = newGame(SEED);
+    dayOf(r, 2);
+    expect(flagsOf(r)[cameFlag('tove')]).toBe(2);
     expect(board(r).requests.map((c) => c.id)).toContain('meettove');
     return r;
   };
 
-  test.each(['home', 'lost', 'left', 'alone'] as const)('%s: Tove has come the morning the whisperers open, and her card is up', (way) => void come(way));
+  test('Tove has come on the morning of day 2, and her card is up', () => void come());
 
   test('you are the one who greets her: she waits inside her gate with her finder, and a word with her does The newcomer', () => {
-    const r = come('home');
+    const r = come();
     const staged = r.step([], 0).stage;
     expect(staged.find((c) => c.id === 'tove')?.role).toMatchObject({ kind: 'hold', motion: 'idle' });
     expect(staged.find((c) => c.id === TOVE.finder)?.role).toMatchObject({ kind: 'hold' });
@@ -239,14 +240,12 @@ describe('the newcomer the rescue brings (spec 9.3: Tove comes at the dawn chapt
     expect(board(r).requests.map((c) => c.id)).not.toContain('meettove');
   });
 
-  test.each(['lost', 'left', 'alone'] as const)('%s: the base is told a wayfinder found her at her gate at dawn', (way) => {
-    expect(come(way).said).toContain(foundToast(TOVE));
+  test('the base is told a wayfinder found her at her gate at dawn', () => {
+    expect(come().said).toContain(foundToast(TOVE));
   });
 
-  // `home` ends as Ivo walks in, after that dawn's own work, so the newcomers' dawn never sees it: Tove comes on the day's
-  // first frame by the beat's catch-up, which tells of one who comes that very morning as the dawn does (E2E-2).
-  test('home: the base is told a wayfinder found her at her gate at dawn', () => {
-    expect(come('home').said).toContain(foundToast(TOVE));
+  test.each(['home', 'lost', 'left', 'alone'] as const)('%s: the rescue changes nothing: she came on day 2', (way) => {
+    expect(flagsOf(morningAfter(way))[cameFlag('tove')]).toBe(2);
   });
 });
 

@@ -1,0 +1,111 @@
+import type { TimePoint } from '../core/clock';
+import { npcDef, type NpcId } from '../people/cast';
+import {
+  arrive, cutFor, dropFromRoster, fillUnnamed, presence, rosterOf, unnamedSlotOf, waitReserve, type RosterSave,
+} from '../people/roster';
+import type { PeopleSim } from '../people/sim';
+import type { PeopleState } from '../people/state';
+import { LEAVE_SECS, cutHandler } from '../story/cast';
+import { absOf, buildTime, ctOf } from '../story/devlog';
+import type { PatchRegistry } from '../story/patches';
+import { BOARD_LINES } from '../story/script/s18';
+import type { RunSystem } from './system';
+
+// The cast (beta stage 04): the roster of ten over the pool, as the run plays it. It sets rule P5's handler (the
+// nightly cut, story/cast), keeps the people the roster leaves out out of the base (the nine cut before the test from
+// day 1, and anyone cut, once they have walked to the lift), lets the unnamed character's actor in, fills each emptied
+// slot with the unnamed character at the next dawn, and makes the board's cuts. The roster itself rides on the people
+// block (people/roster), so a save holds it and a rollback restores it.
+
+export interface CastHost {
+  people: PeopleState;
+  /** The people's sim, whose `absent` hook the cast wraps (after the runner's and the story's). */
+  sim: Pick<PeopleSim, 'absent'>;
+  /** The dev log's patch registry: P5's handler is the cast's. */
+  registry: Pick<PatchRegistry, 'set'>;
+  timePoint(): TimePoint;
+}
+
+/** The name a person goes by on the board, in a talk and over their head: the unnamed character's actor is "Unnamed". */
+export function castName(r: RosterSave, id: NpcId): string {
+  return unnamedSlotOf(r, id) >= 0 ? BOARD_LINES.unnamed : npcDef(id).name;
+}
+
+export class CastSystem implements RunSystem {
+  /** Heard when the roster changes (a cut, an unnamed character's coming, an arrival): the board redraws. */
+  onChange: (() => void) | null = null;
+
+  constructor(private readonly host: CastHost) {
+    host.registry.set('P5', cutHandler({
+      people: () => host.people,
+      cut: (id, day) => {
+        dropFromRoster(host.people, id, day, 'rule', buildTime(day, 1));
+        this.onChange?.();
+      },
+      nameOf: (id) => npcDef(id).name,
+    }));
+    const before = host.sim.absent;
+    host.sim.absent = (id, day, cs) => {
+      const r = this.roster;
+      switch (presence(r, id, day)) {
+        case 'routine': return before(id, day, cs);
+        case 'in': return false;
+        case 'out': return !this.walkingOut(r, id, day, cs);
+      }
+    };
+  }
+
+  /** The run's roster. */
+  get roster(): RosterSave {
+    return rosterOf(this.host.people);
+  }
+
+  /** Whether `id` is the unnamed character now (their actor): faceless, named "Unnamed", every line "(unwritten)". */
+  isUnnamed(id: NpcId): boolean {
+    return unnamedSlotOf(this.roster, id) >= 0;
+  }
+
+  /** The name `id` goes by now. */
+  nameOf(id: NpcId): string {
+    return castName(this.roster, id);
+  }
+
+  /**
+   * The board's Cut (beta §7.5): `id` is cut now. With someone waiting they take the slot at once (cutFor); else the slot
+   * is empty until the unnamed character comes at the next dawn. The next 21:00 build prints it. False: not on it.
+   */
+  cutOnBoard(id: NpcId): boolean {
+    const tp = this.host.timePoint(), when = absOf(tp.day, ctOf(tp)), r = this.roster;
+    const ok = r.waiting !== null ? cutFor(this.host.people, id, tp.day, when) : dropFromRoster(this.host.people, id, tp.day, 'board', when);
+    if (ok) this.onChange?.();
+    return ok;
+  }
+
+  /** The board's Wait: the one waiting sits with the reserves. */
+  waitOnBoard(): void {
+    if (this.roster.waiting === null) return;
+    waitReserve(this.roster);
+    this.onChange?.();
+  }
+
+  /** Stage 07's hook: someone back from `_cut/` today; 'full' when they wait for the board's Cut… or Wait. */
+  arrive(id: NpcId): 'slot' | 'full' {
+    const out = arrive(this.roster, id, this.host.timePoint().day);
+    this.onChange?.();
+    return out;
+  }
+
+  onDawn(cycle: number): void {
+    if (fillUnnamed(this.roster, cycle + 1) > 0) this.onChange?.();
+  }
+
+  dispose(): void {
+    this.onChange = null;
+  }
+
+  /** Whether `id`, cut, is still walking to the lift at `cs` of `day` (beats/leaving walks them). */
+  private walkingOut(r: RosterSave, id: NpcId, day: number, cs: number): boolean {
+    const now = absOf(day, cs);
+    return r.cuts.some((c) => c.id === id && c.at !== undefined && now >= c.at && now < c.at + LEAVE_SECS);
+  }
+}

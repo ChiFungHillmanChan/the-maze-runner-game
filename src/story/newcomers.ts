@@ -6,7 +6,8 @@ import { mission, type MissionId } from './ids';
 import type { Flags } from './missions';
 import { GATE_NAMES } from './targets';
 
-// The newcomers (spec 9.3): the two who come to the base after the start, Tove and Arlo. Each comes by progress or by
+// The newcomers (spec 9.3): the two who come to the base after the start, Tove and Arlo; in the beta only one on the
+// roster comes (people/roster: Tove, on day 2), Arlo being one of the nine cut before the test. Each comes by progress or by
 // day, whichever is first: the morning after their mission is done, or their own day (`arrivesOn`). The night before,
 // they lie out in the maze beyond their gate; at dawn their finder brings them in. Pure: when, where and what is said.
 
@@ -23,7 +24,7 @@ export interface Newcomer {
 }
 
 export const NEWCOMERS: readonly Newcomer[] = [
-  { id: 'tove', after: 'rescue', finder: 'cass', gate: 'S', mission: 'meettove' },
+  { id: 'tove', after: 'rescue', finder: 'mara', gate: 'S', mission: 'meettove' }, // beta: day 2, found by Mara (Cass is cut before the test)
   { id: 'arlo', after: 'kill', finder: 'oren', gate: 'W', mission: 'meetarlo' },
 ];
 

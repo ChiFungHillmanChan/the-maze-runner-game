@@ -1,5 +1,6 @@
 import { cellCenter } from '../../core/grid';
 import { cameFlag, isAlive } from '../../people/lives';
+import { onRoster, rosterOf } from '../../people/roster';
 import type { Spot } from '../../people/places';
 import { hasFlag, setFlag } from '../../people/state';
 import type { Beat, Pt, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryTarget } from '../beat';
@@ -46,6 +47,9 @@ function greeting(c: StoryCtx, n: Newcomer): boolean {
   return came !== undefined && c.tp.day === came && c.tp.phase === 'day' && c.tp.t < GREET_UNTIL && !hasFlag(c.people, metFlag(n));
 }
 
+/** The newcomers the roster holds a slot for (beta stage 04): one cut before the test never comes. */
+const due = (c: StoryCtx): readonly Newcomer[] => NEWCOMERS.filter((n) => onRoster(rosterOf(c.people), n.id));
+
 /** The newcomers: due by progress or by day, out the night before, found at dawn, greeted at the gate. */
 export function newcomersBeat(): Beat {
   const nights = new Map<Newcomer['id'], Night>();
@@ -64,7 +68,7 @@ export function newcomersBeat(): Beat {
 
   /** The dawn ending cycle `cycle`: a newcomer due by the coming day is found, and the base is told. */
   function dawn(c: StoryCtx, cycle: number, out: StoryCue[]): void {
-    for (const n of NEWCOMERS) {
+    for (const n of due(c)) {
       if (hasFlag(c.people, cameFlag(n.id))) continue;
       const due = dueDay(n, c.people.story.flags);
       if (due > cycle + 1) continue;
@@ -88,7 +92,7 @@ export function newcomersBeat(): Beat {
   function step(c: StoryCtx, inputs: readonly StoryInput[], cues: StoryCue[]): void {
     for (const input of inputs) if (input.kind === 'dawn') dawn(c, input.cycle, cues);
     const flags = c.people.story.flags;
-    for (const n of NEWCOMERS) {
+    for (const n of due(c)) {
       const came = cameFlag(n.id);
       // The catch-up, for old saves and chapter starts: one already due came on their day, untold. One who comes this
       // very morning waits at the gate, so the base is told as the dawn tells it: their mission was done after that
@@ -109,7 +113,7 @@ export function newcomersBeat(): Beat {
 
   function stage(c: StoryCtx): readonly StageCall[] {
     const calls: StageCall[] = [];
-    for (const n of NEWCOMERS) {
+    for (const n of due(c)) {
       if (newcomerOut(n, c.people.story.flags, c.tp)) {
         const cell = nightOf(c, n).cell;
         if (cell !== null) calls.push({ id: n.id, role: { kind: 'hold', spot: { ...cellCenter(cell), yaw: 0 }, motion: 'lie' } });
@@ -124,7 +128,7 @@ export function newcomersBeat(): Beat {
 
   /** On their first day, the guide points at the newcomer waiting inside the gate: not by name, which they have not given yet. */
   function hud(c: StoryCtx): Partial<StoryHud> {
-    for (const n of NEWCOMERS) {
+    for (const n of due(c)) {
       if (!greeting(c, n)) continue;
       const [them] = greetSpots(n);
       return { target: aim(slots.get(n.id)!, them.x, them.z, 'The newcomer') };

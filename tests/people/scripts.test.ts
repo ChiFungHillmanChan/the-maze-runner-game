@@ -265,9 +265,9 @@ test("a new game's first talk with anyone is their intro, in whatever act it com
       }
     }
   }
-  // The arrivals come in the later acts: Tove in the first two, Arlo in any of the first three.
+  // The arrivals come in the later acts: Tove in the first (day 2, the beta's roster), Arlo in any of the first three.
   const acts = (id: NpcId) => actStates().filter((st) => npcDef(id).arrivesOn! >= st.from).map((st) => st.act);
-  expect(acts('tove')).toEqual([1, 2]);
+  expect(acts('tove')).toEqual([1]);
   expect(acts('arlo')).toEqual([1, 2, 3]);
 });
 

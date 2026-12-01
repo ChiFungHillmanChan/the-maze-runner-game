@@ -37,6 +37,8 @@ export interface RosterCut {
   id: NpcId;
   day: number;
   how: 'rule' | 'board';
+  /** When, in the dev log's seconds (story/devlog absOf): the build's 21:00, or the moment on the board. */
+  at?: number;
 }
 
 export interface RosterSave {
@@ -97,7 +99,12 @@ export function readRoster(raw: unknown): RosterSave {
   const out = slots.map((s, i): RosterSlot => s ?? { who: take(ROSTER_START[i]) ? ROSTER_START[i] : null, since: 1 });
   const ids = (x: unknown): NpcId[] => (Array.isArray(x) ? x.filter(isId) : []);
   const cuts = Array.isArray(raw.cuts)
-    ? raw.cuts.flatMap((c): RosterCut[] => (isObject(c) && isId(c.id) && isDay(c.day) ? [{ id: c.id, day: c.day, how: c.how === 'board' ? 'board' : 'rule' }] : []))
+    ? raw.cuts.flatMap((c): RosterCut[] => {
+      if (!isObject(c) || !isId(c.id) || !isDay(c.day)) return [];
+      const cut: RosterCut = { id: c.id, day: c.day, how: c.how === 'board' ? 'board' : 'rule' };
+      if (typeof c.at === 'number' && Number.isFinite(c.at) && c.at >= 0) cut.at = c.at;
+      return [cut];
+    })
     : [];
   const reserves = ids(raw.reserves).filter(take);
   const waiting = isId(raw.waiting) && take(raw.waiting) ? raw.waiting : null;
@@ -158,15 +165,16 @@ export function presence(r: RosterSave, id: NpcId, day: number): 'routine' | 'in
 }
 
 /**
- * Cuts `id` from the roster on `day` (`how`: the rule at a build, or the board): their slot empties with the CUT stamp,
- * the cut is kept, and the flag `dropped.<id>` is set on `s`. False (nothing changed) for someone not in a slot.
+ * Cuts `id` from the roster on `day` (`how`: the rule at a build, or the board; `when`: the dev log's seconds): their
+ * slot empties with the CUT stamp, the cut is kept, and the flag `dropped.<id>` is set on `s`. False (nothing changed)
+ * for someone not in a slot.
  */
-export function dropFromRoster(s: PeopleSave, id: NpcId, day: number, how: RosterCut['how']): boolean {
+export function dropFromRoster(s: PeopleSave, id: NpcId, day: number, how: RosterCut['how'], when?: number): boolean {
   const r = rosterOf(s);
   const at = slotOf(r, id);
   if (at < 0) return false;
   r.slots[at] = { who: null, since: day, cut: { id, day } };
-  r.cuts.push({ id, day, how });
+  r.cuts.push(when === undefined ? { id, day, how } : { id, day, how, at: when });
   s.story.flags[`${DROPPED_FLAG}${id}`] = Math.max(1, day);
   return true;
 }
@@ -213,11 +221,11 @@ export function waitReserve(r: RosterSave): void {
   r.waiting = null;
 }
 
-/** "Cut…" for the one waiting: `id` is cut on the board on `day` and the one waiting takes their slot at once. */
-export function cutFor(s: PeopleSave, id: NpcId, day: number): boolean {
+/** "Cut…" for the one waiting: `id` is cut on the board on `day` (at `when`) and the one waiting takes their slot at once. */
+export function cutFor(s: PeopleSave, id: NpcId, day: number, when?: number): boolean {
   const r = rosterOf(s);
   const at = slotOf(r, id), next = r.waiting;
-  if (at < 0 || next === null || !dropFromRoster(s, id, day, 'board')) return false;
+  if (at < 0 || next === null || !dropFromRoster(s, id, day, 'board', when)) return false;
   r.slots[at] = { who: next, since: day };
   r.waiting = null;
   return true;

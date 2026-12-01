@@ -1,0 +1,99 @@
+import { describe, expect, test, vi } from 'vitest';
+import type { TimePoint } from '../../src/core/clock';
+import type { NpcId } from '../../src/people/cast';
+import { arrive, rosterOf } from '../../src/people/roster';
+import { livePeople, newPeople, setFlag } from '../../src/people/state';
+import { CastSystem } from '../../src/game/cast';
+import { LEAVE_SECS } from '../../src/story/cast';
+import { PHASE_START, absOf, appendEntry, buildTime, entryAt, newDev } from '../../src/story/devlog';
+import { PatchRegistry, runBuild } from '../../src/story/patches';
+
+
+// Beta stage 04 (cast), task 5: the roster as the run plays it (game/cast).
+
+function stand(tp: TimePoint = { day: 1, phase: 'day', t: 100 }) {
+  const people = livePeople(newPeople());
+  setFlag(people, 'came.tove', 2);
+  const before = vi.fn((id: NpcId) => id === 'tove'); // the old rules: say Tove is away
+  const sim = { absent: before as (id: NpcId, day: number, cs: number) => boolean };
+  const registry = new PatchRegistry();
+  const clock = { tp };
+  const cast = new CastSystem({ people, sim, registry, timePoint: () => clock.tp });
+  const changed = vi.fn();
+  cast.onChange = changed;
+  return { people, sim, registry, cast, clock, changed };
+}
+
+const NIGHT = PHASE_START.night;
+
+describe('who is in the base', () => {
+  test('the nine off the roster are out from day 1; the ten follow the old rules', () => {
+    const { sim } = stand();
+    for (const id of ['arlo', 'wren', 'fen', 'ewan', 'bram', 'juno', 'oren', 'cass', 'ivo'] as const) expect(sim.absent(id, 1, 100), id).toBe(true);
+    expect(sim.absent('rook', 1, 100)).toBe(false);
+    expect(sim.absent('tove', 1, 100)).toBe(true); // the old rule's answer, kept
+  });
+
+  test("a reserve is in, whatever the old rules say", () => {
+    const { sim, people } = stand();
+    rosterOf(people).reserves.push('juno');
+    expect(sim.absent('juno', 1, 100)).toBe(false);
+  });
+});
+
+describe('the nightly cut', () => {
+  test("P5 is the cast's: day 3's build cuts the one with no word two days, who walks out, then is gone", () => {
+    const { people, registry, sim, changed } = stand({ day: 3, phase: 'night', t: 0 });
+    const d = newDev();
+    for (const day of [2, 3]) for (const id of ['rook', 'mara', 'pell', 'hollis', 'lio', 'tamsin', 'sol', 'dace', 'tove'] as const) {
+      appendEntry(d, entryAt(d, { day, phase: 'day', t: 50 }, 'talk', id));
+    }
+    const { note } = runBuild(d, { seed: 1, day: 3, build: 1, registry });
+    expect(note.lines.map((l) => l.text).slice(0, 2)).toEqual(['REMOVED  Kit. (0 interactions, 2 days)', 'ADDED    Unnamed character ×1']);
+    expect(people.story.flags['dropped.kit']).toBe(3);
+    expect(changed).toHaveBeenCalled();
+    const at = buildTime(3, 1) - absOf(3, 0); // cycle seconds of the cut
+    expect(sim.absent('kit', 3, at)).toBe(false); // walking to the lift
+    expect(sim.absent('kit', 3, at + LEAVE_SECS - 1)).toBe(false);
+    expect(sim.absent('kit', 3, at + LEAVE_SECS)).toBe(true);
+    expect(sim.absent('kit', 4, 100)).toBe(true);
+    expect(at).toBeGreaterThanOrEqual(NIGHT);
+  });
+
+  test('the next dawn brings the unnamed character, played by the first free of the nine, from that day', () => {
+    const { people, cast, sim, changed } = stand();
+    const r = rosterOf(people);
+    r.slots[3] = { who: null, since: 3, cut: { id: 'kit', day: 3 } };
+    r.cuts.push({ id: 'kit', day: 3, how: 'rule', at: buildTime(3, 1) });
+    cast.onDawn(3);
+    expect(r.slots[3]).toEqual({ who: 'unnamed', since: 4, cut: { id: 'kit', day: 3 } });
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(sim.absent('arlo', 3, 100)).toBe(true);
+    expect(sim.absent('arlo', 4, 0)).toBe(false);
+    expect([cast.isUnnamed('arlo'), cast.nameOf('arlo'), cast.nameOf('rook')]).toEqual([true, 'Unnamed', 'Rook']);
+    cast.onDawn(4);
+    expect(changed).toHaveBeenCalledTimes(1); // nothing new
+  });
+});
+
+describe("the board's cuts", () => {
+  test('a cut on the board is now, stamped, and printed at the next build', () => {
+    const { people, cast, clock } = stand({ day: 6, phase: 'day', t: 200 });
+    expect(cast.cutOnBoard('pell')).toBe(true);
+    expect(rosterOf(people).cuts).toEqual([{ id: 'pell', day: 6, how: 'board', at: absOf(6, 200) }]);
+    expect(cast.cutOnBoard('pell')).toBe(false); // gone already
+    clock.tp = { day: 6, phase: 'night', t: 0 };
+  });
+
+  test('with someone waiting, Cut… gives them the slot at once; Wait sends them to the reserves', () => {
+    const { people, cast } = stand({ day: 5, phase: 'day', t: 100 });
+    expect(cast.arrive('juno')).toBe('full');
+    expect(cast.cutOnBoard('lio')).toBe(true);
+    expect(rosterOf(people).slots[5]).toEqual({ who: 'juno', since: 5 });
+    expect(cast.arrive('cass')).toBe('full');
+    cast.waitOnBoard();
+    expect([rosterOf(people).reserves, rosterOf(people).waiting]).toEqual([['cass'], null]);
+    arrive(rosterOf(people), 'bram', 5);
+    expect(rosterOf(people).waiting).toBe('bram');
+  });
+});

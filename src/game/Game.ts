@@ -64,6 +64,7 @@ import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
+import { CastSystem } from './cast';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { MISSED_REACH, holdOnWall, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
@@ -325,6 +326,8 @@ export class Game {
   readonly cutscene: CutscenePlayer;
   /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
   readonly storySystem: StorySystem;
+  /** The roster of ten over the pool (beta stage 04, game/cast): the nightly cut, the unnamed character, the board's cuts. */
+  readonly cast: CastSystem;
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
   /**
@@ -691,6 +694,9 @@ export class Game {
         keypad: this.keypad,
       }, this.story);
       this.systems.push(this.storySystem);
+      // Beta stage 04: the roster, after the story, whose absent hook it wraps.
+      this.cast = new CastSystem({ people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint() });
+      this.systems.push(this.cast);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
