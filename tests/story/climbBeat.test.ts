@@ -51,7 +51,9 @@ function rig(flags: Record<string, number> = { [mission('memkit')]: 5 }, people:
       } as unknown as StoryCtx;
       const cues: StoryCue[] = [];
       beat.step(c, inputs, cues);
-      for (const cue of cues) if (cue.kind === 'place') Object.assign(r.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw });
+      for (const cue of cues) {
+        if (cue.kind === 'place') Object.assign(r.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw }, cue.level ? { pitch: 0 } : {});
+      }
       r.last = { cues, uses: beat.uses!(c), rules: { ...beat.rules!(c) }, hud: beat.hud!(c), stage: beat.stage!(c), props: beat.props!(c) };
       return r.last;
     },
@@ -229,11 +231,13 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     r.step('day', [], 3);
     expect(r.last!.hud.meter!.value).toBeCloseTo(full - 3 / ROUTE.grip);
     let out = r.step();
+    expect(r.player.pitch).toBeGreaterThan(1); // hanging, the look is steeply up at the mark it reached for
     for (let i = 0; i < 260 && out.rules.perch; i++) out = r.step();
-    expect(out.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: climbSite() }, says(KIT_FALL)]);
+    // NG-3: the black is up at once, so the drop to the ground is never on show, and you land looking level.
+    expect(out.cues).toEqual([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, says(KIT_FALL)]);
     onTheGround(out);
     expect(out.uses).toEqual([]);
-    expect([r.player.x, r.player.z]).toEqual([site.x, site.z]);
+    expect([r.player.x, r.player.z, r.player.yaw, r.player.pitch]).toEqual([site.x, site.z, site.yaw, 0]);
     // Winded: nothing at the foot until the breath is back, and then the route from its first mark.
     expect(r.step('day', [climb], WINDED - 1)).toMatchObject({ cues: [], uses: [] });
     onTheGround(r.last);
@@ -298,7 +302,7 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     r.look(2, 4);
     let out = r.last!;
     for (let i = 0; i < 12 && out.rules.perch; i++) out = r.step('day', [MISSED], 0.1);
-    expect(out.cues.slice(-3)).toEqual([{ kind: 'cut' }, { kind: 'place', spot: climbSite() }, says(KIT_FALL)]);
+    expect(out.cues.slice(-3)).toEqual([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, says(KIT_FALL)]);
     onTheGround(out);
     expect([r.player.x, r.player.z]).toEqual([site.x, site.z]);
   });
@@ -357,7 +361,8 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     r.start();
     r.up(0, 6);
     const out = r.step('dusk');
-    expect(out.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: climbSite() }, says(KIT_DUSK)]);
+    expect(out.cues).toEqual([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, says(KIT_DUSK)]);
+    expect(r.player.pitch).toBe(0);
     onTheGround(out);
     expect(r.step('night', [climb])).toMatchObject({ cues: [], uses: [] });
     onTheGround(r.last);

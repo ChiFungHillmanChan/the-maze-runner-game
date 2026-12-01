@@ -539,7 +539,8 @@ export class Game {
           this.stoodUp = list.length > 0;
         },
         huskDown: (id) => this.night.stand(id, null),
-        cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
+        // With no fade out the veil starts black (Blackout.start): what the cue places in this step is never on show (NG-3).
+        cut: (atOnce) => void this.ui.blackout.start(atOnce ? 0 : CUT_FADE, () => {}, null),
         // Stage 7: the box's keypad, and ending 6's black and one shot.
         keypad: this.keypad,
         lastBullet: () => this.lastBullet(),

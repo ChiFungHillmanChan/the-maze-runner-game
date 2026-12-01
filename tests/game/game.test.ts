@@ -5186,8 +5186,8 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
     for (let i = 0; i < 12; i++) r.tick(100);
     expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
     for (let i = 0; i < 260 && !b.active; i++) r.tick(100); // hanging there until the arms give
-    expect(start.mock.calls).toEqual([[0.12, expect.any(Function), null]]); // the story's cut: CUT_FADE, no title
-    expect([g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([site.x, site.z, undefined]);
+    expect(start.mock.calls).toEqual([[0, expect.any(Function), null]]); // the story's cut, black at once (NG-3), no title
+    expect([g.player.x, g.player.z, g.player.pitch, g.storySystem.rules().perch]).toEqual([site.x, site.z, 0, undefined]);
     b.finish();
     r.tick(100);
     expect([eye(), meter(), r.ui.use]).toEqual([WALKING, null, null]); // on the ground, winded: the route is shut for a breath
@@ -5199,6 +5199,42 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
       r.tick(100);
     }
     expect(g.player.z).toBeGreaterThan(site.z + 1);
+  });
+
+  test('NG-3: a fall, and dusk, are under the black from their first frame: the drop to the ground is never on show, and you land at the foot looking level', () => {
+    for (const how of ['fall', 'dusk'] as const) {
+      const veil = { level: 0, set(v: number): void { this.level = v; }, caption(): void {} };
+      fakes.black.make = () => new RealBlackout(veil);
+      const { r, g, press, up, eye } = climbRig();
+      const b = r.ui.blackout as unknown as RealBlackout;
+      /** Each frame drawn: how high the eye is, and how black the veil over it. */
+      const shown: { eye: number; veil: number }[] = [];
+      const draw = r.renderer.render;
+      r.renderer.render = () => {
+        draw();
+        shown.push({ eye: eye(), veil: veil.level });
+      };
+      press();
+      up(0, 2);
+      for (let i = 0; i < 12; i++) r.tick(100);
+      expect([eye(), b.active], how).toEqual([WALKING + perchOf(2).y, false]);
+      expect(g.player.pitch, how).toBeGreaterThan(0.5); // the look is up the wall
+      shown.length = 0;
+      if (how === 'dusk') g.clock.jumpTo({ day: 3, phase: 'dusk', t: 1 });
+      for (let i = 0; i < 260 && !b.active; i++) r.tick(100); // hanging until the arms give, or the one step dusk takes
+      expect(b.active, how).toBe(true);
+      // The frame the fall is in: the eye is on the ground already, and it is drawn under a veil that is fully black.
+      expect(shown.at(-1), how).toEqual({ eye: WALKING, veil: 1 });
+      // Until the black lifts, no frame shows the ground through a veil part-way up; when it lifts you are at the foot, level.
+      const fell = shown.length - 1;
+      for (let i = 0; i < 40 && veil.level === 1; i++) r.tick(1000 / 60);
+      for (const f of shown.slice(fell, -1)) expect(f, how).toEqual({ eye: WALKING, veil: 1 });
+      expect(shown.slice(0, fell).every((f) => f.veil === 0 && f.eye > WALKING + 1), how).toBe(true); // and none before it
+      expect([g.player.x, g.player.z, g.player.yaw, g.player.pitch], how).toEqual([site.x, site.z, site.yaw, 0]);
+      for (let i = 0; i < 200 && b.active; i++) r.tick(1000 / 60);
+      expect([b.active, veil.level, eye()], how).toEqual([false, 0, WALKING]);
+      g.stop();
+    }
   });
 
   test('dusk on the wall puts you at the foot, and from the truck\'s seat there is no way onto it', () => {

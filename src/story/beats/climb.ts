@@ -65,9 +65,13 @@ export function climbBeat(): Beat {
     climb = null;
     onWall = NO_RULES;
   };
-  /** Put at the foot under a cut, with Kit's word for why: a fall, or dusk. */
+  /**
+   * Put at the foot under a cut, with Kit's word for why: a fall, or dusk. The perch is gone in this same step, so the
+   * black is up at once: the eye's drop of up to 28 m is never on show. And you land looking level, not up the wall
+   * as you hung (NG-3).
+   */
   const putDown = (c: StoryCtx, out: StoryCue[], text: string): void => {
-    out.push({ kind: 'cut' }, { kind: 'place', spot: climbSite() }, say(c, text));
+    out.push({ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, say(c, text));
     off();
   };
 

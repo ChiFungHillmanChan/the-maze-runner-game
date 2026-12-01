@@ -146,7 +146,8 @@ export type StoryCue =
   | { kind: 'say'; who: NpcId | null; text: string }
   | { kind: 'toast'; text: string }
   | { kind: 'sound'; id: StorySound; at?: Pt }
-  | { kind: 'place'; spot: Spot }
+  /** The player put on `spot`, facing its way. With `level` the look is put on the horizon too (a fall from the wall: NG-3). */
+  | { kind: 'place'; spot: Spot; level?: true }
   | { kind: 'page'; page: number }
   | { kind: 'coreDoor' }
   | { kind: 'removeHusk'; id: number }
@@ -162,8 +163,11 @@ export type StoryCue =
   | { kind: 'husks'; stand: readonly HuskStand[] }
   /** One stood Husk sinks (NightFlow.stand(id, null)). */
   | { kind: 'huskDown'; id: number }
-  /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
-  | { kind: 'cut' }
+  /**
+   * A short cut to black: a person shot at the exit is never shown falling (spec 10.6). With `atOnce` it is black from
+   * this very frame, not after its short fade: for a `place` in the same batch that must never be seen (NG-3).
+   */
+  | { kind: 'cut'; atOnce?: true }
   /** `who`'s Husk was shot at the exit: the endings book keeps it, so the journal can show what it held (spec 6.2). */
   | { kind: 'freed'; who: HuskOwner }
   /**

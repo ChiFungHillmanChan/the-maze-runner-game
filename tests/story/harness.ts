@@ -503,6 +503,7 @@ export class StoryRig {
       case 'place':
         this.at(cue.spot.x, cue.spot.z);
         this.player.yaw = cue.spot.yaw;
+        if (cue.level) this.player.pitch = 0;
         break;
       case 'end':
         this.ending = cue.ending;

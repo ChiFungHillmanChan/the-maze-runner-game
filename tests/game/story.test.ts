@@ -912,6 +912,20 @@ test("stage 6's cues reach their parts: ignite, the stood Husks, one sunk, and t
   expect(r.parts.cut).toHaveBeenCalledExactlyOnceWith();
 });
 
+test('NG-3: a cut that is black at once tells its part so, and a place that lands level puts the look on the horizon; plain ones do as they did', () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  Object.assign(r.parts.player, { pitch: 1.1 });
+  p.cues.push([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: { x: 3, z: -4, yaw: 0.5 }, level: true }]);
+  r.step();
+  expect(r.parts.cut).toHaveBeenCalledExactlyOnceWith(true);
+  expect(r.parts.player).toMatchObject({ x: 3, z: -4, yaw: 0.5, pitch: 0 });
+  Object.assign(r.parts.player, { pitch: 0.7 });
+  p.cues.push([{ kind: 'place', spot: { x: 5, z: -6, yaw: 1 } }]);
+  r.step();
+  expect(r.parts.player).toMatchObject({ x: 5, z: -6, yaw: 1, pitch: 0.7 }); // the gun line's place: the look left as it was
+});
+
 test('a host lacking the stage 6 parts does nothing on their cues', () => {
   const lacking = {} as unknown as StoryParts;
   for (const cue of [{ kind: 'ignite', id: 'root.0' }, { kind: 'husks', stand: [] }, { kind: 'huskDown', id: 1 }, { kind: 'cut' }] as const) {
