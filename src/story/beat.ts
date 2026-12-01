@@ -95,7 +95,9 @@ export type StoryUseKind =
   // Beta stage 05: on a wall top, sit and stand; a log taken and put down on a stack; Mara asked for gloves.
   | 'topSit' | 'topStand' | 'stackTake' | 'stackPlace' | 'askGloves'
   // Beta stage 06: a place a Husk's name is learned, looked at closer (story/huskNames).
-  | 'nameRead';
+  | 'nameRead'
+  // Beta stage 08: the door tool taken in vault 2 and used on a wall, and the `// TODO` cell's Write door walked out of.
+  | 'toolTake' | 'doorMake' | 'writeOut';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }

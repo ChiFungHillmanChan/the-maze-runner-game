@@ -9,6 +9,7 @@ import type { Layout } from '../core/layout';
 import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
 import { gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
+import { sideKey } from '../core/wallEdits';
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
 import { yardGround } from './base/ground';
@@ -22,6 +23,7 @@ import type { NearDetail } from './maze/nearDetail';
 import { mazeLayout, type IvyFace } from './maze/pure/layout';
 import { CAP_H, CAP_W, pieceGeo, wallGeo } from './maze/shapes';
 import { EXIT_DOOR } from './props';
+import { ringLookOf, ringMaterials, type RingLook } from './ringLooks';
 import { mixHex } from './sky';
 import { TEXTURE_METRES, type Textures } from './textures';
 
@@ -88,6 +90,12 @@ export interface MazeMeshes {
   pieces: { shift: Piece[]; gateLeaves: Piece[]; vaultDoors: Piece[]; coreDoor: Piece; locks: ReadonlyMap<number, Piece> };
   /** The pieces that moved in the last applyPoses: positions (x, z), the shift walls', gate leaves', doors' and locks'. */
   moving: Piece[];
+  /**
+   * Beta stage 08: every static wall's instance by where it stands (a fixed wall by its edge, an outer one by its
+   * core/wallEdits sideKey), with its ring look; and what render/worldLooks needs to lay a wall of its own (the static
+   * wall's shape, the stone of the run's look and its shadow).
+   */
+  walls: { edge: ReadonlyMap<number, WallRef>; side: ReadonlyMap<number, WallRef>; geo: THREE.BufferGeometry; look: MazeLook };
   /** Indexed like `world.vaults`: the warning glyph over each door (ruling R17). */
   vaultGlyphs: VaultGlyph[];
   /** The plaque over the core door, a plain ring on it, glowing steady. */
@@ -98,6 +106,14 @@ export interface MazeMeshes {
    * them; its dispose frees the run's layout map with it.
    */
   near: NearDetail;
+}
+
+/** A static wall's instance: its mesh, its slot, its ring look (render/ringLooks), and its matrix as built. */
+export interface WallRef {
+  mesh: THREE.InstancedMesh;
+  index: number;
+  look: RingLook;
+  matrix: THREE.Matrix4;
 }
 
 /**
@@ -189,11 +205,24 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   group.add(buildFloor(look), buildYardGrass(tex));
 
   const staticGeo = wallGeo(VISUAL_LEN, T, H, true);
-  const fixedC = wallInstances(staticGeo, look, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls'), fixed = fixedC.meshes;
+  // Beta stage 08 (spec §3): the fixed walls by ring look, the stone ones first, so m.fixed[0] is the stone's.
+  const fixedLooks = fixedEdges.map((e) => ringLookOf(...edgeCells(e), world.seed, e));
+  const fixedC = lookInstances(staticGeo, look, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), fixedLooks, 'fixedWalls'), fixed = fixedC.meshes;
   const finished = { at: fixedC.at, is: fixedEdges.map((e) => !isWhite(...edgeCells(e))), raised: false };
 
-  const bounds = wallInstances(staticGeo, look, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), 'boundaryWalls');
+  // The outer wall is the white model all round.
+  const bounds = lookInstances(staticGeo, look, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), boundarySides.map(() => 'white'), 'boundaryWalls');
   const boundary = bounds.meshes;
+  const refOf = (c: Chunked, i: number, lk: RingLook): WallRef => {
+    const { chunk, index } = c.at[i], mesh = c.meshes[chunk], matrix = new THREE.Matrix4();
+    mesh.getMatrixAt(index, matrix);
+    return { mesh, index, look: lk, matrix };
+  };
+  const walls = {
+    edge: new Map(fixedEdges.map((e, i) => [e, refOf(fixedC, i, fixedLooks[i])])),
+    side: new Map(boundarySides.map((b, i) => [sideKey(b.cell, b.side), refOf(bounds, i, 'white')])),
+    geo: staticGeo, look,
+  };
   const exitAt = bounds.at[boundarySides.findIndex((s) => s.cell === world.exit.cell && s.side === world.exit.side)];
   const exitWall = { mesh: boundary[exitAt.chunk], index: exitAt.index, matrix: new THREE.Matrix4() };
   exitWall.mesh.getMatrixAt(exitWall.index, exitWall.matrix);
@@ -284,7 +313,7 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
     ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]), look.near,
   );
   return {
-    group, fixed, finished, boundary, exitDoorway, exitWall, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [],
+    group, fixed, finished, boundary, exitDoorway, exitWall, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [], walls,
     vaultGlyphs, coreGlyph, near: look.near,
   };
 }
@@ -604,17 +633,55 @@ function scaleUVs(g: THREE.BufferGeometry, su: number, sv: number): void {
  * line so overlaps never share a face.
  */
 function wallInstances(geo: THREE.BufferGeometry, look: MazeLook, boxes: WallBox[], sectors: number[], name: string): Chunked {
-  const walls = chunkedInstances(geo, look.materials.wall, boxes.length, (i, o) => {
-    const b = boxes[i];
-    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
-    const parity = Math.abs(Math.round((b.line === 'x' ? cx : cz) / CELL)) % 2;
-    o.position.set(cx, 0, cz);
-    o.rotation.y = b.line === 'z' ? Math.PI / 2 : 0;
-    o.scale.z = STATIC_T[parity] / T;
-  }, { name, castShadow: true, receiveShadow: true });
+  const walls = chunkedInstances(geo, look.materials.wall, boxes.length, (i, o) => placeStatic(boxes[i], o), { name, castShadow: true, receiveShadow: true });
   tintAll(walls, look, sectors.map(wallColor));
   for (const mesh of walls.meshes) mesh.customDepthMaterial = look.wallDepth;
   return walls;
+}
+
+/**
+ * Static walls on `boxes` in their ring looks (render/ringLooks, beta stage 08): the stone as wallInstances lays it, then
+ * the missing ring's flat colour (the look's tint of the zone, no relief), the checker and the white model (white), each
+ * across the chunks; one Chunked with every mesh, its `at` in the boxes' order. Every wall casts with the look's depth.
+ */
+function lookInstances(
+  geo: THREE.BufferGeometry, look: MazeLook, boxes: WallBox[], sectors: number[], looks: readonly RingLook[], name: string,
+): Chunked {
+  const order: RingLook[] = ['stone', 'missing', 'checker', 'white'];
+  const mats = ringMaterials();
+  const out: Chunked = { meshes: [], at: new Array(boxes.length) };
+  for (const lk of order) {
+    const idx = looks.flatMap((l, i) => (l === lk ? [i] : []));
+    if (idx.length === 0) continue;
+    const sub = lk === 'stone'
+      ? wallInstances(geo, look, idx.map((i) => boxes[i]), idx.map((i) => sectors[i]), name)
+      : plainInstances(geo, lk === 'missing' ? mats.missing : lk === 'checker' ? mats.checker : mats.white, look, idx.map((i) => boxes[i]),
+        lk === 'missing' ? idx.map((i) => look.materials.tint(wallColor(sectors[i]), new THREE.Color())) : null, `${name}.${lk}`);
+    const offset = out.meshes.length;
+    out.meshes.push(...sub.meshes);
+    idx.forEach((i, j) => (out.at[i] = { chunk: sub.at[j].chunk + offset, index: sub.at[j].index }));
+  }
+  return out;
+}
+
+/** Static walls on `boxes` in `mat`, placed as wallInstances places them, tinted `tints` (white with none). */
+function plainInstances(
+  geo: THREE.BufferGeometry, mat: THREE.Material, look: MazeLook, boxes: WallBox[], tints: readonly THREE.Color[] | null, name: string,
+): Chunked {
+  const walls = chunkedInstances(geo, mat, boxes.length, (i, o) => placeStatic(boxes[i], o), { name, castShadow: true, receiveShadow: true });
+  const white = new THREE.Color(1, 1, 1);
+  walls.at.forEach(({ chunk, index }, i) => walls.meshes[chunk].setColorAt(index, tints?.[i] ?? white));
+  for (const mesh of walls.meshes) mesh.customDepthMaterial = look.wallDepth;
+  return walls;
+}
+
+/** A static wall on `b`: centred on its box, turned along its line, its thickness alternating along the line. */
+function placeStatic(b: WallBox, o: THREE.Object3D): void {
+  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+  const parity = Math.abs(Math.round((b.line === 'x' ? cx : cz) / CELL)) % 2;
+  o.position.set(cx, 0, cz);
+  o.rotation.y = b.line === 'z' ? Math.PI / 2 : 0;
+  o.scale.z = STATIC_T[parity] / T;
 }
 
 /**

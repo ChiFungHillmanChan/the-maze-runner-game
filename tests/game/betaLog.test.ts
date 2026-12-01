@@ -166,6 +166,13 @@ describe('what it is told', () => {
     ]);
   });
 
+  test('shut in a vault, a catch by nothing is the vault\'s (beta stage 08: §7.3)', () => {
+    const s = stand();
+    s.into(maze[3]);
+    s.log.caught(null);
+    expect(s.log.dev.log.filter((e) => e.kind === 'caught').map((e) => e.subject)).toEqual(['vault']);
+  });
+
   test('a later stage\'s label is cut to a log label, never thrown', () => {
     const s = stand();
     s.log.logEvent('room', 'a long name with a newline\nand far more than forty characters in it');

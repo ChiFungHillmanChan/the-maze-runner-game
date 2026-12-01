@@ -7,6 +7,7 @@ import { BOOK_IDS, F, mission, outcomeFlag, readPinId, type BookId, type PinId }
 import { copyClimb, copyClimbKept, newClimb, newClimbKept, readClimb, readClimbKept, type ClimbKept, type ClimbSave } from './climbSave';
 import { copyHuskRun, newHuskRun, readHuskRun, type HuskRun } from './huskRun';
 import { cleanName } from './names';
+import { copyWorldSave, newWorldSave, readWorldSave, type WorldSave } from './worldSave';
 
 // What the story keeps in a save: the types, the blank one, a lenient read, a copy, and the marks an older save is given.
 
@@ -50,12 +51,15 @@ export interface StorySave {
   climbKept: ClimbKept;
   /** The run's Husks (beta stage 06, story/huskRun): the people cut this run (NPC_11+) and each Husk's catches. */
   husks: HuskRun;
+  /** The world's (beta stage 08, story/worldSave): sealed shortcuts, door-tool doors, the door tool, the base raided. */
+  world: WorldSave;
 }
 
 export function newStory(): StorySave {
   return {
     name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null,
     outRow: 0, tube: null, test: 0, idles: 0, opener: null, climb: newClimb(), climbKept: newClimbKept(), husks: newHuskRun(),
+    world: newWorldSave(),
   };
 }
 
@@ -143,6 +147,7 @@ export function readStory(raw: unknown): StorySave {
   out.climb = readClimb(raw.climb);
   out.climbKept = readClimbKept(raw.climbKept);
   out.husks = readHuskRun(raw.husks);
+  out.world = readWorldSave(raw.world);
   return out;
 }
 
@@ -165,6 +170,7 @@ export function copyStory(s: StorySave): StorySave {
     climb: copyClimb(s.climb),
     climbKept: copyClimbKept(s.climbKept),
     husks: copyHuskRun(s.husks),
+    world: copyWorldSave(s.world),
   };
 }
 

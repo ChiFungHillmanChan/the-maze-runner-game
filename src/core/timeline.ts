@@ -5,6 +5,7 @@ import { planThrough, type Layout } from './layout';
 import { vaultOpensOn } from './rules';
 import { wallsForState, type RunWalls } from './shiftWalls';
 import type { Vault } from './vaults';
+import { applyEdits } from './wallEdits';
 
 const WAVES = CONFIG.WAVE_TIMES.length;
 /** Vault doors open with wave 2 and close with wave 3. */
@@ -250,11 +251,11 @@ export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>):
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
   const locks = blockingLocksAt(layout, tp);
-  const opts = { gatesClosed: gatePoseAt(tp, run.gatesHeld) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks };
+  const opts = { gatesClosed: gatePoseAt(tp, run.gatesHeld) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks, edits: run.edits };
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], opts);
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {
     if (pose[sw.id] > 0 && pose[sw.id] < 1) for (const e of sw.edges) walls[e] = 1;
   }
-  return walls;
+  return applyEdits(walls, run.edits);
 }

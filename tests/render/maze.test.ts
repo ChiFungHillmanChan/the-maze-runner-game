@@ -18,6 +18,7 @@ import { DRAWN_SETS, MAZE_DRAWN_SETS } from '../../src/render/gfx/paint/sets';
 import { PAINT_FLAT } from '../../src/render/gfx/painters';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
+import { ringMaterials } from '../../src/render/ringLooks';
 import { MAZE_ADDED_CALLS_HIGH } from '../../src/render/maze/compose';
 import { IVY_W as FAR_IVY_W, ivyReach } from '../../src/render/maze/farIvy';
 import { NEAR_MESH } from '../../src/render/maze/nearDetail';
@@ -142,7 +143,7 @@ describe('chunked walls', () => {
     const kinds = { fixed: m.fixed, boundary: m.boundary, ivy: m.ivy, grooves: m.grooves, shift: m.shift.meshes };
     for (const [kind, meshes] of Object.entries(kinds)) {
       expect(meshes.length, kind).toBeGreaterThan(1);
-      const chunks = new Set<number>();
+      const chunks = new Set<string>();
       for (const mesh of meshes) {
         expect(mesh.isInstancedMesh).toBe(true);
         expect(mesh.count).toBeGreaterThan(0);
@@ -154,9 +155,10 @@ describe('chunked walls', () => {
           expect(mesh.boundingSphere!.containsPoint(p)).toBe(true);
         }
         expect(own.size, `${kind} ${mesh.name}`).toBe(1);
-        const [k] = own;
-        expect(chunks.has(k), `${kind}: two meshes in chunk ${k}`).toBe(false);
-        chunks.add(k);
+        // One mesh a chunk for each material (beta stage 08: the static walls are laid in their ring looks, a set each).
+        const [k] = own, slot = `${k}:${(mesh.material as THREE.Material).uuid}`;
+        expect(chunks.has(slot), `${kind}: two meshes in chunk ${k}`).toBe(false);
+        chunks.add(slot);
       }
     }
   });
@@ -186,8 +188,11 @@ describe('maze meshes', () => {
       expect(p.z).toBeCloseTo(edgeCenter(e).z);
       mesh.getColorAt(index, c);
       const [a, b] = edgeCells(e);
-      // The same colour as before, through the look's tint (M11 as amended): a cast of the zone on grey stone.
-      expectTint(c, isYard(a) || isYard(b) ? YARD_WALL : SECTORS[sectorOfCell(a)].wallColor, `edge ${e}`);
+      // The stone and the missing ring: the same colour as before, through the look's tint (M11 as amended): a cast of
+      // the zone on grey stone. The checker and the white model (beta stage 08) are white under their own colours.
+      const look = m.walls.edge.get(e)!.look;
+      if (look === 'checker' || look === 'white') expect([c.r, c.g, c.b], `edge ${e}`).toEqual([1, 1, 1]);
+      else expectTint(c, isYard(a) || isYard(b) ? YARD_WALL : SECTORS[sectorOfCell(a)].wallColor, `edge ${e}`);
     });
     // The Yard's grey has no zone's cast: its tint is none of theirs.
     const yard = tintOf(YARD_WALL);
@@ -220,7 +225,10 @@ describe('maze meshes', () => {
 
   test('the maze is drawn in look C\'s stone: walls, shift walls, gates, doors, locks, plaques, the doorway and the floor', () => {
     const plaques = [...m.vaultGlyphs, m.coreGlyph].flatMap((g) => [g.group, g.inner]).map((g) => g.children[0] as THREE.Mesh);
-    for (const mesh of [m.fixed[0], m.boundary[0], m.shift.meshes[0], m.gateLeaves[0], m.vaultDoors[0], m.coreDoor, m.locks.mesh, m.exitDoorway, ...plaques]) {
+    // The outer wall is the white model (beta stage 08, render/ringLooks), its shape the static walls'.
+    for (const mesh of m.boundary) expect(mesh.material, mesh.name).toBe(ringMaterials().white);
+    expect(m.boundary[0].geometry.getAttribute('aPart')).toBeDefined();
+    for (const mesh of [m.fixed[0], m.shift.meshes[0], m.gateLeaves[0], m.vaultDoors[0], m.coreDoor, m.locks.mesh, m.exitDoorway, ...plaques]) {
       expect((mesh.material as THREE.Material).customProgramCacheKey(), mesh.name).toMatch(/^mz:/);
       expect(mesh.geometry.getAttribute('aPart'), mesh.name).toBeDefined();
     }
@@ -239,7 +247,7 @@ describe('maze meshes', () => {
     const key = (mesh: THREE.Mesh) => (mesh.material as THREE.Material).customProgramCacheKey();
     const wall = key(m.fixed[0]), riding = key(m.shift.meshes[0]);
     expect(wall).not.toBe(riding);
-    for (const mesh of [...m.boundary, m.exitDoorway, m.vaultGlyphs[0].group.children[0] as THREE.Mesh]) expect(key(mesh), mesh.name).toBe(wall);
+    for (const mesh of [m.exitDoorway, m.vaultGlyphs[0].group.children[0] as THREE.Mesh]) expect(key(mesh), mesh.name).toBe(wall);
     for (const mesh of [...m.gateLeaves, ...m.vaultDoors, m.coreDoor, m.locks.mesh]) expect(key(mesh), mesh.name).toBe(riding);
     // A fixed wall's shadow stands its plinth back where its face is bare (F-8): the look's depth material, on every static wall.
     const depth = m.fixed[0].customDepthMaterial!;
@@ -980,7 +988,7 @@ describe('a run\'s own look (Review Focus 5)', () => {
       expect(differ, `seed ${world.seed}`).toBe(0);
     }
     // Every stone of a run reads its own map: walls, shift walls, a gate, a lock, the doorway, the curtains.
-    for (const mesh of [a.fixed[0], a.boundary[0], a.shift.meshes[0], a.gateLeaves[0], a.locks.mesh, a.exitDoorway, a.ivy[0]]) {
+    for (const mesh of [a.fixed[0], a.shift.meshes[0], a.gateLeaves[0], a.locks.mesh, a.exitDoorway, a.ivy[0]]) {
       expect(uniformsOf(mesh.material as THREE.Material).tLayout.value, mesh.name).toBe(ma);
     }
     let freedA = 0, freedB = 0, depthFreed = 0;
