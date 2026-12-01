@@ -90,6 +90,7 @@ export type ShotName =
   | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
   | 'guide-day' | 'guide-dusk' | 'guide-night'
   | 'tp-wall' | 'tp-orbit' | 'tp-arrival' | 'tp-trailer' | 'tp-climb'
+  | 'lift-close' | 'lift-load'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number];
 
@@ -312,6 +313,15 @@ export type GuideView = (typeof GUIDE_VIEWS)[number];
 export const TP_VIEWS = ['tp-wall', 'tp-orbit', 'tp-arrival', 'tp-trailer', 'tp-climb'] as const satisfies readonly ShotName[];
 
 /**
+ * Part 3's lift close-ups (base detail), shot in first person on any page: from LIFT_AT, in the clear north-west quarter,
+ * looking at the hatch low, the winch in front, the headframe, the sheave and the car behind them. lift-close is day 7
+ * once the car is up and its crates are set by the hatch; lift-load is the car's last stretch up, with its load lashed
+ * inside and the wheels turned mid-run. Appended after TP_VIEWS; shot before the ending's views, as every view is
+ * (shotOrder).
+ */
+export const LIFT_VIEWS = ['lift-close', 'lift-load'] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -338,6 +348,7 @@ export const SHOTS: readonly ShotName[] = [
   ...PART_C_VIEWS,
   ...GUIDE_VIEWS,
   ...TP_VIEWS,
+  ...LIFT_VIEWS,
 ];
 
 /**
@@ -1733,6 +1744,14 @@ const CAGE_RISING: TimePoint = { day: 7, phase: 'day', t: 66 };
 /** By the fields, looking at field1 over its near edge; and by the hatch, looking at it. */
 const FIELDS_AT = { x: 26, z: -23, toX: 30, toZ: -34 };
 const CAGE_AT = { x: -4, z: 8 };
+/** The lift's close-ups stand in the clear north-west quarter, off both cross paths, 7 m from the hatch (the origin). */
+export const LIFT_AT = { x: -4.5, z: -5.5 };
+
+/** Day 7 at `t` s into the day, then you at LIFT_AT facing the hatch, the eye a little above level (the shaft's top in frame). */
+const liftAt = (t: number): View => async (game) => {
+  await jump(game, { day: 7, phase: 'day', t });
+  stand(game, LIFT_AT.x, LIFT_AT.z, yawToward(LIFT_AT.x, LIFT_AT.z, 0, 0), 0.12);
+};
 
 /** Every bed bare, counted; then every bed `stage`: the fields' first draw of it. Puts the beds back bare after. */
 const fieldsAs = (stage: 'sown' | 'ripe'): View => async (game) => {
@@ -3289,6 +3308,9 @@ function views(): Record<ShotName, View> {
     'tp-arrival': thirdOnly(asked, tpScene('arrival', 'tp-arrival')),
     'tp-trailer': thirdOnly(asked, tpScene('trailer', 'tp-trailer')),
     'tp-climb': thirdOnly(asked, tpScene('arrival', 'tp-climb')),
+    // The lift's (LIFT_VIEWS): the car up with its crates by the hatch, and its last stretch up with the load lashed in.
+    'lift-close': liftAt(CONFIG.CAGE.riseAt + CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 20),
+    'lift-load': liftAt(CONFIG.CAGE.riseAt + CONFIG.CAGE.hatch + 0.875 * CONFIG.CAGE.liftSeconds),
   };
 }
 
