@@ -5,6 +5,7 @@ import { fill } from '../story/patches';
 import type { MessageId } from '../story/script/s8';
 import { BOARD_LINES } from '../story/script/s18';
 import { plainLine } from '../story/script/s9';
+import { scrub } from './scrub';
 
 // The duty board (beta spec §5, §17.5–§17.6): a cork board in the mission board's Lantern & Paper shell, read at the
 // board by the kitchen. Four paper tags (Today, Patch notes, Roster, Message); on night 6, once asked, the question
@@ -154,7 +155,7 @@ export class DutyBoardPanel {
       const el = div(doc, 'duty-todo');
       el.append(div(doc, 'duty-todo-head', card.head), ...card.lines.map((l) => {
         const line = div(doc, `duty-todo-line${l.done ? ' done' : ''}${l.ticked ? ' ticked' : ''}`);
-        line.append(div(doc, 'duty-tick', l.ticked ? TICK : ''), div(doc, 'duty-todo-text', l.text));
+        line.append(div(doc, 'duty-tick', l.ticked ? TICK : ''), div(doc, 'duty-todo-text', scrub(l.text)));
         return line;
       }));
       parts.push(el);
@@ -165,13 +166,14 @@ export class DutyBoardPanel {
       row.append(div(doc, 'mission-board-text', line));
       parts.push(row);
     }
+    if (view.scrap !== null) parts.push(div(doc, 'duty-scrap', view.scrap)); // beta stage 10: the box's code, as the board has it
     return parts;
   }
 
   private notes(doc: Document, view: DutyBoardView): HTMLElement[] {
     return view.notes.map((n) => {
       const slip = div(doc, 'duty-slip');
-      slip.append(div(doc, 'duty-slip-head', n.header), ...n.lines.map((l) => div(doc, `duty-slip-line${l.mine ? ' mine' : ''}`, l.text)));
+      slip.append(div(doc, 'duty-slip-head', n.header), ...n.lines.map((l) => div(doc, `duty-slip-line${l.mine ? ' mine' : ''}`, scrub(l.text)))); // beta stage 10: blank squares
       return slip;
     });
   }
@@ -216,7 +218,7 @@ export class DutyBoardPanel {
     parts.push(grid);
     if (r.reserves.length > 0) {
       const strip = div(doc, 'duty-reserves');
-      strip.append(div(doc, 'duty-reserves-label', BOARD_LINES.waiting), ...r.reserves.map((n) => div(doc, 'duty-reserve', n)));
+      strip.append(div(doc, 'duty-reserves-label', BOARD_LINES.waiting), ...r.reserves.map((n) => div(doc, 'duty-reserve', scrub(n))));
       parts.push(strip);
     }
     return parts;
@@ -232,7 +234,7 @@ export class DutyBoardPanel {
         this.draw(view);
       })
       : div(doc, cls);
-    if (c.name !== null) el.append(div(doc, 'duty-card-name', c.name));
+    if (c.name !== null) el.append(div(doc, 'duty-card-name', scrub(c.name)));
     if (c.job !== null) el.append(div(doc, 'duty-card-job', c.job));
     if (c.stamp !== null) el.append(div(doc, 'duty-stamp', c.stamp));
     if (c.kind === 'empty') el.append(div(doc, 'duty-pin'));
@@ -250,7 +252,7 @@ export class DutyBoardPanel {
     }));
     const pinned = m.pinned.map((p) => {
       const el = div(doc, 'duty-msg');
-      el.append(div(doc, 'duty-msg-text', p.text));
+      el.append(div(doc, 'duty-msg-text', scrub(p.text)));
       if (p.reply !== null) el.append(div(doc, 'duty-reply', p.reply));
       return el;
     });

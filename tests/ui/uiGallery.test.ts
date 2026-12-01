@@ -4,6 +4,8 @@ import { CONFIG } from '../../src/config';
 import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_DEV_LINE, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED, mountSettings } from '../../src/dev/uiGalleryFixtures';
 import type { Settings } from '../../src/core/save';
 import { slotLabel } from '../../src/ui/menus';
+import { deletedNow as scrubNow } from '../../src/ui/scrub';
+import { BOARD_LINES } from '../../src/story/script/s18';
 
 // The UI gallery's screens (src/dev/uiGalleryFixtures.ts) mount their real classes without throwing, and never touch
 // the browser's storage. This project has no DOM library, so the screens mount into a small DOM of the test's own below:
@@ -421,7 +423,8 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'dialogue', 'cutscene',
     'dev-caption', 'dev-opening', 'patch-slip',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-log', 'journal-endings', 'pen',
-    'page', 'board', 'board-today', 'board-notes', 'board-roster', 'board-cut', 'board-message', 'board-question', 'exit', 'husk-plates', 'call-ring', 'fade-caught', 'rotate',
+    'page', 'board', 'board-today', 'board-notes', 'board-roster', 'board-cut', 'board-message', 'board-question', 'exit', 'husk-plates', 'call-ring',
+    'tool-lowered', 'tool-raised', 'box-keypad', 'board-deleted', 'fade-caught', 'rotate',
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);
@@ -533,4 +536,27 @@ test('the duty board screens (beta stage 04): each tag, the cut confirm up, and 
   const q = at('board-question');
   expect(q.querySelector('.duty-q-choice.on')?.textContent).toBe('I want to help you finish it.');
   expect(q.querySelector('.duty-q-reason')?.textContent).toBe("Kit got cut on day 3. The roster can't take everyone back.");
+});
+
+test('the delete tool screens (beta stage 10): lowered and raised, the keypad half keyed, a deleted name blanked, the MICO scrap', () => {
+  const at = (id: string, touch = false): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, touch);
+  const low = at('tool-lowered');
+  expect(low.querySelector('.tool-hud')?.classList.contains('raised')).toBe(false);
+  expect(low.querySelector('.tool-shots')?.textContent).toBe('shots 20');
+  expect(low.querySelector('.tool-hint')?.textContent).toBe('X · raise');
+  const up = at('tool-raised');
+  expect(up.querySelector('.tool-hud')?.classList.contains('raised')).toBe(true);
+  expect([up.querySelector('.tool-aim')?.textContent, up.querySelector('.tool-hint')?.textContent]).toEqual(['Kit', 'Click to delete · X · lower']);
+  const upTouch = at('tool-raised', true);
+  expect([upTouch.querySelector('.tool-toggle')?.textContent, upTouch.querySelector('.tool-fire')?.textContent]).toEqual(['Lower', 'Delete']);
+  expect(upTouch.querySelector('.tool-hint')?.hidden).toBe(true);
+  const pad = at('box-keypad');
+  expect(pad.querySelectorAll('.box-keypad-cell').map((c) => c.textContent)).toEqual(['L', 'I', '', '']);
+  const board = at('board-deleted');
+  const lines = board.querySelectorAll('.duty-slip').map((s) => s.textContent).join(' ');
+  expect(lines).toContain('REMOVED  □□□□. (deleted)');
+  expect(lines).not.toContain('Mara');
+  expect(at('board-today').querySelector('.duty-scrap')?.textContent).toBe(BOARD_LINES.box);
+  // The blanking is the board's alone: the next screen shows every name.
+  expect(scrubNow()).toEqual([]);
 });

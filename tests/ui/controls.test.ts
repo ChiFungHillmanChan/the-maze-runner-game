@@ -88,9 +88,19 @@ test('a duty step to the beat has its own row after the cookhouse: press as the 
   expect(row(TOUCH_CONTROLS, 'Use (to the beat)')!.action).toBe(action);
 });
 
+test("the delete tool's rows (beta stage 10): X and a click, Raise / Lower and Delete, in S18's words, on no debug key", () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
+  const keys = KEY_GROUPS.find((g) => g.title === 'The delete tool')!.rows, touch = TOUCH_GROUPS.find((g) => g.title === 'The delete tool')!.rows;
+  expect(keys.map((r) => [r.caps, r.title])).toEqual([[['X'], 'Raise or lower the delete tool'], [['Click'], 'Delete what the ring is on']]);
+  expect(touch.map((r) => [r.caps, r.title])).toEqual([[['Raise', 'Lower'], 'Raise or lower the delete tool'], [['Delete'], 'Delete what the ring is on']]);
+  expect(row(GAME_CONTROLS, 'X')!.action).toMatch(/^Raise or lower the delete tool, /);
+  expect(row(TOUCH_CONTROLS, 'Delete')!.action).toMatch(/^Delete what the ring is on, /);
+  expect(Object.keys(DEBUG_CONTROLS)).not.toContain('X'); // G is the debug god mode: the tool keeps clear of it
+});
+
 test('settings shows the debug keys only with ?debug=1', () => {
   const titles = [
-    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel',
+    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'The delete tool', 'Game', 'Map pen', 'At the exit panel',
     'In the truck', "At the box's keypad", 'With the gun',
   ];
   expect(keyGroups(false).map((g) => g.title)).toEqual(titles);
@@ -264,7 +274,7 @@ describe('the Settings tables', () => {
   });
 
   test('the groups a player looks for, in order, the same on a keyboard and on touch', () => {
-    const titles = ['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game'];
+    const titles = ['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'The delete tool', 'Game']; // beta stage 10: the tool
     expect(KEY_GROUPS.map((g) => g.title)).toEqual(titles);
     expect(TOUCH_GROUPS.map((g) => g.title)).toEqual(titles);
     for (const g of [...KEY_GROUPS, ...TOUCH_GROUPS]) expect(g.rows.length).toBeGreaterThan(1);
@@ -408,26 +418,26 @@ describe('the controls a player meets late: the gun, the truck, the box keypad a
   });
 
   test("the box's keypad: the letters, Backspace, Enter and Esc, each beside the pad's own button", () => {
-    expect(KEYPAD_LENGTH).toBe(5);
+    expect(KEYPAD_LENGTH).toBe(4); // beta stage 10: LICO
     expect(KEYPAD_CONTROLS.map((c) => c.keys)).toEqual(['A–Z', `Backspace or ${BACK}`, `Enter or ${KEY_IT}`, `Esc or ${STEP_AWAY}`]);
     expect(TOUCH_KEYPAD_CONTROLS.map((c) => c.keys)).toEqual(['Tap a letter', BACK, KEY_IT, STEP_AWAY]);
     // What each key does on the open pad (keypadKey), and the row that says so.
     expect(keypadKey('a', 'AB')).toMatchObject({ code: 'ABA', submit: null, cancel: false });
-    expect(action(KEYPAD_CONTROLS, 'A–Z')).toBe('Type a letter, five in all. You can click the letters on the pad instead');
+    expect(action(KEYPAD_CONTROLS, 'A–Z')).toBe('Type a letter, four in all. You can click the letters on the pad instead');
     expect(keypadKey('Backspace', 'AB').code).toBe('A');
-    expect(keypadKey('Enter', 'ABCDE').submit).toBe('ABCDE');
-    expect(keypadKey('Enter', 'ABCD').submit).toBeNull();
+    expect(keypadKey('Enter', 'ABCD').submit).toBe('ABCD');
+    expect(keypadKey('Enter', 'ABC').submit).toBeNull();
     expect(keypadKey('Escape', 'AB').cancel).toBe(true);
     const rows: [string, string, string][] = [
       [`Backspace or ${BACK}`, BACK, 'Take the last letter back'],
-      [`Enter or ${KEY_IT}`, KEY_IT, 'Try the five letters. Nothing happens until all five are in'],
+      [`Enter or ${KEY_IT}`, KEY_IT, 'Try the four letters. Nothing happens until all four are in'],
       [`Esc or ${STEP_AWAY}`, STEP_AWAY, 'Leave the box as it is'],
     ];
     for (const [keys, tap, says] of rows) {
       expect(action(KEYPAD_CONTROLS, keys)).toBe(says);
       expect(action(TOUCH_KEYPAD_CONTROLS, tap)).toBe(says);
     }
-    expect(action(TOUCH_KEYPAD_CONTROLS, 'Tap a letter')).toBe('Put it in the next cell, five in all');
+    expect(action(TOUCH_KEYPAD_CONTROLS, 'Tap a letter')).toBe('Put it in the next cell, four in all');
   });
 
   test('the mission board leads the Missions table: read at the duty board, a card pinned, and put away', () => {

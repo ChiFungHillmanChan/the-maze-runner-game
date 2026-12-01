@@ -97,6 +97,8 @@ import { buildGrass, type GrassUniforms } from '../../src/render/base/grass';
 import { Surfaces } from '../../src/render/gfx/surfaces';
 import { fakeRenderer } from '../render/fakeRenderer';
 import { RIG_BONES, synthBody } from '../render/synthBody';
+import { day1Save } from '../../src/game/carry';
+import { TODO_EXTRA } from '../../src/story/script/s18';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
 // layer (GameUi), the input and the pointer lock (Input, RunControl), the WebGL scene kit and the soundscape. A frame
@@ -591,6 +593,8 @@ function rig(over: {
   armMusic?: () => boolean; reload?: DeathReload; first?: boolean; book?: EndingsBook; hooks?: Partial<GameOptions['hooks']>; body?: PlayerBody; settings?: Settings;
   /** The session's day-1 wait and a New Game's opening black (beta stage 01); a rig has neither unless asked. */
   testStart?: boolean; opening?: string;
+  /** What a Continue opens on (beta stage 10, game/buildGuard): the broken maze or a week late. */
+  broken?: 'dc' | 'late';
 } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: the save each death handed it to reload. */
@@ -636,7 +640,7 @@ function rig(over: {
   const audio = over.audio ?? new Proxy({}, { get: () => () => {} });
   const opts = {
     uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, reload: over.reload ?? null, body: over.body,
-    testStart: over.testStart, opening: over.opening, settings: over.settings ?? SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
+    testStart: over.testStart, opening: over.opening, broken: over.broken ?? null, settings: over.settings ?? SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
     music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
     hooks: {
       menuOpen: () => false, onPause() {},
@@ -919,8 +923,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the story, the cast, the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(15);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(17);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -1753,8 +1757,8 @@ describe('the story wired in (Task 12)', () => {
     expect(g.people.story.flags[F.boxSet]).toBe(3);
   });
 
-  // SL-10. Spec 8: "Your letter is the first letter of the name you typed. Before that day the box cannot be opened."
-  test('a Phase 3 save with the trial passed has no name, and is not asked for one any more (beta stage 01); its box is not keyed without a name (SL-10)', () => {
+  // SL-10 retired (beta stage 10): the box's code is LICO, with no letter of your own, so a nameless run keys it too.
+  test('a Phase 3 save with the trial passed has no name, and is not asked for one any more (beta stage 01); its box is keyed all the same (beta stage 10)', () => {
     const old: SaveData = { ...startSave(5), cycle: 5 };
     delete old.story;
     becomeRunner(old.runner, 3, 25);
@@ -1771,7 +1775,7 @@ describe('the story wired in (Task 12)', () => {
     r.tick();
     r.tick();
     expect(fakes.Names.last).toBeNull(); // by day in the base: still no entry
-    expect(keyUse()).toBe(false); // at the box with no letter of your own: nothing to key
+    expect(keyUse()).toBe(true); // at the box: LICO has no letter of your own
   });
 
   // Two runs built: 0.4 s alone, once 1.1 s cold.
@@ -6184,5 +6188,81 @@ describe('third person', () => {
     expect(cams.at(-1)).toEqual(far);
     playOut(r, g);
     expect(cams.at(-1)).toEqual(closeCam(blendCam(far, chaseOf(at.x, at.z, 0.4), 1 / 60 / CONFIG.CHASE.sceneBlend, { ...far })));
+  });
+});
+
+describe('the delete tool wired in (beta stage 10)', () => {
+  test('Game.tool steps after the cast; lowered at the start, X raises it once the box has given it, and never before', () => {
+    const r = rig(), g = r.game;
+    expect(g.systems.indexOf(g.tool)).toBe(g.systems.indexOf(g.cast) + 1);
+    r.tick(0);
+    r.tick();
+    r.input.next = { tool: true };
+    r.tick();
+    expect(g.tool.raised).toBe(false); // the box still has it
+    g.story.tool.taken = true;
+    r.input.next = { tool: true };
+    r.tick();
+    expect(g.tool.raised).toBe(true);
+    r.input.next = { tool: true };
+    r.tick();
+    expect(g.tool.raised).toBe(false);
+  });
+});
+
+describe('a broken Continue wired in (beta stage 10)', () => {
+  test("Disconnected: the clock stands still, the maze is broken, and the window's end is the ending (a rollback)", () => {
+    const r = rig({ save: startSave(5), broken: 'dc', book: seen('dc') }), g = r.game;
+    expect(g.systems.indexOf(g.loadWindow)).toBe(g.systems.indexOf(g.tool) + 1);
+    r.tick(0);
+    const t = g.clock.t;
+    for (let i = 0; i < 30; i++) r.tick(100);
+    expect([g.loadWindow.active, g.loadWindow.broken, g.clock.t]).toEqual([true, true, t]);
+    (g.loadWindow as unknown as { left: number }).left = 0.01;
+    r.tick(100);
+    expect(r.endings.map((e) => e.id)).toEqual(['dc']);
+    expect(g.loadWindow.active).toBe(false);
+  });
+
+  test('A Week Late: the seven slips on the board; the run as saved has no window and its clock runs', () => {
+    const late = rig({ save: startSave(5), broken: 'late' });
+    expect(late.game.cast.pinned.map((s) => s.header).at(-1)).toBe('Patch 0.7.7');
+    expect(late.game.loadWindow.broken).toBe(false);
+    const r = rig({ save: startSave(5) }), g = r.game;
+    r.tick(0);
+    const t = g.clock.t;
+    for (let i = 0; i < 10; i++) r.tick(100);
+    expect([g.loadWindow.active, g.clock.t > t, g.cast.pinned]).toEqual([false, true, []]);
+  });
+});
+
+describe('No Response end to end (beta stage 10)', () => {
+  test('two still minutes, three times over: the wakings say open.wake, open.wake, open.idle2, open.idle3, and the third puts "Get up." on the Today card', { timeout: 120_000 }, () => {
+    fakes.story.make = fakes.story.real; // the run's own beats: the waking line is the open beat's
+    let save: SaveData | undefined;
+    const woke: string[] = [];
+    /** The waking lines the story handed the dev's voice, from a spy set before the run's first step. */
+    const wake = (spy: { mock: { calls: unknown[][] } }): string[] => spy.mock.calls.map((c) => String(c[0])).filter((id) => id.startsWith('open.'));
+    const todo = (g: Game): string[] => g.cast.boardView().todo.cards.flatMap((c) => c.lines.map((l) => l.text));
+    for (let pass = 0; pass < 3; pass++) {
+      const r = rig({ testStart: true, save }), g = r.game, said = vi.spyOn(g.voice, 'sayCue');
+      r.tick(0);
+      r.tick();
+      for (let i = 0; i < 1300 && r.endings.length === 0; i++) r.tick(100);
+      expect(r.endings.map((e) => e.id), `pass ${pass}`).toEqual(['idle']);
+      woke.push(...wake(said));
+      expect(todo(g), `pass ${pass}`).not.toContain(TODO_EXTRA.getup);
+      r.ui.blackout.finish();
+      expect(r.restarts.map((x) => x.after)).toEqual(['day1']);
+      save = day1Save(r.restarts[0].live, 'idle');
+      expect(save.story!.idles).toBe(pass + 1);
+      g.dispose(); // its frames stop: the rigs share one frame queue
+    }
+    const r = rig({ testStart: true, save }), g = r.game, said = vi.spyOn(g.voice, 'sayCue');
+    r.tick(0);
+    for (let i = 0; i < 100; i++) r.tick(100);
+    woke.push(...wake(said));
+    expect(woke).toEqual(['open.wake', 'open.wake', 'open.idle2', 'open.idle3']);
+    expect(todo(g)).toContain(TODO_EXTRA.getup);
   });
 });

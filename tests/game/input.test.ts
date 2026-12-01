@@ -418,3 +418,16 @@ describe('Q held: the call ring (beta stage 06)', () => {
     expect(input.poll().callHeld).toBeUndefined();
   });
 });
+
+describe('X: the delete tool raised or lowered (beta stage 10)', () => {
+  test('tool is set once per press, never while held or repeated; a frame with none leaves it out', () => {
+    expect(input.poll().tool).toBeUndefined();
+    key('keydown', 'KeyX');
+    expect(input.poll().tool).toBe(true);
+    expect(input.poll().tool).toBeUndefined(); // held: one press, one toggle
+    key('keyup', 'KeyX');
+    key('keydown', 'KeyX');
+    key('keyup', 'KeyX');
+    expect(input.poll().tool).toBe(true);
+  });
+});

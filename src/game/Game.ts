@@ -66,6 +66,9 @@ import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
 import { CastSystem } from './cast';
+import { ToolSystem } from './deleteTool';
+import type { Broken } from './buildGuard';
+import { LoadWindow } from './loadWindow';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { defaultNameOf } from '../story/patches';
 import { benchHandler, sunsetThirdToday } from '../story/sunset';
@@ -258,6 +261,8 @@ export interface GameOptions {
   reload?: DeathReload | null;
   /** Where the slot is kept; null when storage is blocked. */
   kv: KV | null;
+  /** What a Continue opens on when it is not the run as saved (beta stage 10, game/buildGuard brokenStart): none by default. */
+  broken?: Broken | null;
   /** Read every frame, so a change applies at once. */
   settings: Settings;
   hooks: GameHooks;
@@ -346,6 +351,10 @@ export class Game {
   readonly storySystem: StorySystem;
   /** The roster of ten over the pool (beta stage 04, game/cast): the nightly cut, the unnamed character, the board's cuts. */
   readonly cast: CastSystem;
+  /** The delete tool in hand (beta stage 10, game/deleteTool): raised with X, twenty shots, a hit deletes a name for good. */
+  readonly tool: ToolSystem;
+  /** A broken Continue's two minutes, and the build mark for the next load (beta stage 10, game/loadWindow). */
+  readonly loadWindow: LoadWindow;
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
   /**
@@ -756,6 +765,22 @@ export class Game {
       });
       this.peopleSystem.beta = this.cast.talk; // the cast's lines, names and "Don't move tonight." in talks
       this.systems.push(this.cast);
+      // Beta stage 10: the delete tool, after the cast, whose roster a deletion changes.
+      this.tool = new ToolSystem({
+        tool: this.story.tool, people: this.people, player: this.player, timePoint: () => this.clock.timePoint(), night: this.night,
+        ownerOf: (id) => this.husks.ownerOf(id), poses: () => this.peopleSystem.poses, isUnnamed: (id) => this.cast.isUnnamed(id),
+        log: (kind, subject) => this.betaLog.logEvent(kind, subject), rosterChanged: () => this.cast.refresh(),
+        sound: (at) => this.audio.story('shot', at), reachEnding: (id) => this.reachEnding(id), uiRoot: this.ui.root, touch: () => this.control.touch,
+        blocked: () => this.cutscene.filming() || this.systems.some((s) => s.holding?.() ?? false) || this.ui.journal.isOpen || this.ui.board.isOpen
+          || this.ui.missionBoard.isOpen || this.husks.ringOpen || this.keypad.isOpen || this.storySystem.rules().armed,
+      });
+      this.systems.push(this.tool);
+      this.loadWindow = new LoadWindow({
+        broken: opts.broken ?? null, kv, slot, seed: this.seed, player: this.player, sealed: this.world.base.sealed,
+        learn: (source) => void this.husks.learn(source), reachEnding: (id) => this.reachEnding(id), boardOpen: () => this.ui.missionBoard.isOpen,
+        pin: (slips) => void (this.cast.pinned = slips),
+      });
+      this.systems.push(this.loadWindow);
       // Beta stage 05: the finished walls raised, the spikes and air wall round you while up, the dev's floating notes.
       this.systems.push(new ClimbLooks({
         scene: this.view.scene, world: this.world, seed: this.seed, maze: this.maze, player: this.player, story: this.story,
@@ -1089,7 +1114,7 @@ export class Game {
     // Day 1's clock waits for the first input; two still minutes on it are No Response (game/testStart).
     const start = this.testStart.step(this.clock.timePoint().day, dt, touched(input));
     if (start === 'idle') return this.reachEnding('idle');
-    const passed = this.doors.escaping || start === 'wait' ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
+    const passed = this.doors.escaping || start === 'wait' || this.loadWindow.active ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
     else for (const e of this.clock.advance(passed)) this.onClockEvent(e);
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
@@ -1097,7 +1122,7 @@ export class Game {
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
     // (stage 10) the walls are the burrow's own, which never move.
-    const boxes = stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits));
+    const boxes = stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken));
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
@@ -1637,7 +1662,7 @@ export class Game {
     const { scene } = this.view;
     const tp = this.clock.timePoint();
     const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
-    applyPoses(this.maze, this.world, tp, this.doors.corePose(), this.held);
+    applyPoses(this.maze, this.world, tp, this.doors.corePose(), this.held, this.loadWindow.broken);
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
     // From the frame after the slope first shows (BEYOND_SHOWN is set in the systems' draw, after this pick, so that first
     // frame keeps the held night's light under the ending's flash at full white) the run is drawn in a morning's light,

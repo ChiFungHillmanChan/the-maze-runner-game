@@ -1,4 +1,5 @@
 import { npcDef, type NpcId } from '../people/cast';
+import { scrub } from './scrub';
 
 // The cutscene overlay: the letterbox bars, the subtitles, the title card, the fades and the hold-to-skip ring. It only
 // draws what a frame says (the player makes the frame from the scene and the skip hold); it never reads the game, and
@@ -65,9 +66,9 @@ class SubRow {
     this.key = key;
     this.el.hidden = line === null;
     if (line === null) return;
-    this.who.textContent = line.who ?? '';
+    this.who.textContent = scrub(line.who ?? ''); // beta stage 10: a deleted name is blank squares
     this.who.hidden = line.who === null;
-    this.text.textContent = line.text;
+    this.text.textContent = scrub(line.text);
   }
 }
 
@@ -135,7 +136,7 @@ export class CutsceneOverlay {
     // The card's words stay in place while it fades out; only the `show` class goes.
     if (f.card !== s.card) {
       s.card = f.card;
-      if (f.card !== null) this.cardEl.textContent = f.card;
+      if (f.card !== null) this.cardEl.textContent = scrub(f.card);
       this.cardEl.classList.toggle('show', f.card !== null);
     }
 

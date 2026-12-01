@@ -601,6 +601,16 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | axe.label | `BRAM` (handle) |
 | gun.label | `delete_tool (placeholder model)` |
 | box.board | `Box code: MICO` (on the board, wrong) |
+| box.key | `Key a password into the box` · verb `Key` (added by tools) |
+| box.pad | `The box` · "Four letters. Type them, or tap them." (the keypad's head and hint; added by tools) |
+| box.wrong | "Away from the box. Now." (the dev, when a wrong code is keyed: the build's caught line, as a dev line; the box locks till tomorrow; added by tools) |
+| box.locked | "Locked. Try again tomorrow." (a Use on the box after a wrong code; added by tools) |
+| tool.shots | `shots {n}` (the delete tool's HUD; added by tools) |
+| tool.raise | `X · raise` · touch `Raise` (added by tools) |
+| tool.lower | `X · lower` · touch `Lower` (added by tools) |
+| tool.fire | `Click to delete` · touch `Delete` (added by tools) |
+| tool.keys | `Raise or lower the delete tool` · `Delete what the ring is on` (the Settings key table's rows; added by tools) |
+| deleted.name | `□` for each letter of a deleted name, wherever the name is shown (blank squares; added by tools) |
 | sign.cut | `/assets/characters/_cut/` |
 | bed.plate | `NPC_{nn}` · `Removed: day {d}` (or `Removed: before v0.3` for the first nine and NPC_10) |
 | exit.todo | `// TODO` |

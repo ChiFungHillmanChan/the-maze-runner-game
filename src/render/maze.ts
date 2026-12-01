@@ -393,10 +393,11 @@ function piece(id: number, edge: number, len: number, thick: number, at: { x: nu
 }
 
 /** Moves shift wall `id`'s instance to (at.x, 0, at.z); its turn never changes, so only the translation is written. */
-function setShiftAt(shift: Chunked, id: number, at: { x: number; z: number }): void {
+function setShiftAt(shift: Chunked, id: number, at: { x: number; z: number }, y = 0): void {
   const { chunk, index } = shift.at[id];
   const matrix = shift.meshes[chunk].instanceMatrix;
   matrix.array[index * 16 + 12] = at.x;
+  matrix.array[index * 16 + 13] = y;
   matrix.array[index * 16 + 14] = at.z;
   matrix.needsUpdate = true;
 }
@@ -450,12 +451,14 @@ export function applyVaultGlyphs(m: MazeMeshes, world: Layout, tp: TimePoint, se
  * it shut. It is required, never a default (I3). `held` is RunWalls.gatesHeld: the gate leaves stand open all night (a ruled
  * exception to I3).
  */
-export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose: number, held = false): void {
+export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose: number, held = false, broken = false): void {
   m.moving.length = 0;
   const shift = shiftPoseAt(world, tp);
   for (const sw of world.shiftWalls) {
-    const c = shiftWallCenter(sw, shift[sw.id]);
-    if (place(m, m.pieces.shift[sw.id], c.x, 0, c.z, shift[sw.id])) setShiftAt(m.shift, sw.id, c);
+    // A build stuck mid-way (beta stage 10, Disconnected): each shift wall halfway along its slide, floating or sunk.
+    const pose = broken ? 0.5 : shift[sw.id], y = broken ? brokenLift(sw.id) : 0;
+    const c = shiftWallCenter(sw, pose);
+    if (place(m, m.pieces.shift[sw.id], c.x, y, c.z, broken ? 1 : pose)) setShiftAt(m.shift, sw.id, c, y);
   }
   const gate = gatePoseAt(tp, held);
   DIRS.forEach((d, i) => {
@@ -472,6 +475,11 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose
     const p = m.pieces.locks.get(edge)!; // every lock is on a border passage
     place(m, p, p.x, (pose - 1) * H, p.z, pose);
   }
+}
+
+/** Metres a shift wall stands off the floor in a broken build (Disconnected): some float, some are half sunk. */
+export function brokenLift(id: number): number {
+  return [1.2, -1.4, 0.6, -0.8, 1.6][id % 5];
 }
 
 /** A door at `pose`: its top pose * WALL_H above the floor, hidden once it is all the way down. */

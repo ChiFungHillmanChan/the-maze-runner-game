@@ -1,5 +1,6 @@
 import type { PatchNote } from '../story/devlog';
 import { noteHeader, tagOf } from '../story/patches';
+import { scrub } from './scrub';
 
 // The patch slip (beta spec §17.3): at each build a printed receipt slides up from the bottom right, `Patch 0.d.b` over
 // one line a patch, each tag (FIXED, ADDED, REMOVED, KNOWN, NEXT) in small caps, the line you caused underlined in pink.
@@ -35,7 +36,7 @@ export class PatchSlip {
         const li = Object.assign(doc.createElement('li'), { className: `patch-slip-line${l.mine ? ' mine' : ''}` });
         const tag = tagOf(l.text);
         if (tag) li.append(Object.assign(doc.createElement('span'), { className: 'patch-slip-tag', textContent: tag }));
-        const text = tag ? l.text.slice(tag.length).trimStart() : l.text;
+        const text = scrub(tag ? l.text.slice(tag.length).trimStart() : l.text); // beta stage 10: a deleted name is blank squares
         li.append(Object.assign(doc.createElement('span'), { className: 'patch-slip-text', textContent: text }));
         return li;
       }),

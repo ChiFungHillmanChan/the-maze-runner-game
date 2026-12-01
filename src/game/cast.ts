@@ -11,7 +11,7 @@ import type { BookId } from '../story/ids';
 import { canLeave, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
-import { CUT_DAY, dutyBoardView, type DutyBoardView } from '../story/dutyBoard';
+import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
 import { hasFlag, setFlag } from '../people/state';
 import {
   decorateOpening, isEndPick, isStrikePick, leadLine, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
@@ -77,6 +77,8 @@ export class CastSystem implements RunSystem {
   readonly todos: TodoWatch;
   /** absOf seconds of the last step: Too Soon comes at the first 21:00 a step passes after the message. */
   private lastNow = -1;
+  /** Slips pinned on the board's Patch notes tab over the dev's own (beta stage 10: A Week Late's seven, game/loadWindow). */
+  pinned: readonly NoteSlip[] = [];
   /** The board's duty and Chart House lines as last read. */
   private boardLines: { today: string | null; tonight: string | null } = { today: null, tonight: null };
 
@@ -200,10 +202,11 @@ export class CastSystem implements RunSystem {
     this.boardLines = { today, tonight };
     const tp = this.host.timePoint();
     if (!hasFlag(this.host.people, BOARD_READ)) setFlag(this.host.people, BOARD_READ, tp.day); // stage 03's open.board_hint
-    return dutyBoardView({
+    const view = dutyBoardView({
       dev: this.host.log.dev, people: this.host.people, day: tp.day, now: absOf(tp.day, ctOf(tp)), today, tonight,
       idles: this.host.idles(), nameOf: (id) => this.nameOf(id),
     });
+    return this.pinned.length === 0 ? view : { ...view, notes: [...this.pinned, ...view.notes] };
   }
 
   /**
@@ -243,6 +246,11 @@ export class CastSystem implements RunSystem {
 
   dispose(): void {
     this.onChange = null;
+  }
+
+  /** The roster changed outside the cast (beta stage 10: a name deleted, game/deleteTool): faces and the board. */
+  refresh(): void {
+    this.changed();
   }
 
   /** The roster changed: the unnamed character's actors go faceless, and the board redraws. */

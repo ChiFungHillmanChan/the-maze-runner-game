@@ -4,6 +4,7 @@ import type { BookId } from '../story/ids';
 import { BOOK_LINES } from '../story/script/s18';
 import { keepsakeLine } from './endingView';
 import { Layer, button, el } from './menus';
+import { scrub } from './scrub';
 
 // The endings book on screen (beta spec §17.11, its ending pages; the link map, the names book and the abandoned games
 // are later stages'): the journal's Endings tab and the title's Endings layer draw the same rows, as HTML text, so a
@@ -49,7 +50,7 @@ export function bookRows(book: EndingsBook): BookRow[] {
   });
 }
 
-const line = (cls: string, text: string): string => `<div class="${cls}">${esc(text)}</div>`;
+const line = (cls: string, text: string): string => `<div class="${cls}">${esc(scrub(text))}</div>`; // beta stage 10: blank squares
 const fill = (text: string, n: number): string => text.replace('{n}', String(n));
 
 /** Beside the count while the journal's tab holds more rows than it can show (Journal.fitEndings). */

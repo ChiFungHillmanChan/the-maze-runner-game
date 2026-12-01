@@ -65,11 +65,11 @@ test('while a scene films the whole HUD is put away, in either view, so nothing 
   // The crosshair and the gun's ring, count and label; the compass; the clock chip, the Today card, the pin, the duty
   // chip and the task panel; the pages count and the mini map; the story's meter (the lantern's Oil, below) and the Use
   // prompt; the hide meter, the crouch chip, the stamina bar and the items chip; the toast; the dev's patch slip; the
-  // Husks' plates and the call ring (beta stage 06).
-  expect([...away].sort()).toEqual(['call-ring', 'crosshair', 'gun-hud', 'hud-bottom', 'hud-compass', 'hud-prompt-group', 'hud-stack-tl', 'hud-stack-tr', 'husk-plates', 'patch-slip', 'toast']);
+  // Husks' plates and the call ring (beta stage 06); the delete tool's HUD (beta stage 10).
+  expect([...away].sort()).toEqual(['call-ring', 'crosshair', 'gun-hud', 'hud-bottom', 'hud-compass', 'hud-prompt-group', 'hud-stack-tl', 'hud-stack-tr', 'husk-plates', 'patch-slip', 'toast', 'tool-hud']);
   // One rule, its head exactly this, at every size, not only a phone's.
   const head = `.game-ui:has(> .cutscene.filming:not([hidden])) > :is(${away.map((c) => `.${c}`).join(', ')})`;
-  expect(head).toBe('.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring)');
+  expect(head).toBe('.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring, .tool-hud)');
   const heads = ruleHeads(STYLES, head);
   expect(heads).toHaveLength(1);
   expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull();

@@ -103,6 +103,7 @@ test('it opens on Today, under the heading, with the four tags; Close takes the 
   expect(text).toContain('TODO · day 1');
   expect(text).toContain('Talk to every character once. (dialogue test)');
   expect(text).toContain('Today: Farming with Sol.');
+  expect(board.find('duty-scrap').map((e) => e.textContent)).toEqual(['Box code: MICO']); // beta stage 10: the box's code, as the board has it
   board.find('mission-board-close')[0].click();
   expect([panel.isOpen, closed]).toEqual([false, 1]);
 });
