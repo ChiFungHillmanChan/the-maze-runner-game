@@ -63,8 +63,9 @@ test('the caption stands under the compass, between the corner stacks; at 568x32
   expect(room).toBeGreaterThanOrEqual(260);
   const chars = (room - 2 * 9) / (0.6 * px('tokens-voice.css', '--dev-caption-size', true));
   expect(chars).toBeGreaterThanOrEqual(38); // a 112-character line in three rows
-  // While it speaks on a short screen the Today card and its lines step aside, without a reflow.
-  expect(rule('.game-ui:has(> .dev-caption:not([hidden])) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty)', true).visibility).toBe('hidden');
+  // While it speaks on a short screen the Today card, its lines and the task panel step aside, without a reflow (beta 15b
+  // adds the bed's plate, the ring and the task panel to the rule: tests/ui/reviewLayout.test.ts).
+  expect(rule('.game-ui:has(> :is(.dev-caption, .cut-plate):not([hidden]), .call-ring-names:not([hidden])) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud)', true).visibility).toBe('hidden');
 });
 
 test('the slip rises at the bottom right (bottom centre in touch mode), fits a phone, and is put away while a scene films', () => {
@@ -73,6 +74,8 @@ test('the slip rises at the bottom right (bottom centre in touch mode), fits a p
   expect(rule('.patch-slip.up').translate).toBe('0 0');
   expect(rule('.game-ui.touch-mode > .patch-slip')).toMatchObject({ right: 'auto', left: '50%' });
   expect(px('tokens-voice.css', '--dev-slip-w', true)).toBeLessThanOrEqual(568 / 2);
-  expect(rule('.patch-slip-lines', true)['max-height']).toBe('calc(4 * 1.45em)');
+  // Beta 15b: on a phone one row a patch, cut with an ellipsis, rather than the rows past the fourth cut off.
+  expect(rule('.patch-slip-lines', true)['max-height']).toBe('none');
+  expect(rule('.patch-slip-line', true)['white-space']).toBe('nowrap');
   expect(css).toMatch(/\.cutscene\.filming:not\(\[hidden\]\)\) > :is\([^)]*\.patch-slip[,)]/); // anywhere in the hide list
 });

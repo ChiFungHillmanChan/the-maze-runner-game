@@ -165,7 +165,7 @@ test('after the first time the card hides the keepsake line, and the bar takes t
 });
 
 test('the sheet: the group colour on the bar and the label, the name in the serif, the silhouette in the group colour, still for reduced motion', () => {
-  expect(STYLES).toMatch(/\n\.ending-card-bar \{\n  height: 8px;\n  background: var\(--g, /);
+  expect(STYLES).toMatch(/\n\.ending-card-bar \{\n  align-self: stretch;\n  height: 8px;\n  background: var\(--g, /); // beta 15b: stretch, or the centred column gives it no width
   expect(STYLES).toMatch(/\n\.ending-card-kind \{\n  color: var\(--g, /);
   expect(STYLES).toMatch(/\n\.ending-card-title \{\n  font-family: var\(--font-serif\);/);
   expect(STYLES).toMatch(/\n\.shelf-ks path \{\n  fill: var\(--g, /);

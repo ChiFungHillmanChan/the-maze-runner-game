@@ -351,6 +351,7 @@
    the bar and the label in that colour, the name in the serif, and under what comes after, the keepsake's silhouette on
    a shelf's outline: the first time it settles onto the shelf as the card comes up. */
 .ending-card-bar {
+  align-self: stretch;
   height: 8px;
   background: var(--g, var(--c-group-out));
 }
@@ -473,8 +474,14 @@
   font: 13px/1.2 var(--font-dev);
 }
 
-.touch-mode .keepsake-closeup-keys {
+/* No keys on touch. The close-up lives over the run's UI layer, not in it, so the page's own touch class tells it. */
+html.touch-input .keepsake-closeup-keys {
   display: none;
+}
+
+/* Beta 15b: the touch buttons step aside while it is up: Put it back is the one button. */
+.game-ui.keepsake-up > .touch {
+  visibility: hidden;
 }
 
 /* The run's HUD steps aside for the close-up, as it does for a scene (14-scene-touch.css). */

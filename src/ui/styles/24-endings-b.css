@@ -321,6 +321,53 @@
   min-height: 34px;
 }
 
+/* Beta 15b: on a phone the grid takes the height at the left, square cells, and the head, hint and tools stand beside
+   it (two buttons a row), so Done is never below the fold. */
+@media (max-height: 500px) {
+  .editor-box {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr auto;
+    column-gap: 12px;
+    width: min(680px, 100%);
+  }
+
+  .editor-box > .dev-screen-head {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .editor-grid {
+    grid-column: 1;
+    grid-row: 1 / 6;
+    width: calc((100vh - var(--safe-top) - var(--safe-bottom) - 76px) * 9 / 7);
+    margin: 0;
+  }
+
+  .editor-hint {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .editor-note {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .editor-tools {
+    display: grid;
+    grid-column: 2;
+    grid-row: 5;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .editor-cell,
+  .touch-input .editor-cell {
+    min-height: 0;
+  }
+}
+
 .touch-input .night-talk-reply,
 .touch-input .editor-tools .dev-button {
   min-height: 44px;

@@ -1,0 +1,82 @@
+import { expect, test } from 'vitest';
+import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
+
+// The UI/UX review's layout fixes (beta 15b), pinned in the stylesheet's text (Node has no layout engine): the phone's
+// top band, the slip, the board, the close-up, the terminal and the editor at 568x320, and the ending card's bar.
+
+const css = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
+const { depth } = cssDepth(css);
+const COMPACT = '@media (max-height: 500px)';
+
+/** The declarations of every rule with exactly `selector` in the block `media` (null: the top level), merged in order. */
+function rule(selector: string, media: string | null = null): Record<string, string> {
+  const out: Record<string, string> = {};
+  const heads = ruleHeads(css, selector).filter((at) => enclosingBlock(css, depth, at) === media);
+  expect(heads.length, `a rule for ${selector} in ${media ?? 'the top level'}`).toBeGreaterThan(0);
+  for (const at of heads) {
+    for (const d of css.slice(at + 1, css.indexOf('}', at)).split(';')) {
+      const [k, v] = d.split(/:(.+)/s).map((x) => x?.trim());
+      if (k && v) out[k] = v;
+    }
+  }
+  return out;
+}
+
+/** The room between Journal and Pause's column on the right and the same on the left, as the compact touch rules write it. */
+const BESIDE_BUTTONS = 'calc(100% - 2 * (var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--gap) + var(--safe-right)))';
+
+test("the phone's top band: the caption, the bed's plate and the call ring each have the middle, and the card and map step aside", () => {
+  // Touch: the mini map stands left of Journal and Pause, so the middle is bounded by the buttons, and the map steps aside.
+  expect(rule('.game-ui.touch-mode > .dev-caption', COMPACT)['max-width']).toBe(BESIDE_BUTTONS);
+  expect(rule('.game-ui.touch-mode > .cut-plate', COMPACT)['max-width']).toBe(BESIDE_BUTTONS);
+  // No touch: the plate keeps between the mini maps, as the caption does.
+  expect(rule('.cut-plate', COMPACT)['max-width']).toBe('calc(100% - 2 * (var(--mini-size) + var(--hud-edge) + var(--gap)))');
+  const aside = rule('.game-ui:has(> :is(.dev-caption, .cut-plate):not([hidden]), .call-ring-names:not([hidden])) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud)', COMPACT);
+  expect(aside.visibility).toBe('hidden');
+  const map = rule('.game-ui.touch-mode:has(> :is(.dev-caption, .cut-plate):not([hidden]), .call-ring-names:not([hidden])) .mini-map', COMPACT);
+  expect(map.visibility).toBe('hidden');
+  // The ring's own plate is the Husk's while it is open: the world's plates step aside, at every size.
+  expect(rule('.game-ui:has(.call-ring-names:not([hidden])) .husk-plates').visibility).toBe('hidden');
+});
+
+test("the patch slip: tags in capitals you can read; on the phone one row a patch, clear of Lantern", () => {
+  const tag = rule('.patch-slip-tag');
+  expect([tag['font-variant-caps'], tag['text-transform'], tag['font-size']]).toEqual(['normal', 'uppercase', '0.85em']);
+  const line = rule('.patch-slip-line', COMPACT);
+  expect([line['white-space'], line.overflow, line['text-overflow']]).toEqual(['nowrap', 'hidden', 'ellipsis']);
+  expect(rule('.patch-slip-lines', COMPACT)['max-height']).toBe('none');
+  const touch = rule('.game-ui.touch-mode > .patch-slip', COMPACT);
+  expect([touch.left, touch.transform]).toEqual(['auto', 'none']);
+  expect(touch.right).toBe('calc(var(--touch-edge) + var(--touch-use) + 2 * var(--touch-gap) + var(--touch-mid) + var(--safe-right))');
+  expect(touch.width).toBe('min(300px, calc(100% - var(--touch-edge) - var(--touch-use) - 2 * var(--touch-gap) - var(--touch-mid) - 2 * var(--hud-edge)))');
+});
+
+test('the duty board on the phone is full screen, over the HUD and the touch buttons', () => {
+  const board = rule('.duty-board', COMPACT);
+  expect(board['z-index']).toBe('var(--z-panel)');
+  expect(board.padding).toBe('var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)');
+  const sheet = rule('.duty-board .mission-board-sheet', COMPACT);
+  expect([sheet.width, sheet.height, sheet['border-radius']]).toEqual(['100%', '100%', '0']);
+});
+
+test("the keepsake close-up: no key hint on touch, and the touch buttons step aside", () => {
+  expect(rule('html.touch-input .keepsake-closeup-keys').display).toBe('none');
+  expect(rule('.game-ui.keepsake-up > .touch').visibility).toBe('hidden');
+});
+
+test("the terminal on the phone: once page 7 prints the locked fields step aside, so the sheet is in view", () => {
+  expect(rule('.script-terminal:has(.dev-page7:not([hidden])) .dev-form', '@media (max-height: 420px)').display).toBe('none');
+});
+
+test("the editor on the phone: the grid at the left, the height's size, and the tools beside it", () => {
+  const box = rule('.editor-box', COMPACT);
+  expect([box.display, box['grid-template-columns']]).toEqual(['grid', 'auto minmax(0, 1fr)']);
+  const grid = rule('.editor-grid', COMPACT);
+  expect([grid['grid-column'], grid['grid-row']]).toEqual(['1', '1 / 6']);
+  expect(grid.width).toBe('calc((100vh - var(--safe-top) - var(--safe-bottom) - 76px) * 9 / 7)');
+  expect(rule('.editor-tools', COMPACT)['grid-template-columns']).toBe('1fr 1fr');
+});
+
+test("the ending card's group bar spans the card (a centred column would give it no width)", () => {
+  expect(rule('.ending-card-bar')['align-self']).toBe('stretch');
+});

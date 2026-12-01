@@ -270,8 +270,17 @@
 /* The compact layout (568 x 320 and the like): smaller tags, cards and type, so a row of five cards and the confirm
    fit under the heading; the body scrolls the rest. */
 @media (max-height: 500px) {
+  /* Beta 15b: full screen on a phone (§17.4), over the HUD and the touch buttons (its own Close is 44 px). */
+  .duty-board {
+    z-index: var(--z-panel);
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  }
+
   .duty-board .mission-board-sheet {
+    width: 100%;
+    height: 100%;
     padding: 8px 12px;
+    border-radius: 0;
     font-size: 13px;
   }
 

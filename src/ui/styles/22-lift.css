@@ -226,7 +226,24 @@
   font-style: italic;
 }
 
+/* Beta 15b: on a phone the bed's plate keeps between the mini maps, as the dev's caption does; in touch mode between
+   Journal and Pause's columns (the map steps aside while it is up: 17-voice.css). */
+@media (max-height: 500px) {
+  .cut-plate {
+    max-width: calc(100% - 2 * (var(--mini-size) + var(--hud-edge) + var(--gap)));
+  }
+
+  .game-ui.touch-mode > .cut-plate {
+    max-width: calc(100% - 2 * (var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--gap) + var(--safe-right)));
+  }
+}
+
 @media (max-height: 420px) {
+  /* Beta 15b: once page 7 prints the locked fields step aside, so the sheet is in view without a scroll. */
+  .script-terminal:has(.dev-page7:not([hidden])) .dev-form {
+    display: none;
+  }
+
   .dev-screen-box {
     padding: 10px 12px;
     font-size: 13px;

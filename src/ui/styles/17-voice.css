@@ -132,10 +132,13 @@
   margin-top: 3px;
 }
 
+/* The tags in capitals at 0.85em (beta 15b): the mono face has no small caps, and the ones the browser made were 5 px. */
 .patch-slip-tag {
   margin-right: 0.6ch;
+  font-size: 0.85em;
   font-weight: 700;
-  font-variant-caps: all-small-caps;
+  font-variant-caps: normal;
+  text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--c-dev-ink-dim);
 }
@@ -271,8 +274,19 @@
     padding: 4px 9px 5px;
   }
 
-  .game-ui:has(> .dev-caption:not([hidden])) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty) {
+  /* Beta 15b: the same for the bed's plate and the call ring, and the task panel with them. In touch mode the mini map
+     stands left of Journal and Pause, in the middle's way: the caption and the plate take the room between those
+     buttons' columns, and the map steps aside while they or the ring are up. */
+  .game-ui:has(> :is(.dev-caption, .cut-plate):not([hidden]), .call-ring-names:not([hidden])) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud) {
     visibility: hidden;
+  }
+
+  .game-ui.touch-mode:has(> :is(.dev-caption, .cut-plate):not([hidden]), .call-ring-names:not([hidden])) .mini-map {
+    visibility: hidden;
+  }
+
+  .game-ui.touch-mode > .dev-caption {
+    max-width: calc(100% - 2 * (var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--gap) + var(--safe-right)));
   }
 
   .dev-system {
@@ -291,9 +305,23 @@
     padding: 11px 10px 9px;
   }
 
+  /* Beta 15b: one row a patch, cut with an ellipsis (the whole slip is filed on the board's Patch notes); in touch mode
+     at the bottom, left of Lantern, where no button is. */
   .patch-slip-lines {
-    max-height: calc(4 * 1.45em);
+    max-height: none;
+  }
+
+  .patch-slip-line {
+    white-space: nowrap;
     overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .game-ui.touch-mode > .patch-slip {
+    right: calc(var(--touch-edge) + var(--touch-use) + 2 * var(--touch-gap) + var(--touch-mid) + var(--safe-right));
+    left: auto;
+    transform: none;
+    width: min(300px, calc(100% - var(--touch-edge) - var(--touch-use) - 2 * var(--touch-gap) - var(--touch-mid) - 2 * var(--hud-edge)));
   }
 
   .journal-log {

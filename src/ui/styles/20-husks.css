@@ -169,6 +169,11 @@
   visibility: hidden;
 }
 
+/* Beta 15b: and the world's plates: the ring's plate is the Husk's while it is open, so none stands twice. */
+.game-ui:has(.call-ring-names:not([hidden])) .husk-plates {
+  visibility: hidden;
+}
+
 /* A phone on its side (568 × 320 and up): a smaller ring; on touch its middle moves left of centre, so no name lies
    under the thumb on the mouth button. */
 @media (max-height: 500px) {
