@@ -61,7 +61,7 @@ test('the tab names its keys over the cards, marks the one card asked for, and h
   expect(markableIds(EMPTY_TAB)).toEqual([]);
   const top = `<div class="journal-missions-top"><span class="journal-missions-keys">${MISSIONS_KEYS}</span>` +
     `<span class="journal-missions-more">${SCROLL_HINT}</span></div>`;
-  expect(MISSIONS_KEYS).toBe('Wheel  next card  ·  T  pin it');
+  expect(MISSIONS_KEYS).toBe('Wheel or ↑ ↓  next card  ·  T  pin it'); // the arrows for a player with no wheel (NF-10)
   const html = missionsHtml(VIEW, 'ready');
   expect(html.startsWith(top)).toBe(true);
   // One card carries the mark, and it is ready's: the pinned card and the warning are as they were.

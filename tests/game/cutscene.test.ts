@@ -556,6 +556,36 @@ test("the story's say line goes up on its own strip, for as long as it takes to 
   expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' }, filming: true });
 });
 
+test("unsay takes the story's say line down at once, as a cut does: with no scene its strip is hidden on the next frame, beside a scene only the scene's own subtitle is left, and a line said after it stands (NF-3)", () => {
+  const r = rig();
+  r.cut.say('mara', "That's far enough.");
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)!.live).toEqual({ who: 'Mara', text: "That's far enough." });
+  const hidden = r.overlay.hidden, shown = r.shown.length;
+  r.cut.unsay();
+  r.cut.draw(0, FRAME);
+  expect([r.overlay.hidden, r.shown.length]).toEqual([hidden + 1, shown]); // gone, with most of it still to read
+  r.cut.unsay(); // with nothing up, nothing
+  r.cut.draw(0, FRAME);
+  expect([r.overlay.hidden, r.shown.length]).toEqual([hidden + 1, shown]);
+  // A line said after it is its own: up for its whole time.
+  r.cut.say('rook', 'The cookhouse. Two meals a day.');
+  for (let t = 0; t < readFor('The cookhouse. Two meals a day.') - 2 * FRAME; t += FRAME) r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)!.live).toEqual({ who: 'Rook', text: 'The cookhouse. Two meals a day.' });
+  expect(r.overlay.hidden).toBe(hidden + 1);
+  // Beside a scene, the scene's own subtitle is not the story's to take down.
+  scene('welcome', { length: 4, lines: [{ t: 0, who: 'rook', text: 'Easy.' }] });
+  r.cut.play({ id: 'welcome' });
+  r.cut.startNext();
+  r.cut.advance(FRAME);
+  r.cut.say(null, 'Somewhere, a bell.');
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' } });
+  r.cut.unsay();
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: null, filming: true });
+});
+
 test('the overlay gets the frame as it is: the letterbox as eased, the speakers by name, the skip ring', () => {
   const r = rig();
   const s = scene('welcome', {

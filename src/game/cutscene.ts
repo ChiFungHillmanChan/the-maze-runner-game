@@ -199,6 +199,14 @@ export class CutscenePlayer implements RunSystem {
     this.live = { line: { who: speakerName(who, name), text: line }, left: readFor(line) };
   }
 
+  /**
+   * The story's `say` line is taken down now, read or not (a `cut` cue: nobody's words outlive the cut that ends them).
+   * The next frame drawn hides its strip; a scene's own subtitle is not touched, and a line said after this stands.
+   */
+  unsay(): void {
+    if (this.live) this.live.left = 0;
+  }
+
   /** Where the scene's props other than the shaft and the cage are drawn (render/storyProps), or none. */
   setProps(v: { apply(p: readonly PropView[]): void } | null): void {
     this.props = v;

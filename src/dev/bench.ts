@@ -728,25 +728,28 @@ function pageStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | nu
 }
 
 /**
- * Tells the page that its stored endings book changed, as another tab's write would: a run reads the book from the
- * session's memory, never from storage in a step (GM-4), and takes in what storage holds only on the window's `storage`
- * event (game/endingsSession's followStorage). Nothing where there is no window to tell (a test's stand-in).
+ * Tells the page's running session that `key` in storage was written behind its back, with the `storage` event a write
+ * from another tab raises and a tab's own write does not. In play the session's endings book answers from memory
+ * (GM-4): it reads storage at a run's start and when the window hears that event (game/endingsSession followStorage),
+ * so a book a dev page writes mid-run reaches the story only once the session is told. Where the page has no events
+ * (Node, with no window) nothing is told.
  */
-function tellBook(): void {
-  const g = globalThis as { dispatchEvent?: (e: Event) => boolean; StorageEvent?: new (type: string, init: { key: string }) => Event };
-  if (typeof g.dispatchEvent !== 'function' || typeof g.StorageEvent !== 'function') return;
-  g.dispatchEvent(new g.StorageEvent('storage', { key: ENDINGS_KEY }));
+export function tellSession(key: string): void {
+  const page = globalThis as { dispatchEvent?: (e: Event) => boolean };
+  if (typeof page.dispatchEvent !== 'function' || typeof Event !== 'function') return;
+  page.dispatchEvent(typeof StorageEvent === 'function' ? new StorageEvent('storage', { key }) : Object.assign(new Event('storage'), { key }));
 }
 
 /**
  * Takes the player below the roots as the burrow's beat does (story/beats/burrow): stood at the mouth by the sealed
- * zone with what opens it (ending 13 in the browser's book; Pell's memory, her way already told, so no toast comes),
- * then the beat's own `goDown` use, heard on the game's next step. So the cave, its sleepers and the heart are the
- * beat's own props, its rules hold (the lantern at any hour while its oil lasts, the night held), and the player lands
- * at burrowStart. Whether it took or not, the two flags are put back as they were, and the book in storage with them:
- * the beat asks for neither again until the player is up. The page's own book keeps ending 13 in memory to its end
- * (sessionBook forgets nothing), which nothing here reads again. Throws when the way down is not taken within
- * DOWN_FRAMES frames. dev/shots' burrow views go down by it too.
+ * zone with what opens it (ending 13 in the browser's book, which the running session is told of, tellSession; Pell's
+ * memory, her way already told, so no toast comes), then the beat's own `goDown` use, heard on the game's next step.
+ * So the cave, its sleepers and the heart are the beat's own props, its rules hold (the lantern at any hour while its
+ * oil lasts, the night held), and the player lands at burrowStart. Whether it took or not, the two flags are put back
+ * as they were, and the book in storage with them: the beat asks for neither again until the player is up. The
+ * session's own book keeps ending 13 in memory to the page's end (sessionBook forgets nothing), as it did when it read
+ * storage at every step. Throws when the way down is not taken within DOWN_FRAMES frames. dev/shots' burrow views go
+ * down by it too.
  */
 export async function goBelow(game: Game, next: () => Promise<number> = nextFrame): Promise<void> {
   const flags = game.people.story.flags, keys = [mission('mempell'), F.pellWay];
@@ -759,7 +762,7 @@ export async function goBelow(game: Game, next: () => Promise<number> = nextFram
     stored = null;
   }
   saveBook(kv, { 13: { firstDay: 1, times: 1 } });
-  tellBook(); // the session's book takes ending 13 in from storage, and keeps it in memory
+  tellSession(ENDINGS_KEY); // the session reads its book from memory: unheard, the beat never sees the ending
   for (const k of keys) flags[k] ??= game.clock.timePoint().day;
   try {
     const mouth = mouthAt(game.world);

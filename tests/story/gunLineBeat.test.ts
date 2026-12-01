@@ -683,25 +683,58 @@ describe('a Husk followed home is a way on (SL-3)', () => {
     for (let i = 0; i < 30; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
   });
 
-  test('held, with the last Husk gone home and no hole: after ROAD_SHUT_AFTER s there is no way on, and the one cue follows the silence', () => {
-    expect(ROAD_SHUT_AFTER).toBe(5);
+  /** On the road, in the base and away from the box and from every gate, the held night's last Husk gone home un-followed: the road about to shut. */
+  function roadShutting(): Rig {
     const r = onTheRoad();
+    r.at = nearGate('E', 20);
     r.tp = HELD;
     r.husks = [aHusk];
     r.step();
     r.husks = [];
     // Short of it, the flight goes on: a Husk that sank with you close takes a moment to leave its hole.
     for (let i = 0; i < ROAD_SHUT_AFTER - 1; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
+    return r;
+  }
+
+  test('held, with the last Husk gone home and no hole: after ROAD_SHUT_AFTER s there is no way on, and Mara, not met yet, is in your way where Ivo stood; she shot too, the one cue follows the silence (NF-1)', () => {
+    expect(ROAD_SHUT_AFTER).toBe(5);
+    const r = roadShutting();
+    // The road is shut, and one shot is never the end of it: a cut, and you stand by the box again with her in your way.
     const shut = r.step();
-    silent(shut);
+    expect(shut.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: SPOTS.you }]);
+    r.at = SPOTS.you;
+    expect(shut.stage).toEqual([hiddenIvo, heldMara(SPOTS.blocker)]);
+    expect(shut.rules).toEqual({ pace: 0, sprint: false, armed: true, holdNight: true, sleep: false });
+    expect(shut.hud).toEqual({ objective: MARA_OBJECTIVE, gun: { bullets: 19, targets: [maraAt(SPOTS.blocker)] }, items: null });
+    expect(shut.uses).toEqual([putDownUse]);
     noSave(shut);
+    // Her block never ends by itself, and nothing comes of it but her own lines.
+    expect(r.step().cues).toEqual([maraSays(0)]);
+    for (let i = 0; i < 40; i++) {
+      const o = r.step();
+      expect(o.hud.objective).toBe(MARA_OBJECTIVE);
+      expect(o.cues.filter((c) => c.kind !== 'say')).toEqual([]);
+    }
+    const hit = r.step(atIvo);
+    expect(hit.cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    expect(hit.stage).toEqual([hiddenIvo, hiddenMara]);
+    silent({ ...hit, cues: [] });
+    noSave(hit);
     silent(r.step());
     silent(r.step(atIvo, putDown, leaveAlone, win));
     expect(r.step().cues).toEqual([{ kind: 'lastBullet' }]);
     expect(r.step().cues).toEqual([]);
   });
 
-  test('a hole left open, or being below, keeps the road open with no Husk out; and the count starts again after it', () => {
+  test('the road shut and Mara in your way: the gun put down is caught, ending 9, as in any block (NF-1)', () => {
+    const r = roadShutting();
+    r.step();
+    r.at = SPOTS.you;
+    expect(r.step(putDown).cues).toEqual([maraSays(0), gone(9, 'ivo')]);
+    expect(r.step().cues).toEqual([]);
+  });
+
+  test('a hole left open, or being below, keeps the road open with no Husk out; and the count starts again after it, to Mara in your way', () => {
     const deep = newDeep();
     const r = onTheRoad(deep);
     r.tp = HELD;
@@ -714,7 +747,7 @@ describe('a Husk followed home is a way on (SL-3)', () => {
     // Up again with nothing left to follow: the whole wait once more, then the silence.
     deep.below = false;
     for (let i = 0; i < ROAD_SHUT_AFTER - 1; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
-    silent(r.step());
+    expect(r.step().cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: SPOTS.you }]);
   });
 
   test('another way on never shuts: with the way out known, a held night with no Husk out is still the flight', () => {

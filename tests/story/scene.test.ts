@@ -226,6 +226,27 @@ test('someone in site.gone is in no frame of the scene: not among its cast, and 
   expect(sceneFrame(s, 2.5, gone).line).toEqual({ who: 'you', text: 'Yours.' });
 });
 
+test("a camera key that is a shot of someone gone is left out, so the camera stays with the keys before it and never turns to where they would be; the first key always stands (NF-9)", () => {
+  const key = (t: number, fwd: number, of?: NpcId) => ({ t, eye: { ref: 'player' as const }, look: { ref: 'player' as const, fwd }, of });
+  const s = scene({
+    cast: [{ who: 'rook', at: { ref: 'player', fwd: 2 } }, { who: 'ivo', at: { ref: 'player', fwd: 2, right: 1 } }],
+    camera: [key(0, 2), key(2, 4), key(4, 8, 'ivo'), key(8, 12, 'ivo')],
+  });
+  const cam = (t: number, a: AnchorCtx) => sceneFrame(s, t, a).cam;
+  // With him there every key is used, as with no `of` at all.
+  for (const a of [A, anchors({ gone: [] }), anchors({ gone: ['rook'] })]) {
+    expect(cam(8, a)).toEqual(sceneFrame(scene({ camera: [key(0, 2), key(2, 4), key(4, 8), key(8, 12)] }), 8, A).cam);
+    expect(cam(3, a)).not.toEqual(cam(2, a)); // easing on to his shot
+  }
+  // With him gone his two keys are none: the same shots up to the last key before them, which then holds to the end.
+  const gone = anchors({ gone: ['ivo'] });
+  for (const t of [0, 1, 2]) expect(cam(t, gone)).toEqual(cam(t, A));
+  for (const t of [2.5, 4, 6, 8, 10]) expect(cam(t, gone)).toEqual(cam(2, A));
+  // The first key is the scene's own, whoever it names: a camera is never left with no key.
+  const first = scene({ camera: [key(0, 2, 'ivo'), key(2, 4, 'ivo')] });
+  expect(sceneFrame(first, 5, gone).cam).toEqual(sceneFrame(first, 0, A).cam);
+});
+
 test('a crowd line is said only by someone standing there: with a crowd of 0, 1 or 2, the lines past it are dropped', () => {
   const s = scene({
     crowd: { at: { ref: 'player', fwd: 6 }, rows: 1, gap: 1, motion: 'idle' },

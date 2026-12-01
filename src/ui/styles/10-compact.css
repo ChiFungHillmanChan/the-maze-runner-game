@@ -50,6 +50,64 @@
     gap: var(--s-1);
   }
 
+  /* The pin counts its stars here, a number and one star ("5★ Twenty bullets"), so the title has the row's room: the
+     stack is 173 px wide at 568x320, and "★★★★★ Twenty bullets" was 6 px too wide for it and lost its end. The row is
+     the line's own text and is put away; the number is the chip's ::before, from the count Hud writes on the chip, so
+     the line reads the same to whatever reads the page at every size. */
+  .hud-pin-stars {
+    display: none;
+  }
+
+  .hud-pin::before {
+    content: attr(data-count);
+    flex: none;
+    white-space: pre;
+  }
+
+  /* Here the place's name gives way first, and wholly, its dot with it, before the title loses a letter: the title is
+     what the player needs, and the marker and the distance already say where. So a pin reads, as its room shrinks,
+     "1★ Settle in · ↑ Rook · 40 m", then "4★ The council · here", and only then "2★ Lio: a driving… · ↗ 120 m". With
+     the title first to go, "4★ The council · Rook, at the fire · here" read "4★ The · Rook, at… · here" at 568x320.
+     A name is whole or it is gone, never cut.
+
+     How far and the name lie in a row of their own that wraps, read from its far end: how far comes first (order) and
+     is always on the first line, and the name joins it there only when the whole of it fits. The row is packed to its
+     near side, so how far closes up to the marker when the name is not there. A name that does not fit goes to a
+     second line, which no one sees: the row has no height of its own (the chip's line is as high as its title), the
+     second line lies a gap under the first, deeper than the chip's padding, and the chip cuts what leaves it.
+
+     The row gives way before the title's end does, a million to one (as the title's end before the name on a
+     full-size screen, 02-hud.css), and never to less than how far is wide: a wrapping row's least width is its widest
+     part's, and the name's own least is a letter's, since out of sight it may break anywhere. */
+  .hud-pin-tail {
+    display: flex;
+    flex-flow: row-reverse wrap;
+    justify-content: flex-end;
+    align-content: flex-start;
+    flex: 0 1000000000000 auto;
+    min-width: min-content;
+    height: 0;
+    row-gap: 2em;
+  }
+
+  .hud-pin-far {
+    order: -1;
+  }
+
+  .hud-pin-named {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+  }
+
+  /* The name and its dot are one piece of running text in their box, so they stay or go together. */
+  .hud-pin-named * {
+    display: inline;
+    white-space: inherit;
+  }
+
   .hud-bottom {
     bottom: calc(var(--s-3) + var(--safe-bottom));
     gap: var(--s-1);
@@ -228,13 +286,22 @@
      five lines at most (80.25) come to 286.25 px, of 296 at 640x360. tests/ui/journalColumn.test.ts counts it. */
   .journal-tab {
     font-size: 15px;
-    padding: 0 6px;
+    padding: 0 4px;
   }
 
   /* A finger's tab keeps 2 px above and below (23.25 px): the ✕ (32), seven tabs (174.75) and Draw (33.25) come to
      240 px, of 256 at 568x320, which leaves the foot no room there (see the foot, below). */
   .touch-mode .journal-tab {
-    padding: 2px 6px;
+    padding: 2px 4px;
+  }
+
+  /* The column is 84 px wide and the sheet ends 8 px past it. A tab starts at the column's left edge, so one wider
+     than the column runs towards the paper's edge: "Endings 20/20" was 98 px, its count touching the edge and its rule
+     6 px past it. Here the count is smaller and closer to its name, and a tab's sides are 4 px: the same tab is 86 px,
+     and its rule ends 6 px inside the sheet (tests/ui/journalColumn.test.ts). */
+  .journal-tab-count {
+    margin-left: 2px;
+    font-size: 10px;
   }
 
   /* A pane is as tall as the room under the HUD row (--map-h), which is the sheet's height, not as the square map: in

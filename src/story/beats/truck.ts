@@ -7,13 +7,17 @@ import { mission } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { aim, targetSlot } from '../targets';
 import {
-  FIT_REACH, PARTS, PART_PLACE, PART_PRIORITY, PART_REACH, fittedPart, heldPart, partCell, type PartId,
+  FIT_REACH, PARTS, PART_PLACE, PART_PRIORITY, PART_REACH, fittedPart, haulDusk, haulPlace, haulStep, heldPart, partCell,
+  type HaulStep, type PartId,
 } from '../truck';
 
 // The old truck's fix mission (stage 9): from the morning after Lio remembers, a wheel lies near zone E's dead tree and
 // a battery near zone C's collapsed arch. You pick each up with Use and fit it at her open bonnet with Use; with both in,
 // the mission is done, and Lio and Ewan have her running by the next morning. A pure step over the story's flags:
 // `held.<part>` (carried), `part.<part>` (fitted) and `m.truck`, so a reload puts back a part picked up since the save.
+// Her job, the wreck's haul (SP-7, story/truck), has two things here: the mark at dusk that the crates came in by hand,
+// and the pinned card's place (haulTarget). Its two Uses are the truck's own (game/truck), since only she knows where
+// she stands.
 
 export const PART_TAKEN: Readonly<Record<PartId, string>> = Object.freeze({
   wheel: 'You have the wheel. Take it to the truck by the workshop.',
@@ -25,6 +29,21 @@ export const PART_FITTED: Readonly<Record<PartId, string>> = Object.freeze({
 });
 export const TRUCK_DONE = "That's both parts. Lio and Ewan will have the truck running by morning.";
 export const TRUCK_RUNNING = 'Lio and Ewan have the old truck running. Ask Lio to take you for a drive.';
+/** What the pin calls the haul's two places. */
+export const HAUL_LABEL: Readonly<Record<HaulStep, string>> = Object.freeze({ load: "the wreck's crates", unload: 'the store' });
+
+/**
+ * Where the haul's card leads when pinned, written into `out`: the crates until they are loaded, then the store; null
+ * with nothing to haul. It is the pin's own place (game/story's pinAt) and not the story's HUD target, which is the
+ * objective's while one is up (NG-8): so the arrow never goes to Lio, whom the card names, and no other mission's
+ * objective takes it.
+ */
+export function haulTarget(c: Pick<StoryCtx, 'people' | 'tp'>, out: StoryTarget): StoryTarget | null {
+  const next = haulStep(c.people, c.tp);
+  if (next === null) return null;
+  const at = haulPlace(next);
+  return aim(out, at.x, at.z, HAUL_LABEL[next]);
+}
 
 const TRUCK_FLAG = mission('truck');
 /** A take or a fit reaches this far past its use's reach. */
@@ -73,6 +92,7 @@ function fit(c: StoryCtx, out: StoryCue[]): void {
 }
 
 function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
+  haulDusk(c.people, c.tp);
   for (const input of inputs) {
     if (input.kind === 'dawn') {
       const flags = c.people.story.flags;

@@ -249,7 +249,7 @@ export const GRAPH: MissionGraph = missionGraph([
     outcomes: [], needs: ['flag:came.tove'], opens: 'now', who: 'cass', reward: 'Trust',
   },
   {
-    id: 'meetarlo', kind: 'request', chapter: 3, beat: 10, title: 'The newcomer',
+    id: 'meetarlo', kind: 'request', chapter: 3, beat: 10, title: 'Another newcomer',
     objective: 'Oren found someone at the west gate. Go and meet them.', stars: 1, where: base('The west gate'), when: null,
     outcomes: [], needs: ['flag:came.arlo'], opens: 'now', who: 'oren', reward: 'Trust',
   },
