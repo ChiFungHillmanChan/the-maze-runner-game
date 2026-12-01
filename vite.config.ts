@@ -25,7 +25,7 @@ export default defineConfig({
       },
     },
     {
-      // Build only: the people's kit (src/render/baked/kit.bin, 3.76 MB) is emitted gzipped at rest, 1.7 MB or so, so it travels
+      // Build only: the people's kit (src/render/baked/kit.bin, 4.04 MB) is emitted gzipped at rest, under 2 MB, so it travels
       // small whatever the host compresses (most hosts gzip JS but not .bin). The file keeps its name, assets/kit-<hash>.bin; the
       // asset is found by the file it came from, not by its name. The source file stays raw and the dev server serves it raw;
       // render/kitLoad inflates what starts with gzip's magic and takes anything else as it is. The config imports no game source.
