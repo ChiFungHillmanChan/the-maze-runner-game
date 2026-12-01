@@ -33,9 +33,22 @@ export class ContentNotice extends Layer {
     this.root.append(box);
   }
 
-  /** Shows it, with Continue focused; Continue hides it, then calls `onDone` once. */
+  /**
+   * Shows it, with Continue focused; Continue hides it, then calls `onDone` once. Only Continue: this is the showing
+   * before the first title, which is to be acknowledged, so Escape does nothing here.
+   */
   show(onDone: () => void): void {
+    this.open(onDone, false);
+  }
+
+  /** The notice again, from the title's foot: it has been acknowledged once, so Escape closes it as Continue does. */
+  again(): void {
+    this.open(() => {}, true);
+  }
+
+  private open(onDone: () => void, escape: boolean): void {
     this.onDone = onDone;
+    this.onEscape = escape ? () => this.done() : null;
     this.reveal();
     this.go.focus();
   }

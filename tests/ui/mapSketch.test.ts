@@ -13,14 +13,25 @@ import { PAPER_INKS } from '../../src/ui/glyphs';
 import { lockedTabs, nextTab, type JournalTab } from '../../src/ui/journal';
 import { ZONE_LABEL_RING, miniView, penRefusal, sketchMap, zoneLabelPoint, type SketchArgs, type SketchStyle } from '../../src/ui/mapSketch';
 import { miniMapShown, miniMapTapOpens } from '../../src/ui/miniMap';
-import { MAP_SPANS, clampView, viewCells, type MapView } from '../../src/ui/pen';
+import { MAP_SPANS, PAD, clampView, viewCells, type MapView } from '../../src/ui/pen';
 
 const STAGES: readonly MapStage[] = [0, 1, 2, 3];
 
-/** A 2D context that draws nothing and keeps the text it is asked to write. */
-function stubContext(size: number): { g: CanvasRenderingContext2D; texts: string[] } {
+/** How wide the stand-in context says a text is: LETTER px a letter. */
+const LETTER = 5.5;
+
+/** A 2D context that draws nothing and keeps the text it is asked to write, and where (`written`: each text's middle). */
+function stubContext(size: number): { g: CanvasRenderingContext2D; texts: string[]; written: { text: string; x: number; y: number }[] } {
   const texts: string[] = [];
-  const target: Record<string | symbol, unknown> = { canvas: { width: size, height: size }, fillText: (t: string) => texts.push(t) };
+  const written: { text: string; x: number; y: number }[] = [];
+  const target: Record<string | symbol, unknown> = {
+    canvas: { width: size, height: size },
+    fillText: (t: string, x: number, y: number) => {
+      texts.push(t);
+      written.push({ text: t, x, y });
+    },
+    measureText: (t: string) => ({ width: t.length * LETTER }),
+  };
   const g = new Proxy(target, {
     get: (t, k) => (k in t ? t[k] : () => {}),
     set: (t, k, v) => {
@@ -28,7 +39,7 @@ function stubContext(size: number): { g: CanvasRenderingContext2D; texts: string
       return true;
     },
   });
-  return { g: g as unknown as CanvasRenderingContext2D, texts };
+  return { g: g as unknown as CanvasRenderingContext2D, texts, written };
 }
 
 /**
@@ -252,3 +263,65 @@ test("the canvas inks are look A's paper tokens: --c-ink, --c-pencil and --c-pen
   // Today's colours, kept.
   expect(PAPER_INKS).toEqual({ ink: '#2a1d12', pencil: '#a33a2c', pen: '#2a4d9c' });
 });
+
+test("BS-13: a mark's name by the window's edge is written whole inside the map, moved no further than it takes", () => {
+  const a = busyArgs(); // every cell seen: every landmark, vault and the way out are marked
+  const size = 600, lo = PAD, hi = size - PAD;
+  const names = new Set([...a.world.landmarks.map((l) => l.name), 'vault', 'way out']);
+  /** Every mark's label as the sketch writes it at `view`, and whether it stands whole inside the window. */
+  const labels = (view: MapView) => {
+    const c = stubContext(size);
+    sketchMap(c.g, a, view, { size, dpr: 1, mini: false, sealedShown: false });
+    return c.written.filter((w) => names.has(w.text)).map((w) => {
+      const half = (w.text.length * LETTER) / 2;
+      return { ...w, whole: w.x - half >= lo && w.x + half <= hi && w.y - 5.5 >= lo && w.y + 5.5 <= hi };
+    });
+  };
+  // The whole grid, as the journal opens zoomed out: the outer ring's marks stand at the window's very edge (the way
+  // out is on the boundary wall, and a landmark may be a cell or two from it).
+  const whole = labels(clampView({ cx: N / 2, cy: N / 2, span: N }));
+  expect(whole.length).toBe(a.world.landmarks.length + a.world.vaults.length + 1);
+  expect(whole.filter((l) => !l.whole).map((l) => l.text)).toEqual([]);
+  // Zoomed in, each landmark in turn put by each edge of the window, half a cell inside it: its name is still whole,
+  // and on the same side of its mark unless that would cross the top or the bottom.
+  const span = MAP_SPANS[0], cell = (size - 2 * PAD) / span;
+  let moved = 0;
+  for (const { cell: at, name } of a.world.landmarks) {
+    const col = at % N, row = Math.floor(at / N);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const view = { cx: col + 0.5 - dx * (span / 2 - 0.5), cy: row + 0.5 - dy * (span / 2 - 0.5), span };
+      if (clampView(view).cx !== view.cx || clampView(view).cy !== view.cy) continue; // the grid ends before the mark reaches that edge
+      const x = size / 2 + (col + 0.5 - view.cx) * cell, y = size / 2 + (row + 0.5 - view.cy) * cell;
+      // A name may be given to more than one landmark: this one's label is the nearest to its mark.
+      const l = labels(view).filter((w) => w.text === name).sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y))[0];
+      expect(l.whole, `${name} ${dx},${dy}: ${l.x},${l.y}`).toBe(true);
+      if (dx !== 0) {
+        expect(l.x).not.toBe(x); // it would have been cut
+        expect(Math.abs(l.x - x)).toBeLessThanOrEqual((name.length * LETTER) / 2 + 4); // and is moved no further than to clear the edge
+        moved++;
+      } else expect(l.x).toBeCloseTo(x, 6);
+      expect(l.y < y).toBe(dy === 1); // under its mark, but over it at the window's foot
+    }
+  }
+  expect(moved).toBeGreaterThan(a.world.landmarks.length); // the test has teeth: most landmarks reach both sides
+  // A mark half out of the window (its middle 2 px past the edge, its ring still showing) keeps its name whole too;
+  // one wholly out (8 px past) keeps its name where it was, cut with it by the window's clip.
+  for (const { cell: at, name } of a.world.landmarks) {
+    const col = at % N, row = Math.floor(at / N);
+    for (const [past, kept] of [[2, true], [8, false]] as const) {
+      const view = { cx: col + 0.5 - (span / 2 + past / cell), cy: row + 0.5, span };
+      if (clampView(view).cx !== view.cx || clampView(view).cy !== view.cy) continue;
+      const x = size / 2 + (col + 0.5 - view.cx) * cell, y = size / 2 + (row + 0.5 - view.cy) * cell;
+      expect(x).toBeCloseTo(hi + past, 6);
+      const l = labels(view).filter((w) => w.text === name).sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y))[0];
+      expect([l.whole, Math.abs(l.x - x) < 1e-6], `${name} ${past}`).toEqual([kept, !kept]);
+    }
+  }
+  // In the open nothing moves: the name stands centred under its mark, as before.
+  const mark = a.world.landmarks[0], col = mark.cell % N, row = Math.floor(mark.cell / N);
+  const mid = clampView({ cx: col + 0.5, cy: row + 0.5, span });
+  if (mid.cx === col + 0.5 && mid.cy === row + 0.5) {
+    expect(labels(mid)).toContainEqual({ text: mark.name, x: size / 2, y: size / 2 + Math.max(12, cell * 0.8), whole: true });
+  }
+});
+

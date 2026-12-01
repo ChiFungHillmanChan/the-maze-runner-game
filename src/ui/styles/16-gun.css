@@ -55,6 +55,32 @@
   font-size: 12px;
 }
 
+/* A short screen (the compact layout). The stack would reach the Use prompt, which stands on a line 22% up the screen
+   (.hud-prompt-group), higher still over a phone's home bar: under 375 px of height the label's chip covered the
+   prompt's upper half, and under about 475 px the hint's did. So the count and the label stand side by side close under
+   the ring, the count to the left of the centre and the label to the right, where neither moves as the other comes
+   and goes, and the hint stands under the two. The pair ends 33.5 px under the centre and the hint 55.6 px; at 320 px
+   of height the prompt starts 59.6 px under it. The count is the narrow one, so it takes the left, where the top-left
+   stack comes nearest (it ends 103 px from the centre). tests/ui/gunHudLayout.test.ts counts it. */
+@media (max-height: 500px) {
+  .gun-bullets {
+    top: calc(50% + 11px);
+    left: auto;
+    right: calc(50% + 4px);
+    transform: none;
+  }
+
+  .gun-aim {
+    top: calc(50% + 10px);
+    left: calc(50% + 4px);
+    transform: none;
+  }
+
+  .gun-hint {
+    top: calc(50% + 10px + 24px + 2px); /* under the pair: the label's chip is the taller, 23.5 px */
+  }
+}
+
 /* Touch: Fire, up only in the gun's set, stands above Use where Crouch stood (Crouch and Lantern are hidden then), at
    Use's size, ringed and lettered in the accent. */
 .touch-fire {

@@ -1,12 +1,16 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { boxAt } from '../../src/core/wallBoxes';
 import { createWorld } from '../../src/core/world';
 import { DEEP_LOOKS, DEEP_TRIS } from '../../src/render/deepProps';
 import { mergeParts } from '../../src/render/props';
 import type { Look } from '../../src/render/storyProps';
+import { CAP_H, CAP_W } from '../../src/render/maze/shapes';
 import { BURROW_WALL_H, burrowWalls } from '../../src/story/burrow';
+import { ROUTE, perchOf, routeMarks } from '../../src/story/climbRoute';
+import { climbSite } from '../../src/story/deepSites';
 import { exitSites, standLayout } from '../../src/story/exitStand';
 import { gardenPlan } from '../../src/story/garden';
 import { propYawFromScene, resolveAt, type AnchorCtx, type At } from '../../src/story/scene';
@@ -30,12 +34,12 @@ const triangles = (look: Look): number => geometry(look).getAttribute('position'
 const cm = (v: number): string => (Math.round(v * 100) / 100 + 0).toFixed(2);
 
 describe('the deep props', () => {
-  test('the six props and their states', () => {
+  test("the six props and their states, and Kit's route up the wall (ending 14's climb)", () => {
     expect(EVERY.map(([kind, state]) => `${kind} ${state}`)).toEqual([
       'burrow *', 'sleeper asleep', 'sleeper stirring', 'heart alive', 'heart given', 'heart dead', 'house dark', 'house lit', 'house door',
-      'garden *', 'sap weeping',
+      'garden *', 'sap weeping', 'route chalked',
     ]);
-    expect(DEEP_TRIS).toEqual({ burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300 });
+    expect(DEEP_TRIS).toEqual({ burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 350 });
   });
 
   test('the caps: every state of every prop is one geometry within its triangle cap', () => {
@@ -49,11 +53,11 @@ describe('the deep props', () => {
     }
   });
 
-  test('no light, no fire, no texture; the burrow and the garden cast no shadow', () => {
+  test('no light, no fire, no texture; the burrow, the garden and the route cast no shadow', () => {
     for (const [kind, state, look] of EVERY) {
       expect(look.light, `${kind} ${state}`).toBeUndefined();
       expect(look.fire, `${kind} ${state}`).toBeUndefined();
-      expect(look.shadow, `${kind} ${state}`).toBe(kind === 'burrow' || kind === 'garden' ? false : undefined);
+      expect(look.shadow, `${kind} ${state}`).toBe(kind === 'burrow' || kind === 'garden' || kind === 'route' ? false : undefined);
     }
     const source = readFileSync(new URL('../../src/render/deepProps.ts', import.meta.url), 'utf8');
     for (const word of ['TextureLoader', 'CanvasTexture', 'DataTexture', 'PointLight', 'SpotLight', 'Math.random']) expect(source, word).not.toContain(word);
@@ -150,6 +154,57 @@ describe('the deep props', () => {
     expect(b.max.y).toBeLessThan(0.8);
     expect(b.max.x - b.min.x).toBeGreaterThan(1);
     expect(b.max.x - b.min.x).toBeLessThan(2);
+  });
+
+  test("Kit's route (ending 14, spec 10.3) is drawn from the route's own marks: a pale chalked hold at each, the rim's on the coping, a stone shelf under each ledge's perch, and nothing else", () => {
+    const { chalked } = DEEP_LOOKS.route;
+    expect(chalked.glow).toBeUndefined();
+    const g = geometry(chalked), pos = g.getAttribute('position'), col = g.getAttribute('color');
+    const site = climbSite(), marks = routeMarks();
+    // Its frame: the origin on the ground under the route's line, at the wall's face, +z out into the yard.
+    /** The triangles' corners within `r` m of (x, y) on the face, and whether any of them is pale chalk. */
+    const near = (x: number, y: number, r: number): { count: number; pale: boolean; out: number } => {
+      let count = 0, pale = false, out = 0;
+      for (let i = 0; i < pos.count; i++) {
+        if (Math.hypot(pos.getX(i) - x, pos.getY(i) - y) > r) continue;
+        count++;
+        out = Math.max(out, pos.getZ(i));
+        if (col.getX(i) > 0.7 && col.getY(i) > 0.65 && col.getZ(i) > 0.5) pale = true;
+      }
+      return { count, pale, out };
+    };
+    const overhang = (CAP_W - CONFIG.WALL_T) / 2;
+    marks.forEach((m, i) => {
+      const rim = i === marks.length - 1;
+      const at = near(m.x - site.x, rim ? CONFIG.WALL_H - CAP_H / 2 : m.y, 0.4);
+      expect(at.count, `mark ${i}`).toBeGreaterThan(0);
+      expect(at.pale, `mark ${i}`).toBe(true);
+      // Proud of what it is chalked on: the face, or for the rim the coping, which overhangs it.
+      expect(at.out, `mark ${i}`).toBeGreaterThan((rim ? overhang : 0) + 0.1);
+      expect(at.out, `mark ${i}`).toBeLessThan((rim ? overhang : 0) + 0.2);
+    });
+    // The two shelves: stone jutting half a metre under where you stand to rest, on the route's line.
+    for (const at of ROUTE.ledges) {
+      const top = perchOf(at).y;
+      let out = 0, n = 0, highest = -Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        if (Math.abs(pos.getX(i)) > 0.36 || pos.getY(i) > top + 1e-4 || pos.getY(i) < top - 0.2) continue;
+        n++;
+        out = Math.max(out, pos.getZ(i));
+        highest = Math.max(highest, pos.getY(i));
+      }
+      expect(n, `ledge ${at}`).toBeGreaterThan(0);
+      expect(highest, `ledge ${at}`).toBeCloseTo(top, 4); // a float32's worth, 18 m up
+      expect(out, `ledge ${at}`).toBeCloseTo(0.5 + 0.03, 5); // the stone, and the chalk line along its lip
+    }
+    // All of it on the one wall segment, from the first mark to the wall's top, and no face of it in the wall's plane.
+    const b = bounds(chalked);
+    expect(b.min.y).toBeGreaterThan(1.8);
+    expect(b.max.y).toBeLessThanOrEqual(CONFIG.WALL_H);
+    expect(Math.max(-b.min.x, b.max.x)).toBeLessThan(1);
+    expect(b.max.z).toBeLessThanOrEqual(0.5 + 0.03);
+    for (let i = 0; i < pos.count; i++) expect(Math.abs(pos.getZ(i)) > 1e-3 && Math.abs(pos.getZ(i) - overhang) > 1e-3, `corner ${i}`).toBe(true);
+    expect(triangles(chalked)).toBeLessThanOrEqual(350);
   });
 
   test('the garden is drawn from its plan: every hedge 2 m high, the tree over them, on a lawn in a meadow', () => {

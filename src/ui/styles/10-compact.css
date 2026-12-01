@@ -50,6 +50,20 @@
     gap: var(--s-1);
   }
 
+  /* The pin counts its stars here, a number and one star ("5★ Twenty bullets"), so the title has the row's room: the
+     stack is 173 px wide at 568x320, and "★★★★★ Twenty bullets" was 6 px too wide for it and lost its end. The row is
+     the line's own text and is put away; the number is the chip's ::before, from the count Hud writes on the chip, so
+     the line reads the same to whatever reads the page at every size. */
+  .hud-pin-stars {
+    display: none;
+  }
+
+  .hud-pin::before {
+    content: attr(data-count);
+    flex: none;
+    white-space: pre;
+  }
+
   .hud-bottom {
     bottom: calc(var(--s-3) + var(--safe-bottom));
     gap: var(--s-1);
@@ -216,21 +230,44 @@
     box-shadow: none;
   }
 
-  /* While the pen is on the map every tab but Map is shut, so the column drops them: the six of them would push the
+  /* While the pen is on the map every tab but Map is shut, so the column drops them: the seven of them would push the
      pen's tools and the foot off a 320 px screen. */
   .journal.drawing .journal-tabs {
     display: none;
   }
 
+  /* The column has to fit the height under the HUD row (the screen's less 64 px), or the book, which is centred there,
+     grows past it: the ✕ rises under the HUD and the foot falls off the bottom. With a mouse a tab is its line and its
+     rule, 19.25 px: the ✕ (30), seven tabs 2 px apart (146.75), Draw under them on the Map tab (29.25) and the foot's
+     five lines at most (80.25) come to 286.25 px, of 296 at 640x360. tests/ui/journalColumn.test.ts counts it. */
   .journal-tab {
     font-size: 15px;
-    padding: 2px 6px;
+    padding: 0 4px;
   }
 
+  /* A finger's tab keeps 2 px above and below (23.25 px): the ✕ (32), seven tabs (174.75) and Draw (33.25) come to
+     240 px, of 256 at 568x320, which leaves the foot no room there (see the foot, below). */
+  .touch-mode .journal-tab {
+    padding: 2px 4px;
+  }
+
+  /* The column is 84 px wide and the sheet ends 8 px past it. A tab starts at the column's left edge, so one wider
+     than the column runs towards the paper's edge: "Endings 20/20" was 98 px, its count touching the edge and its rule
+     6 px past it. Here the count is smaller and closer to its name, and a tab's sides are 4 px: the same tab is 86 px,
+     and its rule ends 6 px inside the sheet (tests/ui/journalColumn.test.ts). */
+  .journal-tab-count {
+    margin-left: 2px;
+    font-size: 10px;
+  }
+
+  /* A pane is as tall as the room under the HUD row (--map-h), which is the sheet's height, not as the square map: in
+     touch mode the map's side is what the width leaves beside the zoom strips (116 px at 568x320), and every text tab
+     was read through a window that tall on a sheet of 270 px. The map keeps its square (its canvas is --map, and its
+     pane makes no box here), and the side column fits the same room (tests/ui/journalColumn.test.ts). */
   .journal-pane {
     grid-area: 1 / 1 / -1 / 2;
     width: var(--pane);
-    height: var(--map);
+    height: var(--map-h);
   }
 
   /* The map pane's canvas and tools become the book's own grid items: the map in the pane's place, the tools in the
@@ -282,9 +319,15 @@
     margin-top: 10px;
   }
 
+  /* The foot wraps in the column's width, to five lines at most (an ellipsis past that), so the column's height is
+     known whatever face its text lands in. */
   .journal-foot {
     grid-area: 4 / 2;
     align-self: end;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 5;
+    overflow: hidden;
     width: 0;
     min-width: 100%;
     margin: 6px 0 0;
@@ -293,17 +336,28 @@
     white-space: normal;
   }
 
+  /* Touch, reading: no foot. Its line there names only the Journal button and the tabs, both on screen, and the column
+     has no room for it at 568x320. While the pen draws the tabs are away instead, and the foot says time stands still. */
+  .touch-mode .journal:not(.drawing) .journal-foot {
+    display: none;
+  }
+
   .journal-code {
     gap: 18px;
   }
 
+  /* Six 40 px glyphs and their gaps are 270 px, and the touch book's pane is 260 px at 568x320, where the sixth was
+     cut: the row is held to the pane's width, and the slots shrink alike (38 px there; a flex item shrinks unless told
+     not to), each still round, as its height follows its width. */
   .journal-slots {
     gap: 6px;
+    max-width: 100%;
   }
 
   .journal-slot {
     width: 40px;
-    height: 40px;
+    height: auto;
+    aspect-ratio: 1;
   }
 
   .journal-slot canvas {

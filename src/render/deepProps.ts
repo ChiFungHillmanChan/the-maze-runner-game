@@ -3,7 +3,10 @@ import { CONFIG } from '../config';
 import { hashKey, mulberry32 } from '../core/rng';
 import { WALL_LENGTH } from '../core/wallBoxes';
 import { BURROW_WALL_H, burrowCells, burrowWalls } from '../story/burrow';
+import { perchOf, routeMarks } from '../story/climbRoute';
+import { climbSite } from '../story/deepSites';
 import { gardenPlan } from '../story/garden';
+import { CAP_H, CAP_W } from './maze/shapes';
 import { part, type Part } from './props';
 import type { Glow, Look } from './storyProps';
 
@@ -22,11 +25,11 @@ import type { Glow, Look } from './storyProps';
 //    scene's yaw is turned over on its way into the prop frame (story/scene, propYawFromScene), which puts -z toward
 //    the door's axis. Its width (4 m) runs along x.
 
-type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap';
+type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route';
 type V3 = readonly [number, number, number];
 
 /** Each look's triangle cap (Review Focus 3). */
-export const DEEP_TRIS = { burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300 } as const;
+export const DEEP_TRIS = { burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 350 } as const;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
 /** A low ball: 36 triangles. */
@@ -398,7 +401,48 @@ function sapParts(): Part[] {
   return parts;
 }
 
-/** The six deep props' looks, by state. None has a light; the burrow and the garden cast no shadow. */
+// ---- Kit's route up the wall (ending 14's climb, spec 10.3) ----
+
+/** The chalk: the pale of the course's start line (render/runnerProps), and a duller rub of it round each hold. */
+const CHALK = 0xe4ddc8;
+const CHALK_RUB = 0xb9b2a0;
+const SHELF_STONE = 0x6e685e;
+/** A hold: a block jutting `out` from what it is on, in a rubbed patch of chalk that reads from the ground. */
+const HOLD = { w: 0.34, h: 0.1, out: 0.14 } as const;
+const RUB = { w: 0.5, h: 0.3, out: 0.03 } as const;
+/** A ledge: a stone shelf on the route's line, its top where you stand to rest. */
+const SHELF = { w: 0.7, h: 0.14, out: 0.5 } as const;
+/** Every part is let this far into the stone, so no face of it lies in the wall's plane (it would shimmer). */
+const LET_IN = 0.05;
+/** The coping overhangs the wall's face by this: the rim's hold is on the coping. */
+const COPING_OUT = (CAP_W - CONFIG.WALL_T) / 2;
+
+/** A box on the wall: `w` wide and `h` high about (x, y), from LET_IN behind `face` to `out` in front of it. */
+const onFace = (w: number, h: number, out: number, color: number, x: number, y: number, face = 0): Part =>
+  part(box(w, h, out + LET_IN), color, [x, y, face + (out - LET_IN) / 2]);
+
+/**
+ * Kit's route (story/climbRoute): a chalked hold at each mark and at the rim, and a shelf under each ledge's perch.
+ * Its frame: the origin on the ground under the route's line, at the wall's face, +z out into the yard (yaw 0 on the
+ * north wall). Two boxes a mark and two a ledge: 28 boxes, 336 triangles, in one draw that casts no shadow.
+ */
+function routeParts(): Part[] {
+  const site = climbSite(), marks = routeMarks(), parts: Part[] = [];
+  marks.forEach((m, i) => {
+    const rim = i === marks.length - 1, x = m.x - site.x;
+    const y = rim ? CONFIG.WALL_H - CAP_H / 2 : m.y, face = rim ? COPING_OUT : 0;
+    parts.push(onFace(RUB.w, RUB.h, RUB.out, CHALK_RUB, x, y, face), onFace(HOLD.w, HOLD.h, HOLD.out, CHALK, x, y, face));
+    if (!m.ledge) return;
+    const top = perchOf(i).y;
+    parts.push(
+      onFace(SHELF.w, SHELF.h, SHELF.out, SHELF_STONE, 0, top - SHELF.h / 2),
+      part(box(SHELF.w, 0.03, 0.03), CHALK, [0, top - 0.035, SHELF.out + 0.015]), // a chalk line along its lip
+    );
+  });
+  return parts;
+}
+
+/** The deep props' looks, by state. None has a light; the burrow, the garden and the route cast no shadow. */
 export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   burrow: { '*': { parts: burrowParts, shadow: false } },
   sleeper: { asleep: { parts: () => sleeperParts(false) }, stirring: { parts: () => sleeperParts(true) } },
@@ -414,4 +458,5 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   },
   garden: { '*': { parts: gardenParts, shadow: false } },
   sap: { weeping: { parts: sapParts, glow: SAP_GLOW } },
+  route: { chalked: { parts: routeParts, shadow: false } },
 };

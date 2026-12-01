@@ -320,15 +320,42 @@
   display: none;
 }
 
-/* The pinned mission, one line under the Today card: `★★★ Late from the maze · ↗ Ivo's cache · 40 m`, cut short if long.
+/* The pinned mission's one line under the Today card (spec 9.8), in the parts Hud writes it in (ui/hud pinParts): the
+   stars, the title's first word and the rest of it, then the marker to its place, the place's name and how far. The
+   chip is as wide as its stack lets it be, which is the Today card's width over it. Where the line is wider than that
+   it gives way in one order: the title after its first word, down to nothing, and only then the place's name. The
+   stars, the title's first word, the direction marker and the distance are never cut (UI-9, BS-8). One ellipsis on
+   the whole line ended it inside the title at 568x320, where the stack is 173 px wide, and the marker was never seen.
    It hides while the card already speaks for the same mission. */
 .hud-pin {
+  display: flex;
   box-sizing: border-box;
   max-width: 100%;
   padding: 5px 10px;
   font-size: 13px;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  overflow: hidden;
+}
+
+/* Every part keeps its width unless a rule below says it gives way, and the spaces its text starts or ends with. */
+.hud-pin > * {
+  flex: none;
+  white-space: pre;
+}
+
+/* The first to give way: its shrink outweighs the place's a thousand to one, so the place's name loses nothing until
+   this is down to nothing. */
+.hud-pin-rest {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-pin-place {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

@@ -2,7 +2,7 @@ import { Layer, button, el } from './menus';
 import type { EndingCardView } from './endingView';
 
 // The ending card (spec 10.1, step 5): a full-screen layer over the run when an ordinary ending is reached. The heading,
-// the kind, then the first time what it reveals and that the book has it, and one button. The run is held while it is up.
+// the kind, what it reveals, the first time that the book has it, and one button. The run is held while it is up.
 
 export { endingCardView, type EndingCardView } from './endingView';
 

@@ -30,10 +30,12 @@ export class EndingMovies {
   /**
    * Plays ending `n`'s movie when it is not in the book and nothing is pending: `then` runs once, when it is done
    * (skipped or not). True when it plays; false, and `then` never runs, when it does not (the caller goes on as before).
-   * A `play` that throws (a site that cannot be placed) is false, with nothing pending.
+   * A `play` that throws (a site that cannot be placed) is false, with nothing pending. `unseen` is the caller's own
+   * answer to "not in the book", where it has written the ending in already: Game records an ending the moment it is
+   * reached, and passes whether the book lacked it just before.
    */
-  reach(n: EndingNo, then: () => void, site: SceneSite): boolean {
-    if (this.waiting !== null || !playsMovie(n, this.book())) return false;
+  reach(n: EndingNo, then: () => void, site: SceneSite, unseen: boolean = playsMovie(n, this.book())): boolean {
+    if (this.waiting !== null || !unseen) return false;
     this.waiting = { n, then };
     try {
       this.play({ id: movieOf(n), site });
