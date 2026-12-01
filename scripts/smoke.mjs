@@ -1677,7 +1677,7 @@ function steps(S, G) {
     climb: async () => {
       await G.chapter(4, bookOf(3));
       const C = await S.eval(`(async () => { const d = await import('/src/story/deepSites.ts'), r = await import('/src/story/climbRoute.ts'), b = await import('/src/story/beats/climb.ts');
-        return { site: d.climbSite(), top: r.TOP, ledges: r.ROUTE.ledges, rest: r.ROUTE.rest, grip: r.ROUTE.grip, reach: r.ROUTE.reach, winded: b.WINDED,
+        return { site: d.climbSite(), top: r.TOP, ledges: r.ROUTE.ledges, rest: r.ROUTE.rest, grip: r.ROUTE.grip, reach: r.ROUTE.reach, fumble: r.ROUTE.fumble, winded: b.WINDED,
           text: { climb: b.CLIMB.prompt, reach: b.REACH_FOR.prompt, down: b.CLIMB_DOWN.prompt, chalk: b.KIT_CHALK, start: b.KIT_START, ledge: b.KIT_LEDGE, slip: b.KIT_SLIP, fall: b.KIT_FALL, grip: b.GRIP } }; })()`);
       const remember = async () => {
         G.shortcut("Kit's memory mission is not played: the story's flag m.memkit is set by hand, which is what her chalked route waits for");
@@ -1700,31 +1700,37 @@ function steps(S, G) {
       G.check((await G.use()) === C.text.climb, `at the foot of the north wall the use reads: ${await G.use()}`);
       const foot = G.name('climb-foot');
       await S.shot(foot);
-      // A reach for the wrong mark, with the mouse.
+      // A Use on a wrong mark, with the mouse: nothing is offered there, it moves you nowhere and costs a little grip.
       await S.key('KeyE');
       await S.wait(onWall, 5, 'the Grip meter');
       await sleep(C.reach * 1000 + 200);
       G.check(G.seen(C.text.start), `E takes you onto the wall, and Kit says: ${C.text.start}`);
       let g = await grip();
       G.check(g.label === C.text.grip && g.value < 1, `a ${g.label} meter comes up, and it runs down (${g.value})`);
-      let l = await look(0, 2);
+      const perch = () => S.eval(`({ x: game.player.x, z: game.player.z })`);
+      let l = await look(0, 1);
+      await G.lookTo(l.yaw, l.pitch);
+      G.check((await G.use()) === C.text.reach, `on the first mark, looking at the next one up, the use reads: ${await G.use()}`);
+      await G.shot('climb-next');
+      l = await look(0, 2);
       await G.lookTo(l.yaw, l.pitch);
       const wrong = await G.use();
-      if (wrong === C.text.reach) await S.key('KeyE');
-      if (wrong === C.text.reach && (await S.maybe(`!(${onWall})`, 4))) {
-        G.check(G.seen(C.text.slip), `looking past the next mark at the one after it the use reads the same (${wrong}), and a reach for that wrong mark slides you back to the ground: Kit says "${C.text.slip}"`);
-      } else {
-        // A wrong mark that costs no slide: you are still on the first mark, and climb down from it.
-        g = await grip();
-        G.check(g !== null, wrong === C.text.reach
-          ? `a reach for a mark that is not the next moves nothing: still on the wall (Grip ${g?.value})${G.seen(C.text.slip) ? `, and Kit says "${C.text.slip}"` : ''}`
-          : `looking past the next mark at the one after it, no reach is offered (the use reads: ${wrong}), and you stay on the wall`);
-        l = await look(0, -1);
-        await G.lookTo(l.yaw, l.pitch);
-        G.check((await G.use()) === C.text.down, `looking down at the ground the use reads: ${await G.use()}`);
-        await S.key('KeyE');
-        await S.wait(`!(${onWall})`, 6, 'the climb down');
-      }
+      G.check(wrong === null, `looking past the next mark at the one after it, nothing is offered (the use reads: ${wrong})`);
+      const was = await perch(), before = await grip();
+      await S.key('KeyE');
+      await sleep(400);
+      const after = await grip(), now = await perch();
+      const cost = after ? (before.value - after.value) * C.grip : NaN;
+      G.check(!!after && Math.hypot(now.x - was.x, now.z - was.z) < 0.05, `E on that wrong mark slides you nowhere: still on the wall, on the same perch`);
+      G.check(G.seen(C.text.slip), `and Kit says: ${C.text.slip}`);
+      G.check(cost > C.fumble - 0.3 && cost < C.fumble + 1.2, `it costs about ${C.fumble} s of grip (the meter ${before.value.toFixed(3)} to ${after?.value.toFixed(3)} in 0.4 s: ${cost.toFixed(1)} s of its ${C.grip} s)`);
+      await G.shot('climb-wrong');
+      // And off the wall the way you came: the look down at the ground, and E.
+      l = await look(0, -1);
+      await G.lookTo(l.yaw, l.pitch);
+      G.check((await G.use()) === C.text.down, `looking down at the ground the use reads: ${await G.use()}`);
+      await S.key('KeyE');
+      await S.wait(`!(${onWall})`, 6, 'the climb down');
       await S.wait(offered, 10, 'the route offered again');
       // The phone: its Use button onto the wall, the look dragged to the next mark, and Use again.
       await S.phone(true);
