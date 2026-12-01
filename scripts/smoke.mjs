@@ -29,8 +29,10 @@
 // --repl <dir> (for writing new steps): boots the page, then runs each `<name>.js` dropped in <dir> as an async
 // function body with `S` (the session below) and `G` (the player's hands) in scope, writing what it returns to `<name>.out`; `quit.js` ends it.
 //
-// --yield-to <name>: gives way to a program of that name (pgrep), such as a game the machine's owner is playing: it
-// does not start while one runs, and stops before its next step when one comes up; those steps are 'not reached'.
+// --yield-to <name>: gives way to a program of that name (pgrep, by program name), such as a game the machine's owner
+// is playing: it does not start while one runs, and stops before its next step when one comes up; those steps are 'not
+// reached'. The name is a pattern, and this process's own command line holds it: written as '[g]ame' it matches the
+// program 'game' and not this command line, for a session that looks for the game in full command lines.
 //
 // Exits 0 when every step asked for was played with no error kept and no problem found, 1 otherwise, 2 for a bad
 // command line, 3 when it gave way before it started.
@@ -413,7 +415,7 @@ function pageHelpers(seed, tag) {
 function keyFields(code) {
   const named = {
     Escape: ['Escape', 27], Enter: ['Enter', 13], Tab: ['Tab', 9], Space: [' ', 32], Backspace: ['Backspace', 8],
-    ShiftLeft: ['Shift', 16], AltLeft: ['Alt', 18],
+    ShiftLeft: ['Shift', 16], AltLeft: ['Alt', 18], ArrowUp: ['ArrowUp', 38], ArrowDown: ['ArrowDown', 40],
   };
   if (named[code]) return { code, key: named[code][0], vk: named[code][1], text: code === 'Space' ? ' ' : code === 'Enter' ? '\r' : undefined };
   let m = /^Key([A-Z])$/.exec(code);
@@ -1347,6 +1349,14 @@ function steps(S, G) {
         marks.push((await missions()).marked);
       }
       G.check(marks.every(Boolean) && new Set(marks).size === 3, `the wheel moves the mark from card to card: ${marks.join(' > ')}`);
+      // The arrows do the wheel's work, for a player with no wheel.
+      await S.key('ArrowDown');
+      await sleep(250);
+      const below = (await missions()).marked;
+      await S.key('ArrowUp');
+      await sleep(250);
+      const back = (await missions()).marked;
+      G.check(!!below && !marks.includes(below) && back === marks[2], `and so do the arrow keys: Down to ${below}, Up back to ${back}`);
       await G.shot('missions-marked');
       await S.key('KeyT');
       await sleep(500);
@@ -1360,8 +1370,8 @@ function steps(S, G) {
         m = await missions();
       }
       G.check(m.done.length > 0 && m.lastDoneIn, `the wheel goes on to the Done list: the last of its ${m.done.length} rows is in sight after ${notches} more notches (${m.scroll} px down)`);
-      const twice = m.done.filter((d, i) => m.done.indexOf(d) !== i);
-      if (twice.length) G.note(`the Done list holds the same row more than once: ${[...new Set(twice)].join(', ')}`);
+      const twice = [...new Set(m.done.filter((d, i) => m.done.indexOf(d) !== i))];
+      G.check(twice.length === 0, `no title is in the Done list twice${twice.length ? `: but ${twice.join(', ')} ${twice.length === 1 ? 'is' : 'are'}` : ` (${m.done.slice(-3).join(', ')} at its end)`}`);
       await G.shot('missions-done');
       await S.key('Tab');
       await S.wait(PLAYING, 5, 'play after the journal');
@@ -1668,7 +1678,7 @@ function steps(S, G) {
       await G.chapter(4, bookOf(3));
       const C = await S.eval(`(async () => { const d = await import('/src/story/deepSites.ts'), r = await import('/src/story/climbRoute.ts'), b = await import('/src/story/beats/climb.ts');
         return { site: d.climbSite(), top: r.TOP, ledges: r.ROUTE.ledges, rest: r.ROUTE.rest, grip: r.ROUTE.grip, reach: r.ROUTE.reach, winded: b.WINDED,
-          text: { climb: b.CLIMB.prompt, reach: b.REACH_FOR.prompt, chalk: b.KIT_CHALK, start: b.KIT_START, ledge: b.KIT_LEDGE, slip: b.KIT_SLIP, fall: b.KIT_FALL, grip: b.GRIP } }; })()`);
+          text: { climb: b.CLIMB.prompt, reach: b.REACH_FOR.prompt, down: b.CLIMB_DOWN.prompt, chalk: b.KIT_CHALK, start: b.KIT_START, ledge: b.KIT_LEDGE, slip: b.KIT_SLIP, fall: b.KIT_FALL, grip: b.GRIP } }; })()`);
       const remember = async () => {
         G.shortcut("Kit's memory mission is not played: the story's flag m.memkit is set by hand, which is what her chalked route waits for");
         await S.eval(`game.people.story.flags['m.memkit'] = game.clock.timePoint().day`);
@@ -1699,10 +1709,22 @@ function steps(S, G) {
       G.check(g.label === C.text.grip && g.value < 1, `a ${g.label} meter comes up, and it runs down (${g.value})`);
       let l = await look(0, 2);
       await G.lookTo(l.yaw, l.pitch);
-      G.check((await G.use()) === C.text.reach, `looking past the next mark at the one after it, the use reads the same: ${await G.use()}`);
-      await S.key('KeyE');
-      await S.wait(`!(${onWall})`, 6, 'the slide down');
-      G.check(G.seen(C.text.slip), `a reach for that wrong mark: Kit says "${C.text.slip}", and you slide back to the ground`);
+      const wrong = await G.use();
+      if (wrong === C.text.reach) await S.key('KeyE');
+      if (wrong === C.text.reach && (await S.maybe(`!(${onWall})`, 4))) {
+        G.check(G.seen(C.text.slip), `looking past the next mark at the one after it the use reads the same (${wrong}), and a reach for that wrong mark slides you back to the ground: Kit says "${C.text.slip}"`);
+      } else {
+        // A wrong mark that costs no slide: you are still on the first mark, and climb down from it.
+        g = await grip();
+        G.check(g !== null, wrong === C.text.reach
+          ? `a reach for a mark that is not the next moves nothing: still on the wall (Grip ${g?.value})${G.seen(C.text.slip) ? `, and Kit says "${C.text.slip}"` : ''}`
+          : `looking past the next mark at the one after it, no reach is offered (the use reads: ${wrong}), and you stay on the wall`);
+        l = await look(0, -1);
+        await G.lookTo(l.yaw, l.pitch);
+        G.check((await G.use()) === C.text.down, `looking down at the ground the use reads: ${await G.use()}`);
+        await S.key('KeyE');
+        await S.wait(`!(${onWall})`, 6, 'the climb down');
+      }
       await S.wait(offered, 10, 'the route offered again');
       // The phone: its Use button onto the wall, the look dragged to the next mark, and Use again.
       await S.phone(true);
