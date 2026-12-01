@@ -21,6 +21,8 @@ export interface ClimbKept {
   nowallPass: number;
   /** The sunset bench the dev placed (P19): where, its seat's height. */
   bench: { x: number; z: number; y: number } | null;
+  /** Beta stage 11: the dev pass No Walls' flat morning was shown in (story/noWalls); none before it. */
+  flatPass?: number;
 }
 
 export const newClimb = (): ClimbSave => ({ up: null, stacks: [], carry: null, gloves: false });
@@ -54,6 +56,7 @@ export function readClimbKept(raw: unknown): ClimbKept {
   out.nowallPass = isWhole(raw.nowallPass, 0, 1_000_000) ? raw.nowallPass : -1;
   const b = raw.bench;
   if (isObject(b) && isNum(b.x, -FAR, FAR) && isNum(b.z, -FAR, FAR) && isNum(b.y, 0, 100)) out.bench = { x: b.x, z: b.z, y: b.y };
+  if (isWhole(raw.flatPass, 0, 1_000_000)) out.flatPass = raw.flatPass;
   return out;
 }
 
@@ -62,5 +65,7 @@ export function copyClimb(c: ClimbSave): ClimbSave {
 }
 
 export function copyClimbKept(k: ClimbKept): ClimbKept {
-  return { stackCap: k.stackCap, nowallPass: k.nowallPass, bench: k.bench && { ...k.bench } };
+  const out: ClimbKept = { stackCap: k.stackCap, nowallPass: k.nowallPass, bench: k.bench && { ...k.bench } };
+  if (k.flatPass !== undefined) out.flatPass = k.flatPass;
+  return out;
 }

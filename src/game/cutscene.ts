@@ -8,7 +8,7 @@ import type { SceneId } from '../story/ids';
 import { withName } from '../story/names';
 import {
   SceneQueue, SkipHold, cuesBetween, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, type AnchorCtx, type Scene, type SceneCall,
-  type SceneFrame,
+  type SceneCue, type SceneFrame,
 } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import { VIEW_FOV, type SceneKit } from '../render/scene';
@@ -136,7 +136,14 @@ export interface CutsceneHost {
    * opening no longer uses it). The frames until it starts are drawn black (R25), as are those before a scene already waiting.
    */
   handsOn?(id: SceneId): boolean;
+  /** Beta stage 11: a scene's `dev` cue passed: the dev says the line (Game: DevVoice.sayCue). */
+  dev?(id: string, text: string): void;
+  /** Beta stage 11: a scene's `fx` cue passed (Game: EndingFxSystem.cue); null as a scene ends, watched or skipped: every effect down. */
+  fx?(c: FxCue | null): void;
 }
+
+/** A scene's effect cue (story/endingFx). */
+export type FxCue = SceneCue & { kind: 'fx' };
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
 interface Playing {
@@ -430,6 +437,9 @@ export class CutscenePlayer implements RunSystem {
   /** The sound cues from where the last frame got to, up to `t`, through the story's sounds, placed when they say where. */
   private sound(p: Playing, t: number): void {
     for (const c of cuesBetween(p.scene, p.cuedTo, t)) {
+      // Beta stage 11: the dev's lines and the endings' effects go to the host as they pass (a skip passes none).
+      if (c.kind === 'dev') this.host.dev?.(c.id, c.text);
+      if (c.kind === 'fx') this.host.fx?.(c);
       if (c.kind !== 'sound') continue;
       const at = c.at && resolveAt(c.at, p.anchors);
       this.host.audio.story(c.id, at ? { x: at.x, z: at.z } : undefined);
@@ -465,6 +475,7 @@ export class CutscenePlayer implements RunSystem {
     }
     if (skipped) this.host.audio.hushStory();
     this.host.audio.filmFrom(null);
+    this.host.fx?.(null); // beta stage 11: every effect the scene put up comes down
     // Another scene due at once (R25): waiting already, or cued by the story as this one ends. Its frames until then are
     // drawn black (draw); a lone scene hands back as ever.
     try {

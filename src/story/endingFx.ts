@@ -133,3 +133,29 @@ export function fxScreens(active: FxActive, t: number, ctx: FxContext): FxScreen
 export function binCount(sleepers: number): number {
   return Math.max(0, sleepers) + 1;
 }
+
+// ---- Recycle Bin's beds
+
+/** Of the bin's run, the share each bed takes as a grey square before it is gone; the last bed goes by BIN_SPAN. */
+export const BIN_SQUARE = 0.08;
+export const BIN_SPAN = 0.85;
+
+/**
+ * `_cut/`'s beds and sleepers as the bin empties them, `progress` (0..1) of the way: one by one, the furthest from `from`
+ * (where you stand) first, each a grey square (`square`) for a moment and then gone (`gone`, which draws nothing). A
+ * sleeper goes with its bed (the same `key`, its plate). The rest of `props` stand as they are.
+ */
+export function binDress<P extends { id: string; key?: string; state: string; x: number; z: number }>(props: readonly P[], progress: number, from: { x: number; z: number }): P[] {
+  const beds = props.filter((p) => p.id === 'bed').sort((a, b) => Math.hypot(b.x - from.x, b.z - from.z) - Math.hypot(a.x - from.x, a.z - from.z));
+  if (beds.length === 0) return [...props];
+  const step = BIN_SPAN / beds.length, stateOf = new Map<string | undefined, string>();
+  beds.forEach((b, i) => {
+    const at = i * step;
+    if (progress >= at + BIN_SQUARE) stateOf.set(b.key, 'gone');
+    else if (progress >= at) stateOf.set(b.key, 'square');
+  });
+  return props.map((p) => {
+    const s = (p.id === 'bed' || p.id === 'sleeper') ? stateOf.get(p.key) : undefined;
+    return s ? { ...p, state: s } : p;
+  });
+}

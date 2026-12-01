@@ -5,6 +5,7 @@ import type { RunState } from '../core/rules';
 import { NO_EDITS, sameEdits, sideKey, type WallEdits } from '../core/wallEdits';
 import type { World } from '../core/world';
 import type { DevSave, PatchNote } from '../story/devlog';
+import { flatEdits } from '../story/noWalls';
 import { defaultPinkZone, inThreeAm } from '../story/patches';
 import { isShortcut } from '../story/shortcuts';
 import type { StorySave } from '../story/state';
@@ -53,6 +54,8 @@ export interface WorldSystemDeps {
   view?: { looks: WorldLooksView; timePoint(): TimePoint; seconds(): number } | null;
   /** Write Yourself's door flag (lane 07): the `// TODO` cell shows its door. Never, by default. */
   written?: () => boolean;
+  /** No Walls' flat day (beta stage 11, game/endingFx): every inner wall open while it says so. Never, by default. */
+  flat?: () => boolean;
 }
 
 /** The heights a wall plate hangs at: a note at eye height, the `// TODO` sign above the door. */
@@ -96,7 +99,15 @@ export class WorldSystem implements RunSystem {
   /** The edits now (also what the render view draws). */
   edits(tp: TimePoint): WallEdits {
     const d = this.d;
-    return worldEdits({ world: d.world, save: d.story.world, dev: d.dev(), tp, pinkZone: this.pinkZone() });
+    const edits = worldEdits({ world: d.world, save: d.story.world, dev: d.dev(), tp, pinkZone: this.pinkZone() });
+    return d.flat?.() ? this.flatOf(edits) : edits;
+  }
+
+  /** The flat day's edits over `base` (story/noWalls), made again only when `base` changes. */
+  private flatKept: { base: WallEdits; flat: WallEdits } | null = null;
+  private flatOf(base: WallEdits): WallEdits {
+    if (!this.flatKept || !sameEdits(base, this.flatKept.base)) this.flatKept = { base, flat: flatEdits(this.d.world.fixed, base) };
+    return this.flatKept.flat;
   }
 
   step(f: StepFrame): void {

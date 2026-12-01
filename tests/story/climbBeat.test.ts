@@ -215,8 +215,15 @@ describe("Kit's route by the ladder (spec §9.3)", () => {
     expect(r.last!.props.filter((p) => p.id === 'route')).toEqual([]);
   });
 
-  test('No Walls: the morning after the fifth fix, once a pass', () => {
+  // Beta stage 11 (§12.1): the day after the fifth fix is flat all day, opened by its morning's scene; its dusk is No
+  // Walls. (Before stage 11 the ending came on that morning's first step.)
+  test('No Walls: the day after the fifth fix is flat, its morning a scene, and its dusk the ending, once a pass', () => {
     const r = rig({ ladder: 5 });
+    expect(r.step().cues).toEqual([{ kind: 'scene', id: 'nowall.morning', site: { crowd: expect.any(Array) } }]);
+    expect(r.story.climbKept.flatPass).toBe(r.dev.pass);
+    expect(r.step().cues).not.toContainEqual({ kind: 'scene', id: 'nowall.morning' });
+    expect(r.story.climbKept.nowallPass).toBe(-1);
+    r.tp = { ...r.tp, phase: 'dusk' };
     expect(r.step().cues).toEqual([{ kind: 'ending', id: 'nowall' }]);
     expect(r.story.climbKept.nowallPass).toBe(r.dev.pass);
     expect(r.step().cues).not.toContainEqual({ kind: 'ending', id: 'nowall' });

@@ -3,6 +3,8 @@ import type { NpcId } from '../people/cast';
 import type { PlaceId, Spot } from '../people/places';
 import { TALK_LIMITS } from '../people/talk';
 import type { PropView, SceneSite } from './beat';
+import { CAPTION_COLS, CAPTION_ROWS, finalText } from './typer';
+import { FX_STATES, isEndingFx, type EndingFx } from './endingFx';
 import { GATE_SCENES, type AnchorName, type SceneId, type SceneMotion, type StoryPropId, type StorySound } from './ids';
 
 // The scene format (Phase 4, C2): a cutscene is data. Keyed tracks (camera, actors, subtitles, cues) with every position an
@@ -59,7 +61,7 @@ export interface Placed {
 
 const yawToward = (fromX: number, fromZ: number, toX: number, toZ: number): number => Math.atan2(toX - fromX, -(toZ - fromZ));
 
-function spotOf(ref: AtRef, a: AnchorCtx): Spot {
+function spotOf(ref: AtRef, a: AnchorCtx): Spot & { y?: number } {
   if (typeof ref === 'string') {
     if (ref === 'player') return a.player;
     const spot = a.site[ref];
@@ -76,7 +78,8 @@ export function resolveAt(at: At, a: AnchorCtx): Placed {
   const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
   return {
     x: s.x + sin * fwd + cos * right,
-    y: at.up ?? CONFIG.PLAYER.eye,
+    // A site's spot may stand raised (beta stage 11: the top Sunset is watched from): every height is measured from it.
+    y: (at.up ?? CONFIG.PLAYER.eye) + (s.y ?? 0),
     z: s.z - cos * fwd + sin * right,
     yaw: s.yaw + (at.turn ?? 0),
   };
@@ -157,6 +160,10 @@ export type SceneCue = { t: number } & (
   /** `over`: for a cage `rising`, how many seconds its ease up takes, so a later `open` cue can come while the car is still rising (see storyCage); without it the ease runs to the next cage cue. */
   | { kind: 'prop'; id: StoryPropId; state: string; at?: At; over?: number }
   | { kind: 'card'; text: string; for: number }
+  /** Beta stage 11: a line the dev says, typed in the dev's caption (game/devVoice), not a subtitle; `id` names it in the log. */
+  | { kind: 'dev'; id: string; text: string }
+  /** Beta stage 11: an ending's special screen or effect (story/endingFx) put up, changed or taken down; a change takes `over` s. */
+  | { kind: 'fx'; fx: EndingFx; state: string; over?: number }
 );
 
 export interface CastMember {
@@ -539,6 +546,13 @@ export function checkScene(s: Scene, probes: readonly SceneProbe[]): string[] {
   }
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i].t < lineEnd(sorted[i - 1])) fault(`two lines overlap: ${clip(sorted[i - 1].text)} and ${clip(sorted[i].text)}`);
+  }
+
+  // Beta stage 11: the dev's lines fit the caption, and each effect is one the game knows, in a state it has.
+  for (const c of s.cues) {
+    if (c.kind === 'dev' && finalText(c.text).length > CAPTION_COLS * CAPTION_ROWS) fault(`a dev line over ${CAPTION_COLS * CAPTION_ROWS} characters: ${clip(c.text)}`);
+    if (c.kind === 'fx' && (!isEndingFx(c.fx) || !FX_STATES[c.fx].includes(c.state))) fault(`an effect the game has not: ${String(c.fx)} ${c.state}`);
+    if ((c.kind === 'dev' || c.kind === 'fx') && c.t > s.length) fault(`a ${c.kind} cue falls after the scene ends`);
   }
 
   const cast = s.cast.map((c) => c.who);

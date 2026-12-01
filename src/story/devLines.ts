@@ -11,6 +11,7 @@ import { LUNCH_CLOSERS, LUNCH_OPENERS, LUNCH_REACTIONS, type StageLines, type St
 import { BUILD_CALLS, DUSK_OPENERS, DUSK_REACTIONS, EDIT_REMARKS, NIGHT_LINES } from './script/s4';
 import { CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from './script/s6';
 import { META_LINES } from './script/s16';
+import { S5 } from './script/s5';
 import { fillMarks, finalText, type Fills } from './typer';
 
 // What the dev says, and when (beta spec §15, §16, §17.1, §17.15; script S2, S3, S4, S6, S16): the composer. It picks
@@ -251,6 +252,9 @@ export function lineTemplate(id: string, stage: HumanityStage): string | null {
   if (next) return NEXT_LINE[next[1] as BookId] ?? null;
   const again = /^again\.([a-z]+)\.([23])$/.exec(id);
   if (again && isEnding(again[1])) return REPEAT_LINES[again[1]][again[2] === '3' ? 1 : 0];
+  // Beta stage 11: an ending scene's dev line, `end.<id>.<n>`: S5's line n of the ending.
+  const end = /^end\.([a-z]+)\.(\d)$/.exec(id);
+  if (end && Object.hasOwn(S5, end[1]!)) return S5[end[1] as BookId].lines[Number(end[2])]?.text ?? null;
   const pool = /^([a-z.]+)\.(\d+)$/.exec(id);
   if (pool && Object.hasOwn(POOLS, pool[1]!)) return poolOf(pool[1]!, stage)[Number(pool[2])] ?? null;
   return null;

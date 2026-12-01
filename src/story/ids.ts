@@ -40,6 +40,8 @@ export const SCENE_IDS = [
   'end18', 'end19', 'end20',
   // Beta stage 07: a ride down and up the lift's shaft, and the shaft climbed.
   'liftDown', 'liftUp', 'liftClimb',
+  // Beta stage 11: No Walls' flat morning, and White after "Let me go" (its other line) (story/scenes/endingsA)
+  'nowall.morning', 'end.white.go',
   // The endings' scenes (beta stage 01: a placeholder card scene each, story/scenes/endingCards), BOOK_IDS' order
   'end.nowall', 'end.sunset', 'end.crash', 'end.write', 'end.swap', 'end.double', 'end.bin', 'end.out', 'end.stay', 'end.first',
   'end.white', 'end.ship', 'end.all', 'end.coop', 'end.strike', 'end.clear', 'end.idle', 'end.axed', 'end.scare', 'end.dc',
@@ -73,6 +75,8 @@ export const STORY_PROPS = [
   // Beta stage 07: Bram's axe in its block, the fire case, the chain on the lift's door; `_cut/`'s beds, its sign, the
   // terminal and the console, and a Husk woken calmly that follows you below.
   'axe', 'fireCase', 'chain', 'bed', 'sign', 'terminal', 'console', 'follower',
+  // Beta stage 11: Keep Them Company's second sitter, you, beside a protagonist in the grey.
+  'sitter',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
@@ -193,7 +197,9 @@ export type RescueOutcome = 'none' | 'home' | 'lost' | 'left';
 export type AnchorName =
   | 'player' | 'cage' | 'campfire' | 'gate' | 'site' | 'cache' | 'trap' | 'socket' | 'exit' | 'beyond' | 'box'
   // The deep (stage 10): the burrow's start, the heart at its end, and the garden's top view off the grid.
-  | 'burrow' | 'heart' | 'garden';
+  | 'burrow' | 'heart' | 'garden'
+  // Beta stage 11 (story/endingSites): your bed in the room, the duty board, NPC_10's bed in `_cut/`.
+  | 'room' | 'board' | 'bed';
 
 /** The story's flags (people/state setFlag: each a FLAG_NAME). */
 export const F = {

@@ -49,6 +49,12 @@ import { fromOpening, isGray } from '../story/grey';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type BookId, type PinId, type SceneId } from '../story/ids';
 import { catchSite, movieSite } from '../story/movies';
+import { exitSites } from '../story/exitStand';
+import type { EndSiteCtx } from '../story/endingSites';
+import { flatDay } from '../story/noWalls';
+import { FlatWalls } from '../render/flatWalls';
+import { EndingFxView } from '../ui/endingFx';
+import { EndingFxSystem } from './endingFx';
 import { rootBreakables } from '../story/rootWalls';
 import type { SceneFrame } from '../story/scene';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
@@ -346,6 +352,8 @@ export class Game {
   readonly worldSys: WorldSystem;
   /** The dev's voice (beta stage 03): the captions, the slips, the dev's moments by the clock. */
   readonly voice: DevVoice;
+  /** The endings' effects (beta stage 11, game/endingFx): their screens and sounds, the frame held, No Walls' walls, the bin's beds. */
+  private endFx: EndingFxSystem | null = null;
   /** The run's Husks (beta stage 06): names learned, calling, catches, the raid. Later stages' hooks: Game.husks.learn and the rest. */
   readonly husks: HuskSystem;
   /** The lift (beta stage 07, game/liftSystem): its run shared with the beats, the terminal and console, the car's door. */
@@ -605,7 +613,7 @@ export class Game {
       // behind it opens on the doorway (Task 18), from the frame the story shows the slope (BEYOND_SHOWN) to the run's
       // end, as the slope itself stays (StorySystem's latch).
       const showProps = (shown: readonly PropView[]): void => {
-        storyProps.apply(shown);
+        storyProps.apply(this.endFx?.dress(shown) ?? shown); // beta stage 11: Recycle Bin's beds
         if (this.beyondShown || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
         this.beyondShown = true;
         this.exitProp.showBeyond(true);
@@ -697,6 +705,7 @@ export class Game {
         opening: () => this.storySystem.opensOnScene(), // the story's, built next
         waitBody: () => this.bodyComing(),
         handsOn: (id) => this.storySystem.cuesOnEnd(id), // the story's, built next
+        dev: (id, text) => this.voice.sayCue(id, text), fx: (c) => this.endFx?.cue(c), // beta stage 11: the endings' scenes
       });
       this.systems.push(this.cutscene);
       // The dev's voice (beta stage 03), after the cutscenes and before the story, whose dev lines it types.
@@ -706,6 +715,11 @@ export class Game {
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
       }, { caught: opts.reload != null && opts.reload.ending == null });
       this.systems.push(this.voice);
+      this.endFx = new EndingFxSystem({ // beta stage 11: the endings' effects, drawn after the scene's frame and the story's props
+        view: this.ui.root.ownerDocument ? new EndingFxView(this.ui.root) : null, audio: this.audio, sceneTime: () => this.cutscene.sceneTime(),
+        walls: new FlatWalls(this.maze), flatDay: () => flatDay(this.betaLog.dev, this.clock.timePoint(), this.story.climbKept), player: this.player,
+      });
+      this.systems.push(this.endFx);
       this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day), ...this.cast.duskExtra(day) }); // beta 05 → 03: the bench's dusk line; 04 → 03: tonight's cut and the warning
       this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
       // ---- stage 7: the box's keypad, before the story that opens it ----
@@ -795,6 +809,7 @@ export class Game {
         world: this.world, seed: this.seed, run: this.run, story: this.story, dev: () => this.betaLog.dev, log: this.betaLog, player: this.player,
         setWalls: (tp) => this.night.setWalls(wallsAt(this.world, tp, this.run)), raid: () => this.husks.raid(),
         written: () => this.story.lift.door, // beta 07 → 08: Write Yourself's door in the `// TODO` cell
+        flat: () => this.endFx?.flat === true, // beta stage 11: No Walls' flat day
         enterGrey: (how, cell, dir) => this.grey.enterGrey(fromOpening(cell, dir, how)), // beta 08 → 09: out through the outer wall
         view: { looks: new WorldLooksView(this.maze, this.view.scene), timePoint: () => this.clock.timePoint(), seconds: () => this.viewSeconds },
       });
@@ -1169,7 +1184,7 @@ export class Game {
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
     // (stage 10) the walls are the burrow's own, which never move.
-    const boxes = grey ? this.grey.boxes : stepBoxes(below, this.lift.boxes(liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken))); // beta 07: the car's open door
+    const boxes = grey ? this.grey.boxes : stepBoxes(below, this.lift.boxes(liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken || this.endFx?.flat === true))); // beta 07: the car's open door; 11: the flat day's shift walls
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
@@ -1654,7 +1669,7 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     const go = (): void => this.flow({ kind: 'story', id });
-    if (this.playMovie(id, movieSite(id, site), () => this.blackAfter(id, endingTitle(id), go))) return;
+    if (this.playMovie(id, movieSite(id, site, this.endSite()), () => this.blackAfter(id, endingTitle(id), go))) return;
     this.ui.blackout.start(CAUGHT_FADE_OUT, go, endingTitle(id));
   }
 
@@ -1682,6 +1697,14 @@ export class Game {
    * No other black is up when a movie ends (a scene starts under none); were one, this takes its place, so the ending
    * is not lost to a start refused (GM-10).
    */
+  private endSite(): EndSiteCtx {
+    const p = this.player;
+    return {
+      player: { x: p.x, z: p.z, yaw: p.yaw }, lift: liftOf(this.storySystem.rules()), exit: exitSites(this.world.exit),
+      people: this.peopleSystem.poses.filter((q) => q.onStage).map((q) => q.id),
+    };
+  }
+
   private blackAfter(id: BookId, caption: string | null, work: () => void): void {
     const done = (): void => {
       this.movieBlack = false;
@@ -1844,7 +1867,7 @@ export class Game {
     // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
     this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex());
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
-    this.view.draw();
+    if (this.endFx?.frozen !== true) this.view.draw(); // beta stage 11: a frozen frame (Not Responding) draws nothing new
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
     this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.tagged);

@@ -934,8 +934,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the grey zone (beta stage 09), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(19);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(20);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -3643,7 +3643,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
       const day = hudDay(g.clock.timePoint()), caught = g.run.caught;
       cues.push({ kind: 'ending', id: 'write', site: HOLE });
       r.tick();
-      expect(play.mock.calls).toEqual([[{ id: 'end.write', site: HOLE }, true]]); // ahead of any scene waiting
+      expect(play.mock.calls).toEqual([[{ id: 'end.write', site: expect.objectContaining(HOLE) }, true]]); // ahead of any scene waiting; the run's anchors under it (beta stage 11)
       expect(g.storySystem.movies.pending).toBe('write');
       expect(b.active).toBe(false);
       expect(start).not.toHaveBeenCalled();
@@ -3724,7 +3724,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     const caught = g.run.caught, day = hudDay(g.clock.timePoint());
     catchBy(OWN_HUSK);
     r.tick();
-    expect(play.mock.calls).toEqual([[{ id: 'end.double', site }, true]]);
+    expect(play.mock.calls).toEqual([[{ id: 'end.double', site: expect.objectContaining(site) }, true]]); // the run's anchors under it (beta stage 11)
     g.cutscene.onDone!('end.double', false, []);
     expect(start.mock.calls).toEqual([[0, expect.any(Function), endingTitle('double'), { cut: true }]]);
     b.finish();
