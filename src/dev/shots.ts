@@ -11,6 +11,7 @@ import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import { TRUCK_HOME, doorSpot, truckPoint } from '../core/truck';
 import type { Game } from '../game/Game';
+import type { Interaction } from '../game/interact';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
 import { guidePath } from '../game/guidePath';
 import { breakable, burntFlag } from '../people/breakables';
@@ -37,6 +38,7 @@ import type { Ending, SceneSite } from '../story/beat';
 import { BOX_STAND, boxSite } from '../story/box';
 import { SLEEPER_OFF, burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots } from '../story/burrow';
 import { GARDEN_SPOT } from '../story/deep';
+import { FOOT, lookAt, perchOf, routeFoot } from '../story/climbRoute';
 import { climbSite, sapSite } from '../story/deepSites';
 import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
@@ -322,6 +324,8 @@ export type GuideView = (typeof GUIDE_VIEWS)[number];
  *   where it lies in the maze, Lio beside it.
  * - landing-rest, landing-wreck: the stores' landing in the yard's middle from one eye, on an afternoon no wreck comes
  *   and on a wreck day's, its crates set down beside it (game/baseLife's storesAt).
+ * - route-foot, route-up: Kit's route up the north wall as the climb's beat takes you up it (story/beats/climb), from
+ *   the first mark, at the wall's foot, and from a few marks up, the look on the next mark, which is the lit one.
  * - sap-root: Sol's root at the forest's edge, Sol beside it.
  * - garden-climb, garden-top: ending 14's movie at the wall's top and over the garden.
  * - glow-night, glow-night-lantern: the first night the seed's roots glow, the clock held in the glow, the night's own
@@ -340,6 +344,7 @@ export const SIGHT_VIEWS = [
   'box-shut', 'box-open', 'box-wide',
   'truck-broken', 'truck-fixed', 'part-wheel', 'part-battery',
   'landing-rest', 'landing-wreck',
+  'route-foot', 'route-up',
   'sap-root',
   'garden-climb', 'garden-top',
   'glow-night', 'glow-night-lantern',
@@ -3025,6 +3030,65 @@ export function landingEye(): SightEye {
   return eyeOn(hatch.x + 2.5, hatch.z - 9.5, hatch.x + 2.6, hatch.z - 2.5, 0.4);
 }
 
+/** Kit's route's views: the mark held when each is taken (the first is touched from the ground), the mark past it the lit one. */
+export const ROUTE_HELD = { 'route-foot': 0, 'route-up': 4 } as const;
+/** The frames a reach, the route's start or a mark climbed down is waited for: four seconds of them at 60 a second. */
+export const REACH_FRAMES = 240;
+/** What of a game the route's views drive: the story's uses and its rules, and the player's place and look. */
+export interface RouteGame {
+  player: { x: number; z: number; yaw: number; pitch: number };
+  storySystem: { use(t: Interaction): boolean; rules(): { perch?: { y: number } | null } };
+}
+const routeUse = (use: 'climbWall' | 'wallReach' | 'wallDown'): Interaction => ({ kind: 'story', use, prompt: '', verb: '' });
+/** The mark whose perch the story's rules hold the player on (FOOT: the ground's, held for the last step down), or null off the wall or in a move. */
+function markHeld(game: RouteGame): number | null {
+  const y = game.storySystem.rules().perch?.y;
+  if (y === undefined) return null;
+  for (let at = FOOT; at <= ROUTE_HELD['route-up'] + 1; at++) if (Math.abs(perchOf(at).y - y) < 1e-9) return at;
+  return null;
+}
+/** Steps until `done`, or a throw after REACH_FRAMES of them. */
+async function routeWait(done: () => boolean, next: () => Promise<unknown>, what: string): Promise<void> {
+  for (let i = 0; i < REACH_FRAMES && !done(); i++) await next();
+  if (!done()) throw new Error(what);
+}
+/**
+ * Up Kit's route as the climb's beat takes you (story/beats/climb), to mark `held`: stood at its foot, the route's own
+ * start heard on the next step, then the reach for each next mark with the look on it, each move waited out. It leaves
+ * the look right on the mark past `held`: the lit one, and play's own reach. The run must have Kit remembering, by
+ * day. Throws when the start or a reach is not made within REACH_FRAMES steps.
+ */
+export async function climbTo(game: RouteGame, held: number, next: () => Promise<unknown> = nextFrame): Promise<void> {
+  const foot = routeFoot();
+  Object.assign(game.player, { x: foot.x, z: foot.z, yaw: foot.yaw, pitch: 0 });
+  await next(); // a step with the player at the foot
+  game.storySystem.use(routeUse('climbWall'));
+  await routeWait(() => markHeld(game) === 0, next, "Kit's route was not started");
+  for (let at = 0; at < held; at++) {
+    Object.assign(game.player, lookAt(at, at + 1));
+    game.storySystem.use(routeUse('wallReach'));
+    await routeWait(() => markHeld(game) === at + 1, next, `mark ${at + 1} of Kit's route was not reached`);
+  }
+  Object.assign(game.player, lookAt(held, held + 1));
+  await next(); // a step with the look on the next mark: its reach is offered
+}
+/** Back down it by the route's own way down, a mark at a time, until the story's rules hold the player nowhere. Nothing to do on the ground. */
+export async function climbOff(game: RouteGame, next: () => Promise<unknown> = nextFrame): Promise<void> {
+  const onWall = (): boolean => game.storySystem.rules().perch != null;
+  while (onWall()) {
+    await routeWait(() => !onWall() || markHeld(game) !== null, next, "a move on Kit's route did not end");
+    const at = markHeld(game);
+    if (at === null || !onWall()) break;
+    if (at === FOOT) {
+      await routeWait(() => !onWall(), next, "Kit's route did not let go at its foot");
+      break;
+    }
+    Object.assign(game.player, lookAt(at, at - 1));
+    game.storySystem.use(routeUse('wallDown'));
+    await routeWait(() => !onWall() || markHeld(game) === at - 1, next, `mark ${at} of Kit's route was not climbed down`);
+  }
+}
+
 /** How far from a part its view stands, out through an open side of its cell, and how far to the side of it Lio stands. */
 export const PART_BACK = 3;
 export const PART_SIDE = 1;
@@ -3198,6 +3262,17 @@ const filmed = (view: SightFilm): View => async (game) => {
 const rootsView = (burnt: boolean): View => sight(AFTERNOON_POINT, (game) => {
   look(game, rootEye(game.world, wallsAt(game.world, AFTERNOON_POINT, game.run), burnt));
   if (burnt) setFlag(game.people, burntFlag(rootWalls(game.world)[0].id), DAY);
+});
+
+/**
+ * Kit's route by day from mark `held`, climbed as the beat takes you (climbTo), and climbed down again after: the
+ * flags go back only once the player is on the ground, since the beat steps the climb only while Kit remembers.
+ */
+const routeView = (held: number): View => sight(AFTERNOON_POINT, async (game) => {
+  setFlag(game.people, mission('memkit'), DAY);
+  setFlag(game.people, F.kitChalk, DAY);
+  await climbTo(game, held);
+  return () => climbOff(game);
 });
 
 /** The truck in her bay the afternoon after day 1, Lio at her driver's door: broken, or running with her fix mission done on day 1 (story/truck's truckFixed). */
@@ -3743,6 +3818,9 @@ function views(): Record<ShotName, View> {
     // The stores' landing on a day like any other and on a wreck day, the clock alone between them (base life sets the crates down).
     'landing-rest': sight(LANDING_POINTS.rest, (game) => look(game, landingEye())),
     'landing-wreck': sight(LANDING_POINTS.wreck, (game) => look(game, landingEye())),
+    // Kit's route from the first mark and from a few up, the next mark lit: she remembers, her chalk already told (no toast).
+    'route-foot': routeView(ROUTE_HELD['route-foot']),
+    'route-up': routeView(ROUTE_HELD['route-up']),
     // Sol remembers, his note already read (no toast over the picture): the root weeps (beats/sap).
     'sap-root': sight(AFTERNOON, (game) => {
       setFlag(game.people, mission('memsol'), DAY);
