@@ -80,6 +80,7 @@ import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lanternShown, lightPoint, stepBoxes } from './below';
+import { withStacks } from './stackBoxes';
 import { BreakSystem } from './breaks';
 import { CastSystem } from './cast';
 import { ToolSystem } from './deleteTool';
@@ -1254,7 +1255,7 @@ export class Game {
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
     // (stage 10) the walls are the burrow's own, which never move.
-    const boxes = grey ? this.grey.boxes : stepBoxes(below, this.lift.boxes(liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken || this.endFx?.flat === true))); // beta 07: the car's open door; 11: the flat day's shift walls
+    const boxes = grey ? this.grey.boxes : stepBoxes(below, this.lift.boxes(withStacks(liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken || this.endFx?.flat === true), this.story.climb.stacks))); // beta 07: the car's open door; 11: the flat day's shift walls; 15c: the stacks
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
