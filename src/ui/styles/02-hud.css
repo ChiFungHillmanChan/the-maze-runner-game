@@ -321,9 +321,11 @@
 }
 
 /* The pinned mission's one line under the Today card (spec 9.8), in the parts Hud writes it in (ui/hud pinParts): the
-   stars, the title's first word and the rest of it, then the marker to its place, the place's name and how far. The
-   chip is as wide as its stack lets it be, which is the Today card's width over it. Where the line is wider than that
-   it gives way in one order: the title after its first word, down to nothing, and only then the place's name. The
+   stars, the title's first word and the rest of it, then the marker to its place, the place's name with its dot, and
+   how far. The chip is as wide as its line, up to the stack's own limit (.hud-stack-tl), which is the Today card's
+   limit over it too: a gap short of the story's meter in the middle of the screen, so clear of the crosshair, and
+   under the compass's row. Where the line is wider than that it gives way in one order: the title after its first
+   word, down to nothing, and only then the place's name (a short screen has its own order, 10-compact.css). The
    stars, the title's first word, the direction marker and the distance are never cut (UI-9, BS-8). One ellipsis on
    the whole line ended it inside the title at 568x320, where the stack is 173 px wide, and the marker was never seen.
    It hides while the card already speaks for the same mission. */
@@ -338,10 +340,21 @@
   overflow: hidden;
 }
 
-/* Every part keeps its width unless a rule below says it gives way, and the spaces its text starts or ends with. */
-.hud-pin > * {
+/* Every part, at whatever depth, keeps its width unless a rule below says it gives way, and the spaces its text starts
+   or ends with. */
+.hud-pin * {
   flex: none;
   white-space: pre;
+}
+
+/* The place's name and its dot share a box, and that box shares one with how far, for a short screen's order
+   (10-compact.css). Here the two are no boxes at all: the name, its dot and how far lie in the chip's own row. */
+.hud-pin-tail {
+  display: contents;
+}
+
+.hud-pin-named {
+  display: contents;
 }
 
 /* The first to give way: its shrink outweighs the place's a million to one, so the place's name loses nothing until
