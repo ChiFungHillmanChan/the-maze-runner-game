@@ -97,6 +97,8 @@ import { buildGrass, type GrassUniforms } from '../../src/render/base/grass';
 import { Surfaces } from '../../src/render/gfx/surfaces';
 import { fakeRenderer } from '../render/fakeRenderer';
 import { RIG_BONES, synthBody } from '../render/synthBody';
+import { day1Save } from '../../src/game/carry';
+import { TODO_EXTRA } from '../../src/story/script/s18';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
 // layer (GameUi), the input and the pointer lock (Input, RunControl), the WebGL scene kit and the soundscape. A frame
@@ -6231,5 +6233,36 @@ describe('a broken Continue wired in (beta stage 10)', () => {
     const t = g.clock.t;
     for (let i = 0; i < 10; i++) r.tick(100);
     expect([g.loadWindow.active, g.clock.t > t, g.cast.pinned]).toEqual([false, true, []]);
+  });
+});
+
+describe('No Response end to end (beta stage 10)', () => {
+  test('two still minutes, three times over: the wakings say open.wake, open.wake, open.idle2, open.idle3, and the third puts "Get up." on the Today card', { timeout: 120_000 }, () => {
+    fakes.story.make = fakes.story.real; // the run's own beats: the waking line is the open beat's
+    let save: SaveData | undefined;
+    const woke: string[] = [];
+    /** The waking lines the story handed the dev's voice, from a spy set before the run's first step. */
+    const wake = (spy: { mock: { calls: unknown[][] } }): string[] => spy.mock.calls.map((c) => String(c[0])).filter((id) => id.startsWith('open.'));
+    const todo = (g: Game): string[] => g.cast.boardView().todo.cards.flatMap((c) => c.lines.map((l) => l.text));
+    for (let pass = 0; pass < 3; pass++) {
+      const r = rig({ testStart: true, save }), g = r.game, said = vi.spyOn(g.voice, 'sayCue');
+      r.tick(0);
+      r.tick();
+      for (let i = 0; i < 1300 && r.endings.length === 0; i++) r.tick(100);
+      expect(r.endings.map((e) => e.id), `pass ${pass}`).toEqual(['idle']);
+      woke.push(...wake(said));
+      expect(todo(g), `pass ${pass}`).not.toContain(TODO_EXTRA.getup);
+      r.ui.blackout.finish();
+      expect(r.restarts.map((x) => x.after)).toEqual(['day1']);
+      save = day1Save(r.restarts[0].live, 'idle');
+      expect(save.story!.idles).toBe(pass + 1);
+      g.dispose(); // its frames stop: the rigs share one frame queue
+    }
+    const r = rig({ testStart: true, save }), g = r.game, said = vi.spyOn(g.voice, 'sayCue');
+    r.tick(0);
+    for (let i = 0; i < 100; i++) r.tick(100);
+    woke.push(...wake(said));
+    expect(woke).toEqual(['open.wake', 'open.wake', 'open.idle2', 'open.idle3']);
+    expect(todo(g)).toContain(TODO_EXTRA.getup);
   });
 });

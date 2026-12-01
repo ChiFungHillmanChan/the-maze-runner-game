@@ -9,6 +9,9 @@ import type { StepFrame } from '../../src/game/system';
 import type { Breakable } from '../../src/people/breakables';
 import { applyTrust, livePeople, newPeople } from '../../src/people/state';
 import { CONFIG } from '../../src/config';
+import { META_TRIGGERS } from '../../src/story/devlog';
+import { duskLines, type VoiceCtx } from '../../src/story/devLines';
+import { defaultNameOf } from '../../src/story/patches';
 
 // The dev log as a run system (game/betaLog), on a stand-in run: what it sees for itself, what it is told, the builds
 // at their hours and caught up after a sleep, and the memory it saves.
@@ -270,5 +273,63 @@ describe('the memory it saves', () => {
     expect(s.log.zeroTodoDays()).toEqual([1, 2]);
     expect(ctOf(s.tp)).toBe(0);
     expect(CYCLE).toBe(825);
+  });
+});
+
+describe('S16 end to end (beta stage 10): each meta trigger, as the game feeds it, reaches a dusk once a run', () => {
+  test('quit, pause, the preset down and up, first and third person, the journal, the map, touch and fullscreen', () => {
+    const dev = newDev();
+    dev.log.push({ p: 0, day: 1, tp: 5, kind: 'room', subject: 'chair', n: 1 });
+    const s = stand(dev, day(2, 0), { continued: true });
+    const view = new ViewWatch('third');
+    const ctx = (): VoiceCtx => ({ dev: s.log.dev, seed: 9, stage: 'b', nameOf: defaultNameOf });
+    /** Day `d`'s dusk: the S16 lines it says, each then logged as said (game/devVoice logSaid). */
+    const dusk = (d: number): string[] => {
+      const metas = duskLines(ctx(), d, 'Zone').map((l) => l.id).filter((id) => id.startsWith('meta.'));
+      for (const id of metas) s.log.logEvent('said', id);
+      return metas;
+    };
+    const feed: [string, (d: number) => void][] = [
+      ['meta.quit', (d) => s.at(day(d, 1), true)], // a Continue's first step
+      ['meta.pause', () => { for (let i = 0; i < 5; i++) s.log.meta('pause'); }], // Game: a focus pause
+      ['meta.gfx_down', () => s.gfx('low')],
+      ['meta.gfx_up', () => s.gfx('ultra')],
+      ['meta.view_first', () => view.saw('first', s.log)], // main.ts: the settings panel saved
+      ['meta.view_third', () => view.saw('third', s.log)],
+      ['meta.journal', (d) => {
+        for (let i = 0; i < 20; i++) {
+          s.state.journal = { isOpen: true, tab: 'people' };
+          s.at(day(d, 2 + i));
+          s.state.journal = { isOpen: false, tab: 'people' };
+          s.at(day(d, 2 + i + 0.5));
+        }
+      }],
+      ['meta.map', (d) => {
+        for (let i = 0; i < 30; i++) {
+          s.state.journal = { isOpen: true, tab: 'map' };
+          s.at(day(d, 2 + i));
+          s.state.journal = { isOpen: false, tab: 'map' };
+          s.at(day(d, 2 + i + 0.5));
+        }
+      }],
+      ['meta.touch', (d) => {
+        s.state.touch = true;
+        s.at(day(d, 2));
+      }],
+      ['meta.fullscreen', () => { for (let i = 0; i < 3; i++) s.listeners.get('fullscreenchange')!(); }],
+    ];
+    expect(feed.map(([id]) => id).sort()).toEqual(Object.keys(META_TRIGGERS).sort());
+    let d = 2;
+    for (const [id, go] of feed) {
+      if (d > 2) s.at(day(d, 1), true);
+      go(d);
+      expect(dusk(d), `day ${d}: ${id}`).toEqual([id]);
+      d++;
+    }
+    // All of it again on one day: nothing more is said this run.
+    s.at(day(d, 1), true);
+    for (const [, go] of feed.slice(1)) go(d);
+    expect(dusk(d)).toEqual([]);
+    expect(s.log.dev.log.filter((e) => e.kind === 'said').map((e) => e.subject).sort()).toEqual(Object.keys(META_TRIGGERS).sort());
   });
 });
