@@ -16,6 +16,7 @@ import type { Spot } from '../people/places';
 import type { NpcPose } from '../people/routine';
 import type { PeopleState } from '../people/state';
 import type { StagePose } from '../story/director';
+import { AXE_STRIKES, type AxeId } from '../story/lift';
 import { SALVAGE_TOAST, WRECK_BURNT_TOAST, WRECK_ID, lastWreck, salvage, wreckCell, wreckLook } from '../story/wreckSite';
 import { BreakablesView, type PieceShown, type WreckShown } from '../render/breakables';
 import { BreakFire } from '../render/breakFire';
@@ -85,6 +86,11 @@ export interface BreakHost {
   readonly roots?: readonly Breakable[];
   /** A base piece broke, by `by` (the dev log's P10: a house door). */
   onBroken?(piece: Breakable, by: Breaker): void;
+  /**
+   * Beta stage 07: the axe in the player's hand (story/lift heldAxe), or null. Its strikes (AXE_STRIKES) break a fence, a
+   * gate or a wreck sooner, and people cannot see it (§8.2): no witnesses and no trust charged for what it breaks.
+   */
+  axe?(): AxeId | null;
 }
 
 type Pt = { x: number; z: number };
@@ -351,7 +357,7 @@ export class BreakSystem implements RunSystem {
     const s = this.strikes;
     const counting = s.id === t.id && s.hits > 0 && this.now - s.at <= STRIKE_FORGET;
     const prompt = counting
-      ? `Break ${t.name} (${s.hits}/${BREAK_RULES[t.kind].strikes})`
+      ? `Break ${t.name} (${s.hits}/${this.strikesFor(t.kind)})`
       : brand && fire ? `Break ${t.name} (crouch to set it alight)` : `Break ${t.name}`;
     return { ...base, target: { kind: 'break', id: t.id, act: 'strike', prompt, verb: 'Break' } };
   }
@@ -361,12 +367,22 @@ export class BreakSystem implements RunSystem {
   /** A strike: counted ones sound a chop and throw chips; the last breaks the piece. */
   private strike(t: Target, day: number, player: BreakHost['player']): void {
     const s = this.strikes, before = { id: s.id, hits: s.hits, at: s.at };
-    const done = strike(s, t.id, this.now, BREAK_RULES[t.kind].strikes);
+    const done = strike(s, t.id, this.now, this.strikesFor(t.kind));
     const counted = done || s.id !== before.id || s.hits !== before.hits || s.at !== before.at;
     if (!counted) return;
     this.host.audio.tool('chop', t.at);
     this.debris.burst(t.at.x, CHIP_Y, t.at.z, CHIPS.strike);
-    if (done) this.breakIt(t, 'you', day, player);
+    if (done) this.breakIt(t, 'you', day, player, null, this.axeOn(t.kind));
+  }
+
+  /** Beta stage 07: whether the player's own axe swings at a piece of `kind` (one it breaks sooner, and unseen). */
+  private axeOn(kind: BreakKind): boolean {
+    return (this.host.axe?.() ?? null) !== null && AXE_STRIKES[kind] !== undefined;
+  }
+
+  /** Strikes to break a piece of `kind`: by hand, or fewer with the player's axe (AXE_STRIKES). */
+  private strikesFor(kind: BreakKind): number {
+    return this.axeOn(kind) ? AXE_STRIKES[kind]! : BREAK_RULES[kind].strikes;
   }
 
   /** Sets `t` alight for BURN_SECONDS; the cost lands now, when `blame`. */
@@ -397,7 +413,7 @@ export class BreakSystem implements RunSystem {
    * `t` breaks by `by`: its flag, the sound and the chips. A base piece costs its trust now unless fire broke it (the
    * cost came at the lighting); the wreck costs nobody and gives its salvage, or nothing burnt.
    */
-  private breakIt(t: Target, by: Breaker, day: number, player: BreakHost['player'], exempt: NpcId | null = null): void {
+  private breakIt(t: Target, by: Breaker, day: number, player: BreakHost['player'], exempt: NpcId | null = null, unseen = false): void {
     const burnt = by === 'fire';
     setBroken(this.host.people, t.id, day, burnt ? 'burnt' : 'broken');
     this.host.audio.story('timber', t.at);
@@ -405,7 +421,8 @@ export class BreakSystem implements RunSystem {
     if (t.piece) this.host.onBroken?.(t.piece, by);
     if (t.piece) {
       if (!burnt) {
-        const news = chargeBreak(this.host.people, t.piece, day, this.seen(player), exempt);
+        // Beta stage 07: the player's axe is invisible to people, so what it breaks costs nobody's trust (§8.2).
+        const news = unseen ? { owners: [], seen: [] } : chargeBreak(this.host.people, t.piece, day, this.seen(player), exempt);
         this.host.notify(breakToast(t.piece, by, news, exempt ?? undefined));
       }
     } else if (burnt) {

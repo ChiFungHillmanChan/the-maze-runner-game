@@ -14,7 +14,8 @@ import type { RunnerSave } from '../people/runner';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
-import type { HuskStand, SceneSite, StoryCtx, StoryCue } from '../story/beat';
+import type { NpcId } from '../people/cast';
+import type { HuskStand, SceneSite, StoryCtx, StoryCue, StoryInput } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { NameSource } from '../story/huskNames';
 import type { BookId } from '../story/ids';
@@ -108,6 +109,10 @@ export interface StoryParts {
   oob?(): void;
   /** A Husk's name learned (beta stage 06's `learn` cue): HuskSystem.learn. */
   learn?(source: NameSource): void;
+  /** Beta stage 07 (game/liftSystem): the terminal or the console, opened on the story's cue; `answer` hears its input. */
+  lift?: { open(kind: 'terminal' | 'console', answer: (i: StoryInput) => void): void };
+  /** Beta stage 07's `arrive` cue: someone back from `_cut/` takes a roster slot or waits (CastSystem.arrive). */
+  arrive?(id: NpcId): void;
 }
 
 /**
@@ -231,7 +236,12 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       return;
     case 'nameEntry':
     case 'keypad':
+    case 'terminal':
+    case 'console':
       return; // StorySystem's
+    case 'arrive':
+      p.arrive?.(cue.id);
+      return;
     case 'log':
       p.log?.(cue.log, cue.subject, cue.place, cue.n);
       return;

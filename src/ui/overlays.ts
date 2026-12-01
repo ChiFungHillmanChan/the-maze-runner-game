@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import type { ScriptPage } from '../story/script/s14';
 import { glyphCanvas } from './glyphs';
 
 // The page overlay and the fade to black (sleeping, being caught).
@@ -16,7 +17,8 @@ export class PageOverlay {
 
   constructor(private readonly uiRoot: HTMLElement) {}
 
-  open(page: number, glyph: number, hint: string, closeHint: string): void {
+  /** `script`: the build's words on this page (beta stage 07, S14), under its number in the dev's type. */
+  open(page: number, glyph: number, hint: string, closeHint: string, script?: ScriptPage): void {
     const doc = this.uiRoot.ownerDocument;
     const root = (this.root ??= this.build(doc));
     const sheet = div(doc, 'page-sheet');
@@ -24,6 +26,7 @@ export class PageOverlay {
     mark.append(glyphCanvas(glyph, 192)!);
     sheet.append(
       div(doc, 'page-title', `Page ${page}`),
+      ...(script ? [div(doc, 'page-script-title', `"${script.title}"`), div(doc, 'page-script', script.text)] : []),
       mark,
       div(doc, 'page-code', `In your own hand. Glyph ${page} of ${CONFIG.PAGES} for the way out.`),
       div(doc, 'page-hint', hint),

@@ -35,6 +35,9 @@ export const LIFT_TOAST = {
   logs: 'Two logs, for the stores.',
 } as const;
 
+/** S18 lift.print: the terminal's button (added by lift). */
+export const PRINT = '[ PRINT ]';
+
 /** S18 lift.case: the label on the kitchen's case. */
 export const CASE_LABEL = 'Break glass in case of fire';
 /** S18 hud.axe: the axe held, on the HUD's items line. */

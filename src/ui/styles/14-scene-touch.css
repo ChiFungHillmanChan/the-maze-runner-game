@@ -51,7 +51,7 @@
    The scene's own stay: the overlay's bars, lines and skip hint, and the touch layer with Skip alone (above). The name
    tags are Game's to hide in a scene (they are off while a scene films). A say line in play keeps the HUD (the overlay
    is up for that too, but not `filming`). */
-.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring) {
+.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring, .cut-plate) {
   display: none;
 }
 
