@@ -81,6 +81,10 @@ export class TitleReel {
   private holds = 0;
   /** The reel's file is in and the video has it (load): until then there is nothing to play or to seek in. */
   private loaded = false;
+  /** The viewer paused it (a click on the picture, toggle): it holds on the frame showing until the next click or a tile. */
+  private stopped = false;
+  /** "Paused", in the picture's corner while the viewer has it paused. */
+  private readonly pausedMark: HTMLElement;
 
   constructor(private readonly doc: Document, motion: ReelMotion = 'auto') {
     const win = doc.defaultView;
@@ -92,7 +96,8 @@ export class TitleReel {
     this.root.setAttribute('aria-hidden', 'true');
     this.still = Object.assign(make(doc, 'img', 'title-still'), { alt: '', decoding: 'async', src: REEL_SCENES[0].still });
     this.shade = make(doc, 'div', 'title-shade');
-    this.root.append(this.still, this.shade);
+    this.pausedMark = make(doc, 'p', 'title-paused', 'Paused');
+    this.root.append(this.still, this.shade, this.pausedMark);
 
     this.picker = make(doc, 'div', 'title-scenes');
     this.line = make(doc, 'p', 'title-scene-line', REEL_SCENES[0].line);
@@ -136,9 +141,26 @@ export class TitleReel {
     }
   }
 
-  /** A tile's press: the video jumps to that scene, and where no video is playing its still is shown instead. */
+  /**
+   * A click on the picture: the video pauses on the frame showing, so it can be looked at, or plays on from it. True
+   * when it did either; false where there is no video playing to pause (stills only, or its file not in yet).
+   */
+  toggle(): boolean {
+    if (!this.plays || !this.video || !this.loaded) return false;
+    this.setStopped(!this.stopped);
+    this.sync();
+    return true;
+  }
+
+  private setStopped(on: boolean): void {
+    this.stopped = on;
+    this.root.classList.toggle('paused', on);
+  }
+
+  /** A tile's press: the video jumps to that scene and plays, and where no video is playing its still is shown instead. */
   private pick(i: number): void {
     const scene = REEL_SCENES[i];
+    this.setStopped(false);
     this.show(i);
     this.still.src = scene.still;
     const video = this.video;
@@ -157,7 +179,7 @@ export class TitleReel {
 
   private sync(): void {
     if (!this.plays) return;
-    if (!this.shown || this.holds > 0 || this.doc.hidden) return void this.video?.pause();
+    if (!this.shown || this.holds > 0 || this.doc.hidden || this.stopped) return void this.video?.pause();
     const video = this.video ?? this.makeVideo();
     if (!this.loaded) return; // its file is still on the way: load comes back here once it is in
     // A browser may refuse to start a video by itself (a phone saving power): the still stays, and a tile's press tries again.

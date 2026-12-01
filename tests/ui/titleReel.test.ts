@@ -63,7 +63,13 @@ class El {
   readonly attrs: Record<string, string> = {};
   private readonly listeners = new Map<string, ((e: { stopPropagation(): void }) => void)[]>();
   constructor(readonly tag: string) {}
-  readonly classList = { add: (c: string) => void (this.className += ` ${c}`) };
+  readonly classList = {
+    add: (c: string) => void (this.className += ` ${c}`),
+    toggle: (c: string, on: boolean) => void (this.className = [...this.className.split(' ').filter((n) => n && n !== c), ...(on ? [c] : [])].join(' ')),
+  };
+  has(c: string): boolean {
+    return this.className.split(' ').includes(c);
+  }
   setAttribute(k: string, v: string): void {
     this.attrs[k] = v;
   }
@@ -113,11 +119,13 @@ function reel(answer: () => Promise<{ ok: boolean; blob(): Promise<Blob> }>) {
   const video = (): El | undefined => made.find((e) => e.tag === 'video');
   const tiles = made.filter((e) => e.className === 'title-tile');
   const still = made.find((e) => e.className === 'title-still')!;
+  const root = made.find((e) => e.className.split(' ')[0] === 'title-reel')!;
+  const mark = made.find((e) => e.className === 'title-paused')!;
   /** Lets the fetch, the blob and what follows them run. */
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 6; i++) await Promise.resolve();
   };
-  return { r, video, tiles, still, fetched, blobs, settle };
+  return { r, video, tiles, still, root, mark, fetched, blobs, settle };
 }
 const mp4 = (): Promise<{ ok: boolean; blob(): Promise<Blob> }> =>
   Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['reel'], { type: 'video/mp4' })) });
@@ -148,6 +156,46 @@ test("the video is given the reel as a blob, never the file's address: a host th
   t.r.setShown(true);
   expect(video.paused).toBe(false);
   expect(t.fetched).toHaveLength(1);
+});
+
+test('a click on the picture pauses the video on its frame and the next plays it on; a tile plays its scene (the owner, 2026-12-01)', async () => {
+  const t = reel(mp4);
+  t.r.setShown(true);
+  expect(t.r.toggle()).toBe(false); // the file is still on its way: nothing to pause yet
+  await t.settle();
+  const video = t.video()!;
+  expect([video.paused, t.root.has('paused')]).toEqual([false, false]);
+  expect(t.mark.textContent).toBe('Paused');
+  expect(t.r.toggle()).toBe(true);
+  expect([video.paused, t.root.has('paused')]).toEqual([true, true]); // held on the frame showing, and it says so
+  // It stays paused while the title goes and comes back, until the viewer plays it.
+  t.r.setShown(false);
+  t.r.setShown(true);
+  expect(video.paused).toBe(true);
+  expect(t.r.toggle()).toBe(true);
+  expect([video.paused, t.root.has('paused')]).toEqual([false, false]);
+  // Paused again, a tile jumps to its scene and plays it.
+  t.r.toggle();
+  t.tiles[1].fire('click');
+  expect([video.currentTime, video.paused, t.root.has('paused')]).toEqual([REEL_SCENES[1].seek, false, false]);
+});
+
+test('where only stills show, a click on the picture does nothing', () => {
+  const made: { className: string }[] = [];
+  const doc = {
+    hidden: false,
+    defaultView: { matchMedia: () => ({ matches: true }), navigator: {} }, // the viewer asked for less motion
+    createElement: (tag: string) => {
+      const el = new El(tag);
+      made.push(el);
+      return el;
+    },
+    addEventListener() {},
+  };
+  const r = new TitleReel(doc as unknown as Document);
+  r.setShown(true);
+  expect(r.toggle()).toBe(false);
+  expect(made.some((e) => e.className === 'title-video')).toBe(false);
 });
 
 test('a file that comes with another type is still handed over as an mp4', async () => {

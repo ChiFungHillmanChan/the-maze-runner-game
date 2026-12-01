@@ -55,6 +55,42 @@
     linear-gradient(0deg, var(--c-reel-heavy) 0%, var(--c-reel-clear) 30%, var(--c-reel-clear) 78%, var(--c-reel-mid) 100%);
 }
 
+/* "Paused", in the picture's top-right corner while the viewer holds the reel on a frame (a click on the picture,
+   TitleReel.toggle). Nothing else sits up there. It takes no pointer: the next click on the picture plays it on. */
+.title-paused {
+  position: absolute;
+  top: calc(18px + var(--safe-top));
+  right: calc(24px + var(--safe-right));
+  margin: 0;
+  padding: 4px 10px 4px 26px;
+  border-radius: var(--r-1);
+  background: var(--c-reel-heavy);
+  color: var(--c-text);
+  font: 600 12px/1.4 var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+
+/* The pause glyph: two bars before the word. */
+.title-paused::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 3px;
+  height: 10px;
+  margin-top: -5px;
+  border-left: 3px solid currentColor;
+  border-right: 3px solid currentColor;
+  box-sizing: content-box;
+}
+
+.title-reel.paused .title-paused {
+  opacity: 1;
+}
+
 /* The column hangs from a fixed height, not the middle, so the name stays where it is when a pane taller than the menu
    opens under it. It scrolls should a pane outgrow the screen. Its own padding takes in the room an entry's wash and a
    button's focus ring reach into, which a scrolling box would otherwise cut off; the margin puts its words back on the
