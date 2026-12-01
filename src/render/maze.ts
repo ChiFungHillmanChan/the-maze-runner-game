@@ -759,12 +759,21 @@ function ivyFacesOf(world: World, fixedEdges: readonly number[], boundarySides: 
   const rng = rngFor(world.seed, 'ivy');
   const chosen = faces.filter((f) => !reserved.has(`${f.cell}${f.side}`) && rng.next() < IVY_SHARE);
   // The seeded draws stay in face order: three a face, in this order, as each instance was once placed.
-  return chosen.map((f) => {
+  const drawn = chosen.map((f) => {
     const s = 0.7 + rng.next() * 0.6;
     const hanging = rng.next() < 0.7;
     const slide = (rng.next() * 2 - 1) * Math.max(0, IVY_REACH - (IVY_W * s) / 2);
     return { cell: f.cell, side: f.side, hanging, slide, scale: s };
   });
+  // Beta 15c (spec §3): ivy grows on the finished stone only. The missing ring's flat colours and the white model are
+  // untextured, foliage and all. Dropped after the draws, so every stone face keeps the ivy it had.
+  return drawn.filter((f) => faceLook(world, f.cell, f.side) === 'stone');
+}
+
+/** The look of the wall on `cell`'s side `side` (render/ringLooks): the outer wall's is the white model's. */
+export function faceLook(world: World, cell: number, side: Dir): RingLook {
+  const e = edgeOfSide(cell, side);
+  return e < 0 ? 'white' : ringLookOf(...edgeCells(e), world.seed, e);
 }
 
 /** The ivy's curtains (render/maze/farIvy), one on each of `faces`, in the look's curtain card, across the chunks. */

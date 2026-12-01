@@ -8,7 +8,7 @@ import {
 } from '../../src/core/grid';
 import { planThrough } from '../../src/core/layout';
 import { rngFor } from '../../src/core/rng';
-import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
+import { SECTORS, isYard, ringDist, sectorOfCell } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
 import { edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../../src/core/wallBoxes';
 import { chunkOfPoint } from '../../src/render/chunks';
@@ -17,8 +17,8 @@ import type { TexelSet } from '../../src/render/gfx/paint/pbr';
 import { DRAWN_SETS, MAZE_DRAWN_SETS } from '../../src/render/gfx/paint/sets';
 import { PAINT_FLAT } from '../../src/render/gfx/painters';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
-import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
-import { ringMaterials } from '../../src/render/ringLooks';
+import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, faceLook, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
+import { MISSING_RING, ringMaterials } from '../../src/render/ringLooks';
 import { MAZE_ADDED_CALLS_HIGH } from '../../src/render/maze/compose';
 import { IVY_W as FAR_IVY_W, ivyReach } from '../../src/render/maze/farIvy';
 import { NEAR_MESH } from '../../src/render/maze/nearDetail';
@@ -786,7 +786,8 @@ function todaysIvy(world: World): (IvyFace & { readonly s: number })[] {
 }
 
 describe('the far ivy (M10)', () => {
-  const today = todaysIvy(w);
+  // Beta 15c (spec §3): drawn on the finished stone only; the draws are today's, so every stone face keeps its ivy.
+  const today = todaysIvy(w), stone = today.filter((f) => faceLook(w, f.cell, f.side) === 'stone');
 
   test('today\'s draws, as recorded from 9c503cd\'s buildIvy for this world', () => {
     // Recorded against that build's instances (each face's slide, width and hang matched to 1e-4) before the swap.
@@ -798,7 +799,7 @@ describe('the far ivy (M10)', () => {
   });
 
   test('ivy hangs where it hung: the same faces, slides and widths, as far as its face drops or climbs, as curtains', () => {
-    const want = new Map(today.map((f) => [`${f.cell}${f.side}`, f]));
+    const want = new Map(stone.map((f) => [`${f.cell}${f.side}`, f]));
     const mat = new THREE.Matrix4(), e = mat.elements, seen = new Set<string>();
     for (const mesh of m.ivy) {
       expect((mesh.material as THREE.Material).customProgramCacheKey(), mesh.name).toContain('curtain');
@@ -820,11 +821,22 @@ describe('the far ivy (M10)', () => {
         expect(Math.abs(across), key).toBeGreaterThan(FACE - 0.15);
       }
     }
-    expect(seen.size).toBe(today.length);
+    expect(seen.size).toBe(stone.length);
+  });
+
+  test("beta 15c: no ivy on the missing ring's flat colours or the white model (spec §3: untextured), and every stone face keeps what it drew", () => {
+    expect(stone.length).toBe(1923);
+    expect(stone.length).toBeLessThan(today.length);
+    for (const f of today) {
+      const e = edgeOfSide(f.cell, f.side), look = faceLook(w, f.cell, f.side);
+      const outer = e < 0 || Math.max(...edgeCells(e).map(ringDist)) >= MISSING_RING;
+      expect(look === 'stone', `${f.cell}${f.side}`).toBe(!outer); // stone is the inner rings', and only theirs
+    }
+    expect(m.ivy.reduce((n, mesh) => n + mesh.count, 0)).toBe(stone.length);
   });
 
   test('the layout map holds the same ivy, a byte a side, so the near leaves hang on the curtains', () => {
-    const n = CONFIG.GRID, map = layoutMap(m), want = mazeLayout(w, today).ivy, got = (map.image.data as Uint8Array).subarray(n * n * 4);
+    const n = CONFIG.GRID, map = layoutMap(m), want = mazeLayout(w, stone).ivy, got = (map.image.data as Uint8Array).subarray(n * n * 4);
     expect(got.length).toBe(want.length);
     let differ = 0;
     for (let i = 0; i < want.length; i++) if (got[i] !== want[i]) differ++;
