@@ -112,9 +112,12 @@ test("stage 10: the lantern needs every beat's yes, and is free with none", () =
 
 test("stage 10: the deep's kept beats, each once, right before the feats, which step last (beta stage 01: sap, giving it back and Rest are retired)", () => {
   const ids = makeBeats().map((b) => b.id);
-  const deep = ['deep.home', 'deep.burrow', 'deep.climb'];
-  for (const id of deep) expect(ids.filter((x) => x === id), id).toHaveLength(1);
-  expect(ids.slice(-4)).toEqual([...deep, 'feats']);
+  const deep = ['deep.home', 'deep.climb'];
+  for (const id of [...deep, 'deep.burrow']) expect(ids.filter((x) => x === id), id).toHaveLength(1);
+  expect(ids.slice(-3)).toEqual([...deep, 'feats']);
+  // Beta stage 07: `_cut/` (the burrow's beat) steps right after the lift's, both ahead of the deadline, so Recycle Bin
+  // at night 7's 21:00 wins over Release.
+  expect(ids.slice(ids.indexOf('lift'), ids.indexOf('lift') + 3)).toEqual(['lift', 'deep.burrow', 'deadline']);
   for (const gone of ['gun.line', 'false.name', 'deep.sap', 'deep.giveback', 'deep.rest']) expect(ids, gone).not.toContain(gone);
 });
 
