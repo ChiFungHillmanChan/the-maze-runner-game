@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
-import { SIDE_UNIT, WALL_FACE, cellCenter, edgeCells, worldToCell } from '../../src/core/grid';
+import { SIDE_UNIT, WALL_FACE, cellCenter, edgeCells, edgeOfSide, worldToCell } from '../../src/core/grid';
 import { permanentSides } from '../../src/core/placements';
 import { newRun, type RunState } from '../../src/core/rules';
 import { wallsAt } from '../../src/core/timeline';
@@ -9,7 +9,7 @@ import { burntFlag } from '../../src/people/breakables';
 import { newRunner } from '../../src/people/runner';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { Beat, StoryCtx, StoryCue, StoryInput, StoryUseKind } from '../../src/story/beat';
-import { OPEN_DAY, PUSH_SECONDS, worldBeat, type WorldBeatOpts } from '../../src/story/beats/world';
+import { DOOR_OUT_PRIORITY, OPEN_DAY, PUSH_SECONDS, worldBeat, type WorldBeatOpts } from '../../src/story/beats/world';
 import { makeBeats } from '../../src/story/beats/index';
 import { newDev } from '../../src/story/devlog';
 import { learnedFlag } from '../../src/story/huskNames';
@@ -143,6 +143,18 @@ describe('the door tool', () => {
     expect(r.story.world.doors).toEqual([(cues[0] as { subject: string }).subject]);
     r.story.world.tool = false;
     expect(usesOf(r, 'doorMake')).toHaveLength(0);
+  });
+
+  test('on the outer wall (white model all along: a climb of it is offered too) the door outranks the climb; on an inner wall it does not', () => {
+    const r = rig();
+    r.story.world.tool = true;
+    const todo = worldSpots(world).todo;
+    facing(r, todo.cell, todo.side);
+    expect(usesOf(r, 'doorMake')).toEqual([expect.objectContaining({ priority: DOOR_OUT_PRIORITY })]);
+    expect(DOOR_OUT_PRIORITY).toBeGreaterThan(2); // beats/climb's PRIORITY
+    const cell = world.vaults[0].cell, side = permanentSides(world, cell).find((d) => edgeOfSide(cell, d) >= 0)!;
+    facing(r, cell, side);
+    expect(usesOf(r, 'doorMake')).toEqual([expect.objectContaining({ priority: 0 })]);
   });
 
   test('on the // TODO cell with no name: White; with a name, an outer door', () => {
