@@ -119,8 +119,11 @@ interface Cottage {
   readonly chimney?: 1 | -1;
 }
 
-/** The runners' map board on the Chart House front (today's, base.ts): x0, y0, x1, y1 on the 1.8 × 1.2 sheet, from its middle. */
-const MAP_LINES: readonly (readonly [number, number, number, number])[] = [
+/**
+ * The runners' map board on the Chart House front (today's, base.ts): x0, y0, x1, y1 on the 1.9 × 1.3 m parchment, from its
+ * middle. Exported so the painted map (render/base/words.ts) draws the same lines.
+ */
+export const MAP_LINES: readonly (readonly [number, number, number, number])[] = [
   [-0.8, 0.5, 0.2, 0.5], [0.4, 0.5, 0.8, 0.5], [-0.8, -0.5, 0.8, -0.5], [-0.8, -0.5, -0.8, 0.5], [0.8, -0.5, 0.8, 0.5],
   [-0.5, 0.2, 0.5, 0.2], [-0.5, -0.2, -0.5, 0.2], [0.2, -0.2, 0.2, 0.2], [-0.2, -0.5, -0.2, -0.05], [0.5, -0.2, 0.5, 0.5],
 ];
