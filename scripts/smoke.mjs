@@ -1168,10 +1168,23 @@ function steps(S, G) {
       G.did('with a final ending in the book, New Game offers the chapters, and chapter 4 starts');
       // BS-3: the council is called in the first talk with Rook, so his keepsake ask is still waiting when the scene opens.
       await G.clock(`game.clock.timePoint().phase === 'dusk'`, 30);
-      G.note(`at dusk on the council's day the Today card reads: ${await G.card()}`);
+      // SM2-2: at dusk the gates are closing, so in the Yard a run day's card gives way to the mission done at the fire.
+      // It is read twice: as dusk begins, and standing by Rook at the fire before a word is said.
+      const councils = (c) => /The council/.test(c) && c.includes('Tell Rook the way out is found, at the evening fire.') && !/\bRun:|Your run/.test(c);
+      const chip = () => S.eval(`(__smoke.find('.hud-duty')?.innerText ?? '(no chip)').trim().replace(/\\s*\\n\\s*/g, ' / ')`);
+      const duskCard = await G.card();
+      G.check(councils(duskCard), `as dusk begins on the council's day the Today card is the council's, not the day's run (${duskCard}); the chip under it reads: ${await chip()}`);
       await S.wait(`game.peopleSystem.poses.some((p) => p.id === 'rook' && p.onStage && p.activity === 'fire')`, 45, 'Rook at the fire');
+      let fireCard = null;
       for (let i = 0; ; i++) {
         try {
+          await G.reach(() => G.person('rook'), 'talk:rook');
+          if (fireCard === null) {
+            fireCard = await G.card();
+            const phase = await S.eval('game.clock.timePoint().phase');
+            G.check(phase === 'dusk' && councils(fireCard), `by Rook at the fire, at ${phase} on the council's day, the Today card is the council's (${fireCard}); the chip under it reads: ${await chip()}`);
+            await G.shot('dusk-card-at-the-fire');
+          }
           await G.talkTo('rook');
           break;
         } catch (e) {
@@ -1224,18 +1237,18 @@ function steps(S, G) {
       await G.sceneBoth("the exit night's start", 'exit-night-starts');
       await S.wait('!game.cutscene.playingId', 60, 'its scene to end');
       await S.wait(PLAYING, 5, 'play');
-      // BS-9: on the exit night the Today card is the night's own, on the walk and at the stand.
-      // The card is read as play comes back, and again until it has turned: a card that still shows the day's run for a
-      // moment after the scene is timed, and is a problem of its own past half a second.
-      const firstCard = await G.card(), cardAt = Date.now();
-      let walkCard = firstCard;
-      while (/\bRun:|Your run/.test(walkCard) && Date.now() - cardAt < 10_000) { await sleep(100); walkCard = await G.card(); }
-      const stale = (Date.now() - cardAt) / 1000;
-      G.check(!/\bRun:|Your run/.test(walkCard), `on the exit night's walk the Today card offers no day's run (${walkCard})`);
-      if (firstCard !== walkCard) {
-        const flash = `as play came back after the exit night's start scene the Today card still showed the day's run for ${stale.toFixed(1)} s (${firstCard})`;
-        if (stale > 0.5) G.problem(flash); else G.note(flash);
+      // BS-9, SM2-1: on the exit night the Today card is the night's own, on the walk and at the stand. From the moment
+      // play is back after the start scene the card is read every 0.1 s for three seconds, and one reading of the day's
+      // run fails: the card turns on the frame the story takes the night, so there is no moment it may still show it.
+      const cardAt = Date.now(), runReads = [];
+      let walkCard = '';
+      for (let i = 0; i < 30; i++) {
+        walkCard = await G.card();
+        if (/\bRun:|Your run/.test(walkCard)) runReads.push(`at ${((Date.now() - cardAt) / 1000).toFixed(1)} s: ${walkCard}`);
+        await sleep(100);
       }
+      const sawRun = runReads.length ? `it did in ${runReads.length} of 30 readings, ${runReads.slice(0, 3).join('; ')}, the last at ${runReads[runReads.length - 1].slice(3, runReads[runReads.length - 1].indexOf(' s:') + 2)}; then: ` : '';
+      G.check(runReads.length === 0, `after the exit night's start scene the Today card never shows the day's run, read every 0.1 s for 3 s (${sawRun}${walkCard})`);
       await G.walk(2500);
       await G.turn(Math.PI);
       await sleep(1500);
