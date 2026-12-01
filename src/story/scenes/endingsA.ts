@@ -185,7 +185,7 @@ function double(): Scene {
     cam(0, board({ fwd: -1.4, up: EYE }), board({ fwd: 0.6, up: 1.5 }), { fov: 56 }),
     cam(room, bed({ up: 0.3 }), bed({ fwd: 3, up: 0.9 }), { cut: true, fov: 66 }),
     cam(cut - 0.4, bed({ fwd: 0.2, up: 1.0 }), bed({ fwd: 3, up: 1.6 }), { fov: 66 }),
-    cam(cut, below({ fwd: 2, right: 0.5, up: 2.3 }), below({ up: 0.3 }), { cut: true, fov: 52 }),
+    cam(cut, below({ fwd: 2, right: 0.5, up: 2.4 }), below({ up: 0.3 }), { cut: true, fov: 52 }),
     cam(card + CARD_FOR + FADE, below({ fwd: 1.6, right: 0.4, up: 1.9 }), below({ up: 0.3 }), { fov: 48 }),
   ], [
     fx(slip, 'slip', 'double'), fx(room, 'slip', 'off'), { t: room, kind: 'lights', level: 0.3, over: 0 }, { t: room + 0.2, kind: 'lights', level: 1, over: 2.5 },
