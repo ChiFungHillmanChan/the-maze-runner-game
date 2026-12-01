@@ -130,7 +130,7 @@ const percent = (v: number): string => `${Math.round(v * 100)}%`;
 // The first tap.
 const startBtn = button('Tap to start sound', unlockSound, 'big go');
 const startNote = el('p', { class: 'hint', text: 'Your browser keeps sound off until you tap. Tap once, then everything below works. Keep this tab in front while you listen.' });
-const intro = el('section', {}, el('h1', { text: 'Shiftwall music' }), el('p', { text: 'Listen to the maze music and the background pieces here.' }), el('div', { class: 'row' }, startBtn), startNote);
+const intro = el('section', {}, el('h1', { text: 'The Maze of Forgotten Names · music' }), el('p', { text: 'Listen to the maze music and the background pieces here.' }), el('div', { class: 'row' }, startBtn), startNote);
 
 // Volumes (work before and after the first tap; the engine keeps them for its build).
 const masterSlider = slider('Master volume', 0, 1, 0.01, DEFAULT_MASTER, percent, (v) => engine.setMaster(v));

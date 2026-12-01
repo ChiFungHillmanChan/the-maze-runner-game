@@ -2,9 +2,9 @@ import { expect, test } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, groupOf } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { slotKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
+import { EXPORT_KIND, LEGACY_SAVE_KEY, SETTINGS_KEY, slotKey, slotMarksKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TapAgain, TitleScreen, keyGroups,
+  ConfirmGate, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TapAgain, TitleScreen, keyGroups,
   buildLine, endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
   SETTINGS_TABS, slotLabel, titleEntries,
 } from '../../src/ui/menus';
@@ -70,13 +70,13 @@ test('M4: a slot that can\'t be read says so, offers no Continue, and New Game o
 });
 
 test('the title\'s other lines: an old save, and an import that was refused or not stored', () => {
-  expect(LEGACY_NOTE).toBe("A save from an older version of Shiftwall can't be continued.");
-  expect(IMPORT_REFUSED).toBe("That file isn't a Shiftwall save.");
+  expect(LEGACY_NOTE).toBe("A save from an older version of the game can't be continued.");
+  expect(IMPORT_REFUSED).toBe("That file isn't a save from The Maze of Forgotten Names.");
   expect(IMPORT_NOT_STORED).toBe("The save couldn't be stored in this browser.");
 });
 
 test('an export is named for its slot and day', () => {
-  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('shiftwall-slot2-day14.json');
+  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('forgotten-names-slot2-day14.json');
 });
 
 test('Enter in the seed field starts in the first empty slot, or nowhere when every slot is full', () => {
@@ -202,7 +202,7 @@ test('a migrated v2 slot reads as a normal slot', () => {
   expect(one).toEqual({ slot: 1, day: 40, seed: 9 });
   expect(slotLabel(one, 1)).toBe('Slot 1 · Day 40');
   expect(resumable(one)).toBe(true);
-  expect(exportFileName(one as SlotSummary)).toBe('shiftwall-slot1-day40.json');
+  expect(exportFileName(one as SlotSummary)).toBe('forgotten-names-slot1-day40.json');
 });
 
 test('recentSlot picks the furthest run, evening after the same day\'s dawn, ties to the lower slot', () => {
@@ -326,6 +326,34 @@ function title(slots: SlotState[]) {
     showing: (): string[] => ['title-menu', 'title-new', 'title-load'].filter((cls) => !pane(cls).hidden),
   };
 }
+
+test("the title's name is the game's, in two lines: THE MAZE OF over FORGOTTEN NAMES, and read aloud as written", () => {
+  expect(GAME_NAME).toBe('The Maze of Forgotten Names');
+  expect(`${LOGO_LEAD} ${LOGO_NAME}`).toBe(GAME_NAME.toUpperCase());
+  const t = title([null, null, null]);
+  const logo = t.root.find((e) => e.tag === 'h1' && e.has('menu-logo'));
+  expect(logo.kids.map((k) => [k.tag, k.className, k.textContent])).toEqual([['span', 'menu-logo-lead', 'THE MAZE OF'], ['span', 'menu-logo-name', 'FORGOTTEN NAMES']]);
+  expect(logo.attrs['aria-label']).toBe('The Maze of Forgotten Names');
+  expect(t.root.all().filter((e) => e.tag === 'h1').length).toBe(1);
+});
+
+test('the rename leaves the storage keys and the export kind as they were, so a save made under the old name still loads', () => {
+  expect(slotKey(1)).toBe('shiftwall.save.v2.slot1');
+  expect(slotMarksKey(1)).toBe('shiftwall.marks.v2.slot1');
+  expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
+  expect(LEGACY_SAVE_KEY).toBe('shiftwall.save.v1');
+  expect(EXPORT_KIND).toBe('shiftwall-save');
+});
+
+test('the name is set to the column\'s width, the small line over the large one', () => {
+  const logo = topRule('.menu-title .menu-logo');
+  expect(logo).toMatch(/display: flex;\s*flex-direction: column;/);
+  // A size in plain units first, for a browser that does not know container units; then the column's width.
+  expect(logo).toMatch(/font-size: clamp\([^;]+\);\s*font-size: min\(100cqi \/ [\d.]+, 48px\);/);
+  expect(logo).toMatch(/white-space: nowrap;/);
+  expect(topRule('.menu-title .title-column')).toMatch(/container-type: inline-size;/);
+  expect(topRule('.menu-logo-lead')).toMatch(/font-size: max\(0\.36em, 10px\);/);
+});
 
 test('the main menu: Continue only with a run to continue, then New Game, Load Game, Settings and Report a Problem', () => {
   expect(titleEntries(2)).toEqual(['Continue', 'New Game', 'Load Game', 'Settings', 'Report a Problem']);

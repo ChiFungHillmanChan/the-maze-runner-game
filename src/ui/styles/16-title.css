@@ -1,4 +1,4 @@
-/* The title (ui/menus TitleScreen): the reel of the game behind everything (ui/titleReel), SHIFTWALL and the main menu
+/* The title (ui/menus TitleScreen): the reel of the game behind everything (ui/titleReel), the game's name and the main menu
    down the left, a tile per scene at the bottom right, the reminder line and the build at the bottom left. The layer's
    own colour stays under the reel, so nothing of the canvas shows before the first still is in. No blur anywhere: the
    shade is two plain gradients (weak graphics chips pay for a backdrop blur on every frame). */
@@ -58,11 +58,12 @@
 /* The column hangs from a fixed height, not the middle, so the name stays where it is when a pane taller than the menu
    opens under it. It scrolls should a pane outgrow the screen. Its own padding takes in the room an entry's wash and a
    button's focus ring reach into, which a scrolling box would otherwise cut off; the margin puts its words back on the
-   title's left edge. */
+   title's left edge. It is a size container, so the name can be set to its width. */
 .menu-title .title-column {
   grid-area: column;
   position: relative;
   z-index: 1;
+  container-type: inline-size;
   box-sizing: border-box;
   align-self: start;
   align-items: stretch;
@@ -80,12 +81,28 @@
   animation: title-in 0.5s ease-out both;
 }
 
-/* The name is as wide as the column at most: SHIFTWALL at this spacing runs seven times its font size. */
+/* The name, in two lines: THE MAZE OF small and widely spaced, over FORGOTTEN NAMES, which runs the column's whole
+   width (at this spacing it is 11.3 times its font size wide), up to 48px. The first size is for a browser without
+   container units. */
 .menu-title .menu-logo {
-  margin: 0 0 0 -0.03em;
-  font-size: clamp(30px, 5.4vw, 76px);
-  letter-spacing: 0.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  margin: 0;
+  font-size: clamp(24px, 3.3vw, 48px);
+  font-size: min(100cqi / 11.4, 48px);
+  letter-spacing: 0.1em;
   white-space: nowrap;
+}
+
+.menu-logo-lead {
+  font-size: max(0.36em, 10px);
+  letter-spacing: 0.42em;
+  color: var(--c-accent);
+}
+
+.menu-logo-name {
+  margin-left: -0.03em;
 }
 
 .menu-title .menu-tag {
@@ -389,7 +406,7 @@
   }
 
   .menu-title .menu-logo {
-    font-size: clamp(26px, 5vw, 40px);
+    gap: 0.14em;
   }
 
   .menu-title .menu-tag {

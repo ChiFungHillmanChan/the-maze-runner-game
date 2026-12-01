@@ -52,13 +52,19 @@ export function rollCall(e: NonNullable<RunSummary['ending']>): string[] {
     .map(([label, who]) => `${label}: ${joinNames(who.map(shownName))}.`);
 }
 
+/** The game's name, as a reader meets it: the tab, the title, the README. */
+export const GAME_NAME = 'The Maze of Forgotten Names';
+/** The name on the title, in two lines: a small first line over the large one. Together they are GAME_NAME in capitals. */
+export const LOGO_LEAD = 'THE MAZE OF';
+export const LOGO_NAME = 'FORGOTTEN NAMES';
+
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
 /** New Game or Import on a slot that is not empty (a run, or one that can't be read) asks for a second tap, in the button itself. */
 export const OVERWRITE_PROMPT = 'Tap again to overwrite';
 /** On the title while the v1 save is still in the browser (spec §10: old saves don't carry over). */
-export const LEGACY_NOTE = "A save from an older version of Shiftwall can't be continued.";
+export const LEGACY_NOTE = "A save from an older version of the game can't be continued.";
 /** Under a slot's row when the file picked for Import is not an export of this version. */
-export const IMPORT_REFUSED = "That file isn't a Shiftwall save.";
+export const IMPORT_REFUSED = `That file isn't a save from ${GAME_NAME}.`;
 /** Under a slot's row when the file was a save but storage refused it (blocked, or full). */
 export const IMPORT_NOT_STORED = "The save couldn't be stored in this browser.";
 
@@ -75,8 +81,8 @@ export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
 export const slotLabel = (s: SlotState, slot: number): string =>
   `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
 
-/** The pause menu's Export save file: `shiftwall-slot2-day14.json`. */
-export const exportFileName = (s: SlotSummary): string => `shiftwall-slot${s.slot}-day${s.day}.json`;
+/** The pause menu's Export save file: `forgotten-names-slot2-day14.json`. */
+export const exportFileName = (s: SlotSummary): string => `forgotten-names-slot${s.slot}-day${s.day}.json`;
 
 /**
  * Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is. A slot that
@@ -298,7 +304,7 @@ interface SlotRow {
 }
 
 /**
- * The title: SHIFTWALL and the main menu down the left, over a reel of the game (ui/titleReel) with a tile per scene at
+ * The title: the game's name and the main menu down the left, over a reel of the game (ui/titleReel) with a tile per scene at
  * the bottom right. The menu is Continue (the furthest run: recentSlot), New Game, Load Game, Settings and Report a
  * Problem; the first of them is the primary entry. New Game and Load Game each open a pane in the menu's place, with a
  * row per save slot and Back:
@@ -356,8 +362,12 @@ export class TitleScreen extends Layer {
     this.loadSlots = el(doc, 'div', 'menu-slots');
     this.newPane = this.slotPane('title-new', 'New Game', NEW_GAME_LINE, this.newSlots, seedRow, el(doc, 'p', 'title-pane-note', SEED_LINE));
     this.loadPane = this.slotPane('title-load', 'Load Game', LOAD_GAME_LINE, this.loadSlots);
+    // The name in two lines; read aloud, it is the name as written.
+    const logo = el(doc, 'h1', 'menu-logo');
+    logo.setAttribute('aria-label', GAME_NAME);
+    logo.append(el(doc, 'span', 'menu-logo-lead', LOGO_LEAD), el(doc, 'span', 'menu-logo-name', LOGO_NAME));
     form.append(
-      el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
+      logo,
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
       this.status,
       this.legacy,

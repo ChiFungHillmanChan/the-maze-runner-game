@@ -34,9 +34,7 @@
 /* The title's own layout, its reel and its panes are in 16-title.css; its name, tag and status line start here. */
 .menu-logo {
   margin: 0;
-  font: 500 clamp(44px, 9vw, 92px)/1 var(--font-serif);
-  letter-spacing: 0.22em;
-  margin-right: -0.22em;
+  font: 500 44px/1 var(--font-serif);
   color: var(--c-text);
   text-shadow: var(--shadow-logo);
 }

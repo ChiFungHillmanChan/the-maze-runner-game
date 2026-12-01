@@ -30,9 +30,9 @@ export const streakNotice = (p: Preset): string => `The game has often needed lo
 export type LoweredTo = Preset | 'custom' | 'lowest';
 
 export function crashNotice(to: LoweredTo): string {
-  if (to === 'lowest') return "Shiftwall didn't start properly last time. Graphics are already at their lowest.";
-  if (to === 'custom') return "Shiftwall didn't start properly last time, so your Custom graphics are now turned down.";
-  return `Shiftwall didn't start properly last time, so graphics are now ${PRESET_LABEL[to]}.`;
+  if (to === 'lowest') return "The game didn't start properly last time. Graphics are already at their lowest.";
+  if (to === 'custom') return "The game didn't start properly last time, so your Custom graphics are now turned down.";
+  return `The game didn't start properly last time, so graphics are now ${PRESET_LABEL[to]}.`;
 }
 
 /** After a run whose build threw: said while the player is there, so not "last time". */
