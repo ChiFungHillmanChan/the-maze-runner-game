@@ -21,9 +21,11 @@ Severity: **normal** (a player hits it in a normal run), **edge** (an edge of pl
 | 7 | `src/render/ringLooks.ts` | The white ring reads dark grey-blue with triangle lines; it should read white. It wears ivy too. | cosmetic |
 | 8 | `src/story/stacks.ts`, `src/game/collision.ts` | Stacks have no ground collision: you walk through a stack of logs. | normal (anyone who stacks) |
 | 9 | `src/game/glowFlow.ts` | Sizes the extra Husks' glow by `huskLook(id)` without `extra`, so an extra Husk's glow is a stock Husk's size. | cosmetic |
-| 10 | `src/game/endingFx.ts`, `src/game/lastNights.ts` | Two freeze paths (`EndingFxSystem.frozen` and `peopleSystem.frozen` via `sceneScreen('freeze')`). Checked: no scene uses both; a finish clears both. Guarded by a test. | none (guard) |
+| 10 | `src/game/endingFx.ts`, `src/game/lastNights.ts` | Two freeze paths (`EndingFxSystem.frozen` and `peopleSystem.frozen` via `sceneScreen('freeze')`). Checked: no scene uses both; a finish or a skip clears both. Unguarded until now. | none (guard) |
 | 11 | `src/render` deep props | Beacons are not drawn from wall tops (spec §9.4 makes them visible in play). Dioramas past 224 m are not drawn. | cosmetic |
-| 12 | `src/dev/worldShots.ts` world-hole | The first-person hole shot puts the camera inside a wall (shot placement, not play). | edge (dev) |
+| 12 | `src/dev/worldShots.ts` world-hole | The first-person hole shot faced a whole wall: the hole was put in tonight's set before the jump, whose builds start the set afresh (seen once 1b let the story run). | edge (dev) |
+| 15 | `src/dev/worldShots.ts` | No view of the lift's car (stage 07) and none from a top looking out. | edge (dev) |
+| 16 | `src/dev/shots.ts` climbTo | `ladder-air` skipped after `ladder-spikes`: Kit's long line at the foot (`kit.air`) holds the start while she talks, past the 4 s it was waited for; a fall's winded spell holds it 20 s. | edge (dev) |
 | 13 | render chunk split (f31930a9) | To check at runtime: a night, the title reel and a scene. | to check |
 | 14 | performance | Bench at Low on the heavy new scenes. | to check |
 
@@ -37,21 +39,58 @@ Severity: **normal** (a player hits it in a normal run), **edge** (an edge of pl
    `burrow-heart`: the heart room's far end, 2.5 m behind its machines, facing its door; out of every bed's reach.
    `burrow-sleeper` is Juno's bed by day (the beds are empty at night), from a crouch along her passage.
 
+2. **Stand-In above ground** (`endingsA.ts` double, `endingAnchors.ts`): the cut to NPC_10's bed cues the cave
+   (`burrow` on) and the bed made, so the frame is drawn wherever the ending is reached. Its camera keys moved out of
+   the cave's wall behind the pillow (`fwd 1.6, right 0.4, up 1.9`). Test: no camera key inside the cave's walls.
+3. **Scenes filmed below are lit** (`game/below.ts` `lanternShown`): a scene's eye below lights the lantern (BG-3 keeps
+   it off in scenes above ground); never in the grey. Recycle Bin and Stand-In's bed now read.
+4. **Sunset's sun** (`render/sky.ts` `sceneSky`, `gfx/skyLook.ts` `HELD_AIR`): `end.sunset` holds the sun 5° up in the
+   west under the day's fog and clear air (exposure 0.16), so the sun sits on the horizon at Low and High.
+5. **Door frame** (`worldLooks.ts` `PROUD`): the pink frame stands 2 cm proud of the jambs and lintel; no shared plane.
+6. **Ivy on stone only** (`render/maze.ts` `faceLook`): the missing, checker and white walls wear none. The seeded draws
+   are unchanged (filtered after), so only the drawn count moves (1923 of 11143 faces; kitScratch goldens re-recorded
+   with the reason). New shot `world-ring-checker` faces a checker wall (`walledAt` takes a look).
+7. **White ring** (`ringLooks.ts` `WHITE_WARM`): a hair warm (0xfff1e2), it reads clay-white in its shade, not
+   grey-blue. Its polygon lines are the look (spec: an untextured model).
+8. **Stacks collide** (`game/stackBoxes.ts`): each stack within 3 m is a 1.1 m box in the lift's box source.
+9. **Extra Husks' glow** (`game/glowFlow.ts`): sized by `huskLook(id, extra)`.
+10. **Freeze guard** (tests only): no scene asks both freezes; a skip of `end.crash` or `end.axed` takes both down.
+    Not folded: they mean different things (the frame held; the people held while you move).
+11. **Beacons** (`render/beacons.ts`, one Game hook): from a top (`rules().top`) the five worlds' glowing cubes stand
+    far off, each in its glow, at its bearing from the grey's way in, 0.8° over the horizon, drawn at 85% of the far
+    plane and unfogged, as small as the cube is from there. Never in a scene or the grey. Shot `world-top-beacons`.
+12. **world-hole** puts its hole in tonight's set after the jump.
+15. **Shots** `world-lift` (the car's door and its chain by day) and `world-top-beacons`.
+16. **Kit's route's start** is asked each frame until heard, up to `START_FRAMES` (WINDED + 2 s at 60 a second).
+
 ## Left, with why
 
-(filled in as the work goes)
+- **Dioramas past 224 m** are still not drawn (only their cubes): 224 m is past the grey's fog, so nothing is lost in
+  play, and drawing six merged worlds at any range costs draws for nothing.
+- **The two freezes** stay two (see fix 10): folding them would change the story's cue types, lane 15a's ground.
+- **The white ring in a corridor's shade** still reads a cool light grey: 30 m walls keep the corridor in the sky's
+  blue light. Lit faces read white. A warmer tint would fake the light; left as the light makes it.
 
 ## Decisions for the owner
 
-(filled in as the work goes)
+- **Beacons' look** (fix 11): drawn as if at infinity, so they show by day and by night alike, always the same size
+  and never in fog. True to range (600 m) they would be lost in the fog. Say if they should show by night only, or
+  glow brighter.
+- **The Sunset ending's sky** (fix 4) no longer follows the clock's dusk: it is held at a low, clear sun.
 
 ## Deviations
 
 - `burrow-sleeper` is shot by day: the spec's sleepers are in their beds by day only (§8.4).
 - `burrow-heart` no longer shows "the heart alive": the beta's `_cut/` has no heart drawn in play, only the room's two
   machines. The old heart is drawn in the end7 and end20 films alone.
+- Stand-In's cut draws `_cut/`'s cave and NPC_10's bed made itself (scene props override the beat's by id), so the
+  frame matches whether you were ever below.
+- Beacons are placed by bearing, not at the worlds' true spots (see Decisions).
 
 ## Meets other lanes
 
 - 15a (story): the Recycle Bin bar reads "(1 items)" on night 2 shots; night 7 gives 11. Expected there; noted.
 - 15b (UI): dev captions carry over between shots (a harness artifact, not play).
+- 15a (story): this lane touched two story files, `story/scenes/endingsA.ts` (the double's cut: camera keys and two
+  prop cues) and `story/endingAnchors.ts` (a `burrow` anchor). Both stay pure; merge with care if 15a edits them.
+- 15a/15b: at 04:27 inside ring 44 the objective reads "Get back inside / Hide in the vines until dawn" (world-hole).
