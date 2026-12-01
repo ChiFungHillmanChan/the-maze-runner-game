@@ -260,7 +260,9 @@ describe('closing walls next to props (ruling R23)', () => {
       runs++;
     }
     expect(runs).toBeGreaterThan(0);
-  }, 30_000);
+    // The limit is for a hang, not a speed: the fuzz is a fixed amount of work that takes 7 s on a desk machine and
+    // 17 to 28 s on the check's runner as its load goes, so 30 s cut it off on a slow one.
+  }, 120_000);
 });
 
 describe('applyPoses', () => {
