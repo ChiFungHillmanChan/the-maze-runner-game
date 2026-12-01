@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { WALL_FACE } from '../core/grid';
 import { hashKey, mulberry32 } from '../core/rng';
@@ -301,7 +302,17 @@ export const ROOT_STUB = 0.6;
 const ROOT_STUB_SEGMENTS = 2;
 const ROOT_GREYS = [0xbab6ac, 0xa8a49b, 0xc9c5b9, 0x9c988e] as const;
 const ROOT_CHARS = [0x1c1814, 0x2b2521] as const;
-const SOOT = 0x221e1b;
+/**
+ * The soot a burnt wall keeps (BG-5): a stain on the stone, not a hole in it. A warm dark grey, off black (0x221e1b on
+ * the opaque material read as a black, hard-edged ten-sided hole in the lantern's light); thickest at its heart, nearly
+ * as thick out to a body ring SOOT_BODY of the way to its outline, and thinned to nothing on the outline, by each
+ * vertex's alpha. So the burnt wall wears the plain material's blended twin (sootMaterial), in its one draw.
+ */
+const SOOT = 0x403932;
+const SOOT_SIDES = 14;
+const SOOT_HEART = 0.85;
+const SOOT_BODY = 0.55;
+const SOOT_BODY_ALPHA = 0.7;
 /** How far the soot stands off the face, so it never fights the wall's own surface. */
 const SOOT_PROUD = 0.02;
 
@@ -374,30 +385,73 @@ function strandGeometry(s: Strand, t1: number, segments: number): THREE.BufferGe
   return g;
 }
 
-/** The soot a burnt wall keeps: a ragged ten-sided patch on the face over the stumps, seeded by the key. */
+/**
+ * The soot's patch on the face over the stumps, seeded by the key: a heart, a body ring and a ragged outline of
+ * SOOT_SIDES, each vertex with its colour and its alpha (position, normal, RGBA colour; non-indexed, wound to face the corridor).
+ */
 function sootGeometry(key: string): THREE.BufferGeometry {
   const rnd = mulberry32(hashKey('soot', key));
-  const sides = 10, cy = 1.5, pos: number[] = [0, cy, SOOT_PROUD], idx: number[] = [];
-  for (let k = 0; k < sides; k++) {
-    const a = (k / sides) * Math.PI * 2, f = 0.75 + 0.35 * rnd();
-    pos.push(Math.cos(a) * 1.45 * f, Math.max(0.05, cy + Math.sin(a) * 1.35 * f), SOOT_PROUD);
+  const cy = 1.5, c = new THREE.Color(SOOT);
+  const ring = (share: number, a: number, f: number): [number, number] =>
+    [Math.cos(a) * 1.45 * f * share, Math.max(0.05, cy + Math.sin(a) * 1.35 * f * share)];
+  const body: [number, number][] = [], outline: [number, number][] = [];
+  for (let k = 0; k < SOOT_SIDES; k++) {
+    const a = (k / SOOT_SIDES) * Math.PI * 2, f = 0.75 + 0.35 * rnd();
+    body.push(ring(SOOT_BODY, a, f));
+    outline.push(ring(1, a, f));
   }
-  for (let k = 0; k < sides; k++) idx.push(0, 1 + k, 1 + ((k + 1) % sides)); // counter-clockwise from the corridor
+  const pos: number[] = [], col: number[] = [];
+  const put = (p: readonly [number, number], alpha: number): void => {
+    pos.push(p[0], p[1], SOOT_PROUD);
+    col.push(c.r, c.g, c.b, alpha);
+  };
+  const heart: [number, number] = [0, cy];
+  for (let k = 0; k < SOOT_SIDES; k++) {
+    const n = (k + 1) % SOOT_SIDES; // counter-clockwise from the corridor
+    put(heart, SOOT_HEART); put(body[k], SOOT_BODY_ALPHA); put(body[n], SOOT_BODY_ALPHA);
+    put(body[k], SOOT_BODY_ALPHA); put(outline[k], 0); put(outline[n], 0);
+    put(body[k], SOOT_BODY_ALPHA); put(outline[n], 0); put(body[n], SOOT_BODY_ALPHA);
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array<number>((sides + 1) * 3).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
-  g.setIndex(idx);
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array<number>(pos.length).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
   return g;
 }
 
-/** A root wall in `state`: its twelve strands grey-white and whole, or cut to stumps, charcoal, over soot. One geometry, one draw. */
-function rootsParts(key: string, state: RootState): Part[] {
-  const strands = strandsOf(key);
-  if (state === 'grown') return strands.map((s, i) => ({ geo: strandGeometry(s, 1, ROOT_SEGMENTS), color: ROOT_GREYS[i % ROOT_GREYS.length] }));
-  return [
-    { geo: sootGeometry(key), color: SOOT },
-    ...strands.map((s, i) => ({ geo: strandGeometry(s, strandTAt(s, ROOT_STUB), ROOT_STUB_SEGMENTS), color: ROOT_CHARS[i % ROOT_CHARS.length] })),
-  ];
+/** A grown root wall: its twelve strands grey-white and whole. One geometry, one draw. */
+function rootsParts(key: string): Part[] {
+  return strandsOf(key).map((s, i) => ({ geo: strandGeometry(s, 1, ROOT_SEGMENTS), color: ROOT_GREYS[i % ROOT_GREYS.length] }));
+}
+
+/** A burnt root wall: its strands cut to stumps, charcoal and whole (alpha 1), over the soot. One geometry, one draw, RGBA colours. */
+function burntGeometry(key: string): THREE.BufferGeometry {
+  const stumps = mergeParts(strandsOf(key).map((s, i) => ({ geo: strandGeometry(s, strandTAt(s, ROOT_STUB), ROOT_STUB_SEGMENTS), color: ROOT_CHARS[i % ROOT_CHARS.length] })));
+  const rgb = stumps.getAttribute('color'), rgba = new Float32Array(rgb.count * 4);
+  for (let i = 0; i < rgb.count; i++) rgba.set([rgb.getX(i), rgb.getY(i), rgb.getZ(i), 1], i * 4);
+  stumps.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
+  const soot = sootGeometry(key), merged = mergeGeometries([soot, stumps]); // the soot first: drawn under the stumps
+  if (!merged) throw new Error('burntGeometry: the soot and the stumps do not share attributes');
+  soot.dispose();
+  stumps.dispose();
+  return merged;
+}
+
+/** The burnt wall's material: the plain one's twin (partsMaterial), blended by its vertices' alpha, both faces in one pass. */
+function sootMaterial(): THREE.MeshStandardMaterial {
+  const m = partsMaterial();
+  m.transparent = true;
+  m.forceSinglePass = true;
+  return m;
+}
+
+/** One triangle with a burnt wall's layout (position, normal, RGBA colour), for the warm to build the soot's program from. */
+function sootTwinGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.001, 0, 0, 0, 0.001, 0]), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1), 4));
+  return g;
 }
 
 /**
@@ -564,6 +618,12 @@ export class StoryPropsView {
    * build mid-scene. They wear `plain`, as the box does: a program the props shown from the start already built.
    */
   private readonly roots = new Map<string, Record<RootState, THREE.BufferGeometry>>();
+  /**
+   * A burnt wall's material (sootMaterial), and its hidden twin: in the scene from the first compile, so the program
+   * is built with the run's and a burn compiles nothing.
+   */
+  private readonly soot = sootMaterial();
+  private readonly sootWarm = new THREE.Mesh(sootTwinGeometry(), this.soot);
   /** The box's body and lid, built with the view. */
   private readonly boxBody = mergeParts(boxBodyParts());
   private readonly boxLid = mergeParts(boxLidParts());
@@ -573,6 +633,9 @@ export class StoryPropsView {
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
     scene.add(this.looks.warm);
+    this.sootWarm.name = 'storySootWarm';
+    this.sootWarm.visible = false;
+    scene.add(this.sootWarm);
     this.glowWarm.name = 'storyGlowWarm';
     for (const looks of [...Object.values(LOOKS), ...Object.values(DEEP_LOOKS)]) {
       for (const look of Object.values(looks)) {
@@ -671,7 +734,7 @@ export class StoryPropsView {
     this.shown.add(key);
     const e = this.entry(key, kind);
     e.body.geometry = geo;
-    e.body.material = this.plain;
+    e.body.material = kind === 'roots' && p.state === 'burnt' ? this.soot : this.plain; // burnt, its soot is blended (BG-5)
     e.body.position.set(0, 0, 0);
     if (e.lid) e.lid.rotation.x = p.state === 'open' ? -BOX_LID_OPEN : 0; // the front lifts and goes back over the hinge
     e.group.position.set(p.x, 0, p.z);
@@ -683,7 +746,7 @@ export class StoryPropsView {
   /** The root wall `key`'s geometry in `state`; both states are built together, once. */
   private rootGeometry(key: string, state: RootState): THREE.BufferGeometry {
     let g = this.roots.get(key);
-    if (!g) this.roots.set(key, (g = { grown: mergeParts(rootsParts(key, 'grown')), burnt: mergeParts(rootsParts(key, 'burnt')) }));
+    if (!g) this.roots.set(key, (g = { grown: mergeParts(rootsParts(key)), burnt: burntGeometry(key) }));
     return g[state];
   }
 
@@ -765,6 +828,9 @@ export class StoryPropsView {
     this.burnLight.dispose();
     this.looks.warm.removeFromParent();
     this.looks.dispose();
+    this.sootWarm.removeFromParent();
+    this.sootWarm.geometry.dispose();
+    this.soot.dispose();
     this.glowWarm.removeFromParent();
     this.fire.removeFromParent();
     for (const m of this.fire.children as THREE.Mesh[]) { // its own geometry and materials; the session's textures stay
