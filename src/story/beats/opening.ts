@@ -1,5 +1,5 @@
 import { CAST, type NpcId } from '../../people/cast';
-import { hasFlag, setFlag } from '../../people/state';
+import { hasFlag, setFlag, type PeopleState } from '../../people/state';
 import type { Beat, StoryCtx, StoryCue } from '../beat';
 import { F, mission } from '../ids';
 import { completeMission, missionStatus } from '../missions';
@@ -14,6 +14,11 @@ import { TOUR_STOPS, newTour, stepTour, tourRoute, type TourState } from '../tou
 const ARRIVAL_CAST: readonly NpcId[] = OPENING_SCENES.arrival!.cast.map((m) => m.who);
 const WATCHERS: readonly NpcId[] = CAST.filter((d) => d.arrivesOn === undefined && !ARRIVAL_CAST.includes(d.id)).map((d) => d.id);
 
+/** A run opens on the trailer on day 1 of a save that has not seen it: a New Game, or a Continue of its start save. */
+export function trailerDue(people: PeopleState, day: number): boolean {
+  return day === 1 && !hasFlag(people, mission('trailer'));
+}
+
 /**
  * The opening: the trailer on a new game's first day, then the arrival, then Rook's talk. Only day 1 plays it, and a save
  * that has seen it (or one past it) carries the mark. `asked` is this run's memory that a scene was already cued, so a
@@ -26,6 +31,9 @@ function openingBeat(): Beat {
   const rookAt = targetSlot('arrival');
   return {
     id: 'opening',
+    opensOnScene: trailerDue,
+    cuesOnEnd: (id) => id === 'trailer', // the arrival, on the step after the trailer ends
+    talksOnEnd: (id) => id === 'arrival', // Rook's talk, on the step after the arrival ends
     step(c, inputs, out: StoryCue[]) {
       const day = c.tp.day;
       for (const input of inputs) {
@@ -38,7 +46,7 @@ function openingBeat(): Beat {
           out.push({ kind: 'talk', npc: 'rook' });
         }
       }
-      if (day === 1 && !asked.trailer && !hasFlag(c.people, mission('trailer'))) {
+      if (!asked.trailer && trailerDue(c.people, day)) {
         asked.trailer = true;
         out.push({ kind: 'scene', id: 'trailer' });
       }

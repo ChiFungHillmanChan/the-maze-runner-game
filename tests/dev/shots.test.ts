@@ -37,6 +37,15 @@ import { allRisen } from '../../src/dev/shots';
 import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
+import { THIRD_NOT_ASKED, TP_AT, TP_LEAD, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, filmStep, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
+import { ARM, ChaseRig } from '../../src/game/chase';
+import { PlayerFigure, STILL_SPEED, playerGait } from '../../src/render/playerFigure';
+import { storyCage } from '../../src/game/cutscene';
+import { VIEW_FOV } from '../../src/render/scene';
+import { edgeBox } from '../../src/core/wallBoxes';
+import { SPAWN } from '../../src/core/baseLayout';
+import { placeSpot } from '../../src/people/places';
+import type { AnchorCtx } from '../../src/story/scene';
 import { dutyLabel } from '../../src/game/duties';
 import { guideFor } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
@@ -383,8 +392,10 @@ const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length + WIND_
 const partC = (): number => PART_C_VIEWS.length;
 /** The guide's views, appended after Part C's (GUIDE_VIEWS). */
 const guide = (): number => GUIDE_VIEWS.length;
-/** What Part B's blocks count their places from the end past: Part C's views, then the guide's. */
-const afterB = (): number => partC() + guide();
+/** The third-person views, appended after the guide's (TP_VIEWS). */
+const tp = (): number => TP_VIEWS.length;
+/** What Part B's blocks count their places from the end past: Part C's views, then the guide's, then the third-person views. */
+const afterB = (): number => partC() + guide() + tp();
 /** What every block before Part B's counts its place from the end past. */
 const tail = (): number => partB() + afterB();
 const endingViews = ENDING_VIEWS as readonly ShotName[];
@@ -838,9 +849,9 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     expect(SHOTS.filter((n) => n === 'corridor-dusk-deep')).toHaveLength(1);
     const before = SHOTS.filter((n) => n !== 'corridor-dusk-deep'); // SHOTS as it was
     const order = shotOrder(SHOTS);
-    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the ending's views
+    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the third-person views, the ending's views
     expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([
-      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...ENDING_VIEWS,
+      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...ENDING_VIEWS,
     ]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
@@ -1507,12 +1518,12 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     return scene;
   };
 
-  test("Part C: the story pieces' views come after Part B's blocks, the guide's after them", () => {
+  test("Part C: the story pieces' views come after Part B's blocks, the guide's and the third-person views after them", () => {
     expect(PART_C_VIEWS).toEqual([
       'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
       'ending-out', 'ending-back', 'ending-sky', 'story-programs',
     ]);
-    expect(SHOTS.slice(-afterB(), -guide())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-afterB(), -guide() - tp())).toEqual(PART_C_VIEWS);
     expect(SHOTS.slice(-afterB() - WIND_VIEWS.length, -afterB())).toEqual(WIND_VIEWS); // Part B's last block just before
   });
 
@@ -1649,14 +1660,14 @@ describe("the guide's views: the Today card and its footprint trail by day in th
   /** The angle between two yaws, 0 to pi. */
   const apart = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
-  test("they come last in SHOTS, after Part C's, are shot before the ending's views, and --only names the three alone", () => {
+  test("they come after Part C's in SHOTS, the third-person views after them, are shot before the ending's views, and --only names the three alone", () => {
     expect(GUIDE_VIEWS).toEqual(['guide-day', 'guide-dusk', 'guide-night']);
-    expect(SHOTS.slice(-guide())).toEqual(GUIDE_VIEWS);
+    expect(SHOTS.slice(-guide() - tp(), -tp())).toEqual(GUIDE_VIEWS);
     for (const v of GUIDE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     // scripts/shots.mjs --only guide-day,guide-dusk,guide-night: three planned (no leader, no ending view), in this order
     expect(shotOrder(shotsWanted('?shots=1&only=guide-day,guide-dusk,guide-night')!)).toEqual(GUIDE_VIEWS);
     expect(shotOrder(shotsWanted('?shots=1&only=guide-night,guide-day')!)).toEqual(['guide-day', 'guide-night']);
-    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - guide(), -ENDING_VIEWS.length)).toEqual(GUIDE_VIEWS); // the ending's light comes after
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - tp() - guide(), -ENDING_VIEWS.length - tp())).toEqual(GUIDE_VIEWS); // the ending's light comes after
   });
 
   test("their clocks: noon on day 1; a third into day 2's dusk, before the gates begin to close; the views' night", () => {
@@ -1759,5 +1770,293 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     expect(home).toContain('gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GUIDE_GATE_OUT)');
     expect(home).toContain("await guideShown(game, watch, 'home');");
     expect(home).toContain('GATE_NAMES[v.gate]');
+  });
+});
+
+describe('the third-person views (?view=third): your body on screen, shot only when the page asks for third person', () => {
+  /** The angle `a` wrapped to (−π, π]. */
+  const off = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+  /** How far ahead of you (the way `yaw` faces, 0 facing −z) a point (dx, dz) from you stands: negative is behind. */
+  const ahead = (dx: number, dz: number, yaw: number): number => dx * Math.sin(yaw) - dz * Math.cos(yaw);
+  const AFTERNOON_TP: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 };
+
+  test('viewRequested: third only for view=third, first otherwise', () => {
+    expect(viewRequested('?shots=1&preset=low&view=third')).toBe('third');
+    expect(viewRequested('?view=third&shots=1')).toBe('third');
+    expect(viewRequested('?shots=1&preset=low')).toBe('first');
+    expect(viewRequested('?shots=1&view=first')).toBe('first');
+    expect(viewRequested('?shots=1&view=THIRD')).toBe('first');
+    expect(viewRequested('?shots=1&view=third2')).toBe('first');
+    expect(viewRequested('?shots=1&view=')).toBe('first');
+    expect(viewRequested('')).toBe('first');
+  });
+
+  test('the shots page draws the view the page asked for (first person unless ?view=third), the bench first person; each set before the run is built, neither saved', () => {
+    const shotsPage = pageBody('runShotsPage'), benchPage = pageBody('runBenchPage');
+    const asked = 'settings.view = shots.viewRequested(location.search);', first = "settings.view = 'first';";
+    expect(shotsPage).toContain(asked);
+    expect(shotsPage.indexOf(asked)).toBeLessThan(shotsPage.indexOf('startRun('));
+    expect(shotsPage).not.toContain(first);
+    expect(benchPage).toContain(first);
+    expect(benchPage.indexOf(first)).toBeLessThan(benchPage.indexOf('startRun('));
+    for (const page of [shotsPage, benchPage]) expect(page).not.toMatch(/saveSettings|keepSettings/);
+  });
+
+  test('the third-person views come last and each skips unless the page asked for view=third', async () => {
+    const names = ['tp-wall', 'tp-orbit', 'tp-arrival', 'tp-trailer', 'tp-climb'];
+    expect(TP_VIEWS).toEqual(names);
+    expect(SHOTS.slice(-5)).toEqual(names);
+    for (const v of TP_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - tp(), -ENDING_VIEWS.length)).toEqual(TP_VIEWS); // before the ending's light
+    expect(shotsWanted('?shots=1&only=tp-climb,tp-wall')).toEqual(['tp-wall', 'tp-climb']);
+    // Not asked: each throws its reason before it touches the run (here a game with nothing on it), and is skipped with it.
+    expect(THIRD_NOT_ASKED).toBe('third person not asked for');
+    const inner = vi.fn(async () => {});
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((s: unknown) => void lines.push(String(s)));
+    try {
+      const skipped = await shootEach(TP_VIEWS, async () => void (await thirdOnly('first', inner)({} as Game)), skip);
+      expect(skipped).toEqual(TP_VIEWS);
+    } finally {
+      log.mockRestore();
+    }
+    expect(lines).toEqual(TP_VIEWS.map((v) => `SHOT-SKIPPED ${v} third person not asked for`));
+    expect(inner).not.toHaveBeenCalled();
+    // Asked: the view is set up once your figure and the people's are in (third person draws only then: Game's
+    // chaseWanted), and what it hands back is its undo.
+    const undo = async (): Promise<void> => {};
+    const view = vi.fn(async () => undo);
+    let frame = 0;
+    const late = { you: { get ready() { return frame >= 3; } }, peopleSystem: { figuresReady: true } } as unknown as Game;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(++frame), 0));
+    try {
+      await expect(thirdOnly('third', view)(late)).resolves.toBe(undo);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(frame).toBe(3);
+    expect(view).toHaveBeenCalledTimes(1);
+    expect(view).toHaveBeenCalledWith(late);
+    // Each of them is wired so, on the page's own ask, and no view before them is.
+    const text = source('dev/shots.ts');
+    const body = text.slice(text.indexOf('function views('), text.indexOf('function frameReader('));
+    expect(body).toContain('const asked = viewRequested(location.search);');
+    for (const v of TP_VIEWS) expect(body).toMatch(new RegExp(`'${v}': thirdOnly\\(asked, `));
+    expect(body.match(/thirdOnly\(/g)).toHaveLength(TP_VIEWS.length);
+  });
+
+  test('wallStand: you TP_WALL_BACK m from a wall\'s face, facing away from it down the open way across, in the nearest cell by open steps that has one', () => {
+    const START = cellIdx(10, 10), walls = new Uint8Array(EDGE_COUNT).fill(1);
+    expect(wallStand(walls, START, TP_WALL_BACK)).toBeNull(); // no cell reached (the start is never its own answer)
+    // One step east: that cell is a dead end, shut east with the west open across from it.
+    walls[edgeOfSide(START, 'E')] = 0;
+    const mid = neighbor(START, 'E');
+    expect(wallStand(walls, START, TP_WALL_BACK)).toEqual({ x: expect.closeTo(cellCenter(mid).x + WALL_FACE - TP_WALL_BACK, 9), z: expect.closeTo(cellCenter(mid).z, 9), yaw: expect.any(Number) });
+    // Two steps: the first is a straight corridor now (each shut side has a shut side across), so the stand is in the second.
+    walls[edgeOfSide(mid, 'E')] = 0;
+    const end = neighbor(mid, 'E'), c = cellCenter(end);
+    const at = wallStand(walls, START, TP_WALL_BACK)!;
+    expect(at.x).toBeCloseTo(c.x + WALL_FACE - TP_WALL_BACK, 9);
+    expect(at.z).toBeCloseTo(c.z, 9);
+    expect(off(at.yaw + Math.PI / 2)).toBeCloseTo(0, 9); // facing west, back out of the dead end
+    // A corner (open south and west): the first shut side in DIRS' order with its side across open, north; you face south.
+    const corner = new Uint8Array(EDGE_COUNT).fill(1), bend = neighbor(START, 'E');
+    corner[edgeOfSide(START, 'E')] = 0;
+    corner[edgeOfSide(bend, 'S')] = 0;
+    const turn = wallStand(corner, START, TP_WALL_BACK)!, b = cellCenter(bend);
+    expect(turn.x).toBeCloseTo(b.x, 9);
+    expect(turn.z).toBeCloseTo(b.z - (WALL_FACE - TP_WALL_BACK), 9);
+    expect(off(turn.yaw - Math.PI)).toBeCloseTo(0, 9);
+  });
+
+  test('tp-wall: the chase\'s arm is cut CHASE.clear off the wall behind you, and your body is still shown, there and on the bench\'s seed by afternoon', () => {
+    expect(TP_WALL_BACK).toBe(1.2);
+    expect(TP_WALL_BACK).toBeLessThan(CONFIG.CHASE.back); // inside the arm: it is cut
+    const boxesOf = (walls: Uint8Array) => Array.from(walls).flatMap((w, e) => (w ? [edgeBox(e)] : []));
+    const cutAt = (walls: Uint8Array, from: number): void => {
+      const at = wallStand(walls, from, TP_WALL_BACK);
+      expect(at).not.toBeNull();
+      const rig = new ChaseRig(VIEW_FOV);
+      rig.reset(at!.yaw);
+      expect(rig.follow({ ...at!, pitch: 0 }, CONFIG.PLAYER.eye, boxesOf(walls), 1 / 60)).toBe(true);
+      const dx = rig.cam.x - at!.x, dz = rig.cam.z - at!.z;
+      expect(Math.hypot(dx, dz)).toBeCloseTo(TP_WALL_BACK - CONFIG.CHASE.clear, 6); // 0.3 m clear of the wall's face
+      expect(ahead(dx, dz, at!.yaw)).toBeLessThan(0); // behind you
+      expect(rig.arm).toBeLessThan(ARM);
+      expect(rig.bodyShown).toBe(true);
+    };
+    const START = cellIdx(10, 10), walls = new Uint8Array(EDGE_COUNT).fill(1);
+    walls[edgeOfSide(START, 'E')] = 0;
+    walls[edgeOfSide(neighbor(START, 'E'), 'E')] = 0;
+    cutAt(walls, START);
+    // The view's own: from the north gate's outside cell, by afternoon, on the bench's seed.
+    cutAt(wallsAt(createWorld(BENCH_SEED), AFTERNOON_TP, newRun()), cellIdx(MID, CONFIG.YARD_MIN - 1));
+    const text = source('dev/shots.ts');
+    expect(text).toContain('wallStand(wallsAt(game.world, AFTERNOON_POINT, game.run), cellIdx(MID, CONFIG.YARD_MIN - 1), TP_WALL_BACK)');
+  });
+
+  test('holdOrbit: the orbit turned TP_ORBIT_YAW round to your face and held there whatever the run\'s own look says, until let go; then it eases back behind you', async () => {
+    const rig = new ChaseRig(VIEW_FOV), p = { x: 3, z: -2, yaw: 0.4, pitch: 0 }, eye = CONFIG.PLAYER.eye;
+    /** The yaw the camera stands behind you at: your own yaw when it is straight behind. */
+    const bearing = (): number => Math.atan2(-(rig.cam.x - p.x), rig.cam.z - p.z);
+    expect(TP_ORBIT_YAW).toBe(2.6);
+    rig.reset(p.yaw);
+    const undo = holdOrbit(rig, TP_ORBIT_YAW);
+    // The run's own look each frame (Game.update): let go, or held and turning; neither moves the orbit.
+    for (let i = 0; i < 120; i++) {
+      rig.look(i % 3 === 1, 0.3, -0.2, p.pitch);
+      expect(rig.follow(p, eye, [], 1 / 60)).toBe(true);
+      expect(off(bearing() - p.yaw - TP_ORBIT_YAW), `frame ${i}`).toBeCloseTo(0, 9);
+    }
+    // You see your face: the camera stands in front of you, the way your body faces (standing, your own yaw).
+    expect(ahead(rig.cam.x - p.x, rig.cam.z - p.z, p.yaw)).toBeGreaterThan(0);
+    // Let go: the run's own look is the rig's own again, and the orbit eases back behind you over CHASE.orbitBack.
+    await undo();
+    for (let t = 0; t <= CONFIG.CHASE.orbitBack + 0.1; t += 1 / 60) {
+      rig.look(false, 0, 0, p.pitch);
+      rig.follow(p, eye, [], 1 / 60);
+    }
+    expect(off(bearing() - p.yaw)).toBeCloseTo(0, 9);
+    const text = source('dev/shots.ts');
+    const orbit = text.slice(text.indexOf('const tpOrbit: View'), text.indexOf('\n};\n', text.indexOf('const tpOrbit: View')));
+    const order = ['await jump(game, AFTERNOON_POINT);', 'stand(game, CAST_AT.x, CAST_AT.z, CAST_AT.yaw, 0);', 'await frames(', 'return holdOrbit(game.rig, TP_ORBIT_YAW);'];
+    expect(orbit.indexOf(order[0])).toBeGreaterThan(-1);
+    for (let i = 1; i < order.length; i++) expect(orbit.indexOf(order[i]), order[i]).toBeGreaterThan(orbit.indexOf(order[i - 1]));
+  });
+
+  describe("the scenes' moments (TP_AT), read from their third tracks, so a re-timed scene moves the view with it", () => {
+    const A: AnchorCtx = { player: { ...SPAWN }, npc: () => ({ ...SPAWN }), place: (p, slot) => placeSpot(p, slot), site: {} };
+    const arrival = sceneFor('arrival'), trailer = sceneFor('trailer');
+    /** scripts/shots.mjs's picture, by default 1512 x 945. */
+    const ASPECT = 1512 / 945;
+    const DEG = Math.PI / 180;
+
+    test('each lies inside its scene, and each is filmed by its scene', () => {
+      for (const [v, s] of [['tp-arrival', arrival], ['tp-trailer', trailer], ['tp-climb', arrival]] as const) {
+        expect(TP_AT[v], v).toBeGreaterThan(0);
+        expect(TP_AT[v], v).toBeLessThan(s.length);
+      }
+      const text = source('dev/shots.ts');
+      expect(text).toContain("'tp-arrival': thirdOnly(asked, tpScene('arrival', 'tp-arrival')),");
+      expect(text).toContain("'tp-trailer': thirdOnly(asked, tpScene('trailer', 'tp-trailer')),");
+      expect(text).toContain("'tp-climb': thirdOnly(asked, tpScene('arrival', 'tp-climb')),");
+    });
+
+    test('tp-arrival: you stand on the grass where the arrival hands you back, turned to the watchers and still, before any of them moves, all of them in frame', () => {
+      const at = TP_AT['tp-arrival'], f = sceneFrame(arrival, at, A), end = sceneFrame(arrival, arrival.length, A).you;
+      expect(f.you).toEqual(end);
+      expect(f.you.y).toBe(0);
+      // Just turned (so not moving: your figure, which keeps pace with how far you move, stands): the turn's last key is at most a fraction of a second before it, and no one walks before it ends.
+      const turned = arrival.third!.you.filter((k) => k.t <= at).at(-1)!;
+      expect(sceneFrame(arrival, turned.t, A).you).toEqual(end);
+      expect(at - turned.t).toBeGreaterThan(0);
+      expect(at - turned.t).toBeLessThanOrEqual(0.5);
+      expect(at).toBeLessThan(Math.min(...arrival.marks.map((m) => m.t)));
+      expect(at).toBeCloseTo(8.6, 9); // the arrival as it is timed today (the turn done at 8.4 s): the brief's own moment
+      // The watchers (the scene's cast in their front row) all inside the picture, ahead of the camera.
+      const cam = f.third!, half = Math.atan(Math.tan((cam.fov * DEG) / 2) * ASPECT);
+      const facing = Math.atan2(cam.lookX - cam.x, -(cam.lookZ - cam.z));
+      const down = Math.atan2(cam.y - cam.lookY, Math.hypot(cam.lookX - cam.x, cam.lookZ - cam.z));
+      expect(f.actors.map((a) => a.who).sort()).toEqual(['kit', 'mara', 'rook']);
+      for (const a of f.actors) {
+        expect(Math.abs(off(Math.atan2(a.x - cam.x, -(a.z - cam.z)) - facing)), a.who).toBeLessThan(half);
+        const below = Math.atan2(cam.y - 1.5, Math.hypot(a.x - cam.x, a.z - cam.z)); // a face, about 1.5 m up
+        expect(Math.abs(below - down), a.who).toBeLessThan((cam.fov * DEG) / 2);
+      }
+    });
+
+    test('tp-trailer: the shaft lit (out of the black, the lamp up, not in a flicker), the car still rising under the shut hatch, you in it from above and behind', () => {
+      const at = TP_AT['tp-trailer'], f = sceneFrame(trailer, at, A), cage = storyCage(trailer, at)!;
+      expect(f.fade).toBe(0);
+      expect(f.lights).toBeGreaterThanOrEqual(0.45);
+      expect(cage.lift).toBeGreaterThan(0);
+      expect(cage.lift).toBeLessThan(1);
+      expect(cage.hatch).toBe(0);
+      const cam = f.third!, you = f.you;
+      expect(you.y).toBeLessThan(-10); // well down the shaft
+      expect(cam.y - you.y).toBeGreaterThan(CONFIG.CHASE.headTop); // over your head
+      expect(ahead(cam.x - you.x, cam.z - you.z, you.yaw)).toBeLessThan(0); // behind you
+      expect(cam.lookY).toBeLessThan(cam.y); // looking down at you
+    });
+
+    test('tp-climb: halfway through your step out of the car, from its floor onto the curb, between the last key in the car and the first on the grass', () => {
+      const keys = arrival.third!.you, at = TP_AT['tp-climb'];
+      const floor = keys[0].at.up!; // the car's floor, where the arrival starts you
+      const i = keys.findIndex((k) => k.at.up !== floor); // the first key off it: on the curb
+      const inCar = keys[i - 1], curb = keys[i], grass = keys.find((k) => !k.at.up)!;
+      expect(floor).toBeGreaterThan(0);
+      expect(curb.at.up!).toBeGreaterThan(floor);
+      expect(at).toBeCloseTo((inCar.t + curb.t) / 2, 9);
+      expect(at).toBeGreaterThan(inCar.t);
+      expect(at).toBeLessThan(grass.t);
+      const you = sceneFrame(arrival, at, A).you, before = sceneFrame(arrival, at - 1 / 60, A).you;
+      // Walking as the scene plays (R18: your figure plays the gait of how far you moved over the frame before), slowly.
+      const speed = Math.hypot(you.x - before.x, you.z - before.z) * 60;
+      expect(speed).toBeGreaterThan(STILL_SPEED);
+      expect(playerGait(speed, false, 'idle', { motion: 'idle', rate: 1 }).motion).toBe('walk');
+      expect(you.y).toBeGreaterThan(floor); // stepping up, off the car's floor
+      expect(you.y).toBeLessThan(curb.at.up!); // not yet on the curb's top
+    });
+
+    test('a scene view is played into its moment, so your figure reads the speed the track moves you at and keeps it held there: tp-climb walks mid-step, not idle (R18)', () => {
+      const at = TP_AT['tp-climb'];
+      /** The figure's measured ground speed (R18: read off the places it is given, over the dt it is stepped by). */
+      const speedOf = (fig: PlayerFigure): number => (fig as unknown as { speed: number }).speed;
+      const trackSpeed = (t: number, dt: number): number => {
+        const a = sceneFrame(arrival, t - dt, A).you, b = sceneFrame(arrival, t, A).you;
+        return Math.hypot(b.x - a.x, b.z - a.z) / dt;
+      };
+      for (const dt of [1 / 60, 1 / 144, 1 / 30, 0.043]) {
+        // filmScene's schedule with TP_LEAD: one jump to TP_LEAD s before the moment, then the scene's own pace (a frame's
+        // real seconds at a time, the last step all that is left, never a sliver), never past it, then held (0).
+        const times: number[] = [];
+        let t = 0;
+        for (let i = 0; i < 400; i++) times.push((t += filmStep(t, at, TP_LEAD, dt)));
+        expect(times[0], `${dt}`).toBeCloseTo(at - TP_LEAD, 12);
+        const steps = times.slice(1).map((x, i) => x - times[i]);
+        const moving = steps.filter((x) => x > 0);
+        expect(moving.length, `${dt}`).toBeGreaterThan(TP_LEAD / dt - 2);
+        for (const x of moving) {
+          expect(x, `${dt}`).toBeGreaterThan(dt / 2);
+          expect(x, `${dt}`).toBeLessThan(dt * 1.5);
+        }
+        expect(times.at(-1)!, `${dt}`).toBeCloseTo(at, 9);
+        expect(steps.slice(-50).every((x) => x === 0), `${dt}: held`).toBe(true);
+        // The figure stepped by the scene's seconds each frame moved (filmScene's `stepped`; 0 once held): it walks at the
+        // moment, at the track's own speed there, and still walks after 50 held frames.
+        const fig = new PlayerFigure('woman');
+        let prev = 0;
+        for (const now of times) {
+          const you = sceneFrame(arrival, now, A).you;
+          fig.update(you.x, you.y, you.z, you.yaw, false, true, now - prev);
+          prev = now;
+        }
+        const last = steps.filter((x) => x > 0).at(-1)!;
+        expect(speedOf(fig), `${dt}`).toBeCloseTo(trackSpeed(at, last), 6);
+        expect(speedOf(fig), `${dt}`).toBeGreaterThan(STILL_SPEED);
+        expect(playerGait(speedOf(fig), false, 'idle', { motion: 'idle', rate: 1 }).motion, `${dt}`).toBe('walk');
+      }
+      // Filmed as before (jumped straight there, then held on the frame's real seconds, as Game steps the figure), it reads
+      // 0 and stands idle: the picture this replaces.
+      const held = new PlayerFigure('woman');
+      for (let i = 0, t = 0; i < 30; i++) {
+        t += filmStep(t, at, 0, 1 / 60);
+        const you = sceneFrame(arrival, t, A).you;
+        held.update(you.x, you.y, you.z, you.yaw, false, true, 1 / 60);
+      }
+      expect(speedOf(held)).toBe(0);
+      expect(playerGait(speedOf(held), false, 'walk', { motion: 'walk', rate: 1 }).motion).toBe('idle');
+      // With no lead (every first-person view) the schedule is the old one: straight to the moment, then held.
+      expect(filmStep(0, at, 0, 1 / 60)).toBe(at);
+      expect(filmStep(at, at, 0, 1 / 60)).toBe(0);
+      // filmScene's wiring: only the third-person scene views pass the lead, and with one the figure is stepped by the
+      // scene's seconds while the scene is filmed (its real seconds otherwise), and put back after.
+      const text = source('dev/shots.ts');
+      expect(text).toContain('return filmScene(game, { id }, TP_AT[view], null, TP_LEAD);');
+      expect(text).toContain('update.call(you, x, y, z, yaw, crouched, shown, filming ? stepped : dt);');
+      expect(text).toContain('if (lead > 0) you.update = update;');
+      expect(text.match(/filmScene\(game, [^;]*\);/g)!.filter((c) => c.includes('TP_LEAD'))).toEqual(['filmScene(game, { id }, TP_AT[view], null, TP_LEAD);']);
+      expect(TP_LEAD).toBeGreaterThan(0.25); // longer than a gait's crossfade (FADE)
+    });
   });
 });

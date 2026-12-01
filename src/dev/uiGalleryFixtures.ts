@@ -46,6 +46,7 @@ import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows } from '../ui/peopleTab';
 import { RotateGate } from '../ui/rotateGate';
 import { EnteringCover } from '../ui/runEntry';
+import { StartPick } from '../ui/startPick';
 import { TaskHud, taskPanel, type TaskPanelState } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
 
@@ -439,6 +440,13 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       titleScreen(root, doc);
       const card = new GraphicsCard(root);
       card.show(cardLine({ testing: false, measured: true, stopped: false, chip: 'Apple M5', preset: 'high', inForce: null, source: 'auto' }), noop, noop);
+    },
+  },
+  {
+    id: 'pick', touchToo: true, bg: 'base',
+    mount(root, doc) {
+      titleScreen(root, doc);
+      new StartPick(root).show({ body: null, view: 'third' }, noop);
     },
   },
   {

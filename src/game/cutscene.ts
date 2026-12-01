@@ -112,6 +112,21 @@ export interface CutsceneHost {
   gate(): SceneGate;
   /** The player's name, once they have one: the subtitles name "you" by it, and fill `{name}` with it (story/names withName). */
   name(): string | null;
+  /**
+   * Whether the run opens on a scene not yet started (StorySystem.opensOnScene: a New Game's trailer). Asked each frame
+   * drawn until a scene starts or it answers false (none: false); while it says yes, the frame is drawn black (R15).
+   */
+  opening?(): boolean;
+  /**
+   * Whether a scene filmed with your body (one with a third track) must wait for it to come in (Game.bodyComing, R27):
+   * none such starts meanwhile. A scene with no third track is filmed as written, with no body, and never waits (R29).
+   */
+  waitBody?(): boolean;
+  /**
+   * Whether the story cues a scene as scene `id` ends, on the step after (StorySystem.cuesOnEnd: the arrival after the
+   * trailer). The frames until it starts are drawn black (R25), as are those before a scene already waiting.
+   */
+  handsOn?(id: SceneId): boolean;
 }
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
@@ -151,6 +166,25 @@ export class CutscenePlayer implements RunSystem {
   /** The black still over the world after a scene that ended faded (host.fade), and whether it is still being cleared. */
   private black = 0;
   private clearing = false;
+  /** How the last scene ended (lastSkipped). */
+  private skippedLast = false;
+  /**
+   * Until the first scene starts, whether the run opens on one (host.opening), and whether its black is up: the frames
+   * before a New Game's trailer are drawn black (R15), as the overlay's fade at 1, which is what the trailer opens on.
+   */
+  private veiled = true;
+  private veilUp = false;
+  /**
+   * A scene ended with another due at once (R25): one already waiting, or one the story cues as it ends (host.handsOn).
+   * Until that one starts, each frame is drawn black, as the opening's (R15). `endFrame` holds from the end until the
+   * next step of play (startNext), which is where the story cues it: frames drawn before that step (the end's own, and
+   * any paused after it, as an Esc skip's lost pointer lock pauses) keep the black; after it the black holds only while
+   * a scene waits (B).
+   */
+  private bridging = false;
+  private endFrame = false;
+  /** The scene playing started under the black (startedOnBlack). */
+  private onBlack = false;
 
   constructor(private readonly host: CutsceneHost) {
     host.kit.scene.add(this.shaft.group);
@@ -164,6 +198,31 @@ export class CutscenePlayer implements RunSystem {
   /** A scene is playing: time stands still (pause 'scene'). */
   filming(): boolean {
     return this.playing !== null;
+  }
+
+  /**
+   * The last scene to end was skipped (held, or it could not be placed) rather than watched to its end; false before any.
+   * Game hands back from a third-person scene with a blend only after one watched to its end (R8).
+   */
+  get lastSkipped(): boolean {
+    return this.skippedLast;
+  }
+
+  /**
+   * Whether the black before the scene the run opens on is up (R15): a New Game's trailer is due and has not started.
+   * Asked afresh (host.opening), so it holds on a run's first step too, before any frame has drawn it. Under it Game opens
+   * no panel that would hold that scene, unseen under the black, and offers nothing to use (R17).
+   */
+  get openingBlack(): boolean {
+    return this.veiled && this.host.opening?.() === true;
+  }
+
+  /**
+   * The scene playing started under a black with no play frame before it: the opening's (R15) or the one between two
+   * scenes back to back (R25). Game cuts into it, never easing from the play camera (R29); false with none playing.
+   */
+  get startedOnBlack(): boolean {
+    return this.playing !== null && this.onBlack;
   }
 
   /** The scene playing, or null. */
@@ -197,11 +256,14 @@ export class CutscenePlayer implements RunSystem {
 
   /**
    * At the end of a step of play, once the step has settled (Game calls it after the Husks: a catch in that very step
-   * has started the death fade, and no scene starts over it), the next scene waiting starts if nothing is in its way.
+   * has started the death fade, and no scene starts over it), the next scene waiting starts if nothing is in its way
+   * (SceneGate), and the player's body is not still coming (waitBody).
    * Not RunSystem.step, which runs before the Husks.
    */
   startNext(): void {
-    if (this.playing || this.queue.size === 0) return;
+    this.endFrame = false; // a step of play since the end: the story has had its say (R25, B)
+    const head = this.queue.head;
+    if (this.playing || head === null || (sceneFor(head.id).third !== undefined && this.host.waitBody?.() === true)) return;
     const next = this.queue.next(sceneMayStart(this.host.gate()));
     if (next) this.start(next);
   }
@@ -251,8 +313,18 @@ export class CutscenePlayer implements RunSystem {
     const live = this.liveLine(realDt);
     const p = this.playing, f = this.shot;
     if (!p || !f) {
-      if (live) this.host.overlay.show({ letterbox: 0, line: null, fade: 0, flash: 0, card: null, skip: 0, live, filming: false });
-      else if (live === undefined) this.host.overlay.hide();
+      // Before the scene the run opens on, black (R15): not the blackout, which a scene waits for, but its own fade. And
+      // between two scenes back to back, the same black (R25): the play view never shows between them.
+      if (this.veiled) this.veiled = this.host.opening?.() === true;
+      if (this.bridging && !this.endFrame && this.queue.size === 0) this.bridging = false; // none came: a lone scene after all
+      const black = this.veiled || this.bridging;
+      if (black || live) {
+        this.host.overlay.show({ letterbox: 0, line: null, fade: black ? 1 : 0, flash: 0, card: null, skip: 0, live: live ?? null, filming: false });
+        this.veilUp = black;
+      } else if (live === undefined || this.veilUp) {
+        this.veilUp = false;
+        this.host.overlay.hide();
+      }
       return;
     }
     const cage = storyCage(p.scene, p.t);
@@ -318,6 +390,8 @@ export class CutscenePlayer implements RunSystem {
       },
     };
     this.skip.reset();
+    this.onBlack = this.veilUp || this.bridging; // the black drawn on the frame before (R15, R25): no play frame to ease from
+    this.veiled = this.veilUp = this.bridging = false; // the scene draws its own frames from here
     this.playing = { scene: sceneFor(c.id), anchors, t: 0, cuedTo: -1 };
     this.onStart?.(c.id);
   }
@@ -344,6 +418,7 @@ export class CutscenePlayer implements RunSystem {
     const black = this.shot?.fade ?? 0; // the frame on screen as it ends
     if (black > this.black) [this.black, this.clearing] = [black, true];
     this.playing = this.shot = null;
+    this.skippedLast = skipped;
     let ended: SceneFrame['actors'] = [];
     try {
       ended = sceneFrame(p.scene, p.scene.length, p.anchors).actors; // where its last frame stands them, watched or skipped
@@ -358,7 +433,15 @@ export class CutscenePlayer implements RunSystem {
       // Its end cannot be placed: the player stays where they stood.
     }
     if (skipped) this.host.audio.hushStory();
-    this.host.overlay.hide();
+    // Another scene due at once (R25): waiting already, or cued by the story as this one ends. Its frames until then are
+    // drawn black (draw); a lone scene hands back as ever.
+    try {
+      this.bridging = this.queue.size > 0 || this.host.handsOn?.(p.scene.id) === true;
+    } catch {
+      this.bridging = this.queue.size > 0;
+    }
+    this.endFrame = this.bridging;
+    if (!this.bridging) this.host.overlay.hide();
     this.host.people.stage('scene', null);
     this.shaft.group.visible = false;
     this.props?.apply([]);

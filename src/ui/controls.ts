@@ -31,6 +31,7 @@ const SKIPPING = 'Skip a short movie';
 export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Click', action: 'Take the mouse into the game (and resume after a pause)' },
   { keys: 'Mouse', action: 'Look around' },
+  { keys: 'Right mouse (hold)', action: 'In third person, stop and look round at yourself. Let go and the camera comes back behind you' },
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
   { keys: 'C', action: `${CROUCHING}. Shift stands you up and sprints` },
@@ -147,6 +148,10 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
     rows: [
       { caps: ['W', 'A', 'S', 'D'], title: 'Walk', detail: 'Forward, left, back and right.', of: ['W A S D'] },
       { caps: ['Mouse'], title: 'Look around', of: ['Mouse'] },
+      {
+        caps: ['Right mouse'], how: 'hold', title: 'Look round at yourself',
+        detail: 'In third person: you stop, and the camera turns round you. Let go and it comes back behind you.', of: ['Right mouse (hold)'],
+      },
       { caps: ['Shift'], how: 'hold', title: 'Sprint', detail: 'While the stamina bar lasts. Once it runs dry, let go to get your breath back.', of: ['Shift (hold)'] },
       { caps: ['C'], title: 'Crouch or stand up', detail: `${CROUCHED} Shift stands you up and sprints.`, of: ['C'] },
       { caps: ['Click'], title: 'Take the mouse into the game', detail: 'Also resumes the game after a pause.', of: ['Click'] },
@@ -300,7 +305,7 @@ export function groupOf(title: string, list: readonly Control[]): KeyGroup {
 /** How a cap is drawn: a key on the keyboard, a button on the screen, or a hand's movement (a mouse, a thumb, a tap). */
 export function capKind(cap: string): 'key' | 'button' | 'gesture' {
   if (/^([A-Z0-9]|F\d{1,2}|1–4|Esc|Tab|Shift|Space|Alt)$/.test(cap)) return 'key';
-  if (/^(Mouse|Wheel|Click|Right-drag|Left thumb|Right thumb|Pinch|drag|Tap a reply|Click a glyph|Tap a glyph|Mini map)$/.test(cap)) return 'gesture';
+  if (/^(Mouse|Right mouse|Wheel|Click|Right-drag|Left thumb|Right thumb|Pinch|drag|Tap a reply|Click a glyph|Tap a glyph|Mini map)$/.test(cap)) return 'gesture';
   return 'button';
 }
 

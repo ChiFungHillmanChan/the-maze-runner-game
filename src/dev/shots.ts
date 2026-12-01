@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
+import type { ViewSetting } from '../core/save';
 import {
   CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, edgeOfSide, neighbor,
   worldToCell, type Dir,
@@ -9,6 +10,7 @@ import { isYard, sectorOfCell } from '../core/sectors';
 import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
+import type { ChaseRig } from '../game/chase';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
 import { guidePath } from '../game/guidePath';
 import { CAST, type NpcId } from '../people/cast';
@@ -30,7 +32,7 @@ import { VIEW_FOV } from '../render/scene';
 import type { SceneSite } from '../story/beat';
 import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
-import { resolveAt, type SceneCall, type SceneCue } from '../story/scene';
+import { resolveAt, type At, type SceneCall, type SceneCue } from '../story/scene';
 import type { SceneId } from '../story/ids';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
@@ -59,9 +61,10 @@ import { MASK_LAYER, maskMeshes, onMaskLayer } from './lookMask';
 // it has the picture) before the next. A live light from the sky bakes each view's sky afresh (jump), so the order the
 // views come in does not change them. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
 // next is shot all the same; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
-// through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. Two flags
-// change what it does: bare=1 draws without the finishing passes on the route the preset chose (R3-11), and step=1
-// runs the step drill instead of the views (stepDrill, R3-8). The parsing and the maths are pure and tested
+// through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. Three flags
+// change what it does: bare=1 draws without the finishing passes on the route the preset chose (R3-11), step=1
+// runs the step drill instead of the views (stepDrill, R3-8), and view=third draws the run in third person (the
+// TP_VIEWS are skipped without it). The parsing and the maths are pure and tested
 // (tests/dev/shots.test.ts); the rest needs a browser. Run it only on a throwaway browser profile (scripts/shots.mjs
 // makes one): it overwrites the graphics settings and save slot 3.
 
@@ -86,6 +89,7 @@ export type ShotName =
   | 'story-stone' | 'story-slab' | 'story-trap-burnt' | 'story-socket' | 'story-socket-filled' | 'story-timber'
   | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
   | 'guide-day' | 'guide-dusk' | 'guide-night'
+  | 'tp-wall' | 'tp-orbit' | 'tp-arrival' | 'tp-trailer' | 'tp-climb'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number];
 
@@ -296,6 +300,18 @@ export const GUIDE_VIEWS = ['guide-day', 'guide-dusk', 'guide-night'] as const s
 export type GuideView = (typeof GUIDE_VIEWS)[number];
 
 /**
+ * The third-person views (the third-person plan's Task 7), shot only on a page that asked for third person (?view=third,
+ * viewRequested, which runShotsPage draws the run in): without it each is skipped with THIRD_NOT_ASKED (thirdOnly), and
+ * every view before them shoots in first person as it did. tp-wall stands you with a wall TP_WALL_BACK m behind, so the
+ * chase's arm is cut short, CHASE.clear off it (wallStand); tp-orbit holds the right-button orbit TP_ORBIT_YAW round to
+ * your face (holdOrbit); tp-arrival films the arrival once you stand on the grass turned to the watchers, tp-trailer the
+ * trailer lit with the car still rising in the shaft, from above and behind you, and tp-climb the arrival halfway through
+ * your step out of the car onto the curb (TP_AT). Appended after GUIDE_VIEWS; shot before the ending's views, as every
+ * view is (shotOrder).
+ */
+export const TP_VIEWS = ['tp-wall', 'tp-orbit', 'tp-arrival', 'tp-trailer', 'tp-climb'] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -321,6 +337,7 @@ export const SHOTS: readonly ShotName[] = [
   ...WIND_VIEWS,
   ...PART_C_VIEWS,
   ...GUIDE_VIEWS,
+  ...TP_VIEWS,
 ];
 
 /**
@@ -545,6 +562,14 @@ export function bareRequested(search: string): boolean {
  */
 export function bareView(view: GraphicsView): GraphicsView {
   return { applyGraphics: (v, scale, chosen) => view.applyGraphics({ ...v, ao: false, glow: false }, scale, chosen) };
+}
+
+/**
+ * The view the page asked to draw the run in (?view=third): third person for `third` alone, first person otherwise, as
+ * the benchmark draws it. runShotsPage sets the run's from it and never saves it; the TP_VIEWS need third (thirdOnly).
+ */
+export function viewRequested(search: string): ViewSetting {
+  return new URLSearchParams(search).get('view') === 'third' ? 'third' : 'first';
 }
 
 /** Whether the page asked for the step drill (?step=1, R3-8): its own flag, apart from drill.ts's ?drill=. */
@@ -2432,27 +2457,46 @@ async function endingAt(game: Game, at: number): Promise<() => Promise<void>> {
  * scene's time, so it jumps straight there); once the picture is taken it runs to its end in one frame. The story never
  * hears that it ended, so it plays nothing after it (the opening beat would follow the trailer with the arrival, and the
  * arrival with Rook's talk). The player's hooks are put back once it is over.
+ *
+ * With a `lead` (the third-person scene views, TP_LEAD), it jumps only to `lead` s before `at` and plays from there to
+ * `at` at the scene's own pace, and your figure is stepped by the scene's seconds each frame moved, not the frame's real
+ * ones: so it reads the speed the track moves you at (R18: the figure's legs keep pace with how far it is moved), and
+ * once held, stepped by 0 as a held view steps it, it keeps that speed and its pose, mid-step, as the game shows it there.
+ * Without one (every first-person view) nothing of the figure is touched, and the scene jumps to `at` as before.
  */
-async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null): Promise<() => Promise<void>> {
-  const cut = game.cutscene;
+async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null, lead = 0): Promise<() => Promise<void>> {
+  const cut = game.cutscene, you = game.you;
   const { advance, onDone } = cut;
+  const { update } = you;
   let release = false;
+  /** The scene seconds the last frame of this scene moved (0 held), for your figure's step, until it is read. */
+  let stepped = 0;
   cut.advance = (realDt) => {
     const mine = cut.playingId === call.id, t = cut.sceneTime() ?? 0;
-    const f = advance.call(cut, !mine ? realDt : release ? Number.MAX_SAFE_INTEGER : Math.max(0, at - t));
+    const step = !mine ? realDt : release ? Number.MAX_SAFE_INTEGER : filmStep(t, at, lead, realDt);
+    const f = advance.call(cut, step);
+    if (mine && !release) stepped = Math.max(0, (cut.sceneTime() ?? t) - t);
     if (f && mine && lights !== null) f.lights = lights;
     return f;
   };
+  if (lead > 0) {
+    you.update = (x, y, z, yaw, crouched, shown, dt) => {
+      const filming = cut.playingId === call.id && !release;
+      update.call(you, x, y, z, yaw, crouched, shown, filming ? stepped : dt);
+      stepped = 0;
+    };
+  }
   cut.onDone = (id, skipped, ended) => {
     if (id !== call.id) onDone?.(id, skipped, ended);
   };
   const restore = (): void => {
     cut.advance = advance;
     cut.onDone = onDone;
+    if (lead > 0) you.update = update;
   };
   try {
     cut.play(call);
-    await until(() => cut.playingId === call.id && (cut.sceneTime() ?? 0) >= at, SCENE_WAIT_MS, `the scene "${call.id}" did not reach ${at} s`);
+    await until(() => cut.playingId === call.id && (cut.sceneTime() ?? 0) >= at - FILM_EPS, SCENE_WAIT_MS, `the scene "${call.id}" did not reach ${at} s`);
   } catch (e) {
     restore();
     throw e;
@@ -2465,6 +2509,22 @@ async function filmScene(game: Game, call: SceneCall, at: number, lights: number
       restore();
     }
   };
+}
+
+/** How near `at` filmScene's scene counts as there (float sums of frame steps land within it). */
+const FILM_EPS = 1e-9;
+
+/**
+ * The scene seconds filmScene asks a frame of its scene to move, from `t` toward `at`: with no `lead`, straight to `at`;
+ * with one, straight to `lead` s before `at`, then the frame's own `realDt` at a time (the scene at its own pace), the
+ * last step taking all that is left once under one and a half frames (never a sliver, which would read your figure's
+ * speed off a sliver of a step), never past `at`; there (within FILM_EPS), 0: held.
+ */
+export function filmStep(t: number, at: number, lead: number, realDt: number): number {
+  const left = at - t;
+  if (left <= FILM_EPS) return 0;
+  if (left > lead) return left - lead;
+  return left < realDt * 1.5 ? left : realDt;
 }
 
 /** How many cells in a row, from `cell`'s own, are open the way `d` runs (the cell itself counts, so a shut side is 1). */
@@ -2835,11 +2895,123 @@ const guideHome = (tp: TimePoint): View => async (game) => {
   return async () => watch.stop();
 };
 
+// --- The third-person views (TP_VIEWS): your body on screen --------------------------------------------------------
+
+/** The reason a third-person view is skipped with on a page that did not ask for third person (?view=third). */
+export const THIRD_NOT_ASKED = 'third person not asked for';
+/** How long a third-person view waits for your figure and the people's to come in before it is skipped. */
+const THIRD_WAIT_MS = 30_000;
+
+/**
+ * `view` as a third-person view: on a page that asked for third person (`asked`, viewRequested), set up once your
+ * figure and the people's are in, as Game draws third person only then (its chaseWanted), so the picture is never first
+ * person under a third-person name; otherwise it throws THIRD_NOT_ASKED before it touches the run, and runShots skips it
+ * with that. What `view` hands back is its undo.
+ */
+export const thirdOnly = (asked: ViewSetting, view: View): View => async (game) => {
+  if (asked !== 'third') throw new Error(THIRD_NOT_ASKED);
+  await until(() => game.you.ready && game.peopleSystem.figuresReady, THIRD_WAIT_MS, 'your figure or the people\'s did not come in, so third person is not drawn');
+  return view(game);
+};
+
+/** How far behind you tp-wall's wall stands, in metres: well inside the chase's flat arm (CHASE.back), so the arm is cut, CHASE.clear off the wall. */
+export const TP_WALL_BACK = 1.2;
+
+/**
+ * tp-wall's stand: in the nearest cell outside the Yard by open steps from `from` (nearestBy) with a side shut and the
+ * side across from it open (the first such side in DIRS' order), `back` m from that wall's face down the cell's middle,
+ * facing away from it, down the way open across. Null when no cell reached has one.
+ */
+export function wallStand(walls: ReturnType<typeof wallsAt>, from: number, back: number): { x: number; z: number; yaw: number } | null {
+  const backWall = (cell: number): Dir | undefined => DIRS.find((s) => !canPass(walls, cell, s) && canPass(walls, cell, AWAY[s]));
+  const found = nearestBy(walls, from, (cell) => backWall(cell) !== undefined);
+  if (!found) return null;
+  const side = backWall(found.cell)!, c = cellCenter(found.cell), [ux, uz] = SIDE_UNIT[side], out = WALL_FACE - back;
+  return { x: c.x + ux * out, z: c.z + uz * out, yaw: Math.atan2(-ux, uz) };
+}
+
+/** tp-wall: by afternoon, a wall TP_WALL_BACK m behind you (wallStand), near the north gate's outside cell. */
+const tpWall: View = async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  const at = wallStand(wallsAt(game.world, AFTERNOON_POINT, game.run), cellIdx(MID, CONFIG.YARD_MIN - 1), TP_WALL_BACK);
+  if (!at) throw new Error('no cell near the north gate has a shut side with the way across from it open');
+  stand(game, at.x, at.z, at.yaw, 0);
+};
+
+/** How far tp-orbit turns the orbit round from behind you, in radians: about 150 degrees, so the camera stands in front of you, a little to one side, and sees your face. */
+export const TP_ORBIT_YAW = 2.6;
+/** Frames tp-orbit lets the chase run before it turns the orbit: a frame that switches into third person starts the chase as new (ChaseRig.reset), which would undo the turn. */
+const ORBIT_FRAMES = 2;
+
+/**
+ * The right-button orbit held for a picture: `rig`'s orbit turned `yaw` round once, then each of the run's own look calls
+ * (Game.update's, every frame) made a hold with no turn of its own, whatever the page's input says, so the orbit stays
+ * where it was put. (Turning by `yaw` on every frame would spin it: ChaseRig.look adds its turn to the orbit's.) The undo
+ * hands the run its own look back; its next call lets go, and the orbit eases back behind you.
+ */
+export function holdOrbit(rig: Pick<ChaseRig, 'look'>, yaw: number): () => Promise<void> {
+  const look = rig.look;
+  look.call(rig, true, yaw, 0, 0);
+  rig.look = (_held, _dYaw, _dPitch, pitch) => look.call(rig, true, 0, 0, pitch);
+  return async () => {
+    rig.look = look;
+  };
+}
+
+/** tp-orbit: on the cross path by afternoon (CAST_AT: open ground, the people about), the orbit held round to your face (holdOrbit) to its SHOT. */
+const tpOrbit: View = async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  stand(game, CAST_AT.x, CAST_AT.z, CAST_AT.yaw, 0);
+  await frames(ORBIT_FRAMES);
+  return holdOrbit(game.rig, TP_ORBIT_YAW);
+};
+
+/** A third-person view that films a scene. */
+type TpScene = Exclude<(typeof TP_VIEWS)[number], 'tp-wall' | 'tp-orbit'>;
+/** How long tp-arrival films after the key that has you turned to the watchers: you stand there, still. */
+const TP_TURNED = 0.2;
+/** Whether two "you" keys stand you in one spot, facing one way: the same reference, offsets and turn (an `up` left out is 0, the ground). */
+const sameSpot = (a: At, b: At): boolean =>
+  JSON.stringify(a.ref) === JSON.stringify(b.ref) && (['fwd', 'right', 'up', 'turn'] as const).every((k) => (a[k] ?? 0) === (b[k] ?? 0));
+
+/**
+ * Each scene view's moment, in its scene's own seconds, read from the arrival's third track (never a literal), so a
+ * re-timed arrival moves the view with it: tp-arrival TP_TURNED after the first key that stands you as the track ends
+ * (on the grass, turned to the watchers); tp-climb halfway between the last key on the car's floor (the first key's
+ * height) and the key after it, on the curb, as you step out over the car's edge; tp-trailer at SHAFT_AT, the shaft's own
+ * moment: out of the black, the lamp steady, the car rising with the hatch still shut over it (the tests read each off
+ * the scenes' data).
+ */
+const tpMoments = (): Record<TpScene, number> => {
+  const you = sceneFor('arrival').third?.you;
+  if (!you?.length) throw new Error('the arrival has no third track');
+  const end = you[you.length - 1].at, turned = you.find((k) => sameSpot(k.at, end))!;
+  const floor = you[0].at.up, curb = you.findIndex((k) => k.at.up !== floor);
+  if (curb < 1) throw new Error('the arrival\'s third track never steps off the car\'s floor');
+  return { 'tp-arrival': turned.t + TP_TURNED, 'tp-trailer': SHAFT_AT, 'tp-climb': (you[curb - 1].t + you[curb].t) / 2 };
+};
+export const TP_AT: Readonly<Record<TpScene, number>> = /* @__PURE__ */ tpMoments();
+
+/**
+ * How long a third-person scene view plays its scene at the scene's own pace up to its moment (filmScene's `lead`), so your
+ * figure reads the speed the track moves you at and shows the gait the game shows there (tp-climb mid-step): longer than
+ * a gait's crossfade (FADE, 0.25 s), with frames to spare.
+ */
+export const TP_LEAD = 0.5;
+
+/** A third-person scene view: by afternoon, scene `id` held at the view's moment (TP_AT), filmed with you in it, played into it for TP_LEAD s. */
+const tpScene = (id: SceneId, view: TpScene): View => async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  return filmScene(game, { id }, TP_AT[view], null, TP_LEAD);
+};
+
 /**
  * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
  * keeps none of its reads of CONFIG.
  */
 function views(): Record<ShotName, View> {
+  /** Whether the page asked for third person: the TP_VIEWS are shot only then. */
+  const asked = viewRequested(location.search);
   /**
    * Breakfast (the README's check: t 30 of day 1, everyone at the cookhouse), the day's afternoon, its dusk, and its
    * night a second after the Husks rise (NIGHTS.riseAt).
@@ -3110,6 +3282,12 @@ function views(): Record<ShotName, View> {
     'guide-day': guideWood(GUIDE_AT['guide-day']),
     'guide-dusk': guideHome(GUIDE_AT['guide-dusk']),
     'guide-night': guideWood(GUIDE_AT['guide-night']),
+    // The third-person views (TP_VIEWS): your body on screen, each skipped unless the page asked for third person.
+    'tp-wall': thirdOnly(asked, tpWall),
+    'tp-orbit': thirdOnly(asked, tpOrbit),
+    'tp-arrival': thirdOnly(asked, tpScene('arrival', 'tp-arrival')),
+    'tp-trailer': thirdOnly(asked, tpScene('trailer', 'tp-trailer')),
+    'tp-climb': thirdOnly(asked, tpScene('arrival', 'tp-climb')),
   };
 }
 

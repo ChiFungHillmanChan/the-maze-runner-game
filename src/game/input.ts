@@ -19,6 +19,11 @@ export interface InputFrame extends MoveInput {
    * (story/scene SkipHold). Input.poll always sets it; a frame made by hand may leave it out, as nothing held.
    */
   skipHeld?: boolean;
+  /**
+   * The right mouse button held, only while the pointer is locked: in third person, the camera orbits round you and you
+   * stand still (Game). Input.poll sets it only while held, so a frame made by hand may leave it out, as not held.
+   */
+  orbitHeld?: boolean;
 }
 
 const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
@@ -29,7 +34,7 @@ const clamp1 = (v: number): number => Math.max(-1, Math.min(1, v));
 
 /** The keys' frame with the touch controls' added: walking summed and held to ±1, look travel summed, presses ORed. */
 export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
-  return {
+  const frame: InputFrame = {
     forward: clamp1(keys.forward + t.forward),
     strafe: clamp1(keys.strafe + t.strafe),
     sprint: keys.sprint || t.sprint,
@@ -44,12 +49,15 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     pen: keys.pen,
     skipHeld: (keys.skipHeld ?? false) || t.skipHeld,
   };
+  if (keys.orbitHeld) frame.orbitHeld = true; // the glass has no right button: the mouse's alone
+  return frame;
 }
 
 /**
  * Keyboard, mouse and pointer lock, read once per frame with poll(), plus the touch controls when given them. Movement
  * keys work with or without pointer lock; mouse look only counts while the element holds the lock, and never while a
- * scene is filmed.
+ * scene is filmed. The right button is the third-person orbit while the lock is held, and the browser's context menu
+ * is kept off the game then; unlocked (a menu, touch mode), a right click is the page's as ever.
  */
 export class Input {
   locked = false;
@@ -62,6 +70,8 @@ export class Input {
   private readonly pressed = new Set<EdgeKey>();
   private dx = 0;
   private dy = 0;
+  /** The right button went down while locked and has not come up, nor the lock gone, nor the window blurred. */
+  private orbit = false;
 
   constructor(
     private readonly element: HTMLElement,
@@ -71,6 +81,9 @@ export class Input {
     doc.addEventListener('keydown', this.onKeyDown);
     doc.addEventListener('keyup', this.onKeyUp);
     doc.addEventListener('mousemove', this.onMouseMove);
+    doc.addEventListener('mousedown', this.onMouseDown);
+    doc.addEventListener('mouseup', this.onMouseUp);
+    doc.addEventListener('contextmenu', this.onContextMenu);
     doc.addEventListener('pointerlockchange', this.onLockChange);
     doc.defaultView?.addEventListener('blur', this.onBlur);
   }
@@ -119,6 +132,7 @@ export class Input {
       pen: this.pressed.has('KeyM'),
       skipHeld: k.has('Space') || k.has('Escape'),
     };
+    if (this.orbit) frame.orbitHeld = true;
     this.dx = this.dy = 0;
     this.pressed.clear();
     return this.touch ? withTouch(frame, this.touch.poll()) : frame;
@@ -128,6 +142,9 @@ export class Input {
     this.doc.removeEventListener('keydown', this.onKeyDown);
     this.doc.removeEventListener('keyup', this.onKeyUp);
     this.doc.removeEventListener('mousemove', this.onMouseMove);
+    this.doc.removeEventListener('mousedown', this.onMouseDown);
+    this.doc.removeEventListener('mouseup', this.onMouseUp);
+    this.doc.removeEventListener('contextmenu', this.onContextMenu);
     this.doc.removeEventListener('pointerlockchange', this.onLockChange);
     this.doc.defaultView?.removeEventListener('blur', this.onBlur);
   }
@@ -151,13 +168,32 @@ export class Input {
     this.dy += e.movementY;
   };
 
-  private readonly onLockChange = (): void => {
-    this.locked = this.doc.pointerLockElement === this.element;
-    if (!this.locked) this.dx = this.dy = 0;
+  /** The right button, pressed in play (the lock held): the orbit, until it comes up. Any other button is not it. */
+  private readonly onMouseDown = (e: MouseEvent): void => {
+    if (e.button === 2 && this.locked) this.orbit = true;
   };
 
-  /** Keys released while the window is unfocused never send keyup; drop them so nothing sticks. */
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 2) this.orbit = false;
+  };
+
+  /** In play the right button is the orbit, never the browser's menu; unlocked, a right click is the page's. */
+  private readonly onContextMenu = (e: Event): void => {
+    if (this.locked) e.preventDefault();
+  };
+
+  /** The lock gone (Esc), no button-up may ever come: the orbit lets go with it. */
+  private readonly onLockChange = (): void => {
+    this.locked = this.doc.pointerLockElement === this.element;
+    if (!this.locked) {
+      this.dx = this.dy = 0;
+      this.orbit = false;
+    }
+  };
+
+  /** Keys and the right button released while the window is unfocused never send keyup or mouseup; drop them so nothing sticks. */
   private readonly onBlur = (): void => {
     this.held.clear();
+    this.orbit = false;
   };
 }

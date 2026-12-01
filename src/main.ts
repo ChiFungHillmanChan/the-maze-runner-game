@@ -5,7 +5,8 @@ import { PieceLoader, armWhenReady } from './audio/musicLoader';
 import { musicPlays, titleSoundAct, type TitleEvent } from './audio/titleAudio';
 import { seedFromText } from './core/rng';
 import {
-  deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
+  deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveBody, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type PlayerBody,
+  type SaveData,
 } from './core/save';
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
 import * as drill from './dev/drill'; // dev only, the same way
@@ -42,6 +43,8 @@ import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
+import { menuStarts } from './ui/menuStarts';
+import { StartPick, type PickDeps } from './ui/startPick';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
@@ -208,13 +211,10 @@ const settingsPanel = new SettingsPanel(
   () => flow.settingsClosed(),
 );
 const title = new TitleScreen(ui, {
-  newGame: (s, text) => flow.firstStart(() => enterRun(() => startRun(s, seedFromText(text) ?? randomSeed()))),
-  continueGame: (s) =>
-    flow.firstStart(() => {
-      const save = loadSlot(kv, s);
-      if (save) enterRun(() => startRun(s, save.seed, save));
-      else title.show(hasLegacySave(kv)); // the save went bad since the title came up
-    }),
+  // The start pick comes after the card's Play (firstStart's callback) and before enterRun, whose gesture it keeps: Start's
+  // click is the one that enters, so the pick's go runs inside it.
+  newGame: (s, text) => starts.newGame(s, text),
+  continueGame: (s) => starts.continueGame(s),
   importFile: (s, text) => {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
     if (!got) return IMPORT_REFUSED;
@@ -224,6 +224,20 @@ const title = new TitleScreen(ui, {
   settings: () => settingsPanel.open(),
 });
 const card = new GraphicsCard(ui);
+/** Who comes up in the cage and the view: asked before a new run, and before a Continue on a save with no body yet. */
+const pick = new StartPick(ui);
+const pickDeps: PickDeps = { pick, settings, keepSettings: () => saveSettings(kv, settings), stopMeasuring: () => flow.stopMeasuring() };
+/** The title's and the end screen's starts: the card where due, the pick, then enterRun's startRun with the body (ui/menuStarts). */
+const starts = menuStarts({
+  pick: pickDeps,
+  firstStart: (go) => flow.firstStart(go),
+  enterRun,
+  startRun,
+  seed: (text) => seedFromText(text) ?? randomSeed(),
+  load: (s) => loadSlot(kv, s),
+  keepBody: (s, save, body) => saveBody(kv, s, save, body),
+  lost: () => title.show(hasLegacySave(kv)), // the save went bad since the title came up
+});
 const overlay = new GraphicsOverlay(ui);
 /** "Entering the maze…" over the menu while a run started from it builds: see RunEntry. */
 const entry = new RunEntry(new EnteringCover(ui), afterPaint(window));
@@ -264,7 +278,8 @@ const pause = new PauseMenu(ui, {
   quit: () => toTitle(),
 });
 const end = new EndScreen(ui, {
-  newGame: () => enterRun(() => startRun(slot, seedFromText(title.seedText) ?? randomSeed())), // the slot the won run cleared
+  // The slot the won run cleared; the pick asks again, with no card before it.
+  newGame: () => starts.again(slot, title.seedText),
   title: () => toTitle(),
 });
 
@@ -406,7 +421,7 @@ function fullscreenOnTouch(): void {
  * gesture (its sound and full screen calls are then the second, and change nothing). In touch mode the run engages,
  * unless the rotate card is up.
  */
-function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
+function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null, body?: PlayerBody): void {
   // First, a test still running stops and gives the renderer back as it found it (Review Focus 3); this session tests
   // no more by itself. What the load's test measured so far is kept (R22s): a run from a menu stopped its measuring at
   // the click (enterRun), so that is saved already. With nothing measured, Auto stays on the device's cautious fallback
@@ -423,6 +438,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   titleMusic(false);
   title.setStatus('');
   card.hide();
+  pick.hide(); // a run started another way while the pick was up (a death's reload, a dev page): it goes, never left over the run
   end.hide();
   settingsPanel.hide();
   slot = runSlot;
@@ -430,7 +446,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
   flow.runBuilding();
   try {
-    buildRun(runSlot, seed, save, reload);
+    buildRun(runSlot, seed, save, reload, body);
   } catch (e) {
     startFailed(e);
     return;
@@ -452,9 +468,9 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 }
 
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
-function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null): void {
+function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody): void {
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -500,6 +516,7 @@ function closeRun(): void {
 
 function toTitle(): void {
   closeRun();
+  pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
   end.hide();
   settingsPanel.hide();
   title.show(hasLegacySave(kv));
@@ -545,6 +562,7 @@ async function runBenchPage(): Promise<void> {
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
+  settings.view = 'first'; // the harness numbers are first person's, and the page never saves it
   const watch = bench.beginStart(); // before the run is built: its build and compile are part of the start
   benchArmHeld = bench.benchHoldsMusicArm(location.search); // before startRun: a scene that times the base music's arm lifts it itself
   try {
@@ -571,8 +589,9 @@ async function runBenchPage(): Promise<void> {
 /**
  * ?shots=1&preset=<p> (dev server only): the benchmark page's New Game (slot 3, its seed, that preset, once the people are
  * in and the page idle), put by dev/shots in each of its views in turn (?only=<a,b> for some of them), logging a SHOT line
- * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, and ?step=1
- * runs dev/shots' step drill instead. The same throwaway-profile rule holds. Never in a production build.
+ * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, ?step=1
+ * runs dev/shots' step drill instead, and ?view=third draws the run in third person (first person otherwise, as the
+ * bench; never saved). The same throwaway-profile rule holds. Never in a production build.
  */
 async function runShotsPage(): Promise<void> {
   const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
@@ -582,6 +601,7 @@ async function runShotsPage(): Promise<void> {
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
+  settings.view = shots.viewRequested(location.search); // first person as the bench's unless ?view=third; never saved
   startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
   if (!game) return shots.fail('the run could not be built');
   // ?bare=1: the preset's route with no finishing pass on it (R3-11); ?step=1: the step drill instead of the views.

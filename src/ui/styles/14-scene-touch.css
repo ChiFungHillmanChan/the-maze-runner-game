@@ -33,9 +33,18 @@
   background: var(--c-touch-skip-down);
 }
 
-/* A scene is filmed, not aimed: no crosshair over it while it plays. A say line in play keeps it (the overlay is up for
-   that too, but not `filming`). */
-.game-ui:has(> .cutscene.filming:not([hidden])) > .crosshair {
+/* A scene is filmed, not played (R24): while it films, nothing of play's HUD lies over it, in either view. Away go
+   - the crosshair: a scene is filmed, not aimed;
+   - the compass;
+   - the top-left stack: the clock chip, the Today card, the duty chip and the task panel under them;
+   - the top-right stack: the pages count and the mini map;
+   - the prompt's group: the story's meter (the lantern's Oil) and the Use prompt;
+   - the bottom stack: the hide meter, the crouch chip, the stamina bar and the items chip;
+   - and the toast.
+   The scene's own stay: the overlay's bars, lines and skip hint, and the touch layer with Skip alone (above). The name
+   tags are Game's to hide in a scene (they are off while a scene films). A say line in play keeps the HUD (the overlay
+   is up for that too, but not `filming`). */
+.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast) {
   display: none;
 }
 

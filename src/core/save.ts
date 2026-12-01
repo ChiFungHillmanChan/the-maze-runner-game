@@ -41,6 +41,14 @@ export const MAX_CYCLE = 1000;
 /** The most catches or nights outside a save may count: far past any real run, short of what the end screen can't show. */
 export const MAX_COUNT = 999_999;
 
+/** Who the player is: the man or the woman picked at the start of a game (kept on the save). */
+export type PlayerBody = 'man' | 'woman';
+export const isBody = (v: unknown): v is PlayerBody => v === 'man' || v === 'woman';
+
+/** The View setting: first person, or third (the default). */
+export type ViewSetting = 'first' | 'third';
+const isView = (x: unknown): x is ViewSetting => x === 'first' || x === 'third';
+
 /** A run as it stood at a dawn, or at its start. The maze itself comes back from the seed and the cycle. */
 export interface SaveData {
   /** Always 4 once read: a v2 or v3 save is read as v4 (readSave). */
@@ -73,6 +81,8 @@ export interface SaveData {
    * Phase 4, which the game gives migrateStory's marks (C26); no version bump.
    */
   story?: StorySave;
+  /** The body the player picked at the start of the game. Absent in a save from before it, which the game reads as the man; no version bump. */
+  body?: PlayerBody;
   /** 'dusk' for the final run's save, which resumes at the dusk of day `cycle` (a save at cycle 0 has no such dusk, so it reads without it); absent resumes at the dawn of `cycle`. */
   resume?: 'dusk';
 }
@@ -106,6 +116,8 @@ export interface Settings {
   /** The music: on or off, and its own volume, 0..1, under the master volume. */
   musicOn: boolean;
   music: number;
+  /** First person, or third (the default): where the camera stands. */
+  view: ViewSetting;
 }
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -194,6 +206,7 @@ function readSave(raw: unknown): SaveData | null {
   const runner = s.v === 4 ? readRunner(s.runner) : newRunner();
   const out: SaveData = { v: 4, seed, cycle, pages: [...pages], caught, nightsOutside, seen, coreDoorOpen, people, runner };
   if (s.story !== undefined) out.story = readStory(s.story);
+  if (isBody(s.body)) out.body = s.body;
   if (s.resume === 'dusk' && cycle > 0) out.resume = 'dusk';
   if (pos === undefined) return out;
   const spot = readSpot(pos);
@@ -217,6 +230,16 @@ export function saveSlot(kv: KV | null, slot: number, data: SaveData, strokes: S
   if (!isSlot(slot) || !write(kv, slotKey(slot), storedForm(data))) return false;
   saveSlotMarks(kv, slot, data.seed, strokes);
   return true;
+}
+
+/**
+ * `save` with the player's `body`, written to `slot` with its own marks kept (a body picked after the start). The save
+ * comes back with the body whatever the write did, so the run holds it even when storage refused.
+ */
+export function saveBody(kv: KV | null, slot: number, save: SaveData, body: PlayerBody): SaveData {
+  const next: SaveData = { ...save, body };
+  saveSlot(kv, slot, next, loadSlotMarks(kv, slot, save.seed));
+  return next;
 }
 
 /** The run saved in `slot`, or null when there is none or it is not a save this version can resume. */
@@ -334,7 +357,7 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[] } | 
 
 export function defaultSettings(): Settings {
   const d = CONFIG.SETTINGS;
-  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music };
+  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music, view: d.view };
 }
 
 /** The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. */
@@ -351,11 +374,12 @@ export function loadSettings(kv: KV | null): Settings {
   if (typeof s.guideTrail === 'boolean') out.guideTrail = s.guideTrail;
   if (typeof s.musicOn === 'boolean') out.musicOn = s.musicOn;
   if (inRange(s.music, 0, 1)) out.music = s.music;
+  if (isView(s.view)) out.view = s.view;
   return out;
 }
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
-  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music });
+  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music, view: s.view });
 }
 
 /** Whether `s` is a stroke this version drew: an even count of 2..2*maxPoints numbers, all finite and on the map. */

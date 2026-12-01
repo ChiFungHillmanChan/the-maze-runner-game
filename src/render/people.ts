@@ -5,14 +5,14 @@ import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces'
 import type { PlaceId } from '../people/places';
 import type { NpcPose } from '../people/routine';
 import {
-  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, makePerson, proportionBones,
-  type CharacterKit, type Motion, type ProportionBones,
+  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
-import { disposeBodyMaterial, dressPerson, setFaceHidden } from './figure/bodyMaterial';
-import { FaceLayer, faceAnchor, faceLook, type FaceLook } from './figure/faceLayer';
+import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { FaceLayer } from './figure/faceLayer';
+import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
-import { castsInTurn, type InTurn } from './gfx/shadowWarm';
+import type { InTurn } from './gfx/shadowWarm';
 import { sessionSurfaces } from './gfx/surfaces';
 import type { Tier } from './quality';
 
@@ -53,7 +53,7 @@ export function castsOn(tier: Tier | null, depth: InTurn, waited: number): boole
 }
 
 /** Seconds a figure blends from one motion into the next. */
-const FADE = 0.25;
+export const FADE = 0.25;
 
 /**
  * The face distance in metres (People detail, §6.1) on each of the old tiers, Low's, Medium's and High's presets'
@@ -75,6 +75,19 @@ export const FACES_BY_TIER: Readonly<Record<Tier, number>> = Object.freeze({ low
 export const SHADOW_CASTERS = CAST.length;
 
 export type AnimTier = 'full' | 'slow' | 'hidden';
+
+/**
+ * How far over a person's head top (HEAD_TOP, by their pose) the chase camera may be and still pass through them (R19):
+ * within CHASE.hidePeople of their axis, flat, and no higher than this, it hides them.
+ */
+export const HIDE_OVER_HEAD = 0.3;
+
+/**
+ * A person's head top in metres above their feet, by the motion they play: sitting (SitDown, held), lying (Death, held),
+ * else standing (CHASE.headTop). Each is the tallest of the sixteen bodies' posed tops, proportions on, to a centimetre
+ * (tests/render/proportions): 1.756 m standing, 1.547 m sitting, 0.487 m lying.
+ */
+export const HEAD_TOP = { stand: CONFIG.CHASE.headTop, sit: 1.55, lie: 0.49 } as const;
 
 /**
  * How a figure `dist` m from the eye is drawn on graphics `tier`: hidden out of view or past draw.far; within
@@ -129,13 +142,6 @@ export interface Figure {
   readonly root: THREE.Object3D;
   readonly mesh: THREE.SkinnedMesh;
   readonly mixer: THREE.AnimationMixer;
-}
-
-/** A person's face as the face layer puts it: on their Head bone through the anchor (faceAnchor), in their colours. */
-interface FaceOf {
-  readonly head: THREE.Bone;
-  readonly anchor: THREE.Matrix4;
-  readonly look: FaceLook;
 }
 
 interface LiveFigure extends Figure {
@@ -249,21 +255,12 @@ export class PeopleView extends THREE.Group {
     CAST.forEach((def, index) => {
       const template = kit.bodies.get(def.body);
       if (!template) return;
-      const palette = paletteFor(def.id);
-      const root = makePerson(template, palette);
-      root.name = def.id;
-      root.visible = false;
-      const material = dressPerson(root, template, attire);
-      let mesh!: THREE.SkinnedMesh;
-      root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
       // Its castShadow is update's, frame by frame: the shadow warm builds the body's depth while the tier told lets
       // anyone cast, and not otherwise (jtidy item 9), and says when it has (`depth`: item 9b).
-      const depth = castsInTurn(mesh, () => tierCasts(this.toldTier));
+      const { root, mesh, material, depth, bones, face } = buildFigure(
+        def.id, template, paletteFor(def.id), eyeColourFor(def.id), attire, () => tierCasts(this.toldTier),
+      );
       this.add(root);
-      const bones = proportionBones(root), anchor = faceAnchor(mesh, template);
-      const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(palette, eyeColourFor(def.id)) } : null;
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
         posedAt: -1, x: NaN, z: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
@@ -309,12 +306,7 @@ export class PeopleView extends THREE.Group {
     const clip = own ?? kit.clips.get('idle');
     if (!clip || clip === f.clip) return;
     const next = f.mixer.clipAction(clip);
-    const once = own !== undefined && HOLD_LAST.has(motion);
-    next.reset();
-    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
-    next.clampWhenFinished = once;
-    next.play();
-    if (f.action) f.action.crossFadeTo(next, FADE, false);
+    fadeInto(f.action, next, FADE, own !== undefined && HOLD_LAST.has(motion));
     f.action = next;
     f.clip = clip;
   }
@@ -328,10 +320,17 @@ export class PeopleView extends THREE.Group {
    * the `casters` nearest within draw.shadow cast, each once the shadow warm has built its body depth (castsOn); a face
    * goes on each one within the face distance (the told People detail, else FACES_BY_TIER's for `tier`), at its head as
    * posed this frame, its blink on the view's own seconds, its fade by distance alone, and the model's own features
-   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. It makes nothing: it runs every
-   * frame.
+   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. `chaseAt` is the camera's place
+   * when the frame is drawn from the chase camera (third person: play, a talk's two-shot, a scene's third camera), else
+   * null (the eye: first person draws everyone as ever, even one you stand inside): from it, anyone whose axis it stands
+   * within CHASE.hidePeople of, flat, and no higher than HIDE_OVER_HEAD over their head top (HEAD_TOP, by the motion
+   * they play: a sitter's or a lier's is lower), is not drawn this frame, nor their face, as one out of view (R19). It
+   * makes nothing: it runs every frame.
    */
-  update(poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
+  update(
+    poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null,
+    chaseAt: Readonly<THREE.Vector3> | null = null,
+  ): void {
     this.frame++;
     this.mixersStepped = 0;
     this.seconds += dt;
@@ -341,6 +340,9 @@ export class PeopleView extends THREE.Group {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.matrixWorld.elements;
+    // R19: a chase camera no higher than HIDE_OVER_HEAD over a head passes through whoever it stands within hidePeople of.
+    const reach2 = CONFIG.CHASE.hidePeople * CONFIG.CHASE.hidePeople;
+    const cx = chaseAt === null ? 0 : chaseAt.x, cy = chaseAt === null ? Infinity : chaseAt.y, cz = chaseAt === null ? 0 : chaseAt.z;
     let ranked = 0;
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
@@ -357,13 +359,16 @@ export class PeopleView extends THREE.Group {
       f.z = pose.z;
       f.root.position.set(pose.x, 0, pose.z);
       f.root.rotation.y = figureYaw(talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw);
-      this.setMotion(pose.id, talking ? 'talk' : (pose.motion ?? motionFor(pose)));
+      const motion = talking ? 'talk' : (pose.motion ?? motionFor(pose));
+      this.setMotion(pose.id, motion);
       if (moved || pose.gait === 'still' || talking) f.pending += dt;
 
       const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);
       this.sphere.center.set(pose.x, FIGURE_BOUNDS.y, pose.z);
       const how = animTier(dist, this.frustum.intersectsSphere(this.sphere), tier);
-      if (how === 'hidden' || this.held) {
+      const ax = pose.x - cx, az = pose.z - cz;
+      const top = motion === 'sit' ? HEAD_TOP.sit : motion === 'lie' ? HEAD_TOP.lie : HEAD_TOP.stand;
+      if (how === 'hidden' || this.held || (cy <= top + HIDE_OVER_HEAD && ax * ax + az * az <= reach2)) {
         this.hide(f);
         continue;
       }
@@ -428,12 +433,7 @@ export class PeopleView extends THREE.Group {
       if (casts && !f.depth.warmed && !this.castUnwarmed) this.sayCastUnwarmed();
       f.mesh.castShadow = casts;
       const fade = f.face ? faceFade(f.dist, metres) : 0;
-      if (fade > 0) {
-        const { head, anchor, look } = f.face!;
-        // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
-        head.updateWorldMatrix(true, false);
-        this.faces.put(head.matrixWorld, anchor, look, blinkAmount(f.seed, this.seconds), fade);
-      }
+      if (fade > 0) putFace(this.faces, f.face!, blinkAmount(f.seed, this.seconds), fade);
       setFaceHidden(f.material, fade === 1);
     }
     this.faces.end();

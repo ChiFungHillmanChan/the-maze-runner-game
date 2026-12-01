@@ -651,6 +651,16 @@ export class SettingsPanel extends Layer {
     const trailRow = el(doc, 'label', 'menu-setting', 'Guide trail');
     trailRow.append(trail);
     panes.game.append(trailRow);
+    // Third person (the default view); off is the first-person camera.
+    const third = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    this.sync.push(() => (third.checked = settings.view === 'third'));
+    third.addEventListener('change', () => {
+      settings.view = third.checked ? 'third' : 'first';
+      onChange(settings);
+    });
+    const thirdRow = el(doc, 'label', 'menu-setting', 'Third person');
+    thirdRow.append(third);
+    panes.game.append(thirdRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
     const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
