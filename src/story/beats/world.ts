@@ -11,6 +11,7 @@ import { crossed, isShortcut } from '../shortcuts';
 import { faceAhead, zoneName, type Face } from '../tops';
 import { MAX_DOORS, type WallId } from '../worldSave';
 import { worldSpots, type WallNote } from '../worldSpots';
+import { NIGHT_SIX, pickedChoice } from '../nightSix';
 
 // The world (beta stage 08, spec §3.2, §7.1, §10.2): what the player does to the maze and finds in it.
 // - Shortcuts: each crossing of one (story/shortcuts) is logged `shortcut`, its zone the place; P3 seals one taken three
@@ -138,8 +139,11 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
         else if (input.use === 'writeOut' && written(c) && near(c, spots.todo.at, NAME_REACH)) out.push({ kind: 'ending', id: 'write' });
       }
       rootPush(c, out);
-      // A beta run's (its dev memory there): an old rig's story opens the core door by its own fire (beats/roots).
-      if (c.dev && c.tp.day >= OPEN_DAY && c.tp.phase === 'night' && !c.run.coreDoorOpen && !memo.opened) {
+      // A beta run's (its dev memory there): an old rig's story opens the core door by its own fire (beats/roots). Day 7's
+      // first build opens it; so does "Let me go." pinned on night 6 ("OK. I'll open the door.", S7.3; beta 15a), whose
+      // walk out is at the `// TODO` cell inside.
+      const letGo = c.tp.day === NIGHT_SIX && pickedChoice(c.people.story.flags) === 'white';
+      if (c.dev && (c.tp.day >= OPEN_DAY || letGo) && c.tp.phase === 'night' && !c.run.coreDoorOpen && !memo.opened) {
         memo.opened = true;
         out.push({ kind: 'coreDoor' });
       }
