@@ -167,23 +167,22 @@ const FADE_STOP = 6;
 
 /**
  * The synth scream, the fallback for when no recorded roar is set (AudioEngine.setRoars). It sits an octave below the
- * old shriek and has no waver, so it can never cackle: the voice holds steady and only the envelope shapes it.
+ * old shriek and carries no waver or flutter, so it can never cackle: no low-frequency oscillator moves its pitch or
+ * its level, and only the glide and the envelope shape it.
  *
  * A Husk's scream at pitch 1. The voice: Hz `from`, up to `peak` by `rise` s, sagging to `sag` by `sagAt` of its
- * length, falling to `to` at the end, wavering by up to `waver` cents (about ±6%) at 8-11 Hz; the two saws sit
- * `detune` cents apart. The throat: two formants [Hz, Q, level]. The breath: noise in a band at `raspBand` Hz,
- * swelling from `rasp` to `raspTail` as the scream dies, and rattled by the voice by ±`rattle`.
+ * length, falling to `to` at the end; the two saws sit `detune` cents apart. The throat: two formants [Hz, Q, level].
+ * The breath: noise in a band at `raspBand` Hz, swelling from `rasp` to `raspTail` as the scream dies, and rattled by
+ * the voice by ±`rattle` (the voice's own audio-rate signal, not a slow wobble).
  *
- * Levels: the formants pass at most 4/π of the squared-off voice, so formants and rasp together peak near 0.8;
- * `flutter` only takes level away, and the envelope peaks at `level`, so under 0.6 reaches the panner.
+ * Levels: the formants pass at most 4/π of the squared-off voice, so formants and rasp together peak near 0.8, and
+ * the envelope peaks at `level`, so under 0.6 reaches the panner.
  */
 const SHRIEK = {
   from: 210, peak: 480, rise: 0.25, sag: 400, sagAt: 0.6, to: 150,
-  waver: 0, detune: [-13, 11],
+  detune: [-13, 11],
   formants: [[900, 5, 0.3], [2600, 7, 0.22]] as const,
   raspBand: 1800, rasp: 0.1, raspTail: 0.18, rattle: 0.07,
-  /** The waver also shakes the level by this share, so the throat flutters as the pitch does. */
-  flutter: 0.12,
   attack: 0.04, level: 0.7,
 };
 /** A recorded roar's level at the panner, before calibration (Task 4 sets it by ear and by measure). */
@@ -1105,22 +1104,14 @@ export class AudioEngine {
       roar.stop(stop);
       return;
     }
-    const flutter = gain(ctx, 1 - S.flutter, env);
-    // The voice: two saws a few cents apart, wavering together, squared off by the shaper.
+    // The voice: two saws a few cents apart, held steady, squared off by the shaper.
     const shaper = ctx.createWaveShaper();
     shaper.curve = shriekCurve();
     shaper.oversample = '4x'; // the clipped saws are bright: keep their top end from folding back down
     const voices = gain(ctx, 0.5, shaper);
-    const waver = osc(ctx, 'sine', 8 + Math.random() * 3);
-    const waverDepth = gain(ctx, 0); // cents
-    waver.connect(waverDepth);
-    waver.connect(gain(ctx, S.flutter)).connect(flutter.gain);
-    waverDepth.gain.setValueAtTime(S.waver * 0.4, t);
-    waverDepth.gain.linearRampToValueAtTime(S.waver, t + S.rise + 0.15); // full waver once at the top
     for (const cents of S.detune) {
       const o = osc(ctx, 'sawtooth', S.from * k);
       o.detune.value = cents;
-      waverDepth.connect(o.detune);
       const f = o.frequency;
       f.setValueAtTime(S.from * k, t);
       f.exponentialRampToValueAtTime(S.peak * k, t + S.rise);
@@ -1133,13 +1124,13 @@ export class AudioEngine {
     // The throat: the voice's harmonics sweep through two formants, the lower opening as the scream climbs.
     const [[f1, q1, l1], [f2, q2, l2]] = S.formants;
     const mouth = filter(ctx, 'bandpass', f1 * k, q1);
-    shaper.connect(mouth).connect(gain(ctx, l1, flutter));
-    shaper.connect(filter(ctx, 'bandpass', f2 * k, q2)).connect(gain(ctx, l2, flutter));
+    shaper.connect(mouth).connect(gain(ctx, l1, env));
+    shaper.connect(filter(ctx, 'bandpass', f2 * k, q2)).connect(gain(ctx, l2, env));
     mouth.frequency.setValueAtTime(f1 * k * 0.75, t);
     mouth.frequency.linearRampToValueAtTime(f1 * k, t + S.rise);
     mouth.frequency.linearRampToValueAtTime(f1 * k * 0.85, end);
     // The breath: hissing noise, rattled by the voice itself, louder as the scream gives out.
-    const rasp = gain(ctx, S.rasp, flutter);
+    const rasp = gain(ctx, S.rasp, env);
     const src = noise(ctx, g.white, 0.9 + Math.random() * 0.2);
     src.connect(filter(ctx, 'bandpass', S.raspBand * k, 1.1)).connect(rasp);
     shaper.connect(gain(ctx, S.rattle)).connect(rasp.gain);
@@ -1152,8 +1143,6 @@ export class AudioEngine {
     env.gain.linearRampToValueAtTime(S.level * 0.3, t + len * 0.85);
     env.gain.linearRampToValueAtTime(0, end);
     src.start(t, Math.random(), len + 0.05);
-    waver.start(t);
-    waver.stop(stop);
   }
 
   /**

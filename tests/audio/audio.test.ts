@@ -1195,7 +1195,7 @@ test('a scream is placed at its spot and fades out within its length', () => {
   }
 });
 
-test('the fallback scream has no waver', () => {
+test('the fallback scream has no waver or flutter: no oscillator drives any gain or detune', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();
   unlockNow(a);
@@ -1204,13 +1204,15 @@ test('the fallback scream has no waver', () => {
   const mine = made.slice(from);
   const saws = mine.filter((n) => n.type === 'sawtooth');
   expect(saws).toHaveLength(2);
-  // The detune swing is the gain that feeds the saws' detune: it never leaves 0, so the voice stays steady.
-  const depths = mine.filter((n) => n.calls.some(([m, args]) => m === 'connect' && args[0] === saws[0].detune));
-  expect(depths).toHaveLength(1);
-  const depth = depths[0].gain as FakeParam;
-  expect(depth.events.length).toBeGreaterThan(0);
-  expect(depth.value).toBe(0);
-  for (const [, v] of depth.events) expect(v).toBe(0);
+  // No sine LFO is built at all, and no oscillator is connected into any param (a gain's level or a detune).
+  expect(mine.filter((n) => n.type === 'sine')).toHaveLength(0);
+  for (const saw of saws) {
+    for (const [m, args] of saw.calls) {
+      if (m === 'connect') expect(args[0], 'a saw feeds a node, not a param').not.toBeInstanceOf(FakeParam);
+    }
+    // Neither saw's detune moves from its fixed offset.
+    expect((saw.detune as FakeParam).events).toHaveLength(0);
+  }
 });
 
 /** An engine with three recorded roars set, and the roars. */
