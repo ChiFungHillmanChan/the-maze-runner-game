@@ -220,6 +220,16 @@ test("beta stage 07: each held page carries the build's words (S14); page 7 is t
   expect(root.find('journal-pages').all('journal-empty')).toEqual([]); // page 7 alone is a page held
 });
 
+test("beta 15b: the Pages tab's count takes page 7 once it is printed, out of seven", () => {
+  const { root, journal } = fakeDoc(false);
+  const c = counts(root);
+  render(journal, [0, 1, 2, 3, 4, 5], []);
+  expect(c.pages.textContent).toBe(`6/${CONFIG.PAGES}`);
+  journal.setPageSeven(pageSeven('Ada', 'Grew up here.'));
+  render(journal, [0, 1, 2, 3, 4, 5], []);
+  expect(c.pages.textContent).toBe('7/7');
+});
+
 test('the Endings tab draws the book setEndings last gave, and counts it', () => {
   const { root, journal } = fakeDoc(false);
   const c = counts(root);
