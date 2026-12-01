@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The browser smoke (dev only): it plays the real game page in headless Chrome. Usage:
 //   node scripts/smoke.mjs --out <dir> [--port 5187] [--only <step,step>] [--yield-to <name>] [--chrome <path>] [--repl <dir>]
+//   node scripts/smoke.mjs --out <dir> --built [--port 5187] [--yield-to <name>] [--chrome <path>]
 //
 // Starts its own dev server on the port (it refuses one that is taken, and the ports of other sessions), opens headless
 // Chrome on a fresh temporary profile (removed after), and drives the game's front page over the DevTools protocol:
@@ -34,6 +35,13 @@
 // reached'. The name is a pattern, and this process's own command line holds it: written as '[g]ame' it matches the
 // program 'game' and not this command line, for a session that looks for the game in full command lines.
 //
+// --built (after `npm run build`): the boot check of the production build. It serves dist with `vite preview` on the
+// port and plays one step, `built`, in place of the twelve: a first visit's notice and title, New Game in slot 3 and the
+// opening to its end, a minute's walk, the journal's People, Missions and Endings tabs, an Export, and an ending's movie.
+// A build has no `window.game`, so that step plays and reads by the page alone (its DOM, keys, the mouse); the one thing
+// put there by hand is slot 3's save for the ending, made in Node by the game's own source and seeded before the page
+// loads. Every request is kept too: the step fails on one that failed, and names the script files the page fetched.
+//
 // Exits 0 when every step asked for was played with no error kept and no problem found, 1 otherwise, 2 for a bad
 // command line, 3 when it gave way before it started.
 import { spawn, spawnSync } from 'node:child_process';
@@ -45,7 +53,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** Other sessions' ports: never used. */
 const NOT_OURS = [5391, 5197, 5198, 5199];
-const USAGE = 'usage: node scripts/smoke.mjs --out <dir> [--port 5187] [--only <step,step>] [--yield-to <name>] [--chrome <path>] [--repl <dir>]';
+const USAGE = 'usage: node scripts/smoke.mjs --out <dir> [--port 5187] [--only <step,step>] [--yield-to <name>] [--chrome <path>] [--repl <dir>]\n       node scripts/smoke.mjs --out <dir> --built [--port 5187] [--yield-to <name>] [--chrome <path>]';
 /** The two sizes: the desktop's, and a small phone held sideways. */
 const BIG = { w: 1512, h: 945 };
 const SMALL = { w: 568, h: 320 };
@@ -63,7 +71,7 @@ function usage(problem) {
 
 function parseArgs(argv) {
   const o = {
-    out: null, port: 5187, only: null, repl: null, yieldTo: null,
+    out: null, port: 5187, only: null, repl: null, yieldTo: null, built: false,
     chrome: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   };
   for (let i = 0; i < argv.length; i++) {
@@ -80,6 +88,7 @@ function parseArgs(argv) {
       case '--chrome': o.chrome = value(); break;
       case '--repl': o.repl = resolve(value()); break;
       case '--yield-to': o.yieldTo = value(); break;
+      case '--built': o.built = true; break;
       case '-h': case '--help': console.log(USAGE); process.exit(0); break;
       default: usage(`unknown option '${flag}'`);
     }
@@ -88,6 +97,9 @@ function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) usage('--port must be a port number');
   if (NOT_OURS.includes(o.port)) usage(`port ${o.port} belongs to another session`);
   if (!existsSync(o.chrome)) usage(`no Chrome at ${o.chrome} (set --chrome or CHROME)`);
+  if (o.built && (o.only || o.repl)) usage('--built plays its one step: it takes no --only and no --repl');
+  if (o.built && !existsSync(join(ROOT, 'dist', 'index.html'))) usage('--built serves dist: run npm run build first');
+  if (!o.built && o.only?.includes('built')) usage("the step 'built' plays the production build: use --built");
   return o;
 }
 
@@ -148,7 +160,11 @@ async function startServer() {
   const script = `import { createServer } from 'vite';
 const s = await createServer({ root: ${JSON.stringify(ROOT)}, server: { port: ${opts.port}, strictPort: true, hmr: false, watch: null } });
 await s.listen();`;
-  const server = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  // --built: dist as it is, served by `vite preview --port <port> --strictPort` (Vite's own command, without npx).
+  const args = opts.built
+    ? [join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), 'preview', '--port', String(opts.port), '--strictPort']
+    : ['--input-type=module', '-e', script];
+  const server = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
   live.server = server;
   server.stdout.on('data', (d) => log.push(d));
   server.stderr.on('data', (d) => log.push(d));
@@ -156,7 +172,7 @@ await s.listen();`;
     if (await answers('/index.html')) return;
     await sleep(500);
   }
-  console.error(`smoke: the dev server did not start on ${opts.port}:\n${log.text}`);
+  console.error(`smoke: the ${opts.built ? 'preview' : 'dev'} server did not start on ${opts.port}:\n${log.text}`);
   process.exit(1);
 }
 
@@ -455,7 +471,10 @@ async function openSession() {
     downloaded: [],
     /** Every text the page showed, with the step it first showed in; `sawNow` is the step's own. */
     words: new Map(), sawNow: new Set(),
+    /** --built: every request the page made, by its id: { url, type, status, failed, canceled }. */
+    requests: new Map(),
   };
+  if (opts.built) await send('Network.enable');
   await send('Runtime.addBinding', { name: '__smokeSaw' });
   const stackOf = (st) => (st?.callFrames ?? []).slice(0, 8).map((f) => `    at ${f.functionName || '(anonymous)'} (${f.url.replace(base, '')}:${f.lineNumber + 1}:${f.columnNumber + 1})`).join('\n');
   const fileChoosers = [];
@@ -482,6 +501,14 @@ async function openSession() {
       const e = msg.params.entry;
       consoleLog.push(`log.${e.level}: ${e.text} ${e.url ?? ''}`);
       if (e.level === 'error') errors.push({ step: S.step, kind: `log.${e.source}`, text: `${e.text} ${e.url ?? ''}`.trim(), stack: stackOf(e.stackTrace) });
+    } else if (msg.method === 'Network.requestWillBeSent') {
+      S.requests.set(msg.params.requestId, { url: msg.params.request.url, type: msg.params.type ?? null, status: null, failed: null, canceled: false });
+    } else if (msg.method === 'Network.responseReceived') {
+      const r = S.requests.get(msg.params.requestId);
+      if (r) Object.assign(r, { status: msg.params.response.status, type: msg.params.type ?? r.type });
+    } else if (msg.method === 'Network.loadingFailed') {
+      const r = S.requests.get(msg.params.requestId);
+      if (r) Object.assign(r, { failed: msg.params.errorText || 'failed', canceled: msg.params.canceled === true, type: msg.params.type ?? r.type });
     } else if (msg.method === 'Inspector.targetCrashed') {
       errors.push({ step: S.step, kind: 'crash', text: 'the page crashed', stack: '' });
     } else if (msg.method === 'Page.fileChooserOpened') {
@@ -653,6 +680,49 @@ async function openSession() {
   S.close = () => closeChrome(c, chrome, profile);
   await S.resize(BIG);
   return S;
+}
+
+// --- --built: what the step needs from the game's own source --------------------------------------------------------
+
+/**
+ * Read in Node through Vite, from the source the build was made of: the opening's lines and each ending movie's, to know
+ * them on the page, and slot 3's save for the ending: the game's own start of chapter 2 (chapterSave), moved to the
+ * dusk before its first morning (`resume`, which a save may hold) and beside the home burrow of a Husk that is not the
+ * player's own (the one farthest from theirs), facing it. The save is stored by the game's own saveSlot, into a map.
+ */
+async function sourceFacts() {
+  const { createServer } = await import('vite');
+  const vite = await createServer({ root: ROOT, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
+  try {
+    const load = (path) => vite.ssrLoadModule(path);
+    const { SCENES } = await load('/src/story/scenes/index.ts'), { MOVIE_IDS } = await load('/src/story/movies.ts');
+    const { chapterSave } = await load('/src/game/chapterStart.ts'), { chapterDef } = await load('/src/story/chapters.ts');
+    const { createWorld } = await load('/src/core/world.ts'), { cellCenter } = await load('/src/core/grid.ts');
+    const save = await load('/src/core/save.ts'), husks = await load('/src/people/husks.ts'), { CAST } = await load('/src/people/cast.ts');
+    const SEED = 20261201, CHAPTER = 2;
+    const homes = husks.huskHomes(createWorld(SEED)), own = cellCenter(homes[husks.OWN_HUSK]);
+    const here = new Set(CAST.filter((d) => d.arrivesOn === undefined).map((d) => d.id));
+    let pick = null;
+    for (let id = 0; id < husks.HUSK_COUNT; id++) {
+      const owner = husks.ownerOf(id);
+      if (id === husks.OWN_HUSK || !here.has(owner)) continue;
+      const c = cellCenter(homes[id]), far = Math.hypot(c.x - own.x, c.z - own.z);
+      if (!pick || far > pick.far) pick = { id, owner, name: CAST.find((d) => d.id === owner).name, x: c.x, z: c.z, far };
+    }
+    const store = new Map();
+    const kv = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
+    const data = { ...chapterSave(CHAPTER, SEED), pos: { x: pick.x + 1.2, z: pick.z, yaw: -Math.PI / 2 }, resume: 'dusk' };
+    if (!save.saveSlot(kv, SLOT, data, [])) throw new Error('the game refused the seeded save');
+    for (const k of store.keys()) if (k !== KEYS.slot && k !== KEYS.marks) throw new Error(`the seeded save wrote ${k}`);
+    const lines = (id) => SCENES[id].lines.map((l) => l.text).filter((t) => typeof t === 'string' && t.length > 0);
+    return {
+      found: { length: SCENES.found.length, lines: lines('found') },
+      movies: Object.fromEntries(MOVIE_IDS.map((id) => [id, lines(id)])),
+      evening: { storage: Object.fromEntries(store), chapter: CHAPTER, day: chapterDef(CHAPTER).startDay, seed: SEED, husk: pick },
+    };
+  } finally {
+    await vite.close();
+  }
 }
 
 // --- Playing: what the steps share -----------------------------------------------------------------------------------
@@ -1155,8 +1225,17 @@ function steps(S, G) {
       await S.wait('!game.cutscene.playingId', 60, 'its scene to end');
       await S.wait(PLAYING, 5, 'play');
       // BS-9: on the exit night the Today card is the night's own, on the walk and at the stand.
-      const walkCard = await G.card();
+      // The card is read as play comes back, and again until it has turned: a card that still shows the day's run for a
+      // moment after the scene is timed, and is a problem of its own past half a second.
+      const firstCard = await G.card(), cardAt = Date.now();
+      let walkCard = firstCard;
+      while (/\bRun:|Your run/.test(walkCard) && Date.now() - cardAt < 10_000) { await sleep(100); walkCard = await G.card(); }
+      const stale = (Date.now() - cardAt) / 1000;
       G.check(!/\bRun:|Your run/.test(walkCard), `on the exit night's walk the Today card offers no day's run (${walkCard})`);
+      if (firstCard !== walkCard) {
+        const flash = `as play came back after the exit night's start scene the Today card still showed the day's run for ${stale.toFixed(1)} s (${firstCard})`;
+        if (stale > 0.5) G.problem(flash); else G.note(flash);
+      }
       await G.walk(2500);
       await G.turn(Math.PI);
       await sleep(1500);
@@ -1893,6 +1972,198 @@ function steps(S, G) {
       G.note(`standing at the landing, the use reads: ${await G.use()}`);
       await G.shot('yard-landing-near');
     },
+
+    /**
+     * 13 (--built only). The production build boots and plays: a first visit's notice and title, New Game in slot 3 and
+     * the opening, a minute's walk, the journal, an Export, and an ending's movie; no console error, no failed request.
+     * A build has no window.game: this step plays and reads by the page alone.
+     */
+    built: async () => {
+      if (!opts.built) throw new Error("the step 'built' plays the production build: use --built");
+      const F = await sourceFacts();
+      const filming = `(() => { const c = document.querySelector('.cutscene.filming'); return !!c && !c.hidden; })()`;
+      const inPlay = `__smoke.locked && !(${filming}) && !__smoke.find('.dialogue') && !__smoke.find('.menu')`;
+      const hudDay = () => S.eval(`(__smoke.find('.hud-day')?.innerText ?? '').replace(/\\s+/g, ' ').trim()`);
+      const pinNow = () => S.eval(`(__smoke.find('.hud-pin')?.textContent ?? '').trim()`);
+      /** Seconds to dusk, off the clock chip ("Dusk in 4:56"); null with none. */
+      const toDusk = (chip) => { const m = /(\d+):(\d\d)/.exec(chip); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+      /** Gets to play, as a player would: a talk is left with Esc, the pause menu with Resume, a lost pointer with a click on the view. */
+      const play = async (when) => {
+        for (let i = 0; i < 30; i++) {
+          if (await S.maybe(inPlay, 2)) return;
+          if (await S.eval(filming)) { await sleep(1500); continue; }
+          if (await S.has('.name-entry')) {
+            // The story asks your name (a sprint into something in the base brings the name's flash, then this): kept as offered.
+            const name = await S.eval(`document.querySelector('.name-entry-field').value`);
+            await S.press('.name-entry-ok');
+            await S.wait(`!__smoke.find('.name-entry')`, 5, 'the name entry to close');
+            G.did(`${when} the story asks your name; the name it offers, "${name}", is kept with That's me`);
+            continue;
+          }
+          if (await S.has('.dialogue')) { await S.key('Escape'); await sleep(500); }
+          if (await S.has('button', 'Resume', true)) await S.press('button', 'Resume', true);
+          else if (!(await S.eval('__smoke.locked')) && !(await S.has('.dialogue'))) await S.click(BIG.w / 2, BIG.h / 2);
+          await sleep(500);
+        }
+        await S.wait(inPlay, 10, `play ${when.replace(/,$/, '')}`);
+      };
+
+      // A first visit: nothing in the profile's storage.
+      await S.load('', { [KEYS.notice]: null, [KEYS.endings]: null, [KEYS.slot]: null, [KEYS.marks]: null, [KEYS.graphics]: null });
+      G.check(await S.eval(`typeof window.game === 'undefined'`), 'the build shows no window.game: everything below is played and read by the page alone');
+      G.check((await S.has('.menu-notice')) && (await S.text()).includes('Before you play'), 'a first visit meets the content notice');
+      await S.press('button', 'Continue', true);
+      await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
+      G.check((await S.text()).includes('THE MAZE OF FORGOTTEN NAMES') && (await S.eval('document.title')) === 'The Maze of Forgotten Names', 'the title comes up, the new name on it and on the tab');
+      await G.both('built-title');
+
+      // New Game in slot 3: the first-start card, then the opening, watched to its end.
+      await G.slot('New Game');
+      const first = await S.wait(`__smoke.find('button', 'Play', true) ? 'card' : (${filming}) ? 'scene' : null`, 240, 'the first-start card or the opening');
+      if (first === 'card') {
+        G.did('New Game in slot 3 brings the first-start graphics card');
+        await G.shot('built-first-start');
+        await S.press('button', 'Play', true);
+      }
+      await S.wait(filming, 240, 'the opening');
+      const began = Date.now();
+      await sleep(6000);
+      G.check((await S.eval('__smoke.hud()')).length === 0, 'the opening plays, and no HUD piece shows over it');
+      await G.shot('built-found');
+      await S.wait(`!(${filming})`, F.found.length + 45, 'the opening to play out');
+      const said = F.found.lines.filter((t) => G.seen(t));
+      G.check(said.length === F.found.lines.length && said.length > 0, `"Found" plays to its end (${((Date.now() - began) / 1000).toFixed(0)} s; its length is ${F.found.length} s), with ${said.length} of its ${F.found.lines.length} lines shown: "${F.found.lines[0]}" to "${F.found.lines[F.found.lines.length - 1]}"`);
+      if (await S.maybe(`!!__smoke.find('.dialogue')`, 12)) {
+        G.did(`then a talk opens: ${(await S.eval(`(__smoke.find('.dialogue')?.innerText ?? '').trim().replace(/\\s*\\n\\s*/g, ' / ')`)).slice(0, 160)}`);
+        await G.shot('built-talk');
+        await S.key('Digit1');
+        await sleep(800);
+      }
+      await play('after the opening,');
+      G.check((await stored(KEYS.slot)) !== null, 'the run is saved in slot 3');
+
+      // A minute of play in the base: legs of a walk round a square (a quarter turn of the mouse before each, at the
+      // default sensitivity), a sprint on every third, so it stays near where the opening left you.
+      const chip0 = await hudDay(), pins = new Set([await pinNow()]), t0 = Date.now();
+      /** A key held for `ms`, and let go at once if play stops; never pressed while the name entry is up (its field would take the letter). */
+      const hold = async (code, ms) => {
+        if (!(await S.eval(inPlay))) return;
+        await S.keyDown(code);
+        for (const until = Date.now() + ms; Date.now() < until && (await S.eval(inPlay));) await sleep(120);
+        await S.keyUp(code);
+      };
+      let legs = 0, stops = 0, played = 0, pictured = false;
+      while (played < 60_000) {
+        if (Date.now() - t0 > 240_000) throw new Error(`a minute of play did not add up in four minutes (${(played / 1000).toFixed(0)} s played)`);
+        if (!(await S.eval(inPlay))) { stops++; await play('in the walk,'); }
+        const leg = Date.now();
+        await S.eval(`__smoke.look(714, ${legs % 3 === 0 ? 30 : -15})`);
+        await sleep(250);
+        if (legs % 3 === 1) await S.keyDown('ShiftLeft');
+        await hold('KeyW', 2600);
+        if (legs % 3 === 1) await S.keyUp('ShiftLeft');
+        await hold(legs % 2 ? 'KeyA' : 'KeyD', 600);
+        if (await S.eval(inPlay)) { played += Date.now() - leg; pins.add(await pinNow()); }
+        legs++;
+        if (!pictured && played > 30_000 && (await S.eval(inPlay))) { pictured = true; await G.shot('built-play'); }
+      }
+      if (!(await S.eval(inPlay))) await play('after the walk,');
+      const wall = (Date.now() - t0) / 1000, chip1 = await hudDay(), ran = (toDusk(chip0) ?? NaN) - (toDusk(chip1) ?? NaN);
+      G.check(ran >= 55 && ran <= wall + 3, `a minute of play: ${legs} legs of walking, sprinting and turning, ${(played / 1000).toFixed(0)} s of them in play (${stops} stops for a scene, a talk or the name), and the clock chip went from "${chip0}" to "${chip1}", ${ran} s of the day in ${wall.toFixed(0)} s`);
+      G.check(pins.size > 1, `the pinned mission's way changed as you walked and turned: ${[...pins].slice(0, 4).join(' | ')}`);
+      const hud = await S.text();
+      G.check(hud.some((t) => /^Day \d+/.test(t)) && hud.includes('Today'), 'the HUD shows the day and the Today card');
+      await G.shot('built-hud');
+
+      // The journal: its tabs, and the redesign's three opened.
+      await S.key('Tab');
+      await S.wait(`!!__smoke.find('.journal')`, 5, 'the journal');
+      const tabs = await S.eval(`[...document.querySelectorAll('.journal-tab:not(.journal-tool)')].map((t) => t.textContent.trim().replace(/[\\d/ ]+$/, ''))`);
+      G.check(['People', 'Missions', 'Endings'].every((t) => tabs.includes(t)), `Tab opens the journal; its tabs: ${tabs.join(', ')}`);
+      for (const name of ['People', 'Missions', 'Endings']) {
+        if (!(await G.turnTo(name))) throw new Error(`Q never reached the ${name} tab`);
+        await sleep(500);
+        const pane = await S.eval(`(() => { const p = __smoke.find('.journal-pane'); return p ? p.innerText.trim().replace(/\\s+/g, ' ') : ''; })()`);
+        G.check(pane.length > 20, `the ${name} tab opens: ${pane.slice(0, 130)}`);
+        await G.shot(`built-journal-${name.toLowerCase()}`);
+      }
+      await S.key('Tab');
+      await S.wait(`!__smoke.find('.journal')`, 5, 'the journal to close');
+
+      // An Export, off the pause menu.
+      await play('after the journal,');
+      await S.key('Escape');
+      await S.wait(`!!__smoke.find('button', 'Export save', true)`, 5, 'the pause menu');
+      await G.shot('built-pause');
+      await S.press('button', 'Export save', true);
+      for (let i = 0; i < 100 && !S.downloaded.some((d) => d.done); i++) await sleep(100);
+      const got = S.downloaded.find((d) => d.done);
+      if (!got) throw new Error('Export save downloaded nothing');
+      const file = JSON.parse(readFileSync(join(S.downloads, got.name), 'utf8'));
+      G.check(file.kind === 'shiftwall-save' && Number.isInteger(file.save?.seed) && file.save.cycle === 0, `Esc brings the pause menu, and Export save downloads ${got.name}: a ${file.kind}, version ${file.v}, seed ${file.save?.seed}, day ${file.save?.cycle + 1}`);
+
+      // An ending's movie. Slot 3 and the book are seeded before the page loads; the dusk and the Husk are then the game's own.
+      const E = F.evening;
+      G.shortcut(`for the ending, slot 3 is seeded before the page loads with the game's own start of chapter ${E.chapter} (chapterSave, seed ${E.seed}), moved to the dusk before its first morning (day ${E.day - 1}'s: the resume a save may hold) and put beside the burrow that ${E.husk.name}'s Husk rises from, facing it; from there on nothing is touched: the minute of dusk, the nightfall and the Husk are the game's`);
+      await S.load('', { [KEYS.notice]: '1', [KEYS.endings]: bookOf(3), ...E.storage });
+      const label = await S.eval(`[...document.querySelectorAll('.menu-slot-label')].find((l) => l.textContent.startsWith('Slot ${SLOT}'))?.textContent ?? ''`);
+      G.check(/evening/.test(label), `on the reload the title lists the seeded run: ${label}`);
+      await G.slot('Continue');
+      await S.wait(`!!__smoke.find('.hud-day') || (${filming})`, 240, 'the seeded run');
+      await play('in the seeded run,');
+      await sleep(1000);
+      const dusk = await hudDay();
+      await S.key('KeyF');
+      await sleep(800);
+      await G.shot('built-dusk');
+      const seq = [];
+      let movie = null, card = null, shot = false;
+      for (const until = Date.now() + 240_000; Date.now() < until && !card;) {
+        const s = await G.peek(`(() => { if (!window.__smoke || !document.getElementById('ui')) return null; const c = __smoke.find('.ending-card');
+          return { filming: ${filming}, lock: __smoke.locked, talk: !!__smoke.find('.dialogue'), chip: (__smoke.find('.hud-day')?.innerText ?? '').replace(/\\s+/g, ' ').trim().replace(/\\d+:\\d\\d/, 'm:ss'),
+            card: c ? c.innerText.trim().replace(/\\s*\\n\\s*/g, ' / ') : null }; })()`);
+        if (!s) { if (seq[seq.length - 1] !== 'reload') seq.push('reload'); await sleep(200); continue; }
+        const line = `${s.filming ? 'a scene filmed' : s.card ? 'the card' : s.talk ? 'a talk' : s.lock ? `play (${s.chip})` : 'no pointer'}`;
+        if (seq[seq.length - 1] !== line) seq.push(line);
+        if (s.filming && !movie) movie = Object.keys(F.movies).find((id) => F.movies[id].some((t) => G.seen(t))) ?? null;
+        if (s.filming && movie && !shot) {
+          shot = true;
+          G.check((await S.eval('__smoke.hud()')).length === 0, `the movie of ${movie} starts, and no HUD piece shows over it`);
+          await G.shot('built-ending-movie');
+        }
+        if (s.talk) { await S.key('Escape'); await sleep(400); if (await S.has('button', 'Resume', true)) await S.press('button', 'Resume', true); }
+        card = s.card;
+        await sleep(200);
+      }
+      G.note(`from Continue ("${dusk}", lantern lit) to the card: ${seq.join(' > ')}`);
+      const shown = movie ? F.movies[movie].filter((t) => G.seen(t)) : [];
+      G.check(!!movie, movie ? `an ending's movie plays in the build: ${movie}, ${shown.length} of its ${F.movies[movie].length} lines shown ("${shown[0]}")` : "an ending's movie plays in the build");
+      if (!G.check(!!card && /Ending \d+/.test(card), `then its card is up: ${card}`)) throw new Error('no ending card in the build');
+      G.check(movie === `end${/Ending (\d+)/.exec(card)[1]}`, `the card is that movie's ending (${/Ending \d+/.exec(card)[0]})`);
+      await G.shot('built-ending-card');
+      const book = JSON.parse((await stored(KEYS.endings)) ?? '{}');
+      G.check(Object.keys(book).length === 2, `the endings book holds it beside the seeded one (endings ${Object.keys(book).join(' and ')})`);
+
+      // The requests: none failed, and the script files the page fetched.
+      const reqs = [...S.requests.values()].filter((r) => /^https?:/.test(r.url));
+      const path = (r) => new URL(r.url).pathname;
+      const bad = reqs.filter((r) => (r.failed && !r.canceled) || (r.status !== null && r.status >= 400));
+      const canceled = reqs.filter((r) => r.canceled);
+      const scripts = [...new Set(reqs.filter((r) => r.type === 'Script').map(path))].sort();
+      const kinds = {};
+      for (const r of reqs) kinds[r.type ?? 'other'] = (kinds[r.type ?? 'other'] ?? 0) + 1;
+      G.check(bad.length === 0, bad.length
+        ? `no request failed (failed: ${bad.map((r) => `${path(r)} ${r.status ?? r.failed}`).join(', ')})`
+        : `no request failed: ${reqs.length} requests over the ${kinds.Document ?? 0} page loads (${Object.entries(kinds).map(([k, n]) => `${n} ${k}`).join(', ')})${canceled.length ? `; ${canceled.length} canceled by the page's own reload or download: ${[...new Set(canceled.map(path))].join(', ')}` : ''}`);
+      const chunk = (p) => p.split('/').pop().replace(/-[\w-]{8}\.js$/, '');
+      const names = [...new Set(scripts.map(chunk))];
+      G.did(`the script files the page fetched: ${scripts.join(', ')}`);
+      const four = ['index', 'people', 'story', 'three'], more = names.filter((n) => !four.includes(n));
+      G.check(four.every((n) => names.includes(n)), `the build's four chunks are among them: ${four.join(', ')}${more.length ? `; and besides them: ${more.join(', ')}` : ', and no other script'}`);
+      const inDist = readdirSync(join(ROOT, 'dist', 'assets')).filter((f) => f.endsWith('.js'));
+      G.note(`dist/assets holds ${inDist.length} script files; not fetched: ${inDist.filter((f) => !scripts.some((p) => p.endsWith(`/${f}`))).join(', ') || 'none'}`);
+      S.R.requests = reqs.map((r) => ({ path: path(r), type: r.type, status: r.status, failed: r.failed, canceled: r.canceled }));
+    },
   };
 }
 
@@ -1951,7 +2222,7 @@ try {
     await S.load();
     await repl(S, G, opts.repl);
   } else {
-    const names = opts.only ?? ORDER;
+    const names = opts.built ? ['built'] : (opts.only ?? ORDER);
     for (const name of names) if (!STEPS[name]) throw new Error(`no step '${name}': there are ${Object.keys(STEPS).join(', ')}`);
     for (const name of names) {
       S.step = name;
