@@ -49,6 +49,10 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
   { keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' },
   { keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card' },
+  {
+    keys: '↑ or ↓',
+    action: 'With the journal open, do what the wheel does there: on the Missions tab, move the mark from card to card and scroll on past the last; on the Endings tab, scroll the book',
+  },
   { keys: 'R', action: 'Centre the map' },
   { keys: 'Right-drag', action: 'Move the map while you draw (+, − and Centre are beside the map too)' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
@@ -243,6 +247,11 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
       { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People, Missions and Endings.', of: ['Q'] },
       { caps: ['M'], title: 'Draw on the map', detail: 'Time stands still while you draw.', of: ['M'] },
       { caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] },
+      {
+        caps: ['↑', '↓'], join: 'or', how: 'in the journal', title: 'Move the mark, or scroll',
+        detail: 'What the wheel does there. On the Missions tab the mark goes from card to card, and on past the last. On the Endings tab the book scrolls.',
+        of: ['↑ or ↓'],
+      },
       { caps: ['R'], title: 'Centre the map', of: ['R'] },
       { caps: ['Right-drag'], title: 'Move the map', detail: 'While you draw. +, − and Centre are beside the map too.', of: ['Right-drag'] },
     ],
@@ -374,7 +383,7 @@ export function groupOf(title: string, list: readonly Control[]): KeyGroup {
 
 /** How a cap is drawn: a key on the keyboard, a button on the screen, or a hand's movement (a mouse, a thumb, a tap). */
 export function capKind(cap: string): 'key' | 'button' | 'gesture' {
-  if (/^([A-Z0-9]|F\d{1,2}|1–4|A–Z|Esc|Tab|Shift|Space|Alt|Enter|Backspace)$/.test(cap)) return 'key';
+  if (/^([A-Z0-9]|F\d{1,2}|1–4|A–Z|↑|↓|Esc|Tab|Shift|Space|Alt|Enter|Backspace)$/.test(cap)) return 'key';
   if (/^(Mouse|Wheel|Click|Right-drag|Left thumb|Right thumb|Pinch|drag|Drag|Tap a reply|Click a glyph|Tap a glyph|Tap a letter|Mini map)$/.test(cap)) return 'gesture';
   return 'button';
 }

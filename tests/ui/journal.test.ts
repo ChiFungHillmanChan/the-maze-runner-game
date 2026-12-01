@@ -344,7 +344,7 @@ test('the Missions tab shrinks to fit while its text stays readable, and marks i
   expect(fit()).toBe(0.85); // 700 px of cards in a 600 px pane
   expect(pane.classList.contains('scrolls')).toBe(false);
   expect(pane.innerHTML).toContain('Scroll for more'); // there, and shown only while the pane scrolls (CSS)
-  expect(pane.innerHTML).toContain('Wheel  next card  ·  T  pin it');
+  expect(pane.innerHTML).toContain('Wheel or ↑ ↓  next card  ·  T  pin it');
   expect(marked()).toBe('ready'); // the first card a pin can go on: the warning has no mark
 });
 
@@ -482,6 +482,127 @@ test('in touch mode the Missions tab keeps its full size, scrolls by finger, and
   journal.setTouch(false);
   expect(fit()).toBe(0.85);
   expect(marked()).toBe('ready');
+});
+
+/** A key press on the document that says whether the journal took it (it stops the page's own answer to the key). */
+const pressOn = (doc: { fire: (type: string, e: object) => void }) => (code: string, more: object = {}): boolean => {
+  let taken = false;
+  doc.fire('keydown', { code, repeat: false, preventDefault: () => void (taken = true), ...more });
+  return taken;
+};
+
+test('with no wheel, ↑ and ↓ do the wheel\'s work on the Missions tab (NF-10): a press moves the mark a card, the pane follows it, and past the last card it scrolls on to Done and the hidden missions', () => {
+  const { doc, journal, pane, marked } = missionsPane(2000);
+  const press = pressOn(doc);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {}; // no cursor, and no wheel
+  expect(marked()).toBe('ready');
+  expect(press('ArrowDown')).toBe(true);
+  expect(marked()).toBe('memrook');
+  expect(pane.scrollTop).toBe(0);
+  expect(press('ArrowDown')).toBe(true);
+  expect(marked()).toBe('story.juno');
+  expect(pane.scrollTop).toBe(40 + 4 * 150 - 600); // scrolled just far enough to show the card whole
+  // A held key repeats: a card each time.
+  expect(press('ArrowDown', { repeat: true })).toBe(true);
+  expect(marked()).toBe('code');
+  expect(press('ArrowDown', { repeat: true })).toBe(true);
+  expect(marked()).toBe('bowl.any');
+  expect(pane.scrollTop).toBe(340);
+  // Past the last card each press scrolls the pane a step: Done and the hidden missions are below.
+  expect(press('ArrowDown')).toBe(true);
+  expect(press('ArrowDown', { repeat: true })).toBe(true);
+  expect([marked(), pane.scrollTop]).toEqual(['bowl.any', 340 + 2 * 40]);
+  for (let i = 0; i < 60; i++) press('ArrowDown', { repeat: true });
+  expect(pane.scrollTop).toBe(2000 - 600); // the foot of the hidden missions, and no further
+  // Back up: the pane scrolls while the marked card is off the page, and the mark moves once it is back on it.
+  for (let i = 0; i < 12; i++) expect(press('ArrowUp', { repeat: i > 0 })).toBe(true);
+  expect([marked(), pane.scrollTop]).toEqual(['bowl.any', 920]); // the bowl's card, 790 to 940 px down, shows again
+  expect(press('ArrowUp')).toBe(true);
+  expect([marked(), pane.scrollTop]).toEqual(['code', 640]); // and the pane goes up to show code's card whole
+  for (let i = 0; i < 3; i++) press('ArrowUp');
+  expect([marked(), pane.scrollTop]).toEqual(['ready', 0]); // the first card brings the top of the page with it
+  // Above the first card there is no card to move to and nothing more to scroll.
+  press('ArrowUp');
+  expect([marked(), pane.scrollTop]).toEqual(['ready', 0]);
+  // With Alt, Ctrl or the command key held, the arrows are the browser's.
+  for (const held of ['altKey', 'ctrlKey', 'metaKey']) expect(press('ArrowDown', { [held]: true }), held).toBe(false);
+  expect(marked()).toBe('ready');
+  // On a tab with nothing to step or scroll, or with the journal shut, the arrows are not the journal's.
+  journal.open('people');
+  expect(press('ArrowDown')).toBe(false);
+  journal.open('missions');
+  journal.close();
+  expect(press('ArrowDown')).toBe(false);
+  expect(marked()).toBe('ready');
+});
+
+test('↑ and ↓ move the mark on a Missions tab that fits too, and in touch mode, with no mark, they scroll (NF-10)', () => {
+  const fits = missionsPane(700);
+  fits.journal.open('missions');
+  render(fits.journal, [], [], FIVE_CARDS());
+  expect(fits.pane.classList.contains('scrolls')).toBe(false);
+  const press = pressOn(fits.doc);
+  expect(press('ArrowDown')).toBe(true);
+  expect(fits.marked()).toBe('memrook');
+  expect(press('ArrowUp')).toBe(true);
+  expect(fits.marked()).toBe('ready');
+  // With the pointer free, an arrow pressed in another layer of the UI (a menu's slider) is that layer's.
+  const slider = {};
+  fits.root.contains = (t?: unknown) => t === slider;
+  expect(press('ArrowDown', { target: slider })).toBe(false);
+  expect(fits.marked()).toBe('ready');
+  expect(press('ArrowDown', { target: {} })).toBe(true); // on the page itself, or one of the journal's own buttons
+  expect(press('ArrowUp', { target: {} })).toBe(true);
+  expect(fits.marked()).toBe('ready');
+  // No card above the first, and nothing to scroll: the key is left alone.
+  expect(press('ArrowUp')).toBe(false);
+  // T still pins the card the arrows marked.
+  const pinned: string[] = [];
+  fits.journal.onPin = (id) => void pinned.push(id);
+  press('ArrowDown');
+  fits.key('KeyT');
+  expect(pinned).toEqual(['memrook']);
+  // Touch mode: no mark to move, so the arrows scroll the lists.
+  const touch = missionsPane(700);
+  touch.journal.setTouch(true);
+  touch.journal.open('missions');
+  render(touch.journal, [], [], FIVE_CARDS());
+  expect(pressOn(touch.doc)('ArrowDown')).toBe(true);
+  expect([touch.marked(), touch.pane.scrollTop]).toEqual([null, 40]);
+  expect(pressOn(touch.doc)('ArrowUp')).toBe(true);
+  expect(touch.pane.scrollTop).toBe(0);
+});
+
+test('with no wheel, ↑ and ↓ scroll the endings book a step a press (NF-10)', () => {
+  const { doc, journal, pane } = endingsPane(1500);
+  const press = pressOn(doc);
+  journal.setEndings(FULL_BOOK);
+  journal.open('endings');
+  render(journal, [], []);
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {};
+  expect(press('ArrowDown')).toBe(true);
+  expect(pane.scrollTop).toBe(40);
+  expect(press('ArrowDown', { repeat: true })).toBe(true); // a held key goes on scrolling
+  expect(pane.scrollTop).toBe(80);
+  expect(press('ArrowUp')).toBe(true);
+  expect(pane.scrollTop).toBe(40);
+  for (let i = 0; i < 5; i++) press('ArrowUp');
+  expect(pane.scrollTop).toBe(0);
+  for (let i = 0; i < 40; i++) press('ArrowDown', { repeat: true });
+  expect(pane.scrollTop).toBe(1500 - 600); // the foot of the book, and no further
+  // The other keys of the journal are as they were: Q turns the tab once, a held Q no more.
+  press('KeyQ', { repeat: true });
+  expect(pane.scrollTop).toBe(900);
+  // A book that fits has nothing to scroll: the key is left alone.
+  const fits = endingsPane(500);
+  fits.journal.setEndings(FULL_BOOK);
+  fits.journal.open('endings');
+  render(fits.journal, [], []);
+  expect(pressOn(fits.doc)('ArrowDown')).toBe(false);
+  expect(fits.pane.scrollTop).toBe(0);
 });
 
 test("the People tab shows what a Husk held as soon as the book says it was shot, with no row changed (SP-3)", () => {
