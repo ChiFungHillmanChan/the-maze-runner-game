@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test } from 'vitest';
-import config from '../../vite.config';
+import config, { chunkOf } from '../../vite.config';
 
 // vite.config.ts's kit-gzip plugin stores the people's kit gzipped in the build (the loader inflates it, render/kitLoad), so it
 // travels at about 1.7 MB whatever the host's compression settings. The build itself is not run by vitest: the plugin's
@@ -50,10 +50,9 @@ test('a bundle without the kit is a no-op', () => {
 });
 
 // The loader's fflate fallback (render/kitLoad) is imported dynamically, so it is a chunk of its own that only browsers
-// without DecompressionStream fetch. It lives under node_modules/three, which manualChunks sends to the three chunk
+// without DecompressionStream fetch. It lives under node_modules/three, which chunkOf sends to the three chunk
 // (loaded at start by everyone), so it needs its own rule ahead of that one.
-const output = config.build?.rollupOptions?.output;
-const manualChunks = (Array.isArray(output) ? output[0] : output)?.manualChunks as (id: string) => string | null | undefined;
+const manualChunks = chunkOf; // the rule each codeSplitting group tests by (vite.config)
 
 test('three\'s bundled fflate is a chunk of its own, not part of the three chunk, on either kind of slash', () => {
   expect(manualChunks('/repo/node_modules/three/examples/jsm/libs/fflate.module.js')).toBe('fflate');
