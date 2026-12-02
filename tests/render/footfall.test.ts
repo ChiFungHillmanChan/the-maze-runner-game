@@ -84,7 +84,7 @@ test('a walking figure makes two events a cycle, a still one none, a hidden one 
       z -= speed * dt;
       ring.clear();
       fig.update(0, 0, z, 0, crouched, shown, dt);
-      fig.feet(ring);
+      fig.feet(ring, false);
       for (const e of taken(ring)) out.push({ e, z });
     }
     return out;
@@ -95,11 +95,11 @@ test('a walking figure makes two events a cycle, a still one none, a hidden one 
     const seconds = 8, made = go(seconds * 60, speed);
     const cycles = (seconds * (speed / CLIP_SPEED[motion])) / kit.clips.get(motion)!.duration;
     expect(Math.abs(made.length - 2 * cycles), `${motion}: ${made.length} in ${cycles.toFixed(2)} cycles`).toBeLessThanOrEqual(1);
-    // Each the player's, at a run or not, and at a foot: beside the body, the left (facing north, at −x) and the right
-    // (at +x) by turns.
+    // Each the player's, not at a run (no sprint, whatever the clip: R33), and at a foot: beside the body, the left
+    // (facing north, at −x) and the right (at +x) by turns.
     for (let i = 0; i < made.length; i++) {
       const { e, z: at } = made[i];
-      expect([e.who, e.run], motion).toEqual([-1, motion === 'jog']);
+      expect([e.who, e.run], motion).toEqual([-1, false]);
       expect(Math.hypot(e.x, e.z - at), motion).toBeLessThan(0.6);
       expect(Math.abs(e.x), motion).toBeGreaterThan(0.03);
       if (i > 0) expect(Math.sign(e.x), `${motion} event ${i}`).toBe(-Math.sign(made[i - 1].e.x));
@@ -125,7 +125,7 @@ test('a change of stride steps by the new clip from its first frame: no false st
     z -= speed * dt;
     ring.clear();
     fig.update(0, 0, z, 0, false, true, dt);
-    fig.feet(ring);
+    fig.feet(ring, false);
     return ring.count;
   };
   frame(0);
@@ -138,14 +138,43 @@ test('a change of stride steps by the new clip from its first frame: no false st
   // Up to a run: the walk plays on GAIT_HOLD − 1 frames, then the jog from its start; none of those frames passes a foot.
   for (let k = 0; k < GAIT_HOLD + 3; k++) expect(frame(4), `frame ${k}`).toBe(0);
   expect(action().getClip().name).toBe('jog');
-  // On it steps by the jog's own phases, at a run.
+  // On it steps by the jog's own phases: your walk's 4 m/s, not a sprint, so not at a run (R33).
   const runs: boolean[] = [];
   for (let k = 0; k < 120; k++) {
     frame(4);
     for (let i = 0; i < ring.count; i++) runs.push(ring.events[i].run);
   }
   expect(runs.length).toBeGreaterThan(4);
-  expect(runs.every((r) => r)).toBe(true);
+  expect(runs.every((r) => !r)).toBe(true);
+});
+
+test('your walk (4 m/s) plays the jog clip but steps as a walk; only a sprint steps at a run (R33)', () => {
+  // The player's touch-downs are at a run as first person's steps are: sprinting (PlayerState.noisy), not by the clip.
+  const fig = new PlayerFigure('man'), ring = new FootRing(), dt = 1 / 60;
+  fig.setKit(rigKit());
+  const clipName = (): string => (fig as unknown as { built: { action: THREE.AnimationAction } }).built.action.getClip().name;
+  let z = 0;
+  /** `frames` frames north at `speed` m/s, sprinting or not: each event's run flag. */
+  const go = (frames: number, speed: number, sprinting: boolean): boolean[] => {
+    const runs: boolean[] = [];
+    for (let k = 0; k < frames; k++) {
+      z -= speed * dt;
+      ring.clear();
+      fig.update(0, 0, z, 0, false, true, dt);
+      fig.feet(ring, sprinting);
+      for (let i = 0; i < ring.count; i++) runs.push(ring.events[i].run);
+    }
+    return runs;
+  };
+  go(GAIT_HOLD + 30, CONFIG.PLAYER.walk, false);
+  expect(clipName()).toBe('jog'); // the walk's 4 m/s is past GAIT_SWITCH: the jog clip plays
+  const walked = go(240, CONFIG.PLAYER.walk, false);
+  expect(walked.length).toBeGreaterThan(4);
+  expect(walked.every((r) => !r)).toBe(true);
+  const sprinted = go(240, CONFIG.PLAYER.sprint, true);
+  expect(clipName()).toBe('jog');
+  expect(sprinted.length).toBeGreaterThan(4);
+  expect(sprinted.every((r) => r)).toBe(true);
 });
 
 test('people beyond 20 m or on slow animation make none', () => {
@@ -231,9 +260,9 @@ test('a second feet() call in the same frame pushes nothing', () => {
     ring.clear();
     again.clear();
     fig.update(x, 0, 0, Math.PI / 2, false, true, dt);
-    fig.feet(ring);
+    fig.feet(ring, false);
     const mine = ring.count;
-    fig.feet(again);
+    fig.feet(again, false);
     v.update([walking('rook', -2 + x, 10)], cam, dt, 'high');
     v.feet(ring);
     v.feet(again);
@@ -311,7 +340,7 @@ test('feet() allocates nothing', () => {
     x += speed * dt;
     ring.clear();
     fig.update(x, 0, 0, Math.PI / 2, k >= 480, k % 11 !== 0, dt, null, 0, k >= 240 && k < 480);
-    fig.feet(ring);
+    fig.feet(ring, speed > 3);
     v.update([walking('rook', -2 + x / 4, 8, speed)], cam, dt, 'high');
     v.feet(ring);
     made += ring.count;

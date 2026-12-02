@@ -15,7 +15,7 @@ import { presetValues } from '../../src/render/gfx/settings';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
-import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
+import { PlayerFigure, playerGait, type PlayerWork } from '../../src/render/playerFigure';
 import { ATLAS_GRID, PROP_IDS, ROPE_CELL, decodeProps, type PropId, type Props } from '../../src/render/propsFile';
 import { PropsAtlas } from '../../src/render/propsLoad';
 import { createScene } from '../../src/render/scene';
@@ -236,8 +236,12 @@ test('first person shows no tool; a hidden figure shows none; a figure beyond th
   expect(yours()).toBe(false);
   duty.workStep = 1;
   expect(yours()).toBe(false); // the seed bag is not in the props file yet: skipped
-  // Carrying a meal: the bowl, shown in third person, and in first person nothing.
+  // Carrying a meal at that work: the work's tool (not in the file yet), not the bowl (R37). Not at work: the bowl,
+  // shown in third person, and in first person nothing.
   duty.carried = 'bowl';
+  expect(yours()).toBe(false);
+  fig.update(0.05, 0, 0, 0, false, true, 1 / 60, null, 0, true);
+  expect(fig.working).toBeNull();
   expect(yours()).toBe(true);
   fig.update(0.05, 0, 0, 0, false, false, 1 / 60, null, 0, true);
   expect(yours()).toBe(false);
@@ -377,8 +381,9 @@ test('what you carry is in your right fist in place of the tool, upright, turned
   Object.assign(duty, { workTask: 'farm.till', workStep: 0 });
   held.update();
   const hoe = mesh.getMatrixAt(PLAYER, m4()).clone();
-  // The meal in hand: the bowl takes the hoe's place, in the one instance of yours.
+  // The meal in hand, the work over: the bowl takes the hoe's place, in the one instance of yours.
   duty.carried = 'bowl';
+  you.working = null;
   held.update();
   expect(mesh.getVisibleAt(PLAYER)).toBe(true);
   expect(drawCost(held.root).draws).toBe(1);
@@ -399,11 +404,13 @@ test('what you carry is in your right fist in place of the tool, upright, turned
   const k = 1 / new THREE.Vector3().setFromMatrixColumn(f.matrixWorld, 0).length();
   const hand = new THREE.Vector3(HAND.x, HAND.y, HAND.z).applyMatrix4(f.matrixWorld.clone().multiply(m4().makeScale(k, k, k)));
   expect(point.distanceTo(hand)).toBeLessThan(1e-5);
-  // Put down: the tool again. A thing the file lacks (the seed bag, for now): nothing, not the tool.
+  // Put down, at work: the tool again. A thing the file lacks (the seed bag, for now): nothing, not the tool.
   duty.carried = null;
+  you.working = 'tend';
   held.update();
   mesh.getMatrixAt(PLAYER, m4()).elements.forEach((x, i) => expect(x, `element ${i}`).toBeCloseTo(hoe.elements[i], 6));
   duty.carried = 'seedBag';
+  you.working = null;
   held.update();
   expect(mesh.getVisibleAt(PLAYER)).toBe(false);
   // Carried in first person (no fist): nothing.
@@ -412,6 +419,34 @@ test('what you carry is in your right fist in place of the tool, upright, turned
   held.update();
   expect(mesh.getVisibleAt(PLAYER)).toBe(false);
   expect(mesh.visible).toBe(false);
+});
+
+test("while you work, the duty's tool is in your hand over a meal you hold; the meal shows only when you are not working (R37)", () => {
+  const { held, mesh, you, duty } = built();
+  const { figure, fist: f } = figureWithArm(0.7, [4, 0, -3]);
+  you.fist = f;
+  you.figure = figure;
+  Object.assign(duty, { workTask: 'farm.till', workStep: 0, carried: null });
+  you.working = 'tend';
+  held.update();
+  const hoe = mesh.getMatrixAt(PLAYER, m4()).clone();
+  // A meal in hand, striking with the hoe: the hoe, not the bowl hanging from a striking fist.
+  duty.carried = 'bowl';
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
+  mesh.getMatrixAt(PLAYER, m4()).elements.forEach((x, i) => expect(x, `element ${i}`).toBeCloseTo(hoe.elements[i], 6));
+  // The work over (walking, standing): the meal, upright.
+  you.working = null;
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
+  const bowl = mesh.getMatrixAt(PLAYER, m4());
+  expect(bowl.equals(hoe)).toBe(false);
+  expect(new THREE.Vector3(0, 1, 0).transformDirection(bowl).y).toBeCloseTo(1, 6);
+  // At work again: the tool again.
+  you.working = 'tend';
+  held.update();
+  mesh.getMatrixAt(PLAYER, m4()).elements.forEach((x, i) => expect(x, `element ${i}`).toBeCloseTo(hoe.elements[i], 6));
+  expect(drawCost(held.root).draws).toBe(1);
 });
 
 test('a log rests on your right shoulder, along your front, whatever the arm does', () => {
@@ -467,6 +502,39 @@ test('nothing held before the props arrive, and a missing model id is skipped', 
   expect(drawCost(held.root)).toMatchObject({ draws: 1 });
   // A second arrival changes nothing.
   expect(held.arrive(props(), new PropsAtlas(props(), 'high'))).toBe(false);
+});
+
+test('has(id) says whether a thing can be drawn in a hand: only once the props are in, and only for a model the file holds (R34)', () => {
+  const s = sources();
+  const held = new HeldThings(s.crowd, s.you, s.duty);
+  for (const id of PROP_IDS) expect(held.has(id), id).toBe(false); // before the props
+  const p = only(props(), ['hoe']);
+  expect(held.arrive(p, new PropsAtlas(p, 'high'))).toBe(true);
+  expect(held.has('hoe')).toBe(true);
+  expect(held.has('bowl')).toBe(false); // the file holds no bowl
+  held.dispose();
+  expect(held.has('hoe')).toBe(false); // freed: nothing is drawn
+  // A file that fails to build (arrive gives false): nothing.
+  const failed = new HeldThings(s.crowd, s.you, s.duty);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const broken: Props = { ...props(), geometry: new Map([['hoe', new THREE.BufferGeometry()]]) };
+  expect(failed.arrive(broken, new PropsAtlas(props(), 'high'))).toBe(false);
+  expect(failed.has('hoe')).toBe(false);
+});
+
+test('you walk with the carry gait only with the carried thing drawn in your hand (R34): no props, or none of it, the plain gait', () => {
+  const gaitWith = (held: HeldThings, carried: PropId | null) =>
+    playerGait(CONFIG.PLAYER.walk, false, 'idle', { motion: 'idle', rate: 1 }, carried !== null && held.has(carried)).motion;
+  const s = sources();
+  const none = new HeldThings(s.crowd, s.you, s.duty);
+  expect(gaitWith(none, 'bowl')).toBe('jog'); // no props yet: the plain gait while the duty carries
+  const { held } = built(); // the committed file: the hoe and the bowl
+  expect(gaitWith(held, 'bowl')).toBe('carryRun');
+  expect(gaitWith(held, 'seedBag')).toBe('jog'); // a thing the file has no model of
+  expect(gaitWith(held, null)).toBe('jog');
+  // The run reads it so (Game): carried, and the held things have it.
+  const game = codeOnly(readFileSync('src/game/Game.ts', 'utf8'), true);
+  expect(game).toMatch(/carrying = carried !== null && this\.heldThings\.has\(carried\)/);
 });
 
 test('its room is sized from the geometries present when the props arrive, the rope with them', () => {
@@ -780,7 +848,7 @@ test('update allocates nothing', () => {
   const proto = HeldThings.prototype as unknown as Record<string, unknown>;
   for (const [name, fn] of [
     ['update', proto.update], ['place', proto.place], ['placeRope', proto.placeRope], ['metres', proto.metres], ['idle', proto.idle],
-    ['carry', proto.carry], ['shoulderOf', proto.shoulderOf], ['heldByPerson', heldByPerson], ['heldByPlayer', heldByPlayer],
+    ['carry', proto.carry], ['shoulderOf', proto.shoulderOf], ['has', proto.has], ['heldByPerson', heldByPerson], ['heldByPlayer', heldByPlayer],
     ['carriedByPlayer', carriedByPlayer],
   ] as const) {
     const text = codeOf(fn);

@@ -3,6 +3,7 @@ import { surfaceAt } from './base/pure/surface';
 import type { FootRing } from './footfall';
 import { makeAware } from './gfx/aware';
 import { sessionSurfaces } from './gfx/surfaces';
+import { STILL_SPEED } from './playerFigure';
 import { mixHex } from './sky';
 
 // Foot dust: a puff kicked up where a foot comes down on dirt or soil, more at a run, and a bigger one as you stop short.
@@ -183,9 +184,10 @@ export const STOP_WITHIN = 0.25;
 const STOP_SAMPLES = 64;
 
 /**
- * Whether a body has just stopped short: its speed fell by STOP_DROP m/s or more within STOP_WITHIN s. It keeps the last
- * STOP_SAMPLES speeds with their ages in two fixed buffers, and says so once per stop: after it calls one it forgets the
- * speeds before, so the speed has to build again to make another. Pure, and it makes nothing.
+ * Whether a body has just stopped short: its speed fell by STOP_DROP m/s or more within STOP_WITHIN s, to a stand (under
+ * STILL_SPEED, R37: a sprint let go, the stamina out or a crouch mid-walk leaves it moving, and is no stop). It keeps the
+ * last STOP_SAMPLES speeds with their ages in two fixed buffers, and says so once per stop: after it calls one it forgets
+ * the speeds before, so the speed has to build again to make another. Pure, and it makes nothing.
  */
 export class StopWatch {
   private readonly age = new Float32Array(STOP_SAMPLES).fill(Infinity);
@@ -203,7 +205,7 @@ export class StopWatch {
     this.age[this.at] = 0;
     this.speed[this.at] = speed;
     this.at = (this.at + 1) % STOP_SAMPLES;
-    if (top - speed < STOP_DROP) return false;
+    if (top - speed < STOP_DROP || speed >= STILL_SPEED) return false;
     this.reset();
     return true;
   }

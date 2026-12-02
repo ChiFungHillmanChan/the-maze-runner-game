@@ -1288,8 +1288,9 @@ export class Game {
     // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
     // crouch with no step holds its clip where it is. In a scene with a third track, where the scene has you; in one
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
-    // Something in your hand (the duty's carried, R8) walks and runs with the carry gaits.
-    const carrying = this.duties.carried !== null;
+    // Something in your hand (the duty's carried, R8) walks and runs with the carry gaits, once it is drawn there (R34:
+    // with the props file late, missing or without its model, the plain gaits).
+    const carried = this.duties.carried, carrying = carried !== null && this.heldThings.has(carried);
     const bodyShown = third && this.rig.bodyShown && this.bodyIn;
     if (filming) {
       const you = shot.you!;
@@ -1299,7 +1300,9 @@ export class Game {
       const work = third && chase ? this.workShown : null;
       this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, this.duties.workTime, carrying);
     }
-    this.you.feet(this.feet); // your touch-downs, while your body is shown: the soundscape hears them
+    // Your touch-downs, while your body is shown: the soundscape hears them. At a run only sprinting, as first person's
+    // steps (R33): your walk plays the jog clip. A scene's film of you is no sprint of yours.
+    this.you.feet(this.feet, !filming && p.noisy);
     // Your stop, kicking up dust where you stand on dirt or soil, while your body is shown (not in a scene's film of you).
     if (!bodyShown || filming) this.stopWatch.reset();
     else if (this.stopWatch.step(realDt, this.you.groundSpeed)) this.footDust.stop(p.x, p.z);

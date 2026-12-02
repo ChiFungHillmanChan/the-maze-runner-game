@@ -366,8 +366,9 @@ export class DutySystem implements RunSystem {
   /**
    * What your hand carries now (people/held carriedByPlayer, R8): the bowl while your hands hold a meal, or what the
    * running task's carry has you take up at its source, from the press there to the press where it goes; null for
-   * nothing. It takes the tool's place in your right fist (render/held), and your body walks and runs with the carry
-   * gaits (render/playerFigure). It makes nothing: it is read every frame.
+   * nothing. It is in your right fist while you are not at work (render/held; at work the step's tool, R37), and your
+   * body walks and runs with the carry gaits once it is drawn there (render/playerFigure, R34). It makes nothing: it is
+   * read every frame.
    */
   get carried(): PropId | null {
     const run = this.runner.run;

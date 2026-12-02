@@ -374,12 +374,14 @@ export class PlayerFigure extends THREE.Group {
   /**
    * Pushes this frame's touch-downs into `ring`, as the player's (who −1; render/footfall putFeet): each foot whose
    * FOOT_DOWN the last update's mixer step passed, by the clip its stride played, while the body was shown and moving at
-   * STILL_SPEED or more (not standing, nor at work, nor in a crouch held), where that foot is in the world. Once a
-   * frame, after update: they are put once, so a second call before the next update puts none (R25).
+   * STILL_SPEED or more (not standing, nor at work, nor in a crouch held), where that foot is in the world, at a run
+   * when `run` (your sprint, as first person's steps have it, R33: your walk is fast enough to play the jog clip, so the
+   * clip does not say). Once a frame, after update: they are put once, so a second call before the next update puts
+   * none (R25).
    */
-  feet(ring: FootRing): void {
+  feet(ring: FootRing, run: boolean): void {
     const b = this.built;
-    if (b !== null && this.pace !== null) putFeet(ring, this.pace, this.paceFrom, this.paceTo, b.feet, b.root, -1, this.footAt);
+    if (b !== null && this.pace !== null) putFeet(ring, this.pace, this.paceFrom, this.paceTo, b.feet, b.root, -1, this.footAt, run);
     this.pace = null;
   }
 

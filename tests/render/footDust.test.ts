@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { surfaceAt, type Surface } from '../../src/render/base/pure/surface';
+import { prepareBody, type Motion } from '../../src/render/characters';
 import { FootRing, RING_SLOTS } from '../../src/render/footfall';
+import { GAIT_HOLD, PLAYER_BODY, PlayerFigure, STILL_SPEED } from '../../src/render/playerFigure';
+import { synthBody } from './synthBody';
 import { DUST_FOOT_POOL, FootDust, StopWatch, STOP_DROP, STOP_WITHIN } from '../../src/render/footDust';
 import { awareIn } from '../../src/render/gfx/aware';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
@@ -220,6 +224,49 @@ describe('FootDust', () => {
     expect(peak).toBeLessThanOrEqual(0.45 + 1e-6);
   });
 
+  test('your walk at its real 4 m/s (the jog clip) puffs as a walk, none on Low; a sprint puffs as a run (R33)', () => {
+    // Your figure on the dirt, to and fro along 1 m at the player's own speeds: its feet, as Game gives them, at a run
+    // only sprinting.
+    const fig = new PlayerFigure('man'), dt = 1 / 60;
+    fig.setKit({
+      bodies: new Map([[PLAYER_BODY.man, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))]]),
+      clips: new Map((['idle', 'walk', 'jog', 'crouchWalk'] as const).map((m): [Motion, THREE.AnimationClip] => [m, new THREE.AnimationClip(m, 1, [new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1])])])),
+    });
+    let x = AT.dirt[0] - 0.5, way = 1;
+    /** `frames` frames at `speed`, sprinting or not, into a dust told `v`: the particles each frame's contacts made, and the contacts. */
+    const go = (v: typeof HIGH, frames: number, speed: number, sprinting: boolean): { made: number; contacts: number; peak: number } => {
+      const d = new FootDust(), ring = new FootRing(), col = d.points.geometry.getAttribute('color');
+      tell(d.points, v);
+      let made = 0, contacts = 0, peak = 0;
+      for (let k = 0; k < frames; k++) {
+        x += way * speed * dt;
+        if (Math.abs(x - AT.dirt[0]) > 0.5) way = -way;
+        ring.clear();
+        fig.update(x, 0, AT.dirt[1], way > 0 ? Math.PI / 2 : -Math.PI / 2, false, true, dt);
+        fig.feet(ring, sprinting);
+        for (let i = 0; i < ring.count; i++) expect(surfaceAt(ring.events[i].x, ring.events[i].z)).toBe('dirt');
+        contacts += ring.count;
+        const before = alive(d);
+        d.update(dt, ring, FOG);
+        made += Math.max(0, alive(d) - before);
+        for (let i = 0; i < col.count; i++) peak = Math.max(peak, col.getW(i));
+      }
+      return { made, contacts, peak };
+    };
+    go(HIGH, GAIT_HOLD + 30, CONFIG.PLAYER.walk, false); // into the stride
+    const walk = go(HIGH, 120, CONFIG.PLAYER.walk, false);
+    expect(walk.contacts).toBeGreaterThan(2);
+    expect(walk.made).toBeLessThanOrEqual(2 * walk.contacts); // a walking puff each: 2 particles, not 5
+    expect(walk.made).toBeGreaterThan(0);
+    expect(walk.peak).toBeLessThanOrEqual(0.25 + 1e-6);
+    expect(go(LOW, 120, CONFIG.PLAYER.walk, false).made).toBe(0); // Low: walking makes none
+    go(HIGH, GAIT_HOLD + 30, CONFIG.PLAYER.sprint, true);
+    const sprint = go(LOW, 120, CONFIG.PLAYER.sprint, true);
+    expect(sprint.contacts).toBeGreaterThan(2);
+    expect(sprint.made).toBeGreaterThan(0); // Low: a sprint still puffs, every second contact
+    expect(sprint.peak).toBeGreaterThan(0.25);
+  });
+
   test('it makes no draw while no puff is alive, and one while any is', () => {
     const d = new FootDust();
     d.update(1 / 60, new FootRing(), FOG);
@@ -272,18 +319,17 @@ describe('StopWatch', () => {
   }
   const ramp = (from: number, to: number, frames: number): number[] => Array.from({ length: frames }, (_, i) => from + ((to - from) * (i + 1)) / frames);
 
-  test('a drop of 2 m/s or more within 0.25 s is a stop, once', () => {
+  test('a drop of 2 m/s or more within 0.25 s, to a stand, is a stop, once', () => {
     expect(STOP_DROP).toBe(2);
     expect(STOP_WITHIN).toBe(0.25);
     const hold = Array.from({ length: 30 }, () => 4);
     // 4 m/s to a stand within 6 frames (0.1 s): one stop.
     expect(run([...hold, ...ramp(4, 0, 6), ...Array.from({ length: 60 }, () => 0)])).toHaveLength(1);
-    // The stop is called as the drop reaches 2 m/s, not before.
+    // The stop is called as the speed falls under STILL_SPEED, the drop past 2 m/s by then, not before.
     const [at] = run([...hold, ...ramp(4, 0, 6)]);
-    expect(at).toBeGreaterThanOrEqual(30);
-    expect(at).toBeLessThanOrEqual(33);
-    // A hard drop to a lower speed counts too (a run into a walk of 1.5): 4 to 1.5.
-    expect(run([...hold, ...ramp(4, 1.5, 6)])).toHaveLength(1);
+    expect(at).toBe(35);
+    // A hard drop to a lower speed that still moves is none (a run into a walk of 1.5: 4 to 1.5, R37).
+    expect(run([...hold, ...ramp(4, 1.5, 6)])).toEqual([]);
   });
 
   test('a slow slackening, a small drop, steady speed or a start is not', () => {
@@ -294,6 +340,21 @@ describe('StopWatch', () => {
     expect(run([...hold(30, 4), ...ramp(4, 2.5, 6)])).toEqual([]);
     expect(run(hold(120, 3))).toEqual([]);
     expect(run([...hold(30, 0), ...ramp(0, 4, 10), ...hold(30, 4)])).toEqual([]);
+  });
+
+  test('a drop that leaves you moving is no stop: a sprint let go, the stamina out, a crouch mid-walk; a run to a stand is (R37)', () => {
+    const hold = (n: number, v: number) => Array.from({ length: n }, () => v);
+    const { walk, sprint } = CONFIG.PLAYER, crouch = CONFIG.CROUCH.walk;
+    expect(sprint - walk).toBeGreaterThanOrEqual(STOP_DROP);
+    expect(walk - crouch).toBeGreaterThanOrEqual(STOP_DROP);
+    expect(run([...hold(30, sprint), ...hold(30, walk)])).toEqual([]); // Shift let go, or the stamina out: 7 to 4 at once
+    expect(run([...hold(30, walk), ...hold(30, crouch)])).toEqual([]); // a crouch mid-walk: 4 to 1.8
+    expect(run([...hold(30, sprint), ...ramp(sprint, walk, 3), ...hold(30, walk)])).toEqual([]);
+    // To a stand, from a run or a walk: one, on the frame the speed is under STILL_SPEED.
+    expect(run([...hold(30, sprint), ...hold(30, 0)])).toEqual([30]);
+    expect(run([...hold(30, walk), ...ramp(walk, 0, 6), ...hold(30, 0)])).toEqual([35]);
+    expect(run([...hold(30, walk), ...hold(16, STILL_SPEED), ...hold(30, 0)])).toEqual([]); // slowed first, the stand too late: none
+    expect(run([...hold(30, walk), ...hold(2, STILL_SPEED * 0.99)])).toEqual([30]);
   });
 
   test('it calls a second stop only after the speed has built up again', () => {

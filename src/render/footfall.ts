@@ -96,13 +96,15 @@ export function paceOf(motion: string): FootMotion | null {
 
 /**
  * Pushes into `ring` the feet of a figure whose stride `pace` went from phase `from` to `to` over this frame's mixer step:
- * each foot whose FOOT_DOWN it passed (crossed), at a run for the jog and carryRun, `who`'s, where that foot's bone is
- * in the world (`feet`'s, or the figure's `root` where the body has none), read into `at`. It makes nothing.
+ * each foot whose FOOT_DOWN it passed (crossed), at a run as `run` says (by default for the jog and carryRun: the
+ * people's; yours is your sprint, R33), `who`'s, where that foot's bone is in the world (`feet`'s, or the figure's `root`
+ * where the body has none), read into `at`. It makes nothing.
  */
 export function putFeet(
   ring: FootRing, pace: FootMotion, from: number, to: number, feet: Feet, root: THREE.Object3D, who: number, at: THREE.Vector3,
+  run = pace === 'jog' || pace === 'carryRun',
 ): void {
-  const down = FOOT_DOWN[pace], run = pace === 'jog' || pace === 'carryRun';
+  const down = FOOT_DOWN[pace];
   for (let k = 0; k < 2; k++) {
     if (!crossed(from, to, down[k])) continue;
     (feet[k] ?? root).getWorldPosition(at);

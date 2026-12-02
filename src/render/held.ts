@@ -328,11 +328,20 @@ export class HeldThings {
   // ---- per call
 
   /**
+   * Whether `id` can be drawn in a hand: the props have arrived and the batch was built, and the file holds a model of
+   * it. Your carry gaits play only then (R34: Game), so a hand never walks carrying nothing. It makes nothing.
+   */
+  has(id: PropId): boolean {
+    return this.batch !== null && this.geometryOf[id] >= 0;
+  }
+
+  /**
    * Puts each instance at its fist for this frame, or hides it: each person's tool (heldByPerson) in their hand while
-   * the people view says it is drawn and fully animated at its own work, yours while your body is shown (what you carry,
-   * the duty's `carried`, in place of any tool: carry; else heldByPlayer, from the duty's task and step and the work your
-   * figure plays), and the bell rope from the first ringer's fist to BELL_ROPE. Run it after both figures' updates
-   * (their mixers and proportions), before the frame is drawn: it brings each fist's world matrix up to date. With
+   * the people view says it is drawn and fully animated at its own work, yours while your body is shown (at work, the
+   * step's tool, heldByPlayer, from the duty's task and step and the work your figure plays, even with a meal in hand,
+   * R37; not at work, what you carry, the duty's `carried`: carry), and the bell rope from the first ringer's fist to
+   * BELL_ROPE. Run it after both figures' updates (their mixers and proportions), before the frame is drawn: it brings
+   * each fist's world matrix up to date. With
    * nothing shown the mesh is hidden, so it costs no draw, and the warm instance is in the list (see the class); with
    * tools shown it is out of it. It casts only where the people do (tierCasts) and once its depth is warmed. Before the
    * props arrive, and while held (holdUntil), it does nothing. It makes nothing: it runs every frame.
@@ -348,8 +357,9 @@ export class HeldThings {
       shown += this.place(i, pose === null ? null : heldByPerson(pose), fist);
       if (pose !== null && !roped && pose.task === 'ring' && pose.gait === 'still') roped = this.placeRope(fist!);
     }
+    // Yours: at work, the duty's tool (or nothing), over a meal held (R37); not at work, what you carry.
     const p = this.player, carried = this.duty.carried;
-    shown += carried !== null ? this.carry(carried, p.fist, p.figure)
+    shown += carried !== null && p.working === null ? this.carry(carried, p.fist, p.figure)
       : this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working), p.fist);
     if (roped) shown++;
     else batch.setVisibleAt(this.ropeSlot, false);

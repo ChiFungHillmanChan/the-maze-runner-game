@@ -2426,6 +2426,23 @@ describe('third person', () => {
     expect(draw()).toEqual(own);
   });
 
+  test('your feet are at a run only while you sprint (R33): the walk plays the jog clip, so the clip does not say', async () => {
+    const { r, g } = await openRun();
+    const feet = vi.spyOn(g.you, 'feet');
+    r.tick(0);
+    r.tick();
+    const runs = (): unknown[] => feet.mock.calls.map((c) => c[1]);
+    for (const [sprint, want] of [[false, false], [true, true], [false, false]] as const) {
+      feet.mockClear();
+      for (let i = 0; i < 5; i++) {
+        r.input.next = { forward: 1, sprint };
+        r.tick();
+      }
+      expect(g.player.noisy).toBe(want);
+      expect(runs(), `sprint ${sprint}`).toEqual([want, want, want, want, want]);
+    }
+  });
+
   test("at a duty's work your body does the work, turned to the thing worked at; walking, a talk and first person show none, and your own facing stays the camera's", async () => {
     const { r, g, settings, at } = await openRun();
     const update = vi.spyOn(g.you, 'update');
@@ -2437,11 +2454,20 @@ describe('third person', () => {
     r.tick();
     expect(given()).toEqual([null, 0]); // no task: nothing, as it ever was
     expect(faced()).toBe(0);
-    // Something in your hand (the duty's carried, R8): the figure is told, for its carry gaits; put down, not.
+    // Something in your hand (the duty's carried, R8), drawn there (R34): the figure is told, for its carry gaits; with
+    // no model of it in hand (the props not in, or none of it), not; put down, not.
     expect(carrying()).toBe(false);
     const carried = vi.spyOn(g.duties, 'carried', 'get').mockReturnValue('bowl');
     r.tick();
+    expect(g.heldThings.has('bowl')).toBe(false); // no props file in this run
+    expect(carrying()).toBe(false);
+    const has = vi.spyOn(g.heldThings, 'has').mockImplementation((id) => id === 'bowl');
+    r.tick();
     expect(carrying()).toBe(true);
+    expect(has).toHaveBeenLastCalledWith('bowl');
+    carried.mockReturnValue('seedBag');
+    r.tick();
+    expect(carrying()).toBe(false);
     carried.mockReturnValue(null);
     r.tick();
     expect(carrying()).toBe(false);

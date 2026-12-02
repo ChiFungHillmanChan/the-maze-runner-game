@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { SoundPos } from '../../src/audio/audio';
@@ -9,7 +10,10 @@ import type { Vault } from '../../src/core/vaults';
 import type { BoxSource } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 import { surfaceAt, type Surface } from '../../src/render/base/pure/surface';
+import { prepareBody, type Motion } from '../../src/render/characters';
 import { FootRing } from '../../src/render/footfall';
+import { PLAYER_BODY, PlayerFigure } from '../../src/render/playerFigure';
+import { synthBody } from '../render/synthBody';
 
 const DT = 1 / 60;
 const A = CONFIG.AUDIO;
@@ -166,6 +170,29 @@ test('in third person with the body shown, steps fall on the feet, not the timer
   expect(timed.length).toBeGreaterThanOrEqual(Math.floor(2 / A.stepWalk));
   expect(timed.length).toBeLessThanOrEqual(Math.ceil(2 / A.stepWalk) + 1);
   gaps(timed.map((s) => s.t)).forEach((g) => expect(Math.abs(g - A.stepWalk)).toBeLessThanOrEqual(DT + 1e-9));
+});
+
+test('in third person your walk at its real speed (the jog clip) is a walking step, a sprint a running one, as in first person (R33)', () => {
+  // Your figure following you as Game draws it, its feet given your sprint (PlayerState.noisy), heard by the soundscape.
+  const fig = new PlayerFigure('man');
+  fig.setKit({
+    bodies: new Map([[PLAYER_BODY.man, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))]]),
+    clips: new Map((['idle', 'walk', 'jog', 'crouchWalk'] as const).map((m): [Motion, THREE.AnimationClip] => [m, new THREE.AnimationClip(m, 1, [new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1])])])),
+  });
+  for (const sprint of [false, true]) {
+    const { rec, player, run } = setup();
+    const feet = new FootRing();
+    run(3, { view: 'third', feet }, () => {
+      walk(player, sprint);
+      feet.clear();
+      fig.update(player.x, 0, player.z, player.yaw, false, true, DT);
+      fig.feet(feet, player.noisy);
+    });
+    expect(player.noisy).toBe(sprint);
+    const steps = rec.of('footstep');
+    expect(steps.length, `sprint ${sprint}`).toBeGreaterThan(4);
+    for (const s of steps) expect(s.args, `sprint ${sprint}`).toEqual([sprint]); // a walk's step is the quieter one
+  }
 });
 
 test('the surface is the one under the player', () => {
