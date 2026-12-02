@@ -95,25 +95,42 @@ test('main starts the props only after the first frame, from an animation-frame 
 
 // ---- the atlas
 
-/** A fake page: a canvas that records what is drawn on it, and an image decoder that answers per image or fails. */
-function fakePage(fail: (n: number) => boolean = () => false) {
+/**
+ * A fake page: a canvas that records what is drawn on it, and an image decoder that answers per image or fails. `hold`
+ * keeps every decode pending until `release()`; `noContext` makes getContext answer null; `drawThrows` makes drawImage throw.
+ */
+function fakePage(opts: { fail?: (n: number) => boolean; hold?: boolean; noContext?: boolean; drawThrows?: boolean } = {}) {
   const canvases: { width: number; height: number }[] = [];
   const draws: { canvas: number; args: unknown[] }[] = [];
-  let decodes = 0;
+  const bitmaps: { n: number; closed: number }[] = [];
+  const pending: (() => void)[] = [];
   vi.stubGlobal('document', {
     createElement: () => {
       const id = canvases.length;
-      const canvas = { width: 0, height: 0, getContext: () => ({ drawImage: (...args: unknown[]) => draws.push({ canvas: id, args }), fillRect: () => {}, fillStyle: '' }) };
+      const ctx = {
+        drawImage: (...args: unknown[]) => { if (opts.drawThrows) throw new Error('draw failed'); draws.push({ canvas: id, args }); },
+        fillRect: () => {},
+        fillStyle: '',
+      };
+      const canvas = { width: 0, height: 0, getContext: () => (opts.noContext ? null : ctx) };
       canvases.push(canvas);
       return canvas;
     },
   });
-  vi.stubGlobal('createImageBitmap', async () => {
+  let decodes = 0;
+  vi.stubGlobal('createImageBitmap', () => {
     const n = decodes++;
-    if (fail(n)) throw new Error('bad image');
-    return { n, close: () => {} };
+    return new Promise((resolve, reject) => {
+      const settle = (): void => {
+        if (opts.fail?.(n)) return reject(new Error('bad image'));
+        const bmp = { n, closed: 0, close() { this.closed++; } };
+        bitmaps.push(bmp);
+        resolve(bmp);
+      };
+      if (opts.hold) pending.push(settle); else settle();
+    });
   });
-  return { canvases, draws, decodes: () => decodes };
+  return { canvases, draws, bitmaps, decodes: () => decodes, release: () => pending.splice(0).forEach((f) => f()) };
 }
 
 const props = () => decodeProps(new Uint8Array(committed()));
@@ -174,8 +191,9 @@ test('each image is drawn to fill its whole block, scaled with the atlas, and a 
   expect(page.decodes()).toBe(p.entries.length);
 
   atlas.graphics(values('low'));
+  await flush();
   expect(rects(1).sort()).toEqual(expected(1024).sort());
-  expect(page.decodes()).toBe(p.entries.length); // decoded once, not again
+  expect(page.decodes()).toBe(2 * p.entries.length); // each size decodes the images from their bytes again
 });
 
 test('the material is there at once, and an image that decodes after a size change lands on the current atlas', async () => {
@@ -185,16 +203,92 @@ test('the material is there at once, and an image that decodes after a size chan
   atlas.graphics(values('low')); // changed before the decodes land
   await flush();
   expect(page.draws.filter((d) => d.canvas === 1)).toHaveLength(2);
+  expect(page.draws.filter((d) => d.canvas === 0)).toHaveLength(0); // the first build's decodes were stale: closed, not drawn
 });
 
 test('an image that will not decode warns once, leaves its block blank, and the rest is drawn', async () => {
-  const page = fakePage((n) => n === 0);
+  const page = fakePage({ fail: (n) => n === 0 });
   const atlas = new PropsAtlas(props(), 'high');
   await flush();
   expect(warn).toHaveBeenCalledTimes(1);
   expect(page.draws).toHaveLength(1);
   atlas.graphics(values('low'));
-  expect(warn).toHaveBeenCalledTimes(1);
+  await flush();
+  expect(warn).toHaveBeenCalledTimes(1); // the rebuild's decodes succeed, and a second failure would not warn again
+});
+
+test('a draw that throws, or a canvas with no 2d context, warns once and throws nothing', async () => {
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    fakePage({ drawThrows: true });
+    const a = new PropsAtlas(props(), 'high');
+    await flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(a.material.map).toBeTruthy();
+
+    warn.mockClear();
+    const page = fakePage({ noContext: true });
+    const b = new PropsAtlas(props(), 'high');
+    await flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(b.material.map!.image).toMatchObject({ width: 1, height: 1 }); // the 1 x 1 stand-in
+    expect(b.size).toBe(2048);
+    expect(page.decodes()).toBe(0);
+    b.graphics(values('low'));
+    expect(warn).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(unhandled).not.toHaveBeenCalled();
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
+});
+
+test('every bitmap handed out is closed once drawn: after the first build, after a size change, and for a decode that lands late', async () => {
+  const page = fakePage();
+  const p = props();
+  const atlas = new PropsAtlas(p, 'high');
+  await flush();
+  expect(page.bitmaps).toHaveLength(p.entries.length);
+  expect(page.bitmaps.every((b) => b.closed === 1)).toBe(true);
+
+  atlas.graphics(values('low'));
+  await flush();
+  expect(page.bitmaps).toHaveLength(2 * p.entries.length);
+  expect(page.bitmaps.every((b) => b.closed === 1)).toBe(true);
+
+  // A size change while the decodes are pending: the old build's bitmaps are closed unpainted, the new one's drawn then closed.
+  const held = fakePage({ hold: true });
+  const b = new PropsAtlas(p, 'high');
+  b.graphics(values('low'));
+  held.release();
+  await flush();
+  expect(held.bitmaps).toHaveLength(2 * p.entries.length);
+  expect(held.bitmaps.every((x) => x.closed === 1)).toBe(true);
+  expect(held.draws.every((d) => d.canvas === 1)).toBe(true);
+  expect(held.draws).toHaveLength(p.entries.length);
+});
+
+test('dispose() frees the texture, the material and the canvas, closes a decode that lands after it, and makes graphics() a no-op', async () => {
+  const page = fakePage({ hold: true });
+  const atlas = new PropsAtlas(props(), 'high');
+  const tex = atlas.material.map!;
+  const texDispose = vi.spyOn(tex, 'dispose');
+  const matDispose = vi.spyOn(atlas.material, 'dispose');
+  atlas.dispose();
+  expect(texDispose).toHaveBeenCalledTimes(1);
+  expect(matDispose).toHaveBeenCalledTimes(1);
+  expect(page.canvases[0].width).toBe(0);
+  page.release(); // the decodes land after dispose
+  await flush();
+  expect(page.bitmaps.length).toBeGreaterThan(0);
+  expect(page.bitmaps.every((b) => b.closed === 1)).toBe(true);
+  expect(page.draws).toHaveLength(0);
+  atlas.graphics(values('low'));
+  expect(atlas.size).toBe(2048);
+  expect(page.canvases).toHaveLength(1);
+  atlas.dispose(); // twice is harmless
+  expect(texDispose).toHaveBeenCalledTimes(1);
 });
 
 test('with no document the atlas is a 1 x 1 texture, and still follows the size', () => {
@@ -243,6 +337,34 @@ test('a listener that throws does not stop the others or the game', async () => 
   await m.startProps('/p.bin', () => 'low', async () => {});
   expect(good).toHaveBeenCalledTimes(1);
   expect(() => m.onProps(bad)).not.toThrow();
+});
+
+test('an atlas that cannot be built, or a settings read that throws, warns once, calls nobody and rejects nothing', async () => {
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    vi.resetModules();
+    const m = await import('../../src/render/propsLoad');
+    const cb = vi.fn();
+    m.onProps(cb);
+    await m.startProps('/p.bin', () => { throw new Error('no settings'); }, async () => {});
+    expect(cb).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    warn.mockClear();
+    vi.resetModules();
+    const m2 = await import('../../src/render/propsLoad');
+    vi.stubGlobal('document', { createElement: () => { throw new Error('no canvas'); } }); // the atlas's constructor throws
+    const cb2 = vi.fn();
+    m2.onProps(cb2);
+    await m2.startProps('/p.bin', () => 'high', async () => {});
+    expect(cb2).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(unhandled).not.toHaveBeenCalled();
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
 });
 
 test('a failed start warns once, calls nobody, and the listeners stay waiting', async () => {

@@ -48,27 +48,34 @@ const BLANK = '#8a7a66';
 
 /**
  * Every tool's colour image in one texture, and the one material that draws them. The material exists at once, with a map
- * that fills in as each JPEG decodes (the browser decodes them off the main thread); a JPEG that will not decode warns once
- * and leaves its block blank. The texture is 2048 px square, 1024 on Low (`textures`, the setting a player changes for texture
- * size): graphics() rebuilds it only when that size changes, disposes the old texture, and swaps it into the same material.
- * three keys a program on whether there is a map and not on which, so the swap compiles nothing and needs no needsUpdate.
- * Where there is no `document` (tests, node) the texture is 1 x 1 and `size` still says what it would be.
+ * that fills in as each JPEG decodes (the browser decodes them off the main thread); each decoded image is drawn into its
+ * block and closed at once, so only the JPEG bytes (Props.images) stay. A JPEG that will not decode, a canvas that cannot
+ * be had, or a draw that throws warns once and leaves its block blank. The texture is 2048 px square, 1024 on Low
+ * (`textures`, the setting a player changes for texture size): graphics() rebuilds it only when that size changes, decodes
+ * the images again into the new canvas, disposes the old texture, and swaps it into the same material. three keys a program
+ * on whether there is a map and not on which, so the swap compiles nothing and needs no needsUpdate. A decode that lands
+ * after a newer build (or after dispose) is closed and dropped. Where there is no `document` (tests, node) the texture is
+ * 1 x 1 and `size` still says what it would be.
  */
 export class PropsAtlas implements Aware {
   readonly material: THREE.MeshStandardMaterial;
   private px: AtlasPx;
   private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
   private tex: THREE.Texture;
-  private readonly cells = new Map<PropId, readonly [number, number, number]>();
-  private readonly bitmaps = new Map<PropId, ImageBitmap>();
+  private gen = 0;
+  private gone = false;
   private warned = false;
+  private readonly cells = new Map<PropId, readonly [number, number, number]>();
+  private readonly images: ReadonlyMap<PropId, Uint8Array>;
 
   constructor(props: Props, textures: GraphicsValues['textures'] = 'high') {
     this.px = sizeFor(textures);
+    this.images = props.images;
     for (const e of props.entries) this.cells.set(e.id, e.cell);
     this.tex = this.build();
     this.material = new THREE.MeshStandardMaterial({ map: this.tex, roughness: 0.85, metalness: 0 });
-    for (const [id, bytes] of props.images) this.decode(id, bytes);
+    this.decodeAll();
   }
 
   /** The atlas's side in px. */
@@ -76,63 +83,83 @@ export class PropsAtlas implements Aware {
     return this.px;
   }
 
-  /** The graphics values changed: the atlas follows the texture size. */
+  /** The graphics values changed: the atlas follows the texture size. Nothing after dispose(). */
   graphics(v: Readonly<GraphicsValues>): void {
     const px = sizeFor(v.textures);
-    if (px === this.px) return;
+    if (this.gone || px === this.px) return;
     this.px = px;
     const old = this.tex;
     this.tex = this.build();
     this.material.map = this.tex;
     old.dispose();
+    this.decodeAll();
   }
 
-  /** A texture at the current size, with every image that has decoded already in its block. */
+  /** Frees the texture, the material and the canvas; a decode still pending is closed when it lands. */
+  dispose(): void {
+    if (this.gone) return;
+    this.gone = true;
+    this.tex.dispose();
+    this.material.dispose();
+    if (this.canvas) this.canvas.width = 0;
+    this.canvas = this.ctx = null;
+  }
+
+  private warnOnce(why: string, e: unknown): void {
+    if (this.warned) return;
+    this.warned = true;
+    console.warn(`[shiftwall] ${why}; the colours stay plain: ${messageOf(e)}`);
+  }
+
+  /** An empty texture at the current size: a canvas filled with a neutral wood, or 1 x 1 where there is no canvas to be had. */
   private build(): THREE.Texture {
-    this.canvas = null;
-    const drawn = typeof document !== 'undefined' && this.makeCanvas();
-    const tex = drawn ? new THREE.CanvasTexture(this.canvas!) : new THREE.DataTexture(new Uint8Array([138, 122, 102, 255]), 1, 1);
+    this.gen++;
+    this.canvas = this.ctx = null;
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = this.px;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = BLANK;
+        ctx.fillRect(0, 0, this.px, this.px);
+        this.canvas = canvas;
+        this.ctx = ctx;
+      } else {
+        this.warnOnce('the hand tools\' atlas has no 2d canvas', 'getContext returned null');
+      }
+    }
+    const tex = this.canvas ? new THREE.CanvasTexture(this.canvas) : new THREE.DataTexture(new Uint8Array([138, 122, 102, 255]), 1, 1);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.flipY = false; // the uvs are glTF's: v = 0 is the image's top, and atlas row 0 is drawn at the top
     tex.needsUpdate = true;
-    this.tex = tex;
-    if (drawn) for (const id of this.bitmaps.keys()) this.paint(id);
     return tex;
   }
 
-  private makeCanvas(): boolean {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = this.px;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
-    ctx.fillStyle = BLANK;
-    ctx.fillRect(0, 0, this.px, this.px);
-    this.canvas = canvas;
-    return true;
-  }
-
-  /** The image `id`'s JPEG decoded and drawn, when it is; a failure warns once and leaves the block blank. */
-  private decode(id: PropId, bytes: Uint8Array): void {
-    if (typeof document === 'undefined') return;
-    const fail = (e: unknown): void => {
-      if (this.warned) return;
-      this.warned = true;
-      console.warn(`[shiftwall] a hand tool's image could not be decoded; its block stays blank: ${messageOf(e)}`);
-    };
+  /** Every image decoded from its JPEG bytes and drawn into the current canvas (nothing where there is none). */
+  private decodeAll(): void {
+    if (!this.ctx) return;
+    const gen = this.gen;
+    const fail = (e: unknown): void => this.warnOnce('a hand tool\'s image could not be decoded', e);
     if (typeof createImageBitmap !== 'function') return fail('no createImageBitmap');
-    createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' })).then((bmp) => {
-      this.bitmaps.set(id, bmp);
-      this.paint(id);
-    }, fail);
+    for (const [id, bytes] of this.images) {
+      createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }))
+        .then((bmp) => {
+          try {
+            if (!this.gone && gen === this.gen) this.paint(id, bmp);
+          } finally {
+            bmp.close(); // drawn or not, it is not kept
+          }
+        })
+        .catch(fail);
+    }
   }
 
-  /** Draws image `id` to fill its whole block of the current canvas (the uvs keep their own inset), and has the texture uploaded again. */
-  private paint(id: PropId): void {
-    const bmp = this.bitmaps.get(id), cell = this.cells.get(id);
-    const ctx = this.canvas?.getContext('2d');
-    if (!bmp || !cell || !ctx) return;
+  /** Draws `bmp` to fill image `id`'s whole block of the current canvas (the uvs keep their own inset), and has the texture uploaded again. */
+  private paint(id: PropId, bmp: ImageBitmap): void {
+    const cell = this.cells.get(id);
+    if (!cell || !this.ctx) return;
     const s = this.px / ATLAS_GRID;
-    ctx.drawImage(bmp, cell[0] * s, cell[1] * s, cell[2] * s, cell[2] * s);
+    this.ctx.drawImage(bmp, cell[0] * s, cell[1] * s, cell[2] * s, cell[2] * s);
     this.tex.needsUpdate = true;
   }
 }
@@ -165,7 +192,12 @@ export function onProps(cb: Listener): void {
 export function startProps(url: string, textures: () => GraphicsValues['textures'], yieldNow: YieldNow = yieldToBrowser): Promise<void> {
   started ??= loadProps(url, yieldNow).then((props) => {
     if (!props) return;
-    loaded = { props, atlas: new PropsAtlas(props, textures()) };
+    try {
+      loaded = { props, atlas: new PropsAtlas(props, textures()) };
+    } catch (e) {
+      console.warn(`[shiftwall] the hand tools' atlas could not be built; the game plays on without them: ${messageOf(e)}`);
+      return;
+    }
     for (const cb of listeners.splice(0)) call(cb, loaded);
   });
   return started;
