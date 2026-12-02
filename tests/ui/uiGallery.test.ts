@@ -433,6 +433,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'endfx-crash', 'endfx-camera', 'endfx-monitor', 'endfx-slip', 'endfx-bar', 'endfx-credits', 'endfx-white', // beta stage 11
     'fade-caught', 'rotate',
     'end-cutbar', 'end-release', 'end-title', 'end-strike', 'end-folder', 'end-uninstall', 'end-roster', 'editor-night', 'night-talk', // beta stage 12
+    'day-sleep', // beta 15d
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);

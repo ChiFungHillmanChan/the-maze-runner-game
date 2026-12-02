@@ -680,3 +680,10 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | editor.stand | `Stand up` (leave the desk: the editor closes; added by endings-b) |
 | editor.hint | "Build an exit in the // TODO cell. Any shape." (under the grid; added by endings-b) |
 | editor.noexit | "There's no exit yet." (Done with no door on the `// TODO` side; added by endings-b) |
+| sleep.day | `Lie down` · verb `Lie down` (the bedroll by day and at dusk; added by gaps-loop) |
+| sleep.up | `Get up` · verb `Get up` (asleep by day; added by gaps-loop) |
+| sleep.veil | "Asleep. Any key or tap to get up." (the veil while asleep by day; added by gaps-loop) |
+| gate.wheel | `Turn the gate wheel` · verb `Turn` (the north gate's wheel, by day; added by gaps-loop) |
+| memento.take | `Take the memento` · verb `Take` (a landmark memento; added by gaps-loop) |
+| memento.put | `Put the memento back` · verb `Put back` (at its landmark; added by gaps-loop) |
+| memento.item | `Memento ({zone})` (the memento carried, on the HUD's items line; added by gaps-loop) |

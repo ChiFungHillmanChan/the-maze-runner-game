@@ -122,6 +122,8 @@ import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import { BetaLog } from './betaLog';
 import { PatchEffects } from './patchEffects';
+import { DaySleep } from './daySleep';
+import { DaySleepVeil } from '../ui/daySleepVeil';
 import { doorStrength, truckTop } from '../story/patchEffects';
 import { WorldSystem } from './worldSystem';
 import { WorldLooksView } from '../render/worldLooks';
@@ -667,6 +669,10 @@ export class Game {
       this.systems.push(this.betaLog);
       this.betaLog.registry.set('P19', benchHandler); // beta stage 05: the sunset bench
       this.systems.push(new PatchEffects({ world: this.world, dev: () => this.betaLog.dev })); // beta 15d: P9's vault window
+      this.systems.push(new DaySleep({ // beta 15d: the bedroll by day (P7)
+        player: this.player, rules: () => this.storySystem.rules(), scale: { get: () => this.timeScale, set: (n) => void (this.timeScale = n) },
+        log: (k, s, p, n) => this.betaLog.logEvent(k, s, p, n), veil: typeof this.ui.root.ownerDocument?.createElement === 'function' ? new DaySleepVeil(this.ui.root) : null,
+      }));
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.husks = new HuskSystem({
         seed: this.seed, kv, story: this.story, people: this.people, night: this.night, player: this.player, timePoint: () => this.clock.timePoint(),

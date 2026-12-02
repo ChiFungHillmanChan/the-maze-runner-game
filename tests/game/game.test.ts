@@ -989,8 +989,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window (beta 15d)
-    expect(own).toHaveLength(23);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window and the day sleep (beta 15d)
+    expect(own).toHaveLength(24);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -2275,6 +2275,29 @@ describe('the final run in play (Task 35)', () => {
     s.rules.now = {};
     for (let i = 0; i < 40; i++) r.tick(100);
     expect(g.clock.timePoint()).toMatchObject({ day: 41, phase: 'dawn' });
+  });
+
+  test('beta 15d: the bedroll by day: Lie down, the clock ten times as fast, the veil, a key gets you up; the sleep is in the log', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const shelter = BASE_PROPS.find((p) => p.kind === 'shelter')!;
+    const c = toWorld(shelter, 0, 0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    Object.assign(g.player, { x: c.x, z: c.z, yaw: Math.atan2(BEDROLL_ANCHOR.x - c.x, -(BEDROLL_ANCHOR.z - c.z)) });
+    settle(r);
+    expect(r.ui.use).toEqual({ kind: 'story', use: 'daySleep', prompt: 'Lie down', verb: 'Lie down' });
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.timeScale).toBe(10);
+    const from = g.clock.timePoint().t;
+    for (let i = 0; i < 60; i++) r.tick(); // a real second
+    expect(g.clock.timePoint().t - from).toBeCloseTo(10, 0);
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'getUp' });
+    r.input.next = { forward: 1 };
+    r.tick();
+    expect(g.timeScale).toBe(1);
+    const slept = g.betaLog.dev.log.filter((e) => e.kind === 'sleep' && e.place === 'base').reduce((n, e) => n + e.n, 0);
+    expect(slept).toBeGreaterThanOrEqual(9);
   });
 
   test('no bedroll while the story forbids sleep', () => {
