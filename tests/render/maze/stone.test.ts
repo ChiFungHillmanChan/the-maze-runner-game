@@ -321,6 +321,37 @@ describe('part 7: the far relief', () => {
     expect(compiled(M.wall).uniforms.uFarRelief).toBe(CANYON.uFarRelief);
   });
 
+  test('Low draws no block tone and no cracks, for its frame time: uFarDetail is a uniform, 0 on Low and 1 on Medium and High', () => {
+    const g = canyonAware(new THREE.Group()), text: string[] = [], keys: string[] = [];
+    const at = (v: typeof HIGH) => {
+      tell(g, v); text.push(compiled(M.wall).fragmentShader); keys.push(M.wall.customProgramCacheKey());
+      return CANYON.uFarDetail.value;
+    };
+    expect(at(LOW)).toBe(0);
+    expect(at({ ...HIGH, detail: 'medium' })).toBe(1);
+    expect(at(HIGH)).toBe(1);
+    expect(at(LOW)).toBe(0);
+    // one program: the same text and key at every level, so nothing compiles when Detail changes
+    expect(new Set(text).size).toBe(1); expect(new Set(keys).size).toBe(1);
+    // the uniform is the canyon's own, held by reference, on every wall kind, and declared wherever it is read
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor), M.piece(0x7a6248, 0, 1, false)]) {
+      expect(compiled(m).uniforms.uFarDetail, m.customProgramCacheKey()).toBe(CANYON.uFarDetail);
+      const f = compiled(m).fragmentShader;
+      expect(f.match(/uniform float uFarDetail;/g), m.customProgramCacheKey()).toHaveLength(1);
+      expect(f.indexOf('uniform float uFarDetail;')).toBeLessThan(f.indexOf('uFarDetail > 0.5'));
+      expect(f).toContain('if ( uFarDetail > 0.5 ) { // far tone');
+    }
+    // the block tone is one uniform branch (its texture read is in uniform control flow); the cracks a gated ternary
+    const f = compiled(M.wall).fragmentShader;
+    expect(f).toContain('if ( uFarDetail > 0.5 ) { // far tone');
+    expect(f).toContain('float crack = uFarDetail > 0.5 ? stoneCrack( vWPos, Nw, crackFw, crackHalo ) : 0.0;');
+    expect(f.match(/stoneCrack\( vWPos/g)).toHaveLength(1);
+    // the halo stays 0 when the cracks are skipped, so the crack moss line adds nothing
+    expect(f).toContain('float crackHalo = 0.0;');
+    // no kind that has no tone or crack mentions it
+    for (const m of [M.floor, M.rock, M.stones, M.tuft, M.leaf, M.plant]) expect(compiled(m).fragmentShader, m.customProgramCacheKey()).not.toContain('uFarDetail');
+  });
+
   test('the far relief takes no sample of its own, on the wall kinds only', () => {
     for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor)]) {
       const f = compiled(m).fragmentShader;
@@ -660,12 +691,13 @@ describe('part 7: the weathering from afar, and the cracks', () => {
     expect(f).toContain(CRACK_FW);
     const fwAt = f.indexOf(CRACK_FW), blockAt = f.indexOf('{\n  float y = STONE_P.y;');
     expect(fwAt).toBeLessThan(f.indexOf('stoneCrack( vWPos'));
+    expect(fwAt).toBeLessThan(f.indexOf('uFarDetail > 0.5')); // before the far tone's branch too
     expect(blockAt).toBeGreaterThan(0);
     expect(f.slice(blockAt + 1, fwAt)).not.toMatch(/\bif\b|\bfor\b|\bwhile\b|[{}]/);
     const fromMain = f.slice(f.indexOf('void main() {'), fwAt);
     expect(fromMain.split('{').length - fromMain.split('}').length).toBe(2);
     // right after the far tone, the crack darkens the stone and its halo stains it; its moss before the clamp
-    expect(f).toContain('} // far tone end\n  float crackHalo = 0.0; float crack = stoneCrack( vWPos, Nw, crackFw, crackHalo );\n  col *= 1.0 - FAR_CRACK_DARK * crack;\n  col *= 1.0 - FAR_CRACK_STAIN * crackHalo;');
+    expect(f).toContain('} // far tone end\n  float crackHalo = 0.0; float crack = uFarDetail > 0.5 ? stoneCrack( vWPos, Nw, crackFw, crackHalo ) : 0.0;\n  col *= 1.0 - FAR_CRACK_DARK * crack;\n  col *= 1.0 - FAR_CRACK_STAIN * crackHalo;');
     expect(f).toContain(`m += FAR_CRACK_MOSS * crackHalo * smoothstep( 0.3, 0.6, dB.g + 0.25 );\n  ${CLAMP}`);
     expect(f.indexOf('m += FAR_CRACK_MOSS * crackHalo')).toBeLessThan(f.indexOf(CLAMP));
     // stoneCrack reads no texture and takes no derivative; it comes after the layout's GLSL and the far tone's helpers (W3)

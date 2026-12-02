@@ -24,9 +24,12 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 // - The relief, the canyon's light and the mist follow uniforms alone (Detail distance, the Sky, a scene's dark), so a
 //   setting changed in play never compiles anything. On Low (Detail distance `near`) the relief's loop is skipped by a
 //   uniform branch: the cheap path.
-// - Part 7's far tone (the walls' blocks and patches over 5-20 m) is keyed on the map's UV (the albedo's, after the
+// - Low (Detail distance `near`) draws no block tone and no cracks, for its frame-time budget, and keeps the far relief and
+//   the weathering: one uniform, uFarDetail (0 on Low, 1 on Medium and High), gates both inside the one program, so it
+//   changes by uniform alone and compiles nothing. Its derivatives (the cracks' fwidth, the relief's dFdx) run before it.
+// - Part 7's far tone (the walls' blocks and patches over 5-20 m; Medium and High only) is keyed on the map's UV (the albedo's, after the
 //   parallax) and the stone's own place (STONE_P), never on vWPos or the layout map, so a wall that moves carries it (M3).
-//   Its blocks are the wall set's own courses (WALL_GRID, ported into GLSL as wallBlock), each keyed in its course's own
+//   Its texture read sits in the uFarDetail uniform branch (uniform control flow). Its blocks are the wall set's own courses (WALL_GRID, ported into GLSL as wallBlock), each keyed in its course's own
 //   slid frame, so a block is one tone and a darker run ends at a joint; its hash has no sine.
 // - Part 7's far relief needs no Detail-distance compile: it reuses the normal map's one read, bends the normal by its
 //   height's screen slope beyond the parallax, and is Low's only relief.
@@ -34,7 +37,8 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 //   camera and off the Yard every term is today's number (look C), and the near-detail stones keep today's text.
 // - Part 7's cracks are drawn from the layout map's cell byte (the seed's), so they come on walls that never move only (the
 //   fixed walls, the exit's doorway, the plaques): a wall that moves leaves its cells behind (M3). A face the layout keeps
-//   bare, and a top, has none. They read no texture, and their one derivative is taken before any branch.
+//   bare, and a top, has none; nor has Low (uFarDetail 0). They read no texture, and their one derivative is taken before
+//   any branch.
 // - It composes with fog first (gfx/fogFirst.ts): the fog chunks are never touched; the mist is mixed in linear light just
 //   before `#include <tonemapping_fragment>`, where fog first then mixes the fog.
 // - Static walls and the floor map their stone in world metres (the mockup's WORLD_UV), so courses run on from wall to wall;
@@ -74,6 +78,8 @@ export interface Canyon {
    * distance (metres) where the gain is x.
    */
   readonly uFarRelief: { value: THREE.Vector4 };
+  /** 1 where Detail distance draws the far look's block tone and cracks (`medium`, `far`), 0 where it does not (`near`, Low). */
+  readonly uFarDetail: { value: number };
   /** The moss of the Yard (0), then of each zone (zone + 1), as the layout map's zone byte counts them. */
   readonly uMossZone: { value: THREE.Color[] };
 }
@@ -88,7 +94,8 @@ const rgb = (c: THREE.Color, v: Readonly<Rgb>): THREE.Color => c.setRGB(v[0], v[
 export const FAR_RELIEF = { gain: 1.6, ref: 30, lo: 0.3, hi: 3 } as const;
 
 /**
- * The far look (part 7), on the wall kinds.
+ * The far look (part 7), on the wall kinds. Low (Detail `near`) draws no block tone and no cracks, for its frame-time budget
+ * (uFarDetail 0); it keeps the weathering's bolder terms, and the far relief (FAR_RELIEF) at every level.
  * - The tone: how much a block's tone varies (`block`, of its hash), how far a darker course run takes the stone (`course`,
  *   over `courseShare` of its runs, each `courseRun` metres of the course's own blocks, joint to joint: a whole number of
  *   the wall set's copies), how many blocks are another stone (`swapShare`, by
@@ -127,6 +134,7 @@ export const CANYON: Canyon = Object.freeze({
   uReliefFade: { value: new THREE.Vector2(7, 14) },
   uReliefSteps: { value: new THREE.Vector3(40, 8, 6) },
   uFarRelief: { value: new THREE.Vector4(FAR_RELIEF.gain, 7, 14, FAR_RELIEF.ref) },
+  uFarDetail: { value: 1 },
   uMossZone: { value: [YARD_MOSS, ...SECTORS.map((s) => s.mossColor)].map((hex) => new THREE.Color(hex)) },
 });
 
@@ -139,7 +147,8 @@ export function setCanyonDim(k: number): void {
  * The relief at each Detail distance: on or off, where it fades (§6.1: `medium` to 10 m from 5, `far` to 14 from 7), and
  * its steps and halvings (I2: Medium's bounded below High's; `near`, Low's, draws none). `far` is the mockup's 40/8/6.
  * `far` (the field) is where the far relief fades in, from and to (metres): over the parallax's fade-out, and on Low, which
- * has no parallax, from 3 m.
+ * has no parallax, from 3 m. `on` is also uFarDetail (part 7): Low (`near`) draws no block tone and no cracks, for its
+ * frame-time budget, and keeps the far relief and the weathering; Medium and High draw all of them.
  */
 const RELIEF: Readonly<Record<GraphicsValues['detail'], {
   on: number; from: number; to: number; steps: readonly [number, number, number]; far: readonly [number, number];
@@ -170,6 +179,7 @@ const HEARS: Aware = {
     CANYON.uReliefFade.value.set(r.from, r.to);
     CANYON.uReliefSteps.value.set(r.steps[0], r.steps[1], r.steps[2]);
     CANYON.uFarRelief.value.set(FAR_RELIEF.gain, r.far[0], r.far[1], FAR_RELIEF.ref);
+    CANYON.uFarDetail.value = r.on;
   },
 };
 
@@ -418,11 +428,16 @@ function patchVertex(src: string, o: StoneOpts, k: Kind): string {
 
 // The fragment shader.
 
-/** The wall kinds' tone, after the weathering's first `col`: a block's, a course run's, a swapped block's and a patch's. */
+/**
+ * The wall kinds' tone, after the weathering's first `col`: a block's, a course run's, a swapped block's and a patch's
+ * (not on Low: see FAR_TONE_GLSL).
+ */
 const WALL_COL = 'vec3 col = diffuseColor.rgb * ( 0.8 + 0.4 * dC.a );';
 /** The wall weathering's last moss line: the bolder moss and the cracks' go in before it. */
 const MOSS_CLAMP = 'm = clamp( m, 0.0, 1.0 );';
-const FAR_TONE_GLSL = `{ // far tone (part 7): the wall set's own blocks, at the albedo's UV and the stone's own place (a riding wall carries it)
+// Low (Detail `near`) skips the whole block by the uniform uFarDetail, for its frame-time budget. Its texture2D( tDetail, ... )
+// read (dF) is inside that branch, which is uniform control flow (every pixel takes the same side), so it is safe.
+const FAR_TONE_GLSL = `if ( uFarDetail > 0.5 ) { // far tone (part 7): the wall set's own blocks, at the albedo's UV and the stone's own place (a riding wall carries it)
   vec4 blk = wallBlock( pUv ); // pUv: the map's UV after the parallax, so a joint's sunken side keeps its own block's tone
   float plane = floor( dot( STONE_P, Nw ) + 0.5 ); // parts a fixed wall's two sides; a riding piece's (0.3 m either side of its own middle) both round to 0
   float hB = stoneHash( vec4( blk.zw, blk.x * 8.0 + blk.y, plane ) );
@@ -542,8 +557,11 @@ const FAR_WEATHER: readonly (readonly [string, string])[] = [
 /** The cracks in the weathering (part 7), on walls that never move: the pixel's width along the face, first of all. */
 const WALL_TOP = 'float y = STONE_P.y; vec3 Nw = normalize( STONE_N ); float up = Nw.y;';
 const CRACK_FW = 'float crackFw = max( fwidth( abs( Nw.z ) > abs( Nw.x ) ? vWPos.x : vWPos.z ), 1e-4 ); // in uniform flow, before any branch';
-/** Right after the far tone: the crack darkens the stone, its halo stains it. */
-const CRACK_COL = `float crackHalo = 0.0; float crack = stoneCrack( vWPos, Nw, crackFw, crackHalo );
+/**
+ * Right after the far tone: the crack darkens the stone, its halo stains it. Low (uFarDetail 0) draws none: the halo stays 0,
+ * so the crack moss line adds nothing, and crackFw (CRACK_FW), taken before any branch, is unused there.
+ */
+const CRACK_COL = `float crackHalo = 0.0; float crack = uFarDetail > 0.5 ? stoneCrack( vWPos, Nw, crackFw, crackHalo ) : 0.0;
   col *= 1.0 - FAR_CRACK_DARK * crack;
   col *= 1.0 - FAR_CRACK_STAIN * crackHalo;`;
 /** And moss takes the halo where the stone is mossy already. */
@@ -568,6 +586,7 @@ const wallWeather = (k: Kind): string => {
  * faceDirection).
  */
 const FAR_PARS = `uniform vec4 uFarRelief;
+uniform float uFarDetail;
 const float FAR_GAIN_LO = ${glf(FAR_RELIEF.lo)};
 const float FAR_GAIN_HI = ${glf(FAR_RELIEF.hi)};
 vec4 stoneNm = vec4( 0.0, 0.0, 1.0, 1.0 );
