@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { LEAD_FAR } from '../../src/story/lead';
+import { humanityOf } from '../../src/story/humanity';
 import * as THREE from 'three';
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import type { MusicFrame } from '../../src/audio/musicDirector';
@@ -989,8 +991,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window and the day sleep (beta 15d)
-    expect(own).toHaveLength(24);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d)
+    expect(own).toHaveLength(25);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6310,6 +6312,23 @@ describe('beta 15d: the patches that change the world', () => {
     const own = g as unknown as { breaks: { host: { strikesScale(kind: string): number } }; truck: { host: { topSpeed(): number } } };
     expect([own.breaks.host.strikesScale('house'), own.breaks.host.strikesScale('fence')]).toEqual([1.5, 1]);
     expect(own.truck.host.topSpeed()).toBeCloseTo(0.8);
+  });
+
+  test('§6 lead: a chasing Husk on a person, kept chasing you till it is far from them, is a lead and +2 Humanity', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    vi.spyOn(g.night, 'step').mockReturnValue('none'); // the Husks stand where the test puts them
+    const husk = g.night.husks[0]!;
+    vi.spyOn(g.peopleSystem, 'poses', 'get').mockReturnValue([{ id: 'mara', x: 40, z: 40, onStage: true } as never]);
+    const before = humanityOf(g.betaLog.dev).n;
+    Object.assign(husk, { x: 44, z: 40, mode: 'chase' });
+    r.tick();
+    Object.assign(husk, { x: 40 + LEAD_FAR + 1, z: 40 });
+    r.tick();
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'lead').map((e) => e.subject)).toEqual(['mara']);
+    expect(humanityOf(g.betaLog.dev).n).toBe(before + 2);
   });
 });
 

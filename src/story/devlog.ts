@@ -78,7 +78,7 @@ export const LOG_KINDS = Object.freeze({
   // §6, Humanity
   callright: kind('humanity', "§6: called a Husk by its right name. subject: its owner."),
   callwrong: kind('humanity', 'S4.0: called a Husk by a wrong name. subject: its owner.'),
-  lead: kind('humanity', '§6: led a chasing Husk away from a person. subject: its owner.'),
+  lead: kind('humanity', '§6: led a chasing Husk away from a person (story/lead). subject: the person.'),
   refuse_cut: kind('humanity', '§6: refused the day-6 cut ("Don\'t" on the roster).'),
   message: kind('humanity', '§5, §6: left a message on the board. subject: human, out, who, walls or thanks.'),
   strike: kind('humanity', '§6: organised a strike (the Strike ending).'),
