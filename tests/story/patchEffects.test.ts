@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { DevSave, NoteLine } from '../../src/story/devlog';
-import { P4_LINES, doorStrength, newLines, p4Fixes, truckTop, vaultWindow } from '../../src/story/patchEffects';
+import { P4_LINES, doorStrength, newLines, p4Fixes, p4Line, truckTop, vaultWindow } from '../../src/story/patchEffects';
+import { newDev } from '../../src/story/devlog';
 import { patchLine } from '../../src/story/patches';
 
 // Beta 15d: what P4, P9, P10 and P11 change, read from this pass's notes.
@@ -20,6 +21,7 @@ describe('the four effects', () => {
     expect([p4Fixes(d, 'Pell'), p4Fixes(d, 'Mara'), p4Fixes(d, 'Kit')]).toEqual([2, 1, 0]);
     expect(P4_LINES).toEqual({});
     expect(newLines(d, 'pell', 'Pell')).toEqual([]);
+    expect(p4Line({ ...newDev(), notes: d.notes }, 'pell', 'Pell', 2)).toBeNull(); // the talk opens as ever
   });
 
   test('P9: the vault window 20% shorter a fix', () => {

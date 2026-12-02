@@ -1,5 +1,5 @@
 import type { NpcId } from '../people/cast';
-import type { DevSave } from './devlog';
+import { interactionsOn, type DevSave } from './devlog';
 import { timesFired } from './patches';
 import { S17 } from './script/s17';
 
@@ -34,6 +34,12 @@ export function p4Fixes(d: Pick<DevSave, 'notes'>, name: string): number {
 export function newLines(d: Pick<DevSave, 'notes'>, id: NpcId, name: string): readonly string[] {
   const lines = P4_LINES[id] ?? [];
   return lines.slice(0, P4_NEW * p4Fixes(d, name));
+}
+
+/** A talk's P4 line, in turn by the day's talks with them, ahead of their own; null with none (game/cast). */
+export function p4Line(d: DevSave, id: NpcId, name: string, day: number): string | null {
+  const lines = newLines(d, id, name);
+  return lines.length === 0 ? null : lines[interactionsOn(d, id, day) % lines.length]!;
 }
 
 /** P9: the share of the vault window left open, 0.8 a fix. */

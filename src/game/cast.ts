@@ -21,6 +21,7 @@ import {
   unnamedTalk, zonesTonight,
 } from '../story/castLines';
 import { askOption } from '../story/askLines';
+import { p4Line } from '../story/patchEffects';
 import type { TalkBeta } from './people';
 import type { PatchRegistry } from '../story/patches';
 import { BOARD_LINES } from '../story/script/s18';
@@ -109,7 +110,7 @@ export class CastSystem implements RunSystem {
       const lead = leadLine({
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
         idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
-      });
+      }) ?? p4Line(h.log.dev, id, this.nameOf(id), tp.day);
       const name = nameOption(id, st.story.flags, h.log.dev), ask = askOption(id, trust, st.story.flags);
       return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null, ask?.text ?? null);
     },
