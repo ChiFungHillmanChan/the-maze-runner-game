@@ -52,9 +52,22 @@ Each task: a test that fails first, `npm run typecheck` to a file, the tests nea
 - The wall-top notes say their S11 line as a toast when read (the same words as the floating note above the place).
 
 ## Deviations
-(Filled in as the build goes.)
+- **The swing's prompt** is a new script row, S18 `axe.swing` "Swing the axe" / verb "Swing" (added by gaps-husks), in its own `src/story/script/s18gaps.ts`: the lift's prompt table only takes rows added by the lift lane.
+- **Bram's "Wood…"** is the swing's alone now: stage 07's walk-up version in `src/story/beats/lift.ts` (the plate said it when you came near with an axe) is removed, so the line belongs to the swing as §8.2 says.
+- **The axe's swing in third person** is shown with the body's pound stroke (the nearest work the kit has), and in first person as a short jolt of the view; no new clip.
+- **Remy's look** is the v0.2 protagonist's body, the man's, in your clothes' colours: with the man picked he looks like you. No new model; he stands, he does not sit (the seat ring is the people's).
+- **Remy and the reserves:** the brief's "a roster place by the reserve rules" is the same `arrive` as anyone back from `_cut/`. He is never cut, so with him in a slot the board has one card fewer to pick from. He has no duty and no talk.
+- **Ivo's note** lies on the yard's own wall, where it is nearest the Chart House: the yard has no maze walls within a dozen cells of it. Cass's and Oren's lie on the maze wall nearest the statue and the fountain.
+- **The notes' prompt** reuses S18W `world.read` ("Read the note"), no new row; the note's text is its S11 line (the `.note` source's).
+- **No new storage key** for a called Husk: `story.husks.called` rides the slot save, which Export/Import and smoke's KEYS (`slot`) already carry. A run that reloads before the night's rise sees the Husk rise behind you then.
+- **A sleeper's aim** is an upright cylinder (size 1) at its bed spot, so a lying sleeper is easier to hit than it looks.
 
 ## Meets other lanes
 - Lane 15c (render): `src/render/husk/pure/motionFor.ts` STATE_FOR gets `struck` and `reach`; `src/render/deepProps.ts` gets one registration line for the note's look (the look itself is in a new file).
 - Lane 14 (smoke): no new storage key, so `scripts/smoke.mjs` is untouched.
 - Lane 15d (loop): no shared files expected; `Game.ts` gets registration lines only.
+- `src/ui/debug.ts` MODE_COLOR gets `struck` and `reach` (a `Record<HuskMode>` must name every mode).
+- `src/ui/nameTags.ts` `tagSpot` takes any `{x, z, onStage}` now (type only), for Remy's plate.
+- `src/people/roster.ts`: `reserves`, `waiting` and a slot's `who` may hold `'remy'` (`RosterWho`). Readers that want the pool's people only use `rosterPeople` or `poolOnly`; `story/dutyBoard`, `story/endingSites` and `story/endingVariants` changed to do so. Any lane that maps a roster id to `npcDef` must skip `isRemy`.
+- `StoryCue` `arrive` takes a `RosterWho` (`story/beat.ts`, `game/storyHost.ts`, `CastSystem.arrive`).
+- `Game.ts` lines: `axe` and `remy` systems pushed after the lift, the third-person swing in the body's work, the jolt in `placeEye`, the delete tool's `sleepers`, Remy's plate after the people's names. `tests/game/game.test.ts` dispose count is 24.
