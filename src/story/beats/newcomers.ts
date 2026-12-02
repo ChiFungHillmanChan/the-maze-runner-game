@@ -16,7 +16,8 @@ import { aim, targetSlot } from '../targets';
 // reaches them first, out of the base; the dawn they are found at a gate; and the greeting, where the finder waits
 // with them inside the gate. `came.<id>` (the day they came) and `met.<id>` are the story's record; the rest is the
 // beat's own, for the night it is about, and goes with a reload. Beta stage 07: Tove (`lift`) never lies out; she comes
-// up in the lift on day 2 (her trip's hour, story/lift), untold, and waits by its door until she is met.
+// up in the lift on day 2 (her trip's hour, story/lift), untold, and waits by its door until she is met, her finder
+// (Mara) beside her (beta 15e).
 
 /** The newcomer waits this far (m) inside their gate's opening on their first day. */
 const GREET_IN = 3;
@@ -36,12 +37,14 @@ interface Night {
 
 /** Beta stage 07: one who comes up in the lift waits a step off its door, to its west, facing the yard. */
 const BY_LIFT: Spot = Object.freeze({ x: LIFT_OUT.x - 1, z: LIFT_OUT.z + 0.6, yaw: LIFT_OUT.yaw });
+/** Beta 15e: their finder waits with them, FINDER_SIDE further from the door, facing as they do. */
+const FINDER_BY_LIFT: Spot = Object.freeze({ x: BY_LIFT.x - FINDER_SIDE, z: BY_LIFT.z, yaw: BY_LIFT.yaw });
 /** Seconds into their day one who comes in the lift is up: their trip's (story/lift). */
 const UP_AT = upAt(TRIP_AT.tove);
 
 /** Where `n` and their finder wait inside the gate on the first day: the newcomer, then the finder to their side. */
 function greetSpots(n: Newcomer): [Spot, Spot] {
-  if (n.lift) return [BY_LIFT, BY_LIFT];
+  if (n.lift) return [BY_LIFT, FINDER_BY_LIFT];
   const line = gateLines().find((g) => g.gate === n.gate)!;
   const at = insideGate(line, GREET_IN);
   const side = { x: -line.out.z * FINDER_SIDE, z: line.out.x * FINDER_SIDE };
@@ -131,7 +134,8 @@ export function newcomersBeat(): Beat {
       } else if (greeting(c, n)) {
         const [them, finder] = greetSpots(n);
         calls.push({ id: n.id, role: { kind: 'hold', spot: them, motion: 'idle' } });
-        if (!n.lift && isAlive(c.people, n.finder)) calls.push({ id: n.finder, role: { kind: 'hold', spot: finder, motion: 'idle' } });
+        // The finder waits with them (beta 15e: by the lift too), while alive and in the base (on the roster).
+        if (isAlive(c.people, n.finder) && onRoster(rosterOf(c.people), n.finder)) calls.push({ id: n.finder, role: { kind: 'hold', spot: finder, motion: 'idle' } });
       }
     }
     return calls;

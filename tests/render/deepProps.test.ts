@@ -51,10 +51,13 @@ describe('the deep props', () => {
       'sitter *',
       // Beta 15d (render/loopProps): the north gate's wheel.
       'wheel *',
+      // Beta 15e (render/wallNoteLook): the wall-top name note.
+      'wallNote *',
     ]);
     expect(DEEP_TRIS).toEqual({
       burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
       axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160, sitter: 200, wheel: 240,
+      wallNote: 24, // beta 15e
     });
   });
 
@@ -73,7 +76,7 @@ describe('the deep props', () => {
     for (const [kind, state, look] of EVERY) {
       expect(look.light, `${kind} ${state}`).toBeUndefined();
       expect(look.fire, `${kind} ${state}`).toBeUndefined();
-      expect(look.shadow, `${kind} ${state}`).toBe(kind === 'burrow' || kind === 'garden' || kind === 'route' ? false : undefined);
+      expect(look.shadow, `${kind} ${state}`).toBe(kind === 'burrow' || kind === 'garden' || kind === 'route' || kind === 'wallNote' ? false : undefined);
     }
     const source = readFileSync(new URL('../../src/render/deepProps.ts', import.meta.url), 'utf8');
     for (const word of ['TextureLoader', 'CanvasTexture', 'DataTexture', 'PointLight', 'SpotLight', 'Math.random']) expect(source, word).not.toContain(word);

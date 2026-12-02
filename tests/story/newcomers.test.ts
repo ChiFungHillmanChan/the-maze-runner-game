@@ -9,6 +9,7 @@ import type { Beat, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/
 import { newcomersBeat } from '../../src/story/beats/newcomers';
 import { mission } from '../../src/story/ids';
 import { LIFT_OUT, TRIP_AT, upAt } from '../../src/story/lift';
+import { dropFromRoster } from '../../src/people/roster';
 import { GREET_UNTIL, NEWCOMERS, NEWCOMER_STEPS, dueDay, foundToast, newcomerOut, type Newcomer } from '../../src/story/newcomers';
 import { cellsOut } from '../../src/story/sites';
 import { newStory } from '../../src/story/state';
@@ -118,7 +119,7 @@ describe('the dawn they are found', () => {
 });
 
 describe('the greeting', () => {
-  test('on her first day Tove waits a step off the lift\'s door once it is up, alone; the guide points at her', () => {
+  test('on her first day Tove waits a step off the lift\'s door once it is up, Mara (her finder) beside her; the guide points at her', () => {
     const before = rig({ day: 2, phase: 'day', t: UP - 1 }, { 'came.tove': 2 });
     before.step();
     expect(before.stage()).toEqual([]);
@@ -129,8 +130,22 @@ describe('the greeting', () => {
     expect(her).toMatchObject({ kind: 'hold', motion: 'idle' });
     if (her?.kind !== 'hold') return;
     expect(Math.hypot(her.spot.x - LIFT_OUT.x, her.spot.z - LIFT_OUT.z)).toBeLessThan(1.5);
-    expect(roleOf(calls, 'mara')).toBeUndefined();
+    // Beta 15e: her finder waits with her, a step further from the door, facing as she does.
+    const mara = roleOf(calls, 'mara');
+    expect(mara).toMatchObject({ kind: 'hold', motion: 'idle' });
+    if (mara?.kind !== 'hold') return;
+    expect(Math.hypot(mara.spot.x - her.spot.x, mara.spot.z - her.spot.z)).toBeCloseTo(1.2, 6);
+    expect(Math.hypot(mara.spot.x - LIFT_OUT.x, mara.spot.z - LIFT_OUT.z)).toBeGreaterThan(Math.hypot(her.spot.x - LIFT_OUT.x, her.spot.z - LIFT_OUT.z));
+    expect(mara.spot.yaw).toBe(her.spot.yaw);
     expect(r.beat.hud!(r.ctx).target).toMatchObject({ x: her.spot.x, z: her.spot.z, mission: 'meettove' });
+  });
+
+  test('Mara waits with Tove only while she is in the base: not once cut from the roster', () => {
+    const r = rig({ day: 2, phase: 'day', t: UP + 1 }, { 'came.tove': 2 });
+    dropFromRoster(r.people, 'mara', 1, 'rule');
+    r.step();
+    expect(roleOf(r.stage(), 'tove')).toBeDefined();
+    expect(roleOf(r.stage(), 'mara')).toBeUndefined();
   });
 
   test('met, or GREET_UNTIL past her hour, nobody is held', () => {

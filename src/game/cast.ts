@@ -1,7 +1,7 @@
 import type { TimePoint } from '../core/clock';
 import { npcDef, type NpcId } from '../people/cast';
 import {
-  arrive, cutFor, dropFromRoster, fillUnnamed, presence, rosterOf, unnamedActors, unnamedSlotOf, waitReserve, type RosterSave,
+  arrive, cutFor, dropFromRoster, fillUnnamed, presence, rosterOf, unnamedActors, unnamedSlotOf, waitReserve, type RosterSave, isRemy, type RosterWho,
 } from '../people/roster';
 import type { PeopleSim } from '../people/sim';
 import type { PeopleState } from '../people/state';
@@ -199,10 +199,10 @@ export class CastSystem implements RunSystem {
    * Stage 07's hook: someone back from `_cut/` today; 'full' when they wait for the board's Cut… or Wait. A newcomer
    * (Arlo's own day is 34) has come from today (`came.<id>`, people/lives arrived), or the base never shows them (beta 15a).
    */
-  arrive(id: NpcId): 'slot' | 'full' {
+  arrive(id: RosterWho): 'slot' | 'full' {
     const day = this.host.timePoint().day;
     const out = arrive(this.roster, id, day);
-    if (npcDef(id).arrivesOn !== undefined && !hasFlag(this.host.people, cameFlag(id))) setFlag(this.host.people, cameFlag(id), day);
+    if (!isRemy(id) && npcDef(id).arrivesOn !== undefined && !hasFlag(this.host.people, cameFlag(id))) setFlag(this.host.people, cameFlag(id), day);
     this.changed();
     return out;
   }

@@ -82,6 +82,8 @@ export const STORY_PROPS = [
   'sitter',
   // Beta 15d: the wheel beside the north gate (TODO 2a).
   'wheel',
+  // Beta 15e: a name note on a wall top (Ivo's, Cass's, Oren's).
+  'wallNote',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 

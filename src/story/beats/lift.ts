@@ -3,7 +3,7 @@ import { BASE_PROPS, TREES } from '../../core/baseLayout';
 import { FELL_ORDER } from '../../people/duties';
 import { ownerOf, rescuedFlag, type HuskOwner } from '../../people/husks';
 import { isAlive } from '../../people/lives';
-import { freeSlot, onRoster, rosterOf } from '../../people/roster';
+import { REMY, freeSlot, onRoster, rosterOf } from '../../people/roster';
 import { MAX_STORE, applyTrust, hasFlag, setFlag } from '../../people/state';
 import type { Beat, PropView, Pt, StoryCtx, StoryCue, StoryHud, StoryInput, StoryUse } from '../beat';
 import { BOTTOM } from '../cutBeds';
@@ -37,9 +37,6 @@ export const CASE_SPOT: Readonly<Pt> = Object.freeze({ x: COOKHOUSE.x + 3.5, z: 
 /** Reaches: the block and the case, a tree's trunk past its radius, the car's button. */
 const REACH = 1.6;
 const TREE_REACH = 1.8;
-/** NPC_05 (Bram's Husk) reaches for his axe from this near (§8.2). */
-const BRAM_HUSK = 4;
-const WOOD_REACH = 4;
 const PRIORITY = 2;
 
 const NONE: readonly never[] = Object.freeze([]);
@@ -58,8 +55,6 @@ function nextTree(felled: number): { x: number; z: number; r: number } | null {
 export function liftBeat(run: LiftRun): Beat {
   /** The time at the last step: the trips are those whose time the clock passed since. */
   let last: TimePoint | null = null;
-  /** The night NPC_05 last reached for the axe (once a night). */
-  let woodNight = -1;
 
   /** Whether the player stands in the car at the top: only through an open door (chained, the car is a closed box). */
   const inside = (c: StoryCtx): boolean => inCarTop(c.player.x, c.player.z) && doorOpen(c.story.lift, c.dev, c.tp);
@@ -105,13 +100,11 @@ export function liftBeat(run: LiftRun): Beat {
   function restore(c: StoryCtx, owner: HuskOwner, out: StoryCue[]): void {
     if (hasFlag(c.people, rescuedFlag(owner))) return;
     setFlag(c.people, rescuedFlag(owner), c.tp.day);
-    if (owner === 'you') {
-      out.push({ kind: 'log', log: 'rescue', subject: owner, place: 'roster' }); // Remy has no place in the cast: restored as a flag
-      return;
-    }
+    // Remy (NPC_10, beta 15e) takes his place on the roster by the same rules as anyone brought back, as 'remy'.
+    const who = owner === 'you' ? REMY : owner;
     const r = rosterOf(c.people);
-    const full = !onRoster(r, owner) && !r.reserves.includes(owner) && freeSlot(r) < 0;
-    out.push({ kind: 'arrive', id: owner }, { kind: 'log', log: 'rescue', subject: owner, place: full ? 'reserve' : 'roster' });
+    const full = !onRoster(r, who) && !r.reserves.includes(who) && r.waiting !== who && freeSlot(r) < 0;
+    out.push({ kind: 'arrive', id: who }, { kind: 'log', log: 'rescue', subject: owner, place: full ? 'reserve' : 'roster' });
   }
 
   /** The car arrived: at the top, what it brought (a restored person; the rest is the trip's look); the followers with you. */
@@ -250,15 +243,6 @@ export function liftBeat(run: LiftRun): Beat {
     }
   }
 
-  /** NPC_05 reaches for Bram's axe in your hand (§8.2): "Wood…", once a night. */
-  function bramReaches(c: StoryCtx, out: StoryCue[]): void {
-    if (heldAxe(c.story.lift) !== 'bram' || woodNight === c.tp.day) return;
-    const h = c.husks.find((v) => v.id === BRAM_HUSK && v.mode !== 'called');
-    if (!h || Math.hypot(h.x - c.player.x, h.z - c.player.z) > WOOD_REACH) return;
-    woodNight = c.tp.day;
-    out.push({ kind: 'say', who: null, text: S9['bram.wood'] });
-  }
-
   function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
     for (const i of inputs) if (i.kind === 'sceneDone') rideDone(c, i.id, out);
     const was = run.motion.at;
@@ -275,7 +259,6 @@ export function liftBeat(run: LiftRun): Beat {
       }
     }
     takeFollowers(c, out);
-    bramReaches(c, out);
   }
 
   /** The axe held, on the HUD's items line (S18 hud.axe). */

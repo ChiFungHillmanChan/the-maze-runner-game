@@ -43,6 +43,11 @@ import { SCENES, sceneFor } from '../../src/story/scenes/index';
 import { WATCHERS, foundDue, makeOpeningBeats } from '../../src/story/beats/opening';
 import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
+import { bedsOf, inBed } from '../../src/story/cutBeds';
+import { noteY, wallNotes } from '../../src/story/wallNotes';
+import { REMY_BY_FIRE, REMY_BY_LIFT } from '../../src/story/remy';
+import { wallNotesBeat } from '../../src/story/beats/wallNotes';
+import { isRaised, ladderStep } from '../../src/story/ladder';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
 import { S5 } from '../../src/story/script/s5';
@@ -58,7 +63,7 @@ import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
 import { newLiftRun } from '../../src/story/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
-import { OIL_SECONDS, burrowBoxes, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
+import { OIL_SECONDS, burrowBoxes, burrowStart, heartSpot, isBelow, mouthAt, pathCentre, upSpot } from '../../src/story/burrow';
 import { GREY_ORIGIN, isGray } from '../../src/story/grey';
 import { GREY } from '../../src/render/grey/greySky';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
@@ -83,7 +88,7 @@ import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/se
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
 import type { DutyBoardView } from '../../src/story/dutyBoard';
-import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
+import { MID, SIDE_UNIT, anchorOf, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
@@ -999,8 +1004,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d)
-    expect(own).toHaveLength(25);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d); the axe at a Husk and Remy (beta 15e)
+    expect(own).toHaveLength(27);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6806,5 +6811,136 @@ describe('beta stage 11: the Up, Down and Out endings, from their cues to their 
     expect(g.cutscene.playingId).toBeNull();
     r.tick();
     expect(draw).toHaveBeenCalled(); // the effect went with the scene
+  });
+});
+
+describe('beta 15e: the axe on a Husk wired in (§8.2)', () => {
+  /** A night with the Husks out and awake, the axe in hand, you 1.5 m south of Husk `id` facing it. */
+  const atHusk = (id: number) => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 5));
+    r.tick();
+    (g.night as unknown as { rising: number[] }).rising.fill(0); // risen
+    g.story.lift.axes = ['bram'];
+    const h = g.night.husks.find((x) => x.id === id)!;
+    h.mode = 'patrol';
+    Object.assign(g.player, { x: h.x, z: h.z + 1.5, yaw: 0, pitch: 0 });
+    r.tick(); // it wakes with you beside it
+    h.mode = 'patrol';
+    Object.assign(h, { x: g.player.x, z: g.player.z - 1.5, path: [] });
+    return { r, g, h };
+  };
+
+  test('Use swings it: the Husk is knocked back staggering, and the log has hithusk (P6 at the build)', () => {
+    const { r, g, h } = atHusk(2);
+    const from = { x: g.player.x, z: g.player.z }, before = Math.hypot(h.x - from.x, h.z - from.z);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(h.mode).toBe('struck');
+    for (let i = 0; i < 10; i++) r.tick();
+    expect(Math.hypot(h.x - from.x, h.z - from.z)).toBeGreaterThan(before);
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'hithusk').map((e) => e.subject)).toEqual(['oren']);
+    expect(g.axe.swinging).toBe(true);
+  });
+
+  test("NPC_05: the swing stops Bram's Husk, reaching out; no hithusk", () => {
+    const { r, g, h } = atHusk(4);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(h.mode).toBe('reach');
+    expect(g.betaLog.dev.log.some((e) => e.kind === 'hithusk')).toBe(false);
+  });
+});
+
+describe("beta 15e: the delete tool on `_cut/`'s sleepers", () => {
+  test('below by day, the tool raised at a sleeper in its bed: a shot deletes its name, and its bed is empty', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 60 });
+    r.tick();
+    g.story.tool.taken = true;
+    const bed = bedsOf([])[0], at = pathCentre(bed.cell);
+    Object.assign(g.player, { x: at.x, z: at.z, yaw: Math.atan2(bed.spot.x - at.x, -(bed.spot.z - at.z)), pitch: 0 });
+    r.input.next = { tool: true };
+    r.tick();
+    r.input.next = { fire: true };
+    r.tick();
+    expect(g.story.tool.deleted.map((d) => d.who)).toEqual(['ivo']);
+    expect(inBed(bed, g.people.story.flags, g.clock.timePoint())).toBe(false);
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'delete').map((e) => e.subject)).toEqual(['ivo']);
+  });
+});
+
+describe('beta 15e: a called Husk across a reload', () => {
+  test("a Continue of a dawn that had Ivo's Husk following you: by day nobody follows; at the night it rises beside you, following", () => {
+    const save = startSave(5);
+    save.cycle = 2;
+    save.story!.husks.called = ['ivo'];
+    const r = rig({ save }), g = r.game;
+    r.tick(0);
+    r.tick();
+    expect(g.night.following()).toEqual([]);
+    const at = cellCenter(cellIdx(MID - 20, MID - 20));
+    Object.assign(g.player, { x: at.x, z: at.z, yaw: 0 });
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    expect(g.night.following()).toEqual([0]);
+    // The next dawn's save keeps it.
+    g.night.dawn();
+    g.husks.onDawn!(3);
+    expect(g.story.husks.called).toEqual(['ivo']);
+  });
+});
+
+describe('beta 15e: the wall-top name notes', () => {
+  test("up on the top by the Ashen Reach statue, Use reads Cass's note: her name learned", () => {
+    fakes.story.make = () => [wallNotesBeat()]; // the rig's story runs only the beats a test gives it
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 60 });
+    r.tick();
+    const n = wallNotes(g.world).find((k) => k.source === 'cass.note')!;
+    const along = n.yaw === 0 ? { x: 0, z: 0.6 } : { x: 0.6, z: 0 };
+    const at = { x: n.x + along.x, z: n.z + along.z };
+    const raised = isRaised(ladderStep(g.betaLog.dev)); // the night's builds may have raised the walls already
+    g.story.climb.up = { ...at, y: noteY(n, raised), sit: false }; // where the climb keeps you while you are up
+    Object.assign(g.player, { ...at, yaw: Math.atan2(n.x - at.x, -(n.z - at.z)), pitch: 0 });
+    r.tick();
+    expect(hasFlag(g.people, 'learned.cass')).toBe(false);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(hasFlag(g.people, 'learned.cass')).toBe(true);
+    expect(g.husks.learned).toContain('cass');
+  });
+});
+
+describe('beta 15e: Remy (NPC_10) restored', () => {
+  test('brought up from _cut/ to a free slot he holds it, stands by the campfire by day, and is gone at night', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 60 });
+    rosterOf(g.people).slots[3] = { who: null, since: 2 };
+    expect(g.cast.arrive('remy')).toBe('slot');
+    r.tick();
+    expect(rosterOf(g.people).slots[3].who).toBe('remy');
+    expect(g.remy.standing).toEqual(REMY_BY_FIRE);
+    expect(g.cast.inBase('rook')).toBe(true); // the pool's people as ever
+    g.clock.jumpTo({ day: 3, phase: 'night', t: 30 });
+    r.tick();
+    expect(g.remy.standing).toBeNull();
+  });
+
+  test('with the roster full he waits by the lift; Wait keeps him there as a reserve', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 60 });
+    expect(g.cast.arrive('remy')).toBe('full');
+    r.tick();
+    expect(g.remy.standing).toEqual(REMY_BY_LIFT);
+    g.cast.waitOnBoard();
+    r.tick();
+    expect(rosterOf(g.people).reserves).toContain('remy');
+    expect(g.remy.standing).toEqual(REMY_BY_LIFT);
   });
 });

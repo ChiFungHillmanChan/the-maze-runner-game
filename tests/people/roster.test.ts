@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CAST, type NpcId } from '../../src/people/cast';
 import {
   ROSTER_CAP, ROSTER_START, UNNAMED_ACTORS, arrive, copyRoster, cutFor, deleteFromRoster, dropFromRoster, fillUnnamed, freeSlot, newRoster,
-  onRoster, presence, readRoster, rosterOf, rosterPeople, slotOf, unnamedActors, unnamedSlotOf, waitReserve,
+  onRoster, presence, readRoster, rosterOf, rosterPeople, slotOf, unnamedActors, unnamedSlotOf, waitReserve, REMY, poolOnly, remyPlace,
 } from '../../src/people/roster';
 import { newPeople, readPeople, type PeopleSave } from '../../src/people/state';
 
@@ -170,5 +170,34 @@ describe('the reader', () => {
   test('every id the roster names is in the pool', () => {
     const pool = new Set<NpcId>(CAST.map((c) => c.id));
     for (const id of [...ROSTER_START, ...UNNAMED_ACTORS]) expect(pool.has(id), id).toBe(true);
+  });
+});
+
+// Beta 15e: Remy (NPC_10) restored has a place on the roster by the same rules as anyone brought back.
+describe('Remy on the roster', () => {
+  test('arrive: a free slot, else the wait, else the reserves; once only', () => {
+    const r = newRoster();
+    r.slots[2] = { who: null, since: 2 };
+    expect(arrive(r, REMY, 3)).toBe('slot');
+    expect(r.slots[2]).toEqual({ who: 'remy', since: 3 });
+    expect(remyPlace(r)).toBe('slot');
+    expect(arrive(r, REMY, 4)).toBe('slot'); // already on it
+    const full = newRoster();
+    expect(arrive(full, REMY, 3)).toBe('full');
+    expect([full.waiting, remyPlace(full)]).toEqual(['remy', 'waiting']);
+    waitReserve(full);
+    expect([full.reserves, remyPlace(full)]).toEqual([['remy'], 'reserve']);
+    expect(remyPlace(newRoster())).toBeNull();
+  });
+
+  test('he is no person of the pool: never in rosterPeople, never an unnamed actor taken; kept by a save, once', () => {
+    const r = newRoster();
+    r.slots[2] = { who: 'remy', since: 3 };
+    expect(rosterPeople(r)).not.toContain('remy');
+    expect(poolOnly(['remy', 'kit', null])).toEqual(['kit']);
+    const back = readRoster(JSON.parse(JSON.stringify({ ...r, reserves: ['remy'], waiting: 'remy' })));
+    expect(back.slots[2].who).toBe('remy');
+    expect([back.reserves, back.waiting]).toEqual([[], null]); // in one place at most
+    expect(readRoster({ ...newRoster(), slots: [{ who: 'remyy', since: 1 }] }).slots[0].who).toBe('rook');
   });
 });

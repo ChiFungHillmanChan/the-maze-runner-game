@@ -1,7 +1,7 @@
 import { BASE_PROPS, ROOM_WAKE } from '../core/baseLayout';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
-import { ROSTER_START, type RosterSave } from '../people/roster';
+import { ROSTER_START, poolOnly, type RosterSave } from '../people/roster';
 import type { SceneSite } from './beat';
 import { goneFrom } from './endingVariants';
 import { exitSites } from './exitStand';
@@ -20,8 +20,8 @@ export const B_ENDINGS: readonly BookId[] = Object.freeze(['ship', 'all', 'coop'
 
 /** Everyone the roster has back in the base: on it by name, or waiting as a reserve. */
 export function presentNamed(r: Pick<RosterSave, 'slots' | 'reserves'>): NpcId[] {
-  const on = r.slots.map((s) => s.who).filter((w): w is NpcId => w !== null && w !== 'unnamed');
-  return [...new Set([...on, ...r.reserves])];
+  const on = poolOnly(r.slots.map((s) => (s.who === 'unnamed' ? null : s.who))); // Remy (beta 15e) is no actor of the pool
+  return [...new Set([...on, ...poolOnly(r.reserves)])];
 }
 
 /** Who walks out: everyone back (Everyone), only the ten still here (Co-Developer: the exit is wide enough for ten). */

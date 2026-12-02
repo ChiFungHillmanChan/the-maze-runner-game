@@ -1,3 +1,4 @@
+import type { RosterWho } from '../people/roster';
 import type { ClockEvent, TimePoint } from '../core/clock';
 import type { Walls } from '../core/grid';
 import type { HuskMode } from '../core/husk';
@@ -110,7 +111,9 @@ export type StoryUseKind =
   // (game/roomSystem answers them, before the story).
   | 'keepsake' | 'roomPlace' | 'roomTake'
   // Beta 15d: the bedroll by day and getting up (game/daySleep), the north gate's wheel, a landmark memento taken and put back.
-  | 'daySleep' | 'getUp' | 'gateWheel' | 'mementoTake' | 'mementoPut';
+  | 'daySleep' | 'getUp' | 'gateWheel' | 'mementoTake' | 'mementoPut'
+  // Beta 15e: the axe swung at a Husk (game/axeSwing answers it), and a wall-top name note read.
+  | 'axeSwing' | 'wallNote';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -217,7 +220,7 @@ export type StoryCue =
   | { kind: 'terminal' }
   | { kind: 'console' }
   /** Beta stage 07: someone back from `_cut/` takes a roster slot, or waits for one (CastSystem.arrive). */
-  | { kind: 'arrive'; id: NpcId }
+  | { kind: 'arrive'; id: RosterWho }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */

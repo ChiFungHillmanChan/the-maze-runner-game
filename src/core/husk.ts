@@ -16,7 +16,7 @@ const H = CONFIG.HUSK;
  * and never catches; and `raid`, one that came through the 03:00 hole in the base's north wall, which walks to the fence
  * or gate at `lure` and stands at it (its `timer` counting the seconds there) while the night smashes it.
  */
-export type HuskMode = 'patrol' | 'investigate' | 'chase' | 'search' | 'sniff' | 'flush' | 'stunned' | 'flee' | 'called' | 'raid';
+export type HuskMode = 'patrol' | 'investigate' | 'chase' | 'search' | 'sniff' | 'flush' | 'stunned' | 'flee' | 'called' | 'raid' | 'struck' | 'reach';
 /** What a step tells the game: the player was caught in the open, or flushed out of a hide spot. */
 export type HuskEvent = 'none' | 'caught' | 'flush';
 
@@ -162,6 +162,34 @@ export function callHusk(h: Husk): void {
   h.repath = 0;
   h.lastSeen = null;
   h.unseen = 0;
+}
+
+/**
+ * The axe on a Husk (beta 15e, §8.2): `knock` m straight back from the swing over `knockTime` s, never out of its own
+ * cell; it staggers `stun` s in all (the render's stagger), then chases. NPC_05 reaches out instead, `reach` s.
+ */
+export const STRIKE = { knock: 1.2, knockTime: 0.25, stun: 1.9, reach: 3 } as const;
+/** How near a struck Husk is knocked to its cell's side: never into the wall's face. */
+const KNOCK_MARGIN = 0.5;
+
+/**
+ * Struck by the axe swung from (fromX, fromZ) (beta 15e): it is knocked back along the line from there, then staggers
+ * ('struck', its timer the stagger's seconds) and chases. The point swung from is kept in `lure` as the knock's origin.
+ */
+export function strikeHusk(h: Husk, fromX: number, fromZ: number): void {
+  startPatrol(h);
+  h.mode = 'struck';
+  h.timer = STRIKE.stun;
+  h.lure = { x: fromX, z: fromZ };
+  h.heading = Math.atan2(fromX - h.x, -(fromZ - h.z)); // it faces the swing as it reels back
+}
+
+/** NPC_05 swung at (beta 15e, §8.2): it stops where it stands and reaches out toward (x, z), STRIKE.reach s; then patrols. */
+export function reachHusk(h: Husk, x: number, z: number): void {
+  startPatrol(h);
+  h.mode = 'reach';
+  h.timer = STRIKE.reach;
+  if (x !== h.x || z !== h.z) h.heading = Math.atan2(x - h.x, -(z - h.z));
 }
 
 /** Called by a wrong name (beta stage 06): it lunges, chasing the player at (x, z) at once, with no scream first. */
@@ -670,6 +698,34 @@ function stunned(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
 }
 
 /**
+ * Struck (beta 15e): for its first STRIKE.knockTime s it slides back from the swing (`lure`) at STRIKE.knock over that
+ * time, kept KNOCK_MARGIN inside its own cell; then it stands, staggering, and once its timer is out it chases.
+ */
+function struck(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
+  const before = h.timer;
+  h.timer -= dt;
+  const knocked = Math.max(0, Math.min(before, STRIKE.stun) - Math.max(h.timer, STRIKE.stun - STRIKE.knockTime));
+  if (knocked > 0 && h.lure) {
+    const dx = h.x - h.lure.x, dz = h.z - h.lure.z, d = Math.hypot(dx, dz);
+    if (d > 1e-9) {
+      const step = (STRIKE.knock * knocked) / STRIKE.knockTime, c = cellCenter(worldToCell(h.x, h.z)), lim = CONFIG.CELL / 2 - KNOCK_MARGIN;
+      h.x = Math.min(c.x + lim, Math.max(c.x - lim, h.x + (dx / d) * step));
+      h.z = Math.min(c.z + lim, Math.max(c.z - lim, h.z + (dz / d) * step));
+    }
+  }
+  if (h.timer > 0) return 'none';
+  h.lure = null;
+  return stunned(h, p, env, 0);
+}
+
+/** Reaching out (NPC_05, beta 15e): it stands where it is until its timer is out, then patrols on. */
+function reach(h: Husk, dt: number): HuskEvent {
+  h.timer -= dt;
+  if (h.timer <= 0) startPatrol(h);
+  return 'none';
+}
+
+/**
  * Called by its right name (beta §7.6, §8.6): it follows the player on the real walls with the gates open (env.open),
  * into the base too, keeping FOLLOW_GAP; it hurries past FOLLOW_FAR. It never catches, and never plans round the Yard.
  */
@@ -725,5 +781,7 @@ export function stepHusk(h: Husk, p: PlayerView, env: HuskEnv, dt: number): Husk
     case 'flee': return flee(h, env, dt, move);
     case 'called': return follow(h, p, env, dt, move);
     case 'raid': return raid(h, env, dt, move);
+    case 'struck': return struck(h, p, env, dt);
+    case 'reach': return reach(h, dt);
   }
 }

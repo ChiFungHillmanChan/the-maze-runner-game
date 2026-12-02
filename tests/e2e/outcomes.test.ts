@@ -228,11 +228,11 @@ describe('the newcomer (beta stage 04: Tove comes on day 2, the rescue or not; s
 
   test('Tove has come on the morning of day 2, and her card is up', () => void come());
 
-  test('you are the one who greets her: she waits by the lift\'s door, alone, and a word with her does The newcomer', () => {
+  test('you are the one who greets her: she waits by the lift\'s door, her finder beside her (beta 15e), and a word with her does The newcomer', () => {
     const r = come();
     const staged = r.step([], 0).stage;
     expect(staged.find((c) => c.id === 'tove')?.role).toMatchObject({ kind: 'hold', motion: 'idle' });
-    expect(staged.find((c) => c.id === TOVE.finder)).toBeUndefined();
+    expect(staged.find((c) => c.id === TOVE.finder)?.role).toMatchObject({ kind: 'hold', motion: 'idle' }); // Mara, waiting with her
     expect(r.done('meettove')).toBe(false);
     r.talk('tove', 'met.tove');
     r.step([], 0);

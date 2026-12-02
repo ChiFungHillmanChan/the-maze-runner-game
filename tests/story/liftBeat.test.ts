@@ -228,16 +228,30 @@ describe('rescue (§7.5, §8.6, P17)', () => {
     expect(r.people.story.flags[rescuedFlag('ivo')]).toBe(3);
   });
 
-  test('with the roster full they wait (P17\'s reserve note); Remy is restored as a flag', () => {
+  test('with the roster full they wait (P17\'s reserve note); Remy (NPC_10) by the same rules (beta 15e)', () => {
     const r = rig();
     r.story.lift.chain = 'none';
     r.husks = [{ id: 9, x: LIFT_SPOT.x, z: LIFT_SPOT.z + 1, mode: 'called' }, { id: 1, x: LIFT_SPOT.x, z: LIFT_SPOT.z - 1, mode: 'called' }];
     r.step();
     r.husks = [];
     const later = r.run((LIFT.way * 2 + LIFT.dwell) * 20 + 10);
-    expect(later).toContainEqual({ kind: 'log', log: 'rescue', subject: 'you', place: 'roster' });
+    expect(later).toContainEqual({ kind: 'log', log: 'rescue', subject: 'you', place: 'reserve' });
     expect(later).toContainEqual({ kind: 'log', log: 'rescue', subject: 'cass', place: 'reserve' });
+    expect(later).toContainEqual({ kind: 'arrive', id: 'remy' }); // CastSystem.arrive: the wait, or the reserves
     expect(later).not.toContainEqual({ kind: 'arrive', id: 'you' });
+    expect(r.people.story.flags[rescuedFlag('you')]).toBeDefined();
+  });
+
+  test('beta 15e: Remy restored with a slot free takes it: the arrive cue names him, the log says roster', () => {
+    const r = rig();
+    r.story.lift.chain = 'none';
+    rosterOf(r.people).slots[3] = { who: null, since: 2 };
+    r.husks = [{ id: 9, x: LIFT_SPOT.x, z: LIFT_SPOT.z + 1, mode: 'called' }];
+    r.step();
+    r.husks = [];
+    const later = r.run((LIFT.way * 2 + LIFT.dwell) * 20 + 10);
+    expect(later).toContainEqual({ kind: 'arrive', id: 'remy' });
+    expect(later).toContainEqual({ kind: 'log', log: 'rescue', subject: 'you', place: 'roster' });
   });
 
   test('followers from _cut/ ride up with you and are restored at the top', () => {

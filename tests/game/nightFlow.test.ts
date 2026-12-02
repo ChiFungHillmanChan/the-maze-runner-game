@@ -1344,3 +1344,25 @@ test('beta stage 05: up a wall or on a top, no Husk catches you; they wait below
   for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, false, p, boxes);
   expect(out).toBe('caught');
 });
+
+// Beta 15e: the axe (§8.2). A struck Husk reels back and staggers, and the night hears the hurt (P6); NPC_05 reaches out
+// instead, with no hurt; neither touches one following you.
+test('the axe: strike knocks a Husk back staggering and reports the hit; reach stops one with no hurt', () => {
+  const { flow, p, boxes } = storyNight(CROWD);
+  const [a, b] = hasLegs(flow, p);
+  const hurts: [number, string][] = [];
+  flow.onHurt = (id, how) => void hurts.push([id, how]);
+  const from = { x: a.x, z: a.z + 1 }, before = Math.hypot(a.x - from.x, a.z - from.z);
+  expect(flow.strike(a.id, from.x, from.z)).toBe(true);
+  expect(a.mode).toBe('struck');
+  for (let i = 0; i < 4; i++) flow.step(0.1, false, p, boxes);
+  expect(Math.hypot(a.x - from.x, a.z - from.z)).toBeGreaterThan(before);
+  expect(hurts).toEqual([[a.id, 'hit']]);
+  expect(flow.reach(b.id, b.x + 1, b.z)).toBe(true);
+  expect(b.mode).toBe('reach');
+  expect(hurts.length).toBe(1);
+  b.mode = 'called';
+  expect(flow.strike(b.id, b.x, b.z + 1)).toBe(false);
+  expect(flow.reach(b.id, b.x, b.z + 1)).toBe(false);
+  expect(flow.strike(999, 0, 0)).toBe(false);
+});

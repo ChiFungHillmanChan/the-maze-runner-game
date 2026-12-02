@@ -1,3 +1,4 @@
+import type { RosterWho } from '../people/roster';
 import type { DevSave, LogKind } from '../story/devlog';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
@@ -103,7 +104,7 @@ export interface StoryParts {
   /** Beta stage 07 (game/liftSystem): the terminal or the console, opened on the story's cue; `answer` hears its input. */
   lift?: { open(kind: 'terminal' | 'console', answer: (i: StoryInput) => void): void };
   /** Beta stage 07's `arrive` cue: someone back from `_cut/` takes a roster slot or waits (CastSystem.arrive). */
-  arrive?(id: NpcId): void;
+  arrive?(id: RosterWho): void;
 }
 
 /**

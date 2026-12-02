@@ -85,3 +85,30 @@ describe('keepCut (beta 15d)', () => {
     expect(run.extra).toHaveLength(3);
   });
 });
+
+// Beta 15e: a called Husk across a reload. The dawn save keeps the owners following you, leniently read.
+describe('called: who follows you, kept by the dawn save', () => {
+  test('read leniently: owners once each, anything else dropped; missing is none; a copy shares nothing', () => {
+    expect(readHuskRun({ called: ['ivo', 'bogus', 'ivo', 'you', 5, null] }).called).toEqual(['ivo', 'you']);
+    expect(readHuskRun({ extra: [] }).called).toBeUndefined();
+    expect(readHuskRun({ called: 'ivo' }).called).toBeUndefined();
+    expect(readHuskRun({ called: [] }).called).toBeUndefined();
+    const r = { ...newHuskRun(), called: ['cass' as const] };
+    const c = copyHuskRun(r);
+    expect(c.called).toEqual(['cass']);
+    c.called!.push('ivo');
+    expect(r.called).toEqual(['cass']);
+    expect('called' in copyHuskRun(newHuskRun())).toBe(false);
+  });
+});
+
+// Merge of beta 15d (keepCut on a rollback) and 15e (called): a rollback keeps who follows you, less anyone whose cut
+// it undoes (a person again, not a Husk); an empty list is none.
+test('keepCut keeps the called Husks, less those whose cut the rollback undoes', () => {
+  const people = newPeople();
+  setFlag(people, 'dropped.sol', 3);
+  const run = { extra: ['pell' as const, 'sol' as const], catches: {}, called: ['ivo' as const, 'pell' as const, 'sol' as const] };
+  expect(keepCut(run, people)).toEqual({ extra: ['sol'], catches: {}, called: ['ivo', 'sol'] });
+  expect(keepCut({ ...run, called: ['pell' as const] }, people).called).toBeUndefined();
+  expect('called' in keepCut({ extra: [], catches: {} }, people)).toBe(false);
+});

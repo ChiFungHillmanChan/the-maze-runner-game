@@ -119,3 +119,12 @@ test('main.ts: a rollback stores the carried dawn save; a restart builds its sav
   expect(main).toMatch(/const stored = saveSlot\(kv, runSlot, next, marks\);\s+startRun\(runSlot, next\.seed, next, deathReload\(stored, marks, game\?\.saveWarned \?\? false, ending, roll\)\);/);
   expect(main).toContain('test: loadTest(kv).n');
 });
+
+test('beta 15e: a Husk following you is kept by a rollback (the dawn had it) and dropped by Back to day 1', () => {
+  const from = live();
+  from.story!.husks.called = ['ivo'];
+  const last: SaveData = { ...startSave(99, 'woman', 7), cycle: 3, story: { ...newStory(), test: 7 } };
+  last.story!.husks.called = ['ivo'];
+  expect(rollbackSave(last, from, null).story!.husks.called).toEqual(['ivo']);
+  expect(day1Save(from, 'crash').story!.husks.called).toBeUndefined();
+});

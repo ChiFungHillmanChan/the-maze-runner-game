@@ -63,3 +63,15 @@ describe('the duty board', () => {
     expect(at(buildTime(6, 1)).question).toBeNull();
   });
 });
+
+// Beta 15e: Remy (NPC_10) restored to a slot: his card says "Remy", with no duty, and is never cut.
+test("Remy's card: his name, no duty, never cuttable; his name on the reserves strip and the wait's banner", () => {
+  const p = newPeople(), r = rosterOf(p);
+  r.slots[4] = { who: 'remy', since: 3 };
+  expect(rosterCards(p, CUT_DAY, nameOf)[4]).toEqual({ slot: 4, id: null, kind: 'person', name: 'Remy', job: null, stamp: null, cuttable: false });
+  r.slots[4] = { who: 'hollis', since: 1 };
+  r.reserves.push('remy');
+  r.waiting = 'remy';
+  const view = dutyBoardView({ dev: newDev(), people: p, day: 4, now: absOf(4, 10), today: null, tonight: null, nameOf });
+  expect([view.roster.reserves, view.roster.waiting]).toEqual([['Remy'], 'Remy']);
+});

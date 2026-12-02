@@ -79,7 +79,7 @@ export interface DebugNight {
 
 const MODE_COLOR: Record<HuskMode, string> = {
   patrol: '#9be89b', investigate: '#ffd84a', chase: '#ff4a4a', search: '#ff9a3c', sniff: '#d68cff', flush: '#ff5cc8', stunned: '#7cc4ff', flee: '#4af0d8',
-  called: '#ffffff', raid: '#ff5cb4',
+  called: '#ffffff', raid: '#ff5cb4', struck: '#7cc4ff', reach: '#c9a46a',
 };
 /** A Husk frozen out of the player's range. */
 const FROZEN_COLOR = 'rgba(170, 170, 170, 0.55)';

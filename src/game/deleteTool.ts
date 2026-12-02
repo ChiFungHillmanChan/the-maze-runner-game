@@ -1,3 +1,4 @@
+import type { SleeperTarget } from '../story/sleeperShots';
 import type { TimePoint } from '../core/clock';
 import { BASE_SOLIDS } from '../core/baseLayout';
 import { segmentClear } from '../core/los';
@@ -39,6 +40,8 @@ export interface ToolHost {
   night: { views(): readonly HuskView[]; lookOf(id: number): { size: number }; sinkAway(id: number): void; readonly walls: Walls };
   /** Whose Husk `id` is this run (HuskSystem.ownerOf). */
   ownerOf(id: number): HuskOwner | null;
+  /** Beta 15e: `_cut/`'s sleepers in sight now (story/sleeperShots sleepersInSight; none above ground). */
+  sleepers?(): readonly SleeperTarget[];
   /** The people as they stand now (PeopleSystem.poses). */
   poses(): readonly { id: NpcId; x: number; z: number }[];
   /** The unnamed character's actor (CastSystem.isUnnamed): no name of their own to delete. */
@@ -121,6 +124,8 @@ export class ToolSystem implements RunSystem {
       if (h.isUnnamed(s.id) || isDeleted(h.tool, s.id) || !clear(s.x, s.z)) continue;
       out.push({ kind: 'person', id: s.id, x: s.x, z: s.z });
     }
+    // Beta 15e: the sleepers below, their line through `_cut/`'s walls checked already; aimed at as a Husk standing there.
+    for (const s of h.sleepers?.() ?? []) if (!isDeleted(h.tool, s.owner)) out.push({ kind: 'husk', id: s.husk, x: s.x, z: s.z, size: 1 });
     return out;
   }
 

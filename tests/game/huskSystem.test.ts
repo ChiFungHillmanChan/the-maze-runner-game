@@ -295,3 +295,40 @@ test("the story's learn cue reaches the Husk system through the host (Game: lear
   expect(game).toContain('this.husks.steal(input);');
   expect(game).toContain('this.husks.drawPlates(this.view.camera, paused || shot !== null || this.ui.journal.isOpen);');
 });
+
+// Beta 15e: a called Husk across a reload. Each dawn records who follows you; a run loaded with them has them rise
+// beside you at the night, following, and none of them by day.
+describe('a called Husk across a reload', () => {
+  test('onDawn writes the owners following you on the story block, and none once nobody follows', () => {
+    const r = nightRig();
+    expect(r.sys.callName(0, 'ivo')).toBe('right');
+    r.flow.dawn();
+    r.sys.onDawn!(2);
+    expect(r.parts.story.husks.called).toEqual(['ivo']);
+    r.flow.letGo(0);
+    r.sys.onDawn!(3);
+    expect(r.parts.story.husks.called).toBeUndefined();
+  });
+
+  test('loaded with one called: nothing by day; at the night it rises beside you, following; never one rescued since', () => {
+    const flow = new NightFlow(W, new THREE.Scene(), new THREE.Group(), { coreDoorOpen: false }, CONFIG.HUSKS.lights, () => [0, 1, 2]);
+    flow.god = true;
+    const story = newStory(), people = newPeople();
+    story.husks.called = ['cass', 'oren'];
+    setFlag(people, 'rescued.oren', 1);
+    const player = newPlayer(OUT);
+    const r = huskRig({ night: flow, player, story, people });
+    const DAY = { day: 2, phase: 'day' as const, t: 30 };
+    r.sys.step({ ...frame(player), tp: DAY });
+    expect(flow.following()).toEqual([]);
+    flow.sync(NIGHT);
+    r.sys.step(frame(player));
+    expect(flow.following()).toEqual([1]);
+    const h = flow.husks.find((x) => x.id === 1)!;
+    expect(Math.hypot(h.x - player.x, h.z - player.z)).toBeLessThan(CONFIG.CELL);
+    r.sys.step(frame(player)); // once only: let go later, it is not brought back again
+    flow.letGo(1);
+    r.sys.step(frame(player));
+    expect(flow.following()).toEqual([]);
+  });
+});

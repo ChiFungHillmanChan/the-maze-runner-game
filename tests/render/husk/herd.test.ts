@@ -942,7 +942,7 @@ describe('the view cull (Part B): a figure outside the drawing camera\'s cone, p
     expect(ups.length).toBeGreaterThan(3);
     expect(tried).toBeGreaterThan(1_000_000);
     expect(misses).toEqual([]);
-  }, 30_000); // a million points and more: its own limit, past the 5 s default it sits on when the machine is shared
+  }, 120_000); // a million points and more: its own limit, past the 5 s default it sits on when the machine is shared. Raised from 30 s: the sweep runs once per scene eye height, and the beta's twenty ending scenes added many (24 s alone at load 13).
 
   test('BR1: the sweep has teeth: a cone told 0.8 of the half-width fails it, and on every screen a spill 5% short does (it reaches the worst corner)', () => {
     expect(sweep({ narrow: 0.8, stop: 1 }).misses).toHaveLength(1);

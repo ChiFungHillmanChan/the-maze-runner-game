@@ -61,7 +61,7 @@ const point = new THREE.Vector3();
  * Where `p`'s name goes on a `w` × `h` view from `camera` (its matrices as last rendered), written into `out`: false,
  * and `out` untouched, when it gets none (off stage, out of range, behind the camera, off the view, or behind a building).
  */
-export function tagSpot(p: TagPose, camera: THREE.Camera, w: number, h: number, out: TagSpot): boolean {
+export function tagSpot(p: Pick<TagPose, 'x' | 'z' | 'onStage'>, camera: THREE.Camera, w: number, h: number, out: TagSpot): boolean {
   if (!p.onStage) return false;
   const m = camera.matrixWorld.elements, cx = m[12], cz = m[14];
   const dist = Math.hypot(p.x - cx, p.z - cz);
