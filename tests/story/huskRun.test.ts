@@ -72,3 +72,19 @@ test('P6: +10% a fix, three at most', () => {
   expect([0, 1, 2, 3, 4, 9].map(p6Speed).map((v) => Math.round(v * 100) / 100)).toEqual([1, 1.1, 1.2, 1.3, 1.3, 1.3]);
   expect(p6Speed(-1)).toBe(1);
 });
+
+// Beta 15e: a called Husk across a reload. The dawn save keeps the owners following you, leniently read.
+describe('called: who follows you, kept by the dawn save', () => {
+  test('read leniently: owners once each, anything else dropped; missing is none; a copy shares nothing', () => {
+    expect(readHuskRun({ called: ['ivo', 'bogus', 'ivo', 'you', 5, null] }).called).toEqual(['ivo', 'you']);
+    expect(readHuskRun({ extra: [] }).called).toBeUndefined();
+    expect(readHuskRun({ called: 'ivo' }).called).toBeUndefined();
+    expect(readHuskRun({ called: [] }).called).toBeUndefined();
+    const r = { ...newHuskRun(), called: ['cass' as const] };
+    const c = copyHuskRun(r);
+    expect(c.called).toEqual(['cass']);
+    c.called!.push('ivo');
+    expect(r.called).toEqual(['cass']);
+    expect('called' in copyHuskRun(newHuskRun())).toBe(false);
+  });
+});

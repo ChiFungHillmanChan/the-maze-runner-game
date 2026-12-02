@@ -1,5 +1,7 @@
 import type * as THREE from 'three';
+import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
+import { worldToCell } from '../core/grid';
 import { learnName, loadNames, saveNames, type NamesBook } from '../core/keep';
 import type { KV } from '../core/save';
 import { huskLook, nameIdOf, ownerOf, plateOf, type HuskOwner } from '../people/husks';
@@ -8,7 +10,7 @@ import { CALL_LOST, callTarget, ringPick, steer } from '../story/calling';
 import type { DevSave, LogKind } from '../story/devlog';
 import { LINE_SHOW, lineNow, newHuskLines, type LineHusk, type SpokenLine } from '../story/huskLines';
 import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, spokenHusk, type NameSource } from '../story/huskNames';
-import { catchOutcome, noteCatch, p6Speed, rollIn } from '../story/huskRun';
+import { calledBack, catchOutcome, noteCatch, p6Speed, riseBehind, rollIn } from '../story/huskRun';
 import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
 import { CALLED_REPLY, CALL_NONE, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
@@ -89,7 +91,11 @@ export class HuskSystem implements RunSystem {
   private readonly poses: PlatePose[] = [];
   private readonly text: PlateText = { plate: '', named: false, line: null, slow: false, flash: false };
 
+  /** Beta 15e: the owners following you when the save this run loaded was made, until the night brings them back. */
+  private pending: HuskOwner[];
+
   constructor(private readonly p: HuskParts) {
+    this.pending = [...(p.story.husks.called ?? [])];
     this.book = loadNames(p.kv);
     rollIn(p.story.husks, p.people);
     p.night.lookOf = (id) => huskLook(id, p.story.husks.extra);
@@ -229,8 +235,32 @@ export class HuskSystem implements RunSystem {
     return this.p.night.letGo(id);
   }
 
+  /**
+   * Beta 15e: each dawn (after the night's own, before the dawn's save) the owners following you go on the story block,
+   * with any a reload has not yet brought back, so the save keeps them.
+   */
+  onDawn(_cycle: number): void {
+    const owners: HuskOwner[] = [];
+    for (const id of this.p.night.following()) {
+      const o = this.ownerOf(id);
+      if (o !== null && !owners.includes(o)) owners.push(o);
+    }
+    for (const o of this.pending) if (!owners.includes(o)) owners.push(o);
+    if (owners.length > 0) this.p.story.husks.called = owners;
+    else delete this.p.story.husks.called;
+  }
+
+  /** Beta 15e: at the first night after a load, on the grid, the Husks that followed you rise beside you, following. */
+  private bringBack(f: StepFrame): void {
+    if (f.tp.phase !== 'night' || f.tp.t < CONFIG.NIGHTS.riseAt || worldToCell(f.player.x, f.player.z) < 0) return;
+    const at = riseBehind(f.player.x, f.player.z, f.player.yaw);
+    for (const id of calledBack(this.pending, this.p.people.story.flags, this.p.story.husks.extra)) this.p.night.follow(id, at.x, at.z);
+    this.pending = [];
+  }
+
   step(f: StepFrame): void {
     rollIn(this.p.story.husks, this.p.people); // anyone stage 04 cut at the night's build joins before the night rises
+    if (this.pending.length > 0) this.bringBack(f);
     this.now += f.dt;
     const views = this.p.night.views(), pl = f.player;
     // The old lines: the nearest Husk in range whose cooldown is over (one not following you, nor named).

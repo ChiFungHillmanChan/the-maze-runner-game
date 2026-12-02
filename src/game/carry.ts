@@ -63,6 +63,7 @@ export function rollbackSave(last: SaveData, live: SaveData, ending: BookId | nu
 export function day1Save(live: SaveData, ending: BookId): SaveData {
   const next = startSave(live.seed, live.body);
   const story = carried(next.story!, live);
+  delete story.husks.called; // beta 15e: a new day 1 has nobody following you
   if (ending === 'idle') story.idles = Math.min(99, story.idles + 1);
   // The dev's log goes on into a new pass of the same test: what it saw stays, tonight's notes do not (story/devlog).
   return { ...next, story: { ...story, opener: ending }, ...(live.dev ? { dev: day1Dev(live.dev) } : {}) };

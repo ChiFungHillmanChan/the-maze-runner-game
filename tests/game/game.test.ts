@@ -76,7 +76,7 @@ import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/se
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
 import type { DutyBoardView } from '../../src/story/dutyBoard';
-import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
+import { MID, SIDE_UNIT, anchorOf, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
@@ -6629,5 +6629,26 @@ describe("beta 15e: the delete tool on `_cut/`'s sleepers", () => {
     expect(g.story.tool.deleted.map((d) => d.who)).toEqual(['ivo']);
     expect(inBed(bed, g.people.story.flags, g.clock.timePoint())).toBe(false);
     expect(g.betaLog.dev.log.filter((e) => e.kind === 'delete').map((e) => e.subject)).toEqual(['ivo']);
+  });
+});
+
+describe('beta 15e: a called Husk across a reload', () => {
+  test("a Continue of a dawn that had Ivo's Husk following you: by day nobody follows; at the night it rises beside you, following", () => {
+    const save = startSave(5);
+    save.cycle = 2;
+    save.story!.husks.called = ['ivo'];
+    const r = rig({ save }), g = r.game;
+    r.tick(0);
+    r.tick();
+    expect(g.night.following()).toEqual([]);
+    const at = cellCenter(cellIdx(MID - 20, MID - 20));
+    Object.assign(g.player, { x: at.x, z: at.z, yaw: 0 });
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    expect(g.night.following()).toEqual([0]);
+    // The next dawn's save keeps it.
+    g.night.dawn();
+    g.husks.onDawn!(3);
+    expect(g.story.husks.called).toEqual(['ivo']);
   });
 });

@@ -654,6 +654,29 @@ export class NightFlow {
     return true;
   }
 
+  /**
+   * Beta 15e: Husk `id`, following you before a reload, rises at (x, z) beside you, already following (core 'called'):
+   * the one out tonight is moved there, or one not out is added. True when it is out following you after.
+   */
+  follow(id: number, x: number, z: number): boolean {
+    let i = this.husks.findIndex((h) => h.id === id);
+    if (i >= 0 && this.husks[i].mode === 'called') return true;
+    if (i < 0) {
+      const cell = worldToCell(x, z);
+      if (cell < 0 || !this.add(newHusk(id, cell))) return false;
+      i = this.husks.length - 1;
+    }
+    const h = this.husks[i];
+    h.x = x;
+    h.z = z;
+    callHusk(h);
+    this.rising[i] = CONFIG.HUSK.emerge;
+    this.frozen[i] = false;
+    this.meshes[i].body.visible = true;
+    this.meshes[i].emerge(h);
+    return true;
+  }
+
   /** Husk `id` called by a wrong name (§7.6): it lunges at the player at (x, z), WRONG_SPEED faster till dawn. */
   lunge(id: number, x: number, z: number): boolean {
     const i = this.husks.findIndex((h) => h.id === id);
