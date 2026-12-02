@@ -1,6 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
+// @ts-expect-error a plain .mjs build script, untyped
+import { isGlb, readBalance, runJobs } from '../../scripts/props/tripoRun.mjs';
 
 // The sources of the props: the prompts, the budget-capped generator, the ignored raw downloads, and the cleaned models.
 
@@ -27,17 +30,18 @@ test('every prompt names a part-4 object once, within its budget', () => {
 });
 
 test('the generator reads the key from the environment and never prints it', () => {
-  const src = readFileSync(join(PROPS, 'generate.mjs'), 'utf8');
-  expect(src).toContain('process.env.TRIPO_API_KEY');
-  // No console call whose arguments mention the key, by any name that holds it.
-  for (const line of src.split('\n').filter((l) => /console\.\w+\(/.test(l))) expect(line, line).not.toMatch(/KEY|apiKey|headers|Authorization/);
+  const gen = readFileSync(join(PROPS, 'generate.mjs'), 'utf8');
+  const run = readFileSync(join(PROPS, 'tripoRun.mjs'), 'utf8');
+  expect(gen).toContain('process.env.TRIPO_API_KEY');
+  // No console or log call whose arguments mention the key, by any name that holds it.
+  for (const line of [...gen.split('\n'), ...run.split('\n')].filter((l) => /(console\.\w+|\blog)\(/.test(l))) expect(line, line).not.toMatch(/KEY|apiKey|headers|Authorization/);
   // It refuses to run without a spending cap.
-  expect(src).toContain('--max-credits');
-  expect(src).toMatch(/Refusing to run without --max-credits/);
+  expect(gen).toContain('--max-credits');
+  expect(gen).toMatch(/Refusing to run without --max-credits/);
   // The balance is read and logged before and after each task.
-  expect(src).toMatch(/balance before \$\{before\.balance\} after \$\{after\.balance\}/);
-  expect(src).toMatch(/const before = await balance\(\)/);
-  expect(src).toMatch(/const after = await balance\(\)/);
+  expect(run).toMatch(/balance before \$\{before\.balance\} after \$\{after\.balance\}/);
+  expect(run).toMatch(/before = await balance\(\)/);
+  expect(run).toMatch(/after = await balance\(\)/);
 });
 
 test('no user path is named in the scripts', () => {
@@ -75,3 +79,126 @@ test('every cleaned file that exists is a GLB under its budget', () => {
     expect(statSync(join(CLEAN, f)).size, `${f} bytes`).toBeLessThan(600 * 1024);
   }
 });
+
+// The run loop against a stubbed service: the real API is never called.
+describe('the run loop fails safe', () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'props-run-')); dirs.push(d); return d; };
+
+  const GLB = Buffer.concat([Buffer.from('glTF'), Buffer.alloc(32)]);
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const jobs = [{ id: 'hoe', prompt: 'p' }, { id: 'bowl', prompt: 'p' }];
+
+  /** A stub service. `balances` is the sequence of balance replies; `taskReplies` the poll replies in turn. */
+  function stub(opts: { balances: unknown[]; poll?: (n: number) => Response | Promise<Response>; download?: () => Response }) {
+    const calls: string[] = [];
+    let b = 0;
+    let n = 0;
+    const fetchFn = async (url: string, init?: { method?: string }) => {
+      calls.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url.endsWith('/user/balance')) {
+        const reply = opts.balances[Math.min(b++, opts.balances.length - 1)];
+        return typeof reply === 'number' ? json({ code: 0, data: { balance: reply, frozen: 0 } }) : json(reply);
+      }
+      if (url.endsWith('/task') && init?.method === 'POST') return json({ code: 0, data: { task_id: `t${calls.filter((c) => c.startsWith('POST')).length}` } });
+      if (/\/task\/t\d+$/.test(url)) return opts.poll ? opts.poll(n++) : json({ code: 0, data: { status: 'success', output: { pbr_model: 'https://files.test/x.glb', rendered_image: 'https://files.test/x.webp' } } });
+      if (url.endsWith('.glb')) return opts.download ? opts.download() : new Response(GLB);
+      return new Response(Buffer.from('img'));
+    };
+    return { fetchFn, calls, posts: () => calls.filter((c) => c.startsWith('POST')).length };
+  }
+  const base = (dir: string, fetchFn: unknown, over: object = {}) => ({
+    jobs, headers: {}, cap: 100, estimate: 20, rawDir: dir, fetchFn, sleep: async () => {}, log: () => {}, pollLimit: 3, ...over,
+  });
+  const ledgerOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'ledger.json'), 'utf8'));
+
+  test('a happy run records each task, spends within the cap, and writes real GLBs', async () => {
+    const dir = tmp();
+    const s = stub({ balances: [100, 100, 80, 80, 60, 60] });
+    const r = await runJobs(base(dir, s.fetchFn));
+    expect(r).toMatchObject({ spent: 40, stopped: null });
+    expect(ledgerOf(dir).map((e: { id: string; cost: number }) => [e.id, e.cost])).toEqual([['hoe', 20], ['bowl', 20]]);
+    expect(isGlb(readFileSync(join(dir, 'hoe.glb')))).toBe(true);
+  });
+
+  test('the cap holds when a balance read returns garbage', async () => {
+    for (const garbage of [{ code: 1001, message: 'unauthorized' }, { data: { balance: 'lots' } }, { data: { balance: null } }, 'nope']) {
+      const dir = tmp();
+      // Garbage at the start: nothing is submitted.
+      let s = stub({ balances: [garbage] });
+      let r = await runJobs(base(dir, s.fetchFn));
+      expect(r.stopped, JSON.stringify(garbage)).toBe('error');
+      expect(s.posts()).toBe(0);
+      // Garbage as the "before" read of the first task: nothing is submitted.
+      s = stub({ balances: [100, garbage] });
+      r = await runJobs(base(tmp(), s.fetchFn));
+      expect(r.stopped).toBe('error');
+      expect(s.posts()).toBe(0);
+      // Garbage as the "after" read: the task's row stays, its cost is marked unknown, and no second task starts.
+      const dir2 = tmp();
+      s = stub({ balances: [100, 100, garbage] });
+      r = await runJobs(base(dir2, s.fetchFn));
+      expect(r.stopped).toBe('error');
+      expect(s.posts()).toBe(1);
+      expect(ledgerOf(dir2)).toMatchObject([{ id: 'hoe', task: 't1', status: 'success-unverified' }]);
+    }
+    expect(Number.isFinite((await readBalance(stub({ balances: [7] }).fetchFn, {})).balance)).toBe(true);
+    await expect(readBalance(async () => new Response('<html>502</html>', { status: 502 }), {})).rejects.toThrow(/HTTP 502/);
+    await expect(readBalance(async () => new Response('<html>ok</html>'), {})).rejects.toThrow(/not JSON/);
+  });
+
+  test('a throw mid-poll leaves a ledger row with the task id and stops the run', async () => {
+    const dir = tmp();
+    const s = stub({ balances: [100, 100], poll: () => { throw new TypeError('fetch failed'); } });
+    const r = await runJobs(base(dir, s.fetchFn));
+    expect(r.stopped).toBe('error');
+    expect(r.reason).toContain('t1');
+    expect(s.posts()).toBe(1); // it did not go on to pay for the bowl
+    expect(ledgerOf(dir)).toMatchObject([{ id: 'hoe', task: 't1', status: 'poll-error', before: 100 }]);
+  });
+
+  test('an HTML error body mid-poll is recorded the same way', async () => {
+    const dir = tmp();
+    const s = stub({ balances: [100, 100], poll: () => new Response('<html>Bad gateway</html>') });
+    const r = await runJobs(base(dir, s.fetchFn));
+    expect(r.stopped).toBe('error');
+    expect(ledgerOf(dir)[0]).toMatchObject({ task: 't1', status: 'poll-error' });
+  });
+
+  test('a poll timeout leaves a pending row and stops the run', async () => {
+    const dir = tmp();
+    const s = stub({ balances: [100, 100], poll: () => json({ code: 0, data: { status: 'running' } }) });
+    const r = await runJobs(base(dir, s.fetchFn));
+    expect(r.stopped).toBe('pending');
+    expect(s.posts()).toBe(1);
+    const row = ledgerOf(dir)[0];
+    expect(row).toMatchObject({ id: 'hoe', task: 't1', status: 'pending' });
+    expect(row.cost).toBeUndefined(); // not measured against a balance that may not be charged yet
+  });
+
+  test('a download that is not a GLB is refused, not kept, and stops the run', async () => {
+    for (const download of [() => new Response('<html>expired</html>'), () => new Response('denied', { status: 403 })]) {
+      const dir = tmp();
+      const s = stub({ balances: [100, 100, 80], download });
+      const r = await runJobs(base(dir, s.fetchFn));
+      expect(r.stopped).toBe('error');
+      expect(r.spent).toBe(20); // the paid-for task still counts against the cap
+      expect(existsSync(join(dir, 'hoe.glb'))).toBe(false);
+      expect(ledgerOf(dir)[0]).toMatchObject({ task: 't1', status: 'download-error', cost: 20 });
+      expect(s.posts()).toBe(1);
+    }
+    expect(isGlb(Buffer.from('<html>'))).toBe(false);
+    expect(isGlb(GLB_HEAD())).toBe(true);
+  });
+
+  test('the cap stops the run before a task that could pass it', async () => {
+    const dir = tmp();
+    const s = stub({ balances: [100, 100, 80, 80, 60, 60] });
+    const r = await runJobs(base(dir, s.fetchFn, { cap: 30 }));
+    expect(r).toMatchObject({ spent: 20, stopped: 'cap' });
+    expect(s.posts()).toBe(1);
+  });
+});
+
+function GLB_HEAD() { return Buffer.concat([Buffer.from('glTF'), Buffer.alloc(8)]); }
