@@ -152,16 +152,22 @@ export function nameOption(id: NpcId, flags: Readonly<Record<string, number>>, d
 
 /** The name option's index (after the strike's -1 and the end's END_INDEX): the session never sees it either. */
 const NAME_INDEX = -3;
+/** A question's index (S9's question lines, story/askLines; beta 15d). */
+const ASK_INDEX = -4;
+/** The node of a question's answer. */
+export const ASK_NODE = 'cast.ask';
 
 /**
  * A talk's opening as the beta shows it: the lead line ahead of the person's own (pause marks dropped), and the
- * strike option, then a name option (`name`'s text: nameOption), after their replies while the node holds fewer than
- * four (TALK_LIMITS.maxReplies). Their indexes are -1 and -3: the session never sees them (castPick takes them first).
+ * strike option, then a name option (`name`'s text: nameOption), then a question (`ask`'s text: askOption, beta 15d),
+ * after their replies while the node holds fewer than four (TALK_LIMITS.maxReplies). Their indexes are -1, -3 and -4: the
+ * session never sees them (castPick takes them first).
  */
-export function decorateOpening(view: TalkView, lead: string | null, strike: boolean, name: string | null = null): TalkView {
+export function decorateOpening(view: TalkView, lead: string | null, strike: boolean, name: string | null = null, ask: string | null = null): TalkView {
   const lines = lead === null ? view.lines : [plainLine(lead), ...view.lines];
   let replies = strike && view.replies.length < 4 ? [...view.replies, { text: S9['any.strike_opt'], index: -1 }] : view.replies;
   if (name !== null && replies.length < 4) replies = [...replies, { text: name, index: NAME_INDEX }];
+  if (ask !== null && replies.length < 4) replies = [...replies, { text: ask, index: ASK_INDEX }];
   return lines === view.lines && replies === view.replies ? view : { ...view, lines, replies };
 }
 
@@ -171,6 +177,14 @@ export const isNamePick = (view: TalkView, shown: number): boolean => view.repli
 /** A name option's answer: their line, and one reply that ends the talk. */
 export function nameView(id: NpcId, answer: string): TalkView {
   return { npc: id, node: NAME_NODE, lines: [plainLine(answer)], replies: [{ text: S9['unnamed.leave'], index: END_INDEX }] };
+}
+
+/** Whether reply `shown` of `view` is the question (castPick). */
+export const isAskPick = (view: TalkView, shown: number): boolean => view.replies[shown]?.index === ASK_INDEX;
+
+/** A question's answer: their line, and one reply that ends the talk. */
+export function askView(id: NpcId, answer: string): TalkView {
+  return { npc: id, node: ASK_NODE, lines: [plainLine(answer)], replies: [{ text: S9['unnamed.leave'], index: END_INDEX }] };
 }
 
 /** Whether reply `shown` of `view` is the strike option (castPick). */

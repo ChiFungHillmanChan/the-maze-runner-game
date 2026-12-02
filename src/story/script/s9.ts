@@ -30,6 +30,12 @@ export const S9 = Object.freeze({
   'dace.build': "Tonight it's {zone}. I can hear it already.",
   'dace.tape': 'Found it in the maze. Someone whispering. Take it, it scares me.',
   'dace.tape_ask': 'The tape?',
+  // Your questions that S9's question lines answer (added by gaps-loop).
+  'mara.lena_ask': "The box's password starts with your name?",
+  'pell.todo_ask': "Where's the exit?",
+  'hollis.camp_ask': 'Anything out there older than the base?',
+  'lio.drive_ask': 'Can you teach me to drive?',
+  'sol.leaves_ask': 'Know anything about the trees out there?',
   'tove.arrive': "Hi. I'm Tove. I think. Is that right?",
   'tove.copy.climb': 'I tried the wall. Like you.',
   'tove.copy.doors': 'I broke a door. Like you.',
