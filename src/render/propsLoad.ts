@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Aware } from './gfx/aware';
 import type { GraphicsValues } from './gfx/settings';
+import type { TextureUploader } from './gfx/surfaces';
 import { KIT_SLICE_MS, yieldToBrowser, type YieldNow } from './kitLoad';
 import { ATLAS_GRID, ROPE_CELL, decodePropsSteps, type PropId, type Props } from './propsFile';
 
@@ -59,6 +60,12 @@ export const ROPE_COLOUR = '#9a7a50';
  * on whether there is a map and not on which, so the swap compiles nothing and needs no needsUpdate. A decode that lands
  * after a newer build (or after dispose) is closed and dropped. Where there is no `document` (tests, node) the texture is
  * 1 x 1 and `size` still says what it would be.
+ *
+ * Uploading: the texture is marked for upload when it is built and once more when the last of its build's decodes has
+ * landed (drawn, failed or dropped), never once an image, so a frame that draws a tool meanwhile uploads it no more
+ * than twice a build. Given the renderer (uploadWith), it is uploaded then and there, off any tool's frame: at once,
+ * at once after each rebuild, and once its build's images are all in. The props have no other user, so without it
+ * the first frame to draw a tool would upload the whole atlas.
  */
 export class PropsAtlas implements Aware {
   readonly material: THREE.MeshStandardMaterial;
@@ -69,6 +76,10 @@ export class PropsAtlas implements Aware {
   private gen = 0;
   private gone = false;
   private warned = false;
+  /** What uploads the texture now (the renderer), once uploadWith has given it. */
+  private uploader: TextureUploader | null = null;
+  /** The current build's decodes not landed yet (drawn, failed or dropped). */
+  private landing = 0;
   private readonly cells = new Map<PropId, readonly [number, number, number]>();
   private readonly images: ReadonlyMap<PropId, Uint8Array>;
 
@@ -86,6 +97,16 @@ export class PropsAtlas implements Aware {
     return this.px;
   }
 
+  /**
+   * `uploader` (the renderer) uploads the texture from now on: at once (here), after each rebuild, and once each build's
+   * images are in. Nothing after dispose().
+   */
+  uploadWith(uploader: TextureUploader): void {
+    if (this.gone) return;
+    this.uploader = uploader;
+    this.upload();
+  }
+
   /** The graphics values changed: the atlas follows the texture size. Nothing after dispose(). */
   graphics(v: Readonly<GraphicsValues>): void {
     const px = sizeFor(v.textures);
@@ -96,6 +117,7 @@ export class PropsAtlas implements Aware {
     this.material.map = this.tex;
     old.dispose();
     this.decodeAll();
+    this.upload(); // the new size's blank now, off any tool's frame; its images once they are in
   }
 
   /** Frees the texture, the material and the canvas; a decode still pending is closed when it lands. */
@@ -106,6 +128,23 @@ export class PropsAtlas implements Aware {
     this.material.dispose();
     if (this.canvas) this.canvas.width = 0;
     this.canvas = this.ctx = null;
+  }
+
+  /** The texture uploaded now by the renderer given (uploadWith); three uploads only what changed since. A throw warns once. */
+  private upload(): void {
+    if (this.gone || this.uploader === null) return;
+    try {
+      this.uploader.initTexture(this.tex);
+    } catch (e) {
+      this.warnOnce('the hand tools\' atlas could not be uploaded', e);
+    }
+  }
+
+  /** One of build `gen`'s decodes has landed: once the last has, the texture is marked, and uploaded where it can be. */
+  private landed(gen: number): void {
+    if (this.gone || gen !== this.gen || --this.landing > 0) return;
+    this.tex.needsUpdate = true;
+    this.upload();
   }
 
   private warnOnce(why: string, e: unknown): void {
@@ -144,12 +183,17 @@ export class PropsAtlas implements Aware {
     return tex;
   }
 
-  /** Every image decoded from its JPEG bytes and drawn into the current canvas (nothing where there is none). */
+  /**
+   * Every image decoded from its JPEG bytes and drawn into the current canvas (nothing where there is none); once the
+   * last has landed, the texture is marked and uploaded (landed).
+   */
   private decodeAll(): void {
+    this.landing = 0;
     if (!this.ctx) return;
     const gen = this.gen;
     const fail = (e: unknown): void => this.warnOnce('a hand tool\'s image could not be decoded', e);
     if (typeof createImageBitmap !== 'function') return fail('no createImageBitmap');
+    this.landing = this.images.size;
     for (const [id, bytes] of this.images) {
       createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }))
         .then((bmp) => {
@@ -159,17 +203,17 @@ export class PropsAtlas implements Aware {
             bmp.close(); // drawn or not, it is not kept
           }
         })
-        .catch(fail);
+        .catch(fail)
+        .then(() => this.landed(gen));
     }
   }
 
-  /** Draws `bmp` to fill image `id`'s whole block of the current canvas (the uvs keep their own inset), and has the texture uploaded again. */
+  /** Draws `bmp` to fill image `id`'s whole block of the current canvas (the uvs keep their own inset); landed marks the texture. */
   private paint(id: PropId, bmp: ImageBitmap): void {
     const cell = this.cells.get(id);
     if (!cell || !this.ctx) return;
     const s = this.px / ATLAS_GRID;
     this.ctx.drawImage(bmp, cell[0] * s, cell[1] * s, cell[2] * s, cell[2] * s);
-    this.tex.needsUpdate = true;
   }
 }
 

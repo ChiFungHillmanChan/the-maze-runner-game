@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ROPE_CELL, decodeProps } from '../../src/render/propsFile';
 import { KIT_SLICE_MS } from '../../src/render/kitLoad';
@@ -192,6 +193,55 @@ test("the rope's cell [7, 7] is painted one flat rope colour at both sizes, over
   expect((r + g + b) / 3).toBeLessThan(170);
   // No object's block is the rope's: its image never lands there.
   for (const e of p.entries) expect([e.cell[0], e.cell[1]], e.id).not.toEqual([ROPE_CELL[0], ROPE_CELL[1]]);
+});
+
+test('given a renderer, the atlas uploads its texture at once, at once after a rebuild, and once more when the last decode of a build has landed, not per image', async () => {
+  const page = fakePage({ hold: true });
+  const p = props();
+  const atlas = new PropsAtlas(p, 'high');
+  const uploads: THREE.Texture[] = [];
+  const upload = vi.fn((t: THREE.Texture) => void uploads.push(t));
+  atlas.uploadWith({ initTexture: upload });
+  expect(uploads).toEqual([atlas.material.map]); // at once: the blank, with the rope's cell
+  const first = atlas.material.map!;
+  const version = first.version;
+  page.release();
+  await flush();
+  expect(page.draws).toHaveLength(p.entries.length);
+  expect(uploads).toEqual([first, first]); // the build's images all in: one upload, not one an image
+  expect(first.version).toBe(version + 1); // and marked once
+
+  atlas.graphics(values('low')); // a rebuild: the new texture at once, then once its images are in
+  const second = atlas.material.map!;
+  expect(uploads).toEqual([first, first, second]);
+  page.release();
+  await flush();
+  expect(uploads).toEqual([first, first, second, second]);
+
+  // A decode that fails still counts as landed: the build is uploaded once the rest are in.
+  const failing = fakePage({ fail: (n) => n === 0 });
+  const b = new PropsAtlas(p, 'high');
+  const bUploads: THREE.Texture[] = [];
+  b.uploadWith({ initTexture: (t) => void bUploads.push(t) });
+  await flush();
+  expect(failing.draws).toHaveLength(p.entries.length - 1);
+  expect(bUploads).toEqual([b.material.map, b.material.map]);
+
+  // Disposed: nothing is uploaded again.
+  atlas.dispose();
+  atlas.uploadWith({ initTexture: upload });
+  expect(upload).toHaveBeenCalledTimes(4);
+});
+
+test('with no renderer given, the texture is marked once when its build\'s images are in, for the draw that shows it', async () => {
+  const page = fakePage({ hold: true });
+  const p = props();
+  const atlas = new PropsAtlas(p, 'high');
+  const tex = atlas.material.map!, version = tex.version;
+  page.release();
+  await flush();
+  expect(page.draws).toHaveLength(p.entries.length);
+  expect(tex.version).toBe(version + 1);
 });
 
 test('the atlas starts at the size it is asked for, and the texture follows glTF: flipY off, sRGB', () => {

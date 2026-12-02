@@ -5,6 +5,7 @@ import type { TaskId } from '../people/tasks';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
 import { castsInTurn, type InTurn } from './gfx/shadowWarm';
+import type { TextureUploader } from './gfx/surfaces';
 import { tierCasts, type PersonHand } from './people';
 import type { PlayerWork } from './playerFigure';
 import { ATLAS_GRID, PROP_IDS, ROPE_CELL, type PropEntry, type PropId, type Props } from './propsFile';
@@ -122,7 +123,16 @@ const UP = new THREE.Vector3(0, 1, 0);
  * The tools in hand. `root` is an empty group until the props arrive (arrive): then it holds the one mesh, and it is
  * marked as hearing the atlas (makeAware), so the atlas follows the texture size in play. The scene hears an aware thing
  * only when it joins (gfx/aware's contract), so the run adds the root to its scene only after arrive. Its instances: one
- * per person in the people's hands' order, then yours, then the rope. A disposed one is done: nothing arrives after.
+ * per person in the people's hands' order, then yours, then the rope, then the warm instance. A disposed one is done:
+ * nothing arrives after.
+ *
+ * The warm instance (warmSlot): the rope's geometry at no size, shown in the batch's draw list for good. A warm draw
+ * (gfx/shadowWarm's depth, gfx/mainWarm's main pass: the compile the arrival asks for, a graphics change after) shows
+ * the mesh and draws what its list holds; three draws nothing, so builds no pipeline, for a BatchedMesh whose instances
+ * are all hidden, as for an InstancedMesh of none (which the warms give one). With it, every warm draw is a real draw of
+ * the batch, and none of it is seen: its triangles have no size. While no tool shows, the mesh is hidden (no frame draws
+ * it) and not culled per instance, so a warm draw draws the warm instance wherever its camera looks; while tools show,
+ * each is culled by its own sphere.
  */
 export class HeldThings {
   readonly root = new THREE.Group();
@@ -134,7 +144,10 @@ export class HeldThings {
   /** The geometry each instance shows now, so a frame sets one only when it changes. */
   private slotGeometry = new Int32Array(0);
   private readonly playerSlot: number;
-  private readonly ropeSlot: number;
+  /** The bell rope's instance. */
+  readonly ropeSlot: number;
+  /** The warm instance: the rope's geometry at no size, always in the draw list (see the class). */
+  private readonly warmSlot: number;
   /** The rope's own geometry, copied into the batch: freed with it. */
   private rope: THREE.BufferGeometry | null = null;
   /** The old tier the graphics values told (legacyTier): the people's shadows' (tierCasts). */
@@ -153,14 +166,17 @@ export class HeldThings {
   private readonly scale = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
 
+  /** `uploader` (the renderer) uploads the atlas as the props arrive, and after (PropsAtlas.uploadWith); null uploads nothing. */
   constructor(
     private readonly people: PeopleHands,
     private readonly player: PlayerHand,
     private readonly duty: PlayerTask,
+    private readonly uploader: TextureUploader | null = null,
   ) {
     this.root.name = 'held';
     this.playerSlot = people.hands.length;
     this.ropeSlot = people.hands.length + 1;
+    this.warmSlot = people.hands.length + 2;
   }
 
   /** The one mesh, once the props have arrived; null before. */
@@ -169,8 +185,17 @@ export class HeldThings {
   }
 
   /**
+   * Whether the last update showed instance `slot`'s thing in a frame: a person's tool at their CAST index, yours after
+   * them, then the rope (ropeSlot). For the dev views that wait for a tool to show.
+   */
+  showing(slot: number): boolean {
+    return this.batch !== null && this.batch.visible && slot < this.warmSlot && this.batch.getVisibleAt(slot);
+  }
+
+  /**
    * The props have come: the batch is built on the atlas's material, sized to the geometries present and the rope, every
-   * instance hidden; the root is marked as hearing `atlas` and the batch as hearing the graphics (for the tier). True
+   * hand and the rope hidden, the warm instance in its list; the root is marked as hearing `atlas` and the batch as
+   * hearing the graphics (for the tier), and the atlas is uploaded by the renderer given, before anything can show. True
    * when it built; false after dispose, on a second arrival, or when the batch cannot be built (one warning, nobody
    * holds anything, nothing throws). Add the root to the scene after, so the scene hears both.
    */
@@ -184,7 +209,7 @@ export class HeldThings {
         verts += g.getAttribute('position').count;
         indices += g.getIndex()?.count ?? 0;
       }
-      const slots = this.ropeSlot + 1;
+      const slots = this.warmSlot + 1;
       batch = new THREE.BatchedMesh(slots, verts, indices, atlas.material);
       for (const e of props.entries) {
         const g = props.geometry.get(e.id);
@@ -195,6 +220,8 @@ export class HeldThings {
       const ropeId = batch.addGeometry(rope);
       this.slotGeometry = new Int32Array(slots).fill(ropeId);
       for (let i = 0; i < slots; i++) batch.setVisibleAt(batch.addInstance(ropeId), false);
+      batch.setMatrixAt(this.warmSlot, this.m.makeScale(0, 0, 0));
+      batch.setVisibleAt(this.warmSlot, true);
     } catch (e) {
       batch?.dispose();
       rope.dispose();
@@ -204,13 +231,12 @@ export class HeldThings {
       return false;
     }
     batch.name = 'heldThings';
-    // Each tool is culled by its own sphere: the batch's one would be fitted once and go stale as people walk. Opaque
-    // and few: not sorted.
+    // Not culled whole: the batch's one sphere would be fitted once and go stale as people walk (each tool is culled by
+    // its own while tools show: update). Opaque and few: not sorted. Hidden till a tool shows (idle).
     batch.frustumCulled = false;
-    batch.perObjectFrustumCulled = true;
     batch.sortObjects = false;
-    batch.visible = false;
-    batch.castShadow = false;
+    this.batch = batch;
+    this.idle();
     this.depth = castsInTurn(batch, () => tierCasts(this.toldTier));
     makeAware(batch, {
       graphics: (v) => {
@@ -219,15 +245,20 @@ export class HeldThings {
     });
     makeAware(this.root, atlas);
     this.root.add(batch);
-    this.batch = batch;
     this.rope = rope;
+    if (this.uploader !== null) atlas.uploadWith(this.uploader); // now, not in the first frame a tool shows
     return true;
   }
 
-  /** Shows nothing until `compiled` settles (the compile the arrival asked for); a later hold takes over from this one. */
+  /**
+   * Shows nothing until `compiled` settles (the compile the arrival asked for): every hand and the rope hidden, the mesh
+   * too, the warm instance alone in its list, unculled, so the warm draws of that compile draw a real instance of the
+   * batch in the main pass and, where the people cast, in the depth pass. A later hold takes over from this one.
+   */
   holdUntil(compiled: PromiseLike<unknown>): void {
     const hold = ++this.holds;
     this.held = true;
+    this.idle();
     const release = (): void => {
       if (hold === this.holds) this.held = false;
     };
@@ -241,27 +272,43 @@ export class HeldThings {
    * the people view says it is drawn and fully animated at its own work, yours (heldByPlayer, from the duty's task and
    * step and the work your figure plays) while your body is shown, and the bell rope from the first ringer's fist to
    * BELL_ROPE. Run it after both figures' updates (their mixers and proportions), before the frame is drawn: it brings
-   * each fist's world matrix up to date. With nothing shown the mesh is hidden, so it costs no draw; it casts only where
-   * the people do (tierCasts) and once its depth is warmed. Before the props arrive it does nothing. It makes nothing:
-   * it runs every frame.
+   * each fist's world matrix up to date. With nothing shown the mesh is hidden, so it costs no draw, and not culled per
+   * instance (the warm instance's draw: see the class); with tools shown each is culled by its own sphere. It casts only
+   * where the people do (tierCasts) and once its depth is warmed. Before the props arrive, and while held (holdUntil), it
+   * does nothing. It makes nothing: it runs every frame.
    */
   update(): void {
     const batch = this.batch;
-    if (batch === null) return;
-    const open = !this.held, hands = this.people.hands;
+    if (batch === null || this.held) return;
+    const hands = this.people.hands;
     let shown = 0, roped = false;
     for (let i = 0; i < hands.length; i++) {
       const hand = hands[i];
-      const fist = open ? hand.fist : null, pose = fist === null ? null : hand.pose;
+      const fist = hand.fist, pose = fist === null ? null : hand.pose;
       shown += this.place(i, pose === null ? null : heldByPerson(pose), fist);
       if (pose !== null && !roped && pose.task === 'ring' && pose.gait === 'still') roped = this.placeRope(fist!);
     }
     const p = this.player;
-    shown += this.place(this.playerSlot, open ? heldByPlayer(this.duty.workTask, this.duty.workStep, p.working) : null, open ? p.fist : null);
+    shown += this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working), p.fist);
     if (roped) shown++;
     else batch.setVisibleAt(this.ropeSlot, false);
-    batch.visible = shown > 0;
-    batch.castShadow = shown > 0 && tierCasts(this.toldTier) && this.depth!.warmed;
+    const on = shown > 0;
+    batch.visible = on;
+    batch.perObjectFrustumCulled = on;
+    batch.castShadow = on && tierCasts(this.toldTier) && this.depth!.warmed;
+  }
+
+  /**
+   * Nothing shows: every hand and the rope hidden, the mesh too, its shadow off, and not culled per instance, so the warm
+   * instance (always in the list) is what a warm draw draws, wherever its camera looks.
+   */
+  private idle(): void {
+    const batch = this.batch;
+    if (batch === null) return;
+    for (let i = 0; i < this.warmSlot; i++) batch.setVisibleAt(i, false);
+    batch.visible = false;
+    batch.perObjectFrustumCulled = false;
+    batch.castShadow = false;
   }
 
   /** Instance `slot` holding `id` in `fist`, or hidden for none (or a thing the props file lacks): 1 if shown, else 0. */

@@ -39,6 +39,10 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import { LIFT_AT, LIFT_TIMES, LIFT_VIEWS } from '../../src/dev/shots';
+import { HELD_AT, HELD_VIEWS, heldEye, workMoment } from '../../src/dev/shots';
+import { PeopleSim } from '../../src/people/sim';
+import { TASK_SECONDS } from '../../src/people/work';
+import { BELL_ROPE } from '../../src/render/held';
 import { BOARD_VIEWS, THIRD_NOT_ASKED, TP_AT, TP_LEAD, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, filmStep, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
 import { PlayerFigure, STILL_SPEED, playerGait } from '../../src/render/playerFigure';
@@ -400,8 +404,10 @@ const tp = (): number => TP_VIEWS.length;
 const board = (): number => BOARD_VIEWS.length;
 /** The base detail's lift views, appended after the board's (LIFT_VIEWS). */
 const lift = (): number => LIFT_VIEWS.length;
-/** What Part B's blocks count their places from the end past: Part C's views, the guide's, the third-person views, the board's, then the lift's. */
-const afterB = (): number => partC() + guide() + tp() + board() + lift();
+/** The tools-in-hand views, appended after the lift's (HELD_VIEWS). */
+const held = (): number => HELD_VIEWS.length;
+/** What Part B's blocks count their places from the end past: Part C's views, the guide's, the third-person views, the board's, the lift's, then the held views. */
+const afterB = (): number => partC() + guide() + tp() + board() + lift() + held();
 /** What every block before Part B's counts its place from the end past. */
 const tail = (): number => partB() + afterB();
 const endingViews = ENDING_VIEWS as readonly ShotName[];
@@ -857,7 +863,7 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     const order = shotOrder(SHOTS);
     // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the third-person views, the ending's views
     expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([
-      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...BOARD_VIEWS, ...LIFT_VIEWS, ...ENDING_VIEWS,
+      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...BOARD_VIEWS, ...LIFT_VIEWS, ...HELD_VIEWS, ...ENDING_VIEWS,
     ]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
@@ -1529,7 +1535,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
       'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
       'ending-out', 'ending-back', 'ending-sky', 'story-programs',
     ]);
-    expect(SHOTS.slice(-afterB(), -guide() - tp() - board() - lift())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-afterB(), -guide() - tp() - board() - lift() - held())).toEqual(PART_C_VIEWS);
     expect(SHOTS.slice(-afterB() - WIND_VIEWS.length, -afterB())).toEqual(WIND_VIEWS); // Part B's last block just before
   });
 
@@ -1668,12 +1674,12 @@ describe("the guide's views: the Today card and its footprint trail by day in th
 
   test("they come after Part C's in SHOTS, the third-person views after them, are shot before the ending's views, and --only names the three alone", () => {
     expect(GUIDE_VIEWS).toEqual(['guide-day', 'guide-dusk', 'guide-night']);
-    expect(SHOTS.slice(-guide() - tp() - board() - lift(), -tp() - board() - lift())).toEqual(GUIDE_VIEWS);
+    expect(SHOTS.slice(-guide() - tp() - board() - lift() - held(), -tp() - board() - lift() - held())).toEqual(GUIDE_VIEWS);
     for (const v of GUIDE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     // scripts/shots.mjs --only guide-day,guide-dusk,guide-night: three planned (no leader, no ending view), in this order
     expect(shotOrder(shotsWanted('?shots=1&only=guide-day,guide-dusk,guide-night')!)).toEqual(GUIDE_VIEWS);
     expect(shotOrder(shotsWanted('?shots=1&only=guide-night,guide-day')!)).toEqual(['guide-day', 'guide-night']);
-    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - board() - tp() - guide(), -ENDING_VIEWS.length - lift() - board() - tp())).toEqual(GUIDE_VIEWS); // the ending's light comes after
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - held() - lift() - board() - tp() - guide(), -ENDING_VIEWS.length - held() - lift() - board() - tp())).toEqual(GUIDE_VIEWS); // the ending's light comes after
   });
 
   test("their clocks: noon on day 1; a third into day 2's dusk, before the gates begin to close; the views' night", () => {
@@ -1811,10 +1817,10 @@ describe('the third-person views (?view=third): your body on screen, shot only w
   test("the third-person views come before the base detail's (the board's, then the lift's), and each skips unless the page asked for view=third", async () => {
     const names = ['tp-wall', 'tp-orbit', 'tp-arrival', 'tp-trailer', 'tp-climb'];
     expect(TP_VIEWS).toEqual(names);
-    expect(SHOTS.slice(-5 - board() - lift(), -board() - lift())).toEqual(names);
+    expect(SHOTS.slice(-5 - board() - lift() - held(), -board() - lift() - held())).toEqual(names);
     for (const v of TP_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     // before the board's and the lift's views and the ending's light
-    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - board() - tp(), -ENDING_VIEWS.length - lift() - board())).toEqual(TP_VIEWS);
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - held() - lift() - board() - tp(), -ENDING_VIEWS.length - held() - lift() - board())).toEqual(TP_VIEWS);
     expect(shotsWanted('?shots=1&only=tp-climb,tp-wall')).toEqual(['tp-wall', 'tp-climb']);
     // Not asked: each throws its reason before it touches the run (here a game with nothing on it), and is skipped with it.
     expect(THIRD_NOT_ASKED).toBe('third person not asked for');
@@ -2070,15 +2076,15 @@ describe('the third-person views (?view=third): your body on screen, shot only w
 
 test('the board\'s views come after the third-person views and before the lift\'s, once each, shot before the ending\'s light (BOARD_VIEWS)', () => {
   expect(BOARD_VIEWS).toEqual(['board-near', 'board-far', 'chart-map']);
-  expect(SHOTS.slice(-board() - lift(), -lift())).toEqual([...BOARD_VIEWS]);
+  expect(SHOTS.slice(-board() - lift() - held(), -lift() - held())).toEqual([...BOARD_VIEWS]);
   expect(new Set(SHOTS).size).toBe(SHOTS.length);
-  expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - board(), -ENDING_VIEWS.length - lift())).toEqual([...BOARD_VIEWS]);
+  expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - held() - lift() - board(), -ENDING_VIEWS.length - held() - lift())).toEqual([...BOARD_VIEWS]);
 });
 
 describe("the lift's views (base detail, part 3): the car up with its crates by the hatch, and its last stretch up with the load lashed in", () => {
-  test('the lift views: appended last, shot in first person, standing in the clear by the hatch', () => {
+  test('the lift views: appended after the board\'s, shot in first person, standing in the clear by the hatch', () => {
     expect(LIFT_VIEWS).toEqual(['lift-close', 'lift-load']);
-    expect(SHOTS.slice(-lift())).toEqual(LIFT_VIEWS);
+    expect(SHOTS.slice(-lift() - held(), -held())).toEqual(LIFT_VIEWS);
     for (const v of LIFT_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     expect(shotsWanted('?shots=1&only=lift-load,lift-close')).toEqual(['lift-close', 'lift-load']);
     // Shot on any page: neither is behind thirdOnly.
@@ -2099,5 +2105,98 @@ describe("the lift's views (base detail, part 3): the car up with its crates by 
     expect(at(LIFT_TIMES.load)).toMatchObject({ load: true, crates: false });
     expect(at(LIFT_TIMES.close)).toMatchObject({ load: false, crates: true });
     expect(LIFT_TIMES.load).toBe(66); // the cage-rise view's moment, not the rise's end
+  });
+});
+
+describe('the tools in hand in pictures (R12): a farmer tending with the hoe, and the bell ringer with the rope', () => {
+  const ASPECT = 1512 / 945; // scripts/shots.mjs's size
+
+  test('the held views: appended last, once each, shot in first person on any page, before the ending\'s light', () => {
+    expect(HELD_VIEWS).toEqual(['held-farmer', 'held-ringer']);
+    expect(SHOTS.slice(-held())).toEqual(HELD_VIEWS);
+    for (const v of HELD_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - held(), -ENDING_VIEWS.length)).toEqual([...HELD_VIEWS]);
+    expect(shotsWanted('?shots=1&only=held-ringer,held-farmer')).toEqual(['held-farmer', 'held-ringer']);
+    const text = source('dev/shots.ts');
+    const body = text.slice(text.indexOf('function views('), text.indexOf('function frameReader('));
+    for (const v of HELD_VIEWS) expect(body).not.toMatch(new RegExp(`'${v}': thirdOnly`));
+  });
+
+  /** Where `who` stands at `tp` on a new sim of the benchmark's seed, as the view's jump places them. */
+  const poseAt = (who: string, tp: Parameters<PeopleSim['step']>[0]) => {
+    const sim = new PeopleSim(BENCH_SEED);
+    sim.step(tp, 0, { x: 1e6, z: 1e6 });
+    return sim.poses.find((p) => p.id === who)!;
+  };
+
+  test("each view's moment: its person standing at the task at the place, by day for the farmer, at the dusk bell for the ringer, at the beat it names", () => {
+    for (const name of HELD_VIEWS) {
+      const at = HELD_AT[name];
+      const tp = workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat);
+      expect(tp, name).not.toBeNull();
+      expect(tp!.day).toBe(at.from.day);
+      expect(tp!.phase).toBe(at.from.phase);
+      expect(tp!.t).toBeGreaterThanOrEqual(at.from.t);
+      expect(tp!.t).toBeLessThanOrEqual(at.from.t + at.span);
+      const p = poseAt(at.who, tp!);
+      expect(p, name).toMatchObject({ onStage: true, gait: 'still', task: at.task, place: at.place });
+      const loop = TASK_SECONDS[at.task];
+      const into = ((p.since! % loop) + loop) % loop;
+      expect(Math.abs(into - at.beat), `${name}: ${into} s into the loop`).toBeLessThanOrEqual(0.125);
+    }
+    expect(HELD_AT['held-farmer']).toMatchObject({ who: 'bram', task: 'tend', place: 'fields', from: { day: 1, phase: 'day' } });
+    expect(HELD_AT['held-ringer']).toMatchObject({ who: 'kit', task: 'ring', place: 'bellTower', from: { day: 1, phase: 'dusk', t: 0 } });
+    // None: a person who is never at that task in the span.
+    expect(workMoment(BENCH_SEED, 'bram', 'ring', 'fields', HELD_AT['held-farmer'].from, 20, 0)).toBeNull();
+  });
+
+  test('held-farmer: the eye 1.5 to 2.5 m from the farmer, at chest height (crouched), on open ground, his hands in the middle of the frame', () => {
+    const at = HELD_AT['held-farmer'];
+    const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
+    const eye = heldEye('held-farmer', p);
+    const dist = Math.hypot(eye.x - p.x, eye.z - p.z);
+    expect(dist).toBeGreaterThanOrEqual(1.5);
+    expect(dist).toBeLessThanOrEqual(2.5);
+    expect(at.crouch).toBe(true);
+    expect(CONFIG.CROUCH.eye).toBeGreaterThan(0.9);
+    expect(CONFIG.CROUCH.eye).toBeLessThan(1.4);
+    const hands = { x: p.x + Math.sin(p.yaw) * at.reach, z: p.z - Math.cos(p.yaw) * at.reach };
+    const seen = project(eye, ASPECT, hands.x, hands.z, at.hands, CONFIG.CROUCH.eye)!;
+    expect(seen).not.toBeNull();
+    expect(Math.abs(seen.nx)).toBeLessThan(0.1);
+    expect(Math.abs(seen.ny)).toBeLessThan(0.1);
+  });
+
+  test('held-ringer: her hands and the rope above them both in the frame, from open ground beside her', () => {
+    const at = HELD_AT['held-ringer'];
+    const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
+    const eye = heldEye('held-ringer', p);
+    expect(at.crouch).toBe(false);
+    const dist = Math.hypot(eye.x - p.x, eye.z - p.z);
+    expect(dist).toBeGreaterThanOrEqual(2);
+    expect(dist).toBeLessThanOrEqual(3.5);
+    const hands = { x: p.x + Math.sin(p.yaw) * at.reach, y: at.hands, z: p.z - Math.cos(p.yaw) * at.reach };
+    const inFrame = (x: number, y: number, z: number): boolean => {
+      const q = project(eye, ASPECT, x, z, y);
+      return q !== null && Math.abs(q.nx) < 0.9 && Math.abs(q.ny) < 0.9;
+    };
+    expect(inFrame(hands.x, hands.y, hands.z)).toBe(true);
+    // The rope from her hands up to its point on the tower: its lowest 2.5 m in the frame.
+    for (const k of [0.1, 0.2, 0.3]) {
+      expect(inFrame(hands.x + (BELL_ROPE.x - hands.x) * k, hands.y + (BELL_ROPE.y - hands.y) * k, hands.z + (BELL_ROPE.z - hands.z) * k), `${k} up the rope`).toBe(true);
+    }
+  });
+
+  test('both eyes stand on open ground, clear of every prop of the base', () => {
+    for (const name of HELD_VIEWS) {
+      const at = HELD_AT[name];
+      const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
+      const eye = heldEye(name, p);
+      for (const b of BASE_SOLIDS) expect(eye.x >= b.minX && eye.x <= b.maxX && eye.z >= b.minZ && eye.z <= b.maxZ, `${name} in a solid`).toBe(false);
+      for (const prop of BASE_PROPS) {
+        const f = footprint(prop);
+        expect(eye.x >= f.minX && eye.x <= f.maxX && eye.z >= f.minZ && eye.z <= f.maxZ, `${name} in ${prop.id}`).toBe(false);
+      }
+    }
   });
 });

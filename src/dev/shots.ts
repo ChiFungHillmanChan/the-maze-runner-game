@@ -13,12 +13,14 @@ import type { Game } from '../game/Game';
 import type { ChaseRig } from '../game/chase';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
 import { guidePath } from '../game/guidePath';
-import { CAST, type NpcId } from '../people/cast';
+import { CAST, castIndex, type NpcId } from '../people/cast';
 import { stationSpot, type StationId } from '../people/duties';
 import { COURSE } from '../people/runnerPlaces';
 import { PeopleSim } from '../people/sim';
 import type { PeopleState } from '../people/state';
 import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/tasks';
+import type { PlaceId } from '../people/places';
+import { TASK_BEATS, TASK_SECONDS, type Task } from '../people/work';
 import { EYE_LINE } from '../render/characters';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { GraphicsView } from '../render/gfx/controller';
@@ -92,6 +94,7 @@ export type ShotName =
   | 'tp-wall' | 'tp-orbit' | 'tp-arrival' | 'tp-trailer' | 'tp-climb'
   | 'board-near' | 'board-far' | 'chart-map'
   | 'lift-close' | 'lift-load'
+  | 'held-farmer' | 'held-ringer'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number];
 
@@ -331,6 +334,17 @@ export const BOARD_VIEWS = ['board-near', 'board-far', 'chart-map'] as const sat
 export const LIFT_VIEWS = ['lift-close', 'lift-load'] as const satisfies readonly ShotName[];
 
 /**
+ * The tools in hand in pictures (base detail part 4, R12), to check render/held's grip table by: each shot in first
+ * person on any page, on a held clock (heldAt) at a moment its person stands at that work (workMoment, HELD_AT).
+ * held-farmer is by day, a crouch's eye (chest height) 2 m from Bram tending the fields' row with the hoe, looking at
+ * his hands; held-ringer is Kit at the dusk bell, from beside her, her hands low in the frame and the rope running up
+ * the tower's face above them. Each waits for the tool, or the rope, to show in a frame (HeldThings.showing), and is
+ * skipped with its reason when nobody is at that work then or it never shows. Appended after LIFT_VIEWS.
+ */
+export const HELD_VIEWS = ['held-farmer', 'held-ringer'] as const satisfies readonly ShotName[];
+export type HeldView = (typeof HELD_VIEWS)[number];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -359,6 +373,7 @@ export const SHOTS: readonly ShotName[] = [
   ...TP_VIEWS,
   ...BOARD_VIEWS,
   ...LIFT_VIEWS,
+  ...HELD_VIEWS,
 ];
 
 /**
@@ -435,8 +450,8 @@ export interface Eye {
  * up, VIEW_FOV tall, `aspect` wide): its depth in front of the lens and its place in the frame, each -1..1 edge to edge;
  * null at or behind the lens. Pure; the shots tool's breakfast view is chosen by it.
  */
-export function project(eye: Eye, aspect: number, x: number, z: number, up: number): { depth: number; nx: number; ny: number } | null {
-  const dx = x - eye.x, dz = z - eye.z, y = up - CONFIG.PLAYER.eye;
+export function project(eye: Eye, aspect: number, x: number, z: number, up: number, eyeY: number = CONFIG.PLAYER.eye): { depth: number; nx: number; ny: number } | null {
+  const dx = x - eye.x, dz = z - eye.z, y = up - eyeY;
   const along = dx * Math.sin(eye.yaw) - dz * Math.cos(eye.yaw), side = dx * Math.cos(eye.yaw) + dz * Math.sin(eye.yaw);
   const depth = along * Math.cos(eye.pitch) + y * Math.sin(eye.pitch), rise = y * Math.cos(eye.pitch) - along * Math.sin(eye.pitch);
   if (depth < 0.1) return null;
@@ -1764,6 +1779,80 @@ export const LIFT_TIMES = {
 } as const;
 /** The lift's close-ups stand in the clear north-west quarter, off both cross paths, 7 m from the hatch (the origin). */
 export const LIFT_AT = { x: -4.5, z: -5.5 };
+
+/** A held view's person at their work, and where its eye stands (HELD_VIEWS). */
+export interface HeldAt {
+  readonly who: NpcId;
+  readonly task: Task;
+  readonly place: PlaceId;
+  /** From when the moment is looked for (workMoment), and for how many seconds after. */
+  readonly from: TimePoint;
+  readonly span: number;
+  /** The second into the task's loop the held clock stands at (people/work TASK_BEATS: the hoe at the ground, the rope at the bottom of its pull). */
+  readonly beat: number;
+  /** How far the eye stands from them (m), and at which turns from their front (rad, in order: the first on open ground wins). */
+  readonly dist: number;
+  readonly turns: readonly number[];
+  /** Whether the eye is a crouch's (CONFIG.CROUCH.eye: about a standing person's chest), or a standing one's. */
+  readonly crouch: boolean;
+  /** Where their hands are at that beat, about: `reach` m ahead of them, `hands` m up. */
+  readonly reach: number;
+  readonly hands: number;
+  /** The height the eye looks at, over the hands' spot: the hands themselves, or above them so the rope shows. */
+  readonly look: number;
+}
+
+/**
+ * held-farmer: Bram, the farmer on odd days, tends the fields' row on day 1's afternoon (from AFTERNOON_POINT), the
+ * hoe at the ground (tend's first beat); the eye 2 m off, from his side (his front is the bed). held-ringer: Kit, the
+ * lookout, pulls the dusk bell's rope from dusk's first second (people/work ring), at the bottom of a pull; the eye 3.2 m
+ * to her left along the tower's face (her front is the tower's door), its back to the low dusk sun in the west, looking
+ * above her hands so the rope's first metres show.
+ */
+export const HELD_AT: Readonly<Record<HeldView, HeldAt>> = {
+  'held-farmer': {
+    who: 'bram', task: 'tend', place: 'fields', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 60, beat: TASK_BEATS.tend[0],
+    dist: 2, turns: [1.2, -1.2, 1.6, -1.6, 0.8, -0.8, 2, -2, 2.4, -2.4], crouch: true, reach: 0.45, hands: 0.5, look: 0.5,
+  },
+  'held-ringer': {
+    who: 'kit', task: 'ring', place: 'bellTower', from: { day: 1, phase: 'dusk', t: 0 }, span: 7, beat: TASK_BEATS.ring[0],
+    dist: 3.2, turns: [-Math.PI / 2, Math.PI / 2, -1.9, 1.9, -2.3, 2.3], crouch: false, reach: 0.3, hands: 1.3, look: 2.1,
+  },
+};
+
+/**
+ * The first moment from `from`, a TRACK_STEP at a time for `span` s, at which `who` stands still on stage at `task` at
+ * `place` with its loop `beat` s in (within half a step), on a new sim of `seed`: where a view's jump to it puts them,
+ * whom its held clock keeps there (heldAt). Null when there is none. Pure.
+ */
+export function workMoment(seed: number, who: NpcId, task: Task, place: PlaceId, from: TimePoint, span: number, beat: number): TimePoint | null {
+  const sim = new PeopleSim(seed), loop = TASK_SECONDS[task];
+  for (let k = 0; k * TRACK_STEP <= span; k++) {
+    const tp: TimePoint = { ...from, t: from.t + k * TRACK_STEP };
+    sim.step(tp, k === 0 ? 0 : TRACK_STEP, { x: 1e6, z: 1e6 });
+    const p = sim.poses.find((q) => q.id === who);
+    if (!p?.onStage || p.gait !== 'still' || p.task !== task || p.place !== place || p.since === undefined) continue;
+    const into = ((p.since % loop) + loop) % loop;
+    if (Math.abs(into - beat) <= TRACK_STEP / 2) return tp;
+  }
+  return null;
+}
+
+/**
+ * Where held view `name`'s eye stands for `who` (where they stand, and their yaw): HELD_AT's distance out at its first
+ * turn from their front that is open ground, looking at their hands' spot at the view's look height, from a crouch's
+ * eye or a standing one's. Throws when no turn is open. Pure.
+ */
+export function heldEye(name: HeldView, who: { x: number; z: number; yaw: number }): Eye {
+  const at = HELD_AT[name], eyeY = at.crouch ? CONFIG.CROUCH.eye : CONFIG.PLAYER.eye;
+  const hx = who.x + Math.sin(who.yaw) * at.reach, hz = who.z - Math.cos(who.yaw) * at.reach;
+  for (const turn of at.turns) {
+    const a = who.yaw + turn, x = who.x + Math.sin(a) * at.dist, z = who.z - Math.cos(a) * at.dist;
+    if (!openGround(x, z)) continue;
+    return { x, z, yaw: yawToward(x, z, hx, hz), pitch: Math.atan2(at.look - eyeY, Math.hypot(hx - x, hz - z)) };
+  }
+  throw new Error(`no open ground ${at.dist} m from ${at.who} for ${name}`);
+}
 
 /** Day 7 at `t` s into the day, then you at LIFT_AT facing the hatch, the eye a little above level (the shaft's top in frame). */
 const liftAt = (t: number): View => async (game) => {
@@ -3332,8 +3421,32 @@ function views(): Record<ShotName, View> {
     // The lift's (LIFT_VIEWS): the car up with its crates by the hatch, and its last stretch up with the load lashed in.
     'lift-close': liftAt(LIFT_TIMES.close),
     'lift-load': liftAt(LIFT_TIMES.load),
+    // The tools in hand (HELD_VIEWS): the farmer's hoe by day, the ringer's rope at the dusk bell.
+    'held-farmer': heldView('held-farmer'),
+    'held-ringer': heldView('held-ringer'),
   };
 }
+
+/** How long a held view waits for its tool to show (the props file after the page's first frame, and its compile), in ms. */
+const HELD_WAIT_MS = 20_000;
+
+/**
+ * A held view (HELD_VIEWS): its moment (workMoment) on a held clock, the eye where heldEye puts it, then frames until
+ * the tool (the farmer's) or the rope (the ringer's) shows, and PROGRAM_FRAMES more. A throw names what was missing.
+ */
+const heldView = (name: HeldView): View => async (game) => {
+  const at = HELD_AT[name];
+  const tp = workMoment(game.seed, at.who, at.task, at.place, at.from, at.span, at.beat);
+  if (tp === null) throw new Error(`${at.who} is not at ${at.task} at the ${at.place} within ${at.span} s of ${JSON.stringify(at.from)}`);
+  return heldAt(tp, () => (g) => peopleAt(g, tp, async () => {
+    const eye = heldEye(name, onStage(g, at.who));
+    stand(g, eye.x, eye.z, eye.yaw, eye.pitch);
+    g.player.crouched = at.crouch;
+    const held = g.heldThings, slot = at.task === 'ring' ? held.ropeSlot : castIndex(at.who);
+    await until(() => held.showing(slot), HELD_WAIT_MS, `${at.task === 'ring' ? 'the rope' : 'the tool'} never showed in ${at.who}'s hand`);
+    await frames(PROGRAM_FRAMES);
+  }))(game);
+};
 
 /**
  * A view in the afternoon standing `back` m out from the front face of the prop `id`, at `along` m along it, looking

@@ -283,9 +283,9 @@ export class Game {
   readonly you: PlayerFigure;
   /**
    * The tools in hand (render/held): the people's and yours, one draw. In the scene only once the props file has come and
-   * the root hears its atlas; placed each frame after both figures' mixers, before the draw.
+   * the root hears its atlas; placed each frame after both figures' mixers, before the draw. The dev views read what it shows.
    */
-  private readonly heldThings: HeldThings;
+  readonly heldThings: HeldThings;
   /** Takes the run's props listener off the list (render/propsLoad onProps): a run freed before the file comes. */
   private dropProps: () => void = () => {};
   /** Whether the last step walked (a move asked for and let through), and the way: the player's yaw turned by the move's angle. */
@@ -520,12 +520,16 @@ export class Game {
       // The tools in hand: the people's from their view's hands, yours from your figure and the duty's step. When the props
       // file has come (at once, if a run before this one had it), arrive marks the root as hearing the atlas, and only then
       // does the root join the scene: the scene hears an aware thing as it joins (gfx/aware), and tells it the graphics in
-      // force. Nothing shows until the compile it asks for has built the batch's programs.
-      this.heldThings = new HeldThings(this.peopleSystem.view, this.you, this.duties);
+      // force. Nothing shows until the compile it asks for has built the batch's programs and its warm draws have drawn
+      // it; it is held before it joins, so a compile that throws leaves it held (the throw is the listener's, and logged),
+      // and nothing shows that no compile built. The renderer uploads the atlas at the arrival, not at a tool's first frame.
+      this.heldThings = new HeldThings(this.peopleSystem.view, this.you, this.duties, this.view.renderer);
       this.dropProps = onProps((props, atlas) => {
         if (!this.heldThings.arrive(props, atlas)) return;
+        let compiled!: (done: PromiseLike<unknown>) => void;
+        this.heldThings.holdUntil(new Promise<unknown>((settle) => (compiled = settle)));
         this.view.scene.add(this.heldThings.root);
-        this.heldThings.holdUntil(this.compileAll());
+        compiled(this.compileAll());
       });
       const life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,

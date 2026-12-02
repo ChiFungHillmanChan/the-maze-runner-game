@@ -9,15 +9,19 @@ import { CAST, type NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
 import type { TaskId } from '../../src/people/tasks';
 import { PROPORTIONS, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
-import { awareIn } from '../../src/render/gfx/aware';
+import { awareIn, makeAware, type Aware } from '../../src/render/gfx/aware';
+import { MainWarm } from '../../src/render/gfx/mainWarm';
+import { presetValues } from '../../src/render/gfx/settings';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { BELL_ROPE, GRIP, HAND, HeldThings, gripMatrix, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
 import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
 import { ATLAS_GRID, PROP_IDS, ROPE_CELL, decodeProps, type PropId, type Props } from '../../src/render/propsFile';
 import { PropsAtlas } from '../../src/render/propsLoad';
+import { createScene } from '../../src/render/scene';
 import { codeOnly } from '../codeOnly';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
+import { fakeRenderer } from './fakeRenderer';
 import { synthBody } from './synthBody';
 
 // The tools in hand: one BatchedMesh for every hand, an instance a hand and one for the bell rope, each frame put at its
@@ -67,15 +71,16 @@ function fist(scale = 1, at: [number, number, number] = [3, 1, -4]): THREE.Bone 
   return f;
 }
 
-/** Held things over `s`, the props arrived (the committed file's unless given), with the atlas. */
+/** Held things over `s`, the props arrived (the committed file's unless given), with the atlas; `uploads` what the renderer was given to upload. */
 function built(s = sources(), p: Props = props()) {
-  const held = new HeldThings(s.crowd, s.you, s.duty);
+  const uploads: THREE.Texture[] = [];
+  const held = new HeldThings(s.crowd, s.you, s.duty, { initTexture: (t) => void uploads.push(t) });
   const atlas = new PropsAtlas(p, 'high');
   expect(held.arrive(p, atlas)).toBe(true);
-  return { held, atlas, mesh: held.mesh!, ...s };
+  return { held, atlas, mesh: held.mesh!, uploads, ...s };
 }
 
-const PLAYER = CAST.length, ROPE = CAST.length + 1;
+const PLAYER = CAST.length, ROPE = CAST.length + 1, WARM = CAST.length + 2;
 const m4 = (): THREE.Matrix4 => new THREE.Matrix4();
 
 /** The held things' mesh in a scene under a casting sun, its depth warmed by the shadow warm, as a run's compile does on High. */
@@ -350,11 +355,14 @@ test('its room is sized from the geometries present when the props arrive, the r
   expect(mesh.unusedIndexCount).toBe(0);
   expect(mesh.geometry.getAttribute('position').count).toBe(verts);
   expect(mesh.geometry.getIndex()!.count).toBe(indices);
-  expect(mesh.maxInstanceCount).toBe(CAST.length + 2);
-  expect(mesh.instanceCount).toBe(CAST.length + 2);
-  // Culled each by its own sphere: the batch's one bounding sphere would be stale as people move. Opaque: not sorted.
+  // A hand each, yours, the rope, and the warm draws' instance (WARM).
+  expect(mesh.maxInstanceCount).toBe(CAST.length + 3);
+  expect(mesh.instanceCount).toBe(CAST.length + 3);
+  // While tools show, culled each by its own sphere: the batch's one bounding sphere would be stale as people move.
+  // While none does (the mesh hidden), not culled: a warm draw then draws the warm instance wherever its camera looks.
+  // Opaque: not sorted.
   expect(mesh.frustumCulled).toBe(false);
-  expect(mesh.perObjectFrustumCulled).toBe(true);
+  expect(mesh.perObjectFrustumCulled).toBe(false);
   expect(mesh.sortObjects).toBe(false);
 });
 
@@ -382,6 +390,136 @@ test('nothing shows until the compile the arrival asked for settles', async () =
   await compiled;
   held.update();
   expect(drawCost(held.root).draws).toBe(1);
+});
+
+/** BatchedMesh's draw list as its last onBeforeRender or onBeforeShadow left it: how many instances three draws. */
+const drawnOf = (b: THREE.BatchedMesh): number => (b as unknown as { _multiDrawCount: number })._multiDrawCount;
+
+/**
+ * A renderer for the warm draws (gfx/shadowWarm, gfx/mainWarm) that does what three's does with a BatchedMesh at a draw:
+ * the shadow pass, when its map is due, asks each shown caster's onBeforeShadow, and the main pass each shown mesh on a
+ * layer the camera sees its onBeforeRender, each making its draw list. `drawn` gets each pass's count for the batch.
+ */
+function warmRenderer(drawn: [string, number][]): THREE.WebGLRenderer {
+  let target: THREE.WebGLRenderTarget | null = null, scissorTest = false;
+  const shadowCamera = new THREE.OrthographicCamera(), depth = new THREE.MeshDepthMaterial();
+  const renderer = {
+    shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
+    getRenderTarget: () => target,
+    setRenderTarget: (t: THREE.WebGLRenderTarget | null) => void (target = t),
+    getScissorTest: () => scissorTest,
+    setScissorTest: (on: boolean) => void (scissorTest = on),
+    getScissor: (v: THREE.Vector4) => v,
+    setScissor: () => {},
+    getContext: () => ({ getError: () => 0 }),
+    render(scene: THREE.Scene, camera: THREE.Camera) {
+      const shadows = renderer.shadowMap.needsUpdate;
+      scene.traverseVisible((o) => {
+        const b = o as THREE.BatchedMesh;
+        if (!b.isBatchedMesh) return;
+        if (shadows && b.castShadow) {
+          b.onBeforeShadow(renderer as unknown as THREE.WebGLRenderer, b as unknown as THREE.Scene, camera, shadowCamera, b.geometry, depth, null as never);
+          drawn.push(['shadow', drawnOf(b)]);
+        }
+        if (b.layers.test(camera.layers)) {
+          b.onBeforeRender(renderer as unknown as THREE.WebGLRenderer, scene, camera, b.geometry, b.material as THREE.Material, null as never);
+          drawn.push(['main', drawnOf(b)]);
+        }
+      });
+    },
+  };
+  return renderer as unknown as THREE.WebGLRenderer;
+}
+
+test('inside the hold the warm draws draw the batch with one instance, at no size, and no frame draws it; out of it, the tools are culled as they show', async () => {
+  const { held, mesh, crowd } = built();
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), camera = new THREE.PerspectiveCamera();
+  sun.castShadow = true;
+  // The camera looks away from where the tools and the warm instance are: the warm draws draw it unculled all the same.
+  camera.position.set(500, 1, 500);
+  camera.lookAt(1000, 1, 1000);
+  camera.updateMatrixWorld();
+  scene.add(held.root, sun);
+  tell(held.root, HIGH); // the people cast: the depth is warmed too
+  let release!: () => void;
+  held.holdUntil(new Promise<void>((go) => (release = go)));
+  crowd.hands[0].fist = fist();
+  crowd.hands[0].pose = work('tend', 'fields');
+  held.update();
+  expect(mesh.visible).toBe(false); // no frame draws it while held
+  expect(drawCost(held.root).draws).toBe(0);
+  for (let i = 0; i < WARM; i++) expect(mesh.getVisibleAt(i), `instance ${i}`).toBe(false);
+  expect(mesh.getVisibleAt(WARM)).toBe(true);
+  expect(new THREE.Vector3().setFromMatrixColumn(mesh.getMatrixAt(WARM, m4()), 1).length()).toBe(0); // at no size: nothing shows
+
+  const drawn: [string, number][] = [];
+  const renderer = warmRenderer(drawn);
+  expect(new ShadowWarm().warm(renderer, scene, camera)).toBe(true);
+  expect(new MainWarm().warm(renderer, scene, camera, null)).toBe(true);
+  expect(drawn).toEqual([['shadow', 1], ['main', 1]]); // a real draw in each pass: each builds its pipeline
+  expect(mesh.visible).toBe(false); // the warm draws put it back
+  expect(mesh.castShadow).toBe(false);
+
+  release();
+  await flushHold();
+  held.update();
+  expect(drawCost(held.root)).toMatchObject({ draws: 1, casting: 1 }); // warmed: it casts at once
+  expect(mesh.getVisibleAt(0)).toBe(true);
+  expect(mesh.perObjectFrustumCulled).toBe(true); // tools showing: each culled by its own sphere
+  crowd.hands[0].fist = null;
+  held.update();
+  expect(mesh.visible).toBe(false);
+  expect(mesh.perObjectFrustumCulled).toBe(false); // none: a later warm draw (a graphics change) still draws one
+  expect(mesh.getVisibleAt(WARM)).toBe(true);
+});
+
+/** Lets a settled hold's release run (holdUntil hears its promise a microtask or two later). */
+const flushHold = async (): Promise<void> => {
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+};
+
+test("the atlas's texture is uploaded at the arrival, before the hold lets the tools show, so no tool's first frame uploads it", async () => {
+  const { held, atlas, uploads } = built();
+  expect(uploads).toEqual([atlas.material.map]);
+  let release!: () => void;
+  held.holdUntil(new Promise<void>((go) => (release = go)));
+  release();
+  await flushHold();
+  expect(uploads).toEqual([atlas.material.map]); // the release uploads nothing more: it was done before
+  // Without a renderer to upload with, nothing is uploaded and nothing throws.
+  const bare = new HeldThings(sources().crowd, sources().you, sources().duty);
+  expect(bare.arrive(props(), new PropsAtlas(props(), 'high'))).toBe(true);
+});
+
+test('props that come after the scene has told its first values: the root joins late, and the atlas and the batch hear each change after', () => {
+  const DEVICE = { touch: false, shortSide: 1080 };
+  vi.stubGlobal('window', { devicePixelRatio: 2, innerWidth: 800, innerHeight: 600, addEventListener: () => {}, removeEventListener: () => {} });
+  try {
+    const { renderer } = fakeRenderer({ parent: { clientWidth: 1920, clientHeight: 1080 } });
+    const kit = createScene(renderer, presetValues('high', DEVICE));
+    // The scene has walked its first aware thing and told it the values: the props have not come yet.
+    const first: string[] = [];
+    kit.scene.add(makeAware(new THREE.Group(), { graphics: (v) => void first.push(v.textures) }));
+    expect(first).toEqual(['high']);
+    const { held, atlas, mesh } = built();
+    const batch = mesh.userData.aware as Aware;
+    const heard = vi.spyOn(batch, 'graphics');
+    kit.scene.add(held.root);
+    expect(heard).toHaveBeenCalledTimes(1); // told the values in force as it joins
+    expect(atlas.size).toBe(2048);
+    kit.applyGraphics(presetValues('low', DEVICE), 1);
+    expect(atlas.size).toBe(1024);
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(heard.mock.calls[1][0].textures).toBe('low');
+    kit.applyGraphics(presetValues('high', DEVICE), 1);
+    expect(atlas.size).toBe(2048);
+    expect(heard).toHaveBeenCalledTimes(3);
+    held.root.removeFromParent();
+    held.dispose();
+    kit.dispose();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 // ---- the bell rope
@@ -510,7 +648,7 @@ test('update allocates nothing', () => {
   // What it does itself, in every method a frame runs, and the tables it reads: nothing made.
   const proto = HeldThings.prototype as unknown as Record<string, unknown>;
   for (const [name, fn] of [
-    ['update', proto.update], ['place', proto.place], ['placeRope', proto.placeRope], ['metres', proto.metres],
+    ['update', proto.update], ['place', proto.place], ['placeRope', proto.placeRope], ['metres', proto.metres], ['idle', proto.idle],
     ['heldByPerson', heldByPerson], ['heldByPlayer', heldByPlayer],
   ] as const) {
     const text = codeOf(fn);
@@ -529,6 +667,12 @@ test("the run makes the held things, adds them to the scene only once they are a
   expect(arrive).toBeGreaterThan(0);
   const join = game.indexOf('scene.add(this.heldThings.root)');
   expect(join).toBeGreaterThan(arrive);
+  // Held before it joins: a compile that throws leaves it held, so nothing shows that no compile built.
+  const hold = game.indexOf('this.heldThings.holdUntil(');
+  expect(hold).toBeGreaterThan(arrive);
+  expect(hold).toBeLessThan(join);
+  // The renderer uploads the atlas (TextureUploader).
+  expect(game).toMatch(/new HeldThings\(this\.peopleSystem\.view, this\.you, this\.duties, this\.view\.renderer\)/);
   expect(game.indexOf('onProps(')).toBeGreaterThan(0);
   expect(game.indexOf('onProps(')).toBeLessThan(arrive);
   // The frame: your figure, then the systems' draws (the people's mixers), then the held things, then the draw.
