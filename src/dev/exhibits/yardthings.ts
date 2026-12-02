@@ -7,7 +7,7 @@ import type { Exhibit } from '../exhibit';
 
 // The yard's things (Task 7), every one at its own place in the base: the fire ring and its seats, the hatch's curb and
 // headframe, the pen, the duty board, the woodpile, the herb bed, the fields' edging and the bedroll (alone: the shelter
-// is Task 6's). Built with the solid kit into three meshes (wood, stone, plaster), on the session's building sets. This
+// is Task 6's). Built with the solid kit into four meshes (wood, stone, plaster, and the hatch lamp's glass), on the session's building sets. This
 // file looks at the campfire from 8 m off; the yardthings-* files look at the others from near, with the same build.
 
 /** All of it, as the base will draw it: one mesh per slot. Built when called, never at import. */
