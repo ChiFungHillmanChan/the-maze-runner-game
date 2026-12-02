@@ -10,6 +10,8 @@
     "bake": "npm run bake:people && npm run bake:kit",
     "bake:people": "node scripts/bake-people.mjs",
     "bake:kit": "node scripts/bake-kit.mjs",
+    "props:generate": "node scripts/props/generate.mjs",
+    "props:clean": "node scripts/props/clean.mjs",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
