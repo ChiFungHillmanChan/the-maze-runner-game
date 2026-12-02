@@ -2,6 +2,7 @@ import type { Beat, PropView, StoryUse } from '../beat';
 import { absOf, buildTime, ctOf } from '../devlog';
 import { GATE_PAIRS, WHEEL_REACH, newNorthGate, stepGate, turnWheel, wheelSpot } from '../northGate';
 import { LOOP_UI } from '../script/s18loop';
+import { mementosBeat } from './mementos';
 import { doneOn } from '../todos';
 
 // The daily loop's beats (beta 15d): night 2's ten things waking under the base centre (§5.1 day 2's second line: you
@@ -58,7 +59,7 @@ export function northGateBeat(): Beat {
   };
 }
 
-/** The loop's beats, in their order in makeBeats. */
+/** The loop's beats, in their order in makeBeats: the mementos are beats/mementos'. */
 export function makeLoopBeats(): Beat[] {
-  return [stirBeat(), northGateBeat()];
+  return [stirBeat(), northGateBeat(), mementosBeat()];
 }

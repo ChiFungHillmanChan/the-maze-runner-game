@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { GATE_PAIRS, wheelSpot } from '../../src/story/northGate';
-import { northGateBeat } from '../../src/story/beats/loop';
+import { makeLoopBeats, northGateBeat } from '../../src/story/beats/loop';
+import { mementoSpots } from '../../src/story/mementos';
+import { releaseClean, variantFacts } from '../../src/story/endingVariants';
 import { doneOn } from '../../src/story/todos';
 import { wallsAt } from '../../src/core/timeline';
 import { LEAD_FAR } from '../../src/story/lead';
@@ -32,7 +34,7 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { applyTrust, hasFlag, setFlag } from '../../src/people/state';
-import { newDev, zeroTodoDays } from '../../src/story/devlog';
+import { PHASE_START, newDev, zeroTodoDays } from '../../src/story/devlog';
 import { type Beat, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
 import { F, MISSION_IDS, memoryId, mission, type BookId, type MissionId, type SceneId } from '../../src/story/ids';
 import { suggestName } from '../../src/story/names';
@@ -6336,6 +6338,81 @@ describe('beta 15d: the patches that change the world', () => {
     }
     expect(doneOn(g.betaLog.dev, 'todo.2.a', 2)).toBe(true);
     expect(g.betaLog.dev.log.filter((e) => e.kind === 'todo' && e.subject === 'todo.2.a')).toHaveLength(1);
+  });
+
+  test('TODO 4 by hand, and the clean Release proved: days 1 to 6 each with a TODO done through the run, Humanity never past 4, the day-6 cut', () => {
+    fakes.story.make = () => makeLoopBeats(); // the wheel and the mementos; the rest of the story has no TODO
+    const r = rig(), g = r.game, dev = g.betaLog.dev;
+    r.tick(0);
+    const ticks = (n: number, ms = 100): void => { for (let i = 0; i < n; i++) r.tick(ms); };
+    const press = (): void => {
+      r.input.next = { interact: true };
+      r.tick();
+      r.tick();
+    };
+    const todos = (): string[] => dev.log.filter((e) => e.kind === 'todo').map((e) => `${e.day}:${e.subject}`);
+    // Day 1: in your room as 18:00 strikes.
+    g.clock.jumpTo({ day: 1, phase: 'day', t: PHASE_START.dusk - 1 });
+    Object.assign(g.player, { x: ROOM_WAKE.x, z: ROOM_WAKE.z });
+    r.input.next = { lookDX: 1 }; // the test's start: any input
+    ticks(25);
+    // Day 2: the wheel, five times there and back.
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    const w = wheelSpot(g.world);
+    Object.assign(g.player, { x: w.x, z: w.z + 1, yaw: 0 });
+    ticks(2);
+    for (let i = 0; i < 2 * GATE_PAIRS; i++) {
+      press();
+      ticks(30);
+    }
+    // Day 3: out at night, seen by a Husk, back.
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    ticks(2);
+    const still = vi.spyOn(g.night, 'step').mockReturnValue('none');
+    const out = cellCenter(g.world.vaults[0].cell);
+    Object.assign(g.player, { x: out.x, z: out.z });
+    ticks(2);
+    g.night.husks[0]!.mode = 'chase';
+    ticks(2);
+    g.night.husks[0]!.mode = 'patrol';
+    Object.assign(g.player, { x: 0, z: 4 });
+    ticks(2);
+    still.mockRestore();
+    // Day 4: five mementos back on their landmarks.
+    g.clock.jumpTo({ day: 4, phase: 'day', t: 50 });
+    ticks(2);
+    const spots = mementoSpots(g.world);
+    for (let i = 0; i < 5; i++) {
+      const { lies, place } = spots[i];
+      Object.assign(g.player, { x: lies.x, z: lies.z, yaw: Math.atan2(place.x - lies.x, -(place.z - lies.z)) });
+      ticks(2);
+      expect(r.ui.use, `take ${i}`).toMatchObject({ kind: 'story', use: 'mementoTake' });
+      press();
+      expect(r.ui.use, `put ${i}`).toMatchObject({ kind: 'story', use: 'mementoPut' });
+      press();
+    }
+    // Day 5: the outer vault's door and back.
+    g.clock.jumpTo({ day: 5, phase: 'day', t: 50 });
+    Object.assign(g.player, { x: 0, z: 4 });
+    ticks(2);
+    const outer = g.world.vaults.map((v) => cellCenter(v.cell)).sort((a, b) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z))[0];
+    Object.assign(g.player, outer);
+    ticks(2);
+    Object.assign(g.player, { x: 0, z: 4 });
+    ticks(2);
+    // Day 6: the cut on the board.
+    g.clock.jumpTo({ day: 6, phase: 'day', t: 30 });
+    ticks(2);
+    g.duties.use({ kind: 'board' }, { tp: g.clock.timePoint() } as StepFrame);
+    const board = r.ui.missionBoard;
+    board.onCut(board.view!.roster.cards.find((c) => c.cuttable)!.id!);
+    board.clickClose();
+    ticks(2);
+    expect(todos()).toEqual(['1:todo.1.b', '2:todo.2.a', '3:todo.3.a', '4:todo.4.a', '5:todo.5.a', '6:todo.6.a']);
+    expect(zeroTodoDays(dev, 7)).toEqual([]);
+    const facts = variantFacts(dev, rosterOf(g.people), null, false);
+    expect(humanityOf(dev).reached.o).toBe(0);
+    expect(releaseClean(facts)).toBe(true);
   });
 
   test('§6 lead: a chasing Husk on a person, kept chasing you till it is far from them, is a lead and +2 Humanity', () => {
