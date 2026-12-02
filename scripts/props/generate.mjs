@@ -48,7 +48,8 @@ if (!apiKey) fail('No Tripo key: set TRIPO_API_KEY in the environment or in the 
 const headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The loop lives in tripoRun.mjs: it records each task's id at once, stops on any error or timeout, and checks every download.
+// The loop lives in tripoRun.mjs: it records each task's id at once, stops on any error or timeout, checks every download,
+// and will not start while the ledger holds an unresolved row for a prop asked for.
 const result = await runJobs({ jobs, headers, cap, estimate: ESTIMATE, rawDir, sleep });
 console.log(`this run spent ${result.spent} credits`);
 // A cap stop is a normal end; an error or a pending task needs a human to look at assets/props/raw/ledger.json.

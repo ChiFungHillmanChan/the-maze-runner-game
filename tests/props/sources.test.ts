@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -190,6 +190,67 @@ describe('the run loop fails safe', () => {
     }
     expect(isGlb(Buffer.from('<html>'))).toBe(false);
     expect(isGlb(GLB_HEAD())).toBe(true);
+  });
+
+  test('a submit the service accepts (code 0) with no task id stops the run as an error, recorded, and pays for nothing more', async () => {
+    for (const made of [{ code: 0, data: {} }, { code: 0 }, { code: 0, data: { task_id: '' } }]) {
+      const dir = tmp();
+      const s = stub({ balances: [100, 100, 80] });
+      const fetchFn = async (url: string, init?: { method?: string }) =>
+        url.endsWith('/task') && init?.method === 'POST' ? (await s.fetchFn(url, init), json(made)) : s.fetchFn(url, init);
+      const r = await runJobs(base(dir, fetchFn));
+      expect(r.stopped, JSON.stringify(made)).toBe('error');
+      expect(r.reason).toMatch(/no task id/);
+      expect(s.posts()).toBe(1); // it did not go on to pay for the bowl
+      expect(ledgerOf(dir)).toMatchObject([{ id: 'hoe', status: 'submit-error' }]);
+    }
+    // A refusal (code not 0) made no task: it is recorded and the run goes on, as before.
+    const dir = tmp();
+    const s = stub({ balances: [100, 100, 100, 100, 80, 80] });
+    let first = true;
+    const fetchFn = async (url: string, init?: { method?: string }) => {
+      if (url.endsWith('/task') && init?.method === 'POST' && first) {
+        first = false;
+        return json({ code: 2010, message: 'prompt refused' });
+      }
+      return s.fetchFn(url, init);
+    };
+    const r = await runJobs(base(dir, fetchFn));
+    expect(r.stopped).toBeNull();
+    expect(ledgerOf(dir).map((e: { id: string; refused?: unknown; status?: string }) => [e.id, e.refused !== undefined, e.status])).toEqual([
+      ['hoe', true, undefined], ['bowl', false, 'success'],
+    ]);
+  });
+
+  test('a run refuses to start while the ledger holds an unresolved row for a prop it is asked to make', async () => {
+    const write = (dir: string, rows: object[]) => writeFileSync(join(dir, 'ledger.json'), JSON.stringify(rows));
+    const unresolved = [
+      { id: 'hoe', task: 't9', status: 'pending' }, { id: 'hoe', task: 't9', status: 'submitted' }, { id: 'hoe', task: 't9', status: 'running' },
+      { id: 'hoe', task: 't9', status: 'poll-error' }, { id: 'hoe', status: 'submit-error' }, { id: 'hoe', task: 't9', status: 'download-error' },
+      { id: 'hoe', task: 't9', status: 'success-unverified' }, { id: 'bowl', task: 't9' },
+    ];
+    for (const row of unresolved) {
+      const dir = tmp();
+      write(dir, [{ id: 'bowl', task: 't1', status: 'success', cost: 20 }, row]);
+      const s = stub({ balances: [100] });
+      const r = await runJobs(base(dir, s.fetchFn));
+      expect(r.stopped, JSON.stringify(row)).toBe('error');
+      expect(r.reason).toMatch(/unresolved/);
+      expect(r.reason).toContain(row.id);
+      expect(s.calls, JSON.stringify(row)).toEqual([]); // not even the balance is read: nothing is spent
+      expect(ledgerOf(dir)).toHaveLength(2); // the ledger as it was
+    }
+    // Resolved rows (a final state, a refusal, or marked resolved by hand once checked), or an unresolved row for a prop
+    // not asked for: the run goes ahead.
+    const dir = tmp();
+    write(dir, [
+      { id: 'hoe', task: 't1', status: 'success', cost: 20 }, { id: 'bowl', task: 't2', status: 'failed', cost: 0 },
+      { id: 'hoe', refused: { code: 2010 } }, { id: 'bowl', task: 't3', status: 'download-error', resolved: true },
+      { id: 'axe', task: 't4', status: 'pending' },
+    ]);
+    const s = stub({ balances: [100, 100, 80, 80, 60, 60] });
+    const r = await runJobs(base(dir, s.fetchFn));
+    expect(r).toMatchObject({ spent: 40, stopped: null });
   });
 
   test('the cap stops the run before a task that could pass it', async () => {

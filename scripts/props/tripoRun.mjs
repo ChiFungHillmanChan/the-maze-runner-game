@@ -3,12 +3,26 @@
 // - a task's id is written to the ledger the moment the service gives it, before anything else can go wrong;
 // - any error, a poll that times out, an unreadable balance or a bad download records what is known and STOPS the run
 //   (it never goes on to pay for the next task);
-// - a balance that is not a finite number aborts at once, so the cap can never be defeated by NaN.
+// - a balance that is not a finite number aborts at once, so the cap can never be defeated by NaN;
+// - a submit the service accepts (code 0) with no task id is an error too: a task may exist and be billed;
+// - it will not start while the ledger holds an unresolved row for a prop it is asked to make (R1): a rerun over a task
+//   whose end is unknown could pay for the same model twice.
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const API = 'https://api.tripo3d.ai/v2/openapi';
 const TERMINAL = ['success', 'failed', 'cancelled', 'banned', 'expired'];
+
+/**
+ * Whether a ledger row is settled: a refusal (no task was made), a task in a final state (TERMINAL), or a row a human
+ * marked `resolved: true` once they had checked it against the service's task list. Anything else (submitted, pending,
+ * still running, an *-error, an *-unverified, no status) is unresolved.
+ */
+function settled(row) {
+  if (row?.resolved === true) return true;
+  if (row?.refused !== undefined && row?.task === undefined) return true;
+  return TERMINAL.includes(row?.status);
+}
 
 /** A GLB starts with the ASCII bytes "glTF". */
 export function isGlb(bytes) {
@@ -46,6 +60,12 @@ export async function runJobs({ jobs, headers, cap, estimate, rawDir, fetchFn = 
   };
 
   let spent = 0;
+  const asked = new Set(jobs.map((j) => j.id));
+  const open = ledger.filter((row) => asked.has(row?.id) && !settled(row));
+  if (open.length > 0) {
+    const rows = open.map((row) => `${row.id} (task ${row.task ?? 'unknown'}, ${row.status ?? 'no status'})`).join('; ');
+    return stop('error', `the ledger has unresolved rows: ${rows}. Check each against the service's task list and the balance, then set its status to the task's final state or add "resolved": true, before a rerun`);
+  }
   let start;
   try {
     start = await balance();
@@ -82,7 +102,13 @@ export async function runJobs({ jobs, headers, cap, estimate, rawDir, fetchFn = 
       return stop('error', `${job.id}: the submit call failed (${e.message}); a task may or may not exist, check the service's task list and the balance`);
     }
     const task = made?.data?.task_id;
-    if (made?.code !== 0 || !task) {
+    if (made?.code === 0 && !task) {
+      // Accepted, but with no id to follow: a task may exist and be billed. Never go on to pay for the next.
+      ledger.push({ id: job.id, status: 'submit-error', error: 'accepted (code 0) with no task id', made, before: before.balance, at: new Date().toISOString() });
+      save();
+      return stop('error', `${job.id}: the service accepted the task (code 0) but gave no task id; a task may exist and be billed, check the service's task list and the balance`);
+    }
+    if (made?.code !== 0) {
       log(`${job.id}: REFUSED ${JSON.stringify(made).slice(0, 300)}`);
       ledger.push({ id: job.id, refused: made, at: new Date().toISOString() });
       save();
