@@ -37,6 +37,11 @@ test('poses', () => {
   expect(vaultDoorPoseAt(v0, { day: 2, phase: 'night', t: 55 })).toBe(1); expect(vaultDoorPoseAt(v0, { day: 2, phase: 'night', t: 61 })).toBe(0);
   expect(vaultDoorPoseAt(v0, { day: 2, phase: 'night', t: 120 })).toBe(1); expect(vaultDoorPoseAt(v0, { day: 3, phase: 'night', t: 100 })).toBe(1);
   expect(vaultWarningAt(v0, { day: 2, phase: 'night', t: 102 })).toBe(true); expect(vaultWarningAt(v0, { day: 2, phase: 'night', t: 97 })).toBe(false);
+  // Beta 15d, P9: a window of 0.8 opens the door later, the 03:00 close kept.
+  const patched = { ...v0, window: 0.8 }, openAt = CONFIG.WAVE_TIMES[2] - (CONFIG.WAVE_TIMES[2] - CONFIG.WAVE_TIMES[1]) * 0.8;
+  expect(vaultDoorPoseAt(patched, { day: 2, phase: 'night', t: 61 })).toBe(1);
+  expect(vaultDoorPoseAt(patched, { day: 2, phase: 'night', t: openAt + CONFIG.VAULT_DOOR_TIME + 0.1 })).toBe(0);
+  expect(vaultDoorPoseAt(patched, { day: 2, phase: 'night', t: 120 })).toBe(1);
   const k = L.shiftedSectors.findIndex(s => s.length > 0); // first wave that moved (a fallback may leave k=1 empty)
   const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
   const moving = L.shiftWalls.findIndex(w => L.shiftedSectors[k].includes(w.sector) && L.states[k][w.id] !== L.states[k - 1][w.id]);

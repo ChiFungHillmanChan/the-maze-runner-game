@@ -75,10 +75,14 @@ export function gatePoseAt(tp: TimePoint, held = false): number {
 
 const isVaultNight = (vault: Vault, tp: TimePoint): boolean => tp.phase === 'night' && vaultOpensOn(vault, tp.day);
 
-/** 1 = closed. On a vault night the door opens over VAULT_DOOR_TIME from wave 2 and closes likewise from wave 3. */
+/**
+ * 1 = closed. On a vault night the door opens over VAULT_DOOR_TIME from wave 2 and closes likewise from wave 3. A
+ * patched window (Vault.window, P9: beta 15d) opens it later, the close unchanged.
+ */
 export function vaultDoorPoseAt(vault: Vault, tp: TimePoint): number {
   if (!isVaultNight(vault, tp)) return 1;
-  if (tp.t < VAULT_CLOSE_AT) return 1 - clamp01((tp.t - VAULT_OPEN_AT) / CONFIG.VAULT_DOOR_TIME);
+  const openAt = vault.window === undefined ? VAULT_OPEN_AT : VAULT_CLOSE_AT - (VAULT_CLOSE_AT - VAULT_OPEN_AT) * clamp01(vault.window);
+  if (tp.t < VAULT_CLOSE_AT) return 1 - clamp01((tp.t - openAt) / CONFIG.VAULT_DOOR_TIME);
   return clamp01((tp.t - VAULT_CLOSE_AT) / CONFIG.VAULT_DOOR_TIME);
 }
 

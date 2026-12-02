@@ -121,6 +121,8 @@ import {
 import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import { BetaLog } from './betaLog';
+import { PatchEffects } from './patchEffects';
+import { doorStrength, truckTop } from '../story/patchEffects';
 import { WorldSystem } from './worldSystem';
 import { WorldLooksView } from '../render/worldLooks';
 import { HuskSystem } from './huskSystem';
@@ -664,6 +666,7 @@ export class Game {
       }, { dev: save.dev, start, continued: opts.save != null && opts.reload == null });
       this.systems.push(this.betaLog);
       this.betaLog.registry.set('P19', benchHandler); // beta stage 05: the sunset bench
+      this.systems.push(new PatchEffects({ world: this.world, dev: () => this.betaLog.dev })); // beta 15d: P9's vault window
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.husks = new HuskSystem({
         seed: this.seed, kv, story: this.story, people: this.people, night: this.night, player: this.player, timePoint: () => this.clock.timePoint(),
@@ -935,6 +938,7 @@ export class Game {
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
         axe: () => this.lift.axe(), // beta stage 07: the player's axe, unseen
         inBase: (id) => this.cast.inBase(id), // beta 15a: Ewan mends only in the base
+        strikesScale: (kind) => (kind === 'house' ? doorStrength(this.betaLog.dev) : 1), // beta 15d: P10
       });
       this.systems.push(this.breaks);
       // The Missions tab's pins go to the story block; the duty board's Close button takes the mouse back
@@ -976,6 +980,7 @@ export class Game {
         },
         say: (who, text) => this.cutscene.say(who, text),
         notify, touch: this.ui.touchSource, audio: this.audio, journalOpen, onBump: () => this.betaLog.bump(),
+        topSpeed: () => truckTop(this.betaLog.dev), // beta 15d: P11
       });
       this.systems.push(this.truck);
       // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps

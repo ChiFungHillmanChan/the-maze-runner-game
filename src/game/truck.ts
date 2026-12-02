@@ -118,6 +118,8 @@ export interface TruckHost {
   journalOpen(): boolean;
   /** She hit a wall at speed (the bump's sound): the dev log's P11. */
   onBump?(): void;
+  /** Beta 15d, P11's patch ("Truck top speed −20%"): the share of her top speed left. None: all of it. */
+  topSpeed?(): number;
 }
 
 export type TruckMode = 'parked' | 'driving' | 'riding' | 'lesson';
@@ -319,8 +321,8 @@ export class TruckSystem implements RunSystem {
   private drive(f: StepFrame): void {
     const h = this.host, t = this.pose, p = h.player;
     const before: TruckState = { ...t };
-    const input = this.input(f);
-    const bump = stepTruck(t, input, f.dt, h.boxes());
+    const input = this.input(f), top = h.topSpeed?.() ?? 1;
+    const bump = stepTruck(t, top === 1 ? input : { ...input, throttle: input.throttle * top }, f.dt, h.boxes());
     if (bump.bumped && Math.abs(before.speed) > BUMP_SOUND && this.now - this.bumpAt >= BUMP_EVERY) {
       this.bumpAt = this.now;
       h.audio.story('slab', truckPoint(t, before.speed >= 0 ? HALF_L : -HALF_L));

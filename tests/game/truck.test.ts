@@ -185,6 +185,21 @@ describe('driving and getting out', () => {
     expect(out[0]!.target).toEqual({ kind: 'truck', act: 'out', prompt: 'Get out', verb: 'Get out' });
   });
 
+  test("P11's patch (beta 15d): her top speed 20% lower, her speed after a long throttle with it", () => {
+    const top = (keep: number): number => {
+      const r = rig({ flags: { 'm.drivelesson': 3 } });
+      if (keep !== 1) r.host.topSpeed = () => keep;
+      Object.assign(r.player, { x: -34, z: 42.6, yaw: Math.PI / 2 });
+      r.sys.use(findInteraction(r.player, W, newRun(), r.tp, r.sys.anchors(r.tp))!, r.frame());
+      r.player.yaw = Math.PI; // facing south, into the open yard
+      r.steps(200, keys({ forward: 1 }));
+      return Math.abs(r.sys.pose.speed);
+    };
+    const full = top(1);
+    expect(full).toBeGreaterThan(0);
+    expect(top(0.8)).toBeCloseTo(full * 0.8, 3);
+  });
+
   test('out at home sets you down by your door', () => {
     const r = rig({ flags: { 'm.drivelesson': 3 } });
     r.use('drive');

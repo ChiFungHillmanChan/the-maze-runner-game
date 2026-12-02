@@ -989,8 +989,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
-    expect(own).toHaveLength(22);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window (beta 15d)
+    expect(own).toHaveLength(23);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6266,6 +6266,27 @@ describe('a broken Continue wired in (beta stage 10)', () => {
     const t = g.clock.t;
     for (let i = 0; i < 10; i++) r.tick(100);
     expect([g.loadWindow.active, g.clock.t > t, g.cast.pinned]).toEqual([false, true, []]);
+  });
+});
+
+describe('beta 15d: the patches that change the world', () => {
+  test("P9, P10, P11 through a build: the vaults' window, the house doors' strength and the truck's top speed", () => {
+    const r = rig(), g = r.game;
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 300 });
+    r.tick(0);
+    r.tick();
+    g.betaLog.logEvent('vault', 'v0');
+    g.betaLog.logEvent('breakdoor', 'door.hut3');
+    g.betaLog.logEvent('truck');
+    g.clock.jumpTo(night(2, CONFIG.WAVE_TIMES[0] + 0.5));
+    r.tick();
+    r.tick();
+    const rules = g.betaLog.dev.notes.flatMap((n) => n.lines.map((l) => l.rule));
+    expect(rules).toEqual(expect.arrayContaining(['P9', 'P10', 'P11']));
+    expect(g.world.vaults.every((v) => v.window === 0.8)).toBe(true);
+    const own = g as unknown as { breaks: { host: { strikesScale(kind: string): number } }; truck: { host: { topSpeed(): number } } };
+    expect([own.breaks.host.strikesScale('house'), own.breaks.host.strikesScale('fence')]).toEqual([1.5, 1]);
+    expect(own.truck.host.topSpeed()).toBeCloseTo(0.8);
   });
 });
 
