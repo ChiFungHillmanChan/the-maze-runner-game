@@ -26,6 +26,7 @@ import { buildBase, type BaseProps } from '../render/base';
 import { centreGrassOn } from '../render/base/grass';
 import { FOLIAGE_SEE } from '../render/base/trees';
 import type { CharacterKit } from '../render/characters';
+import { FootRing } from '../render/footfall';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
@@ -259,6 +260,8 @@ export class Game {
   readonly duties: DutySystem;
   /** The runner test, the runners' days and the Chart House board (game/runner). */
   readonly runnerSystem: RunnerSystem;
+  /** The base's own life (game/baseLife): it hears the people's steps each frame (footsteps). */
+  private readonly life: BaseLife;
   /** The story's cutscenes (game/cutscene): while one plays time stands still, and Game films it from the scene's camera. */
   readonly cutscene: CutscenePlayer;
   /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
@@ -363,6 +366,12 @@ export class Game {
   private bodyLate = false;
   private armSettled = false;
   private readonly dust = new WallDust();
+  /**
+   * This frame's touch-downs (render/footfall): cleared as each frame starts, filled as a frame is drawn (your figure's,
+   * then the people's near), and heard after it: yours by the soundscape, the people's by base life. A frame the limit
+   * leaves undrawn hears none, so none is heard twice.
+   */
+  private readonly feet = new FootRing();
   /** Indexed by page - 1. */
   private readonly pageProps: Object3D[];
   private readonly exitProp: ExitProp;
@@ -485,6 +494,7 @@ export class Game {
       this.sound = {
         // Only the Husks in range of the player: the frozen ones far off make no sound.
         dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
+        view: 'first', feet: this.feet,
       };
 
       const run: UiRun = {
@@ -531,10 +541,10 @@ export class Game {
         this.view.scene.add(this.heldThings.root);
         compiled(this.compileAll());
       });
-      const life = new BaseLife({
+      const life = (this.life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
-      });
+      }));
       // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
       const runnerSys = (this.runnerSystem = new RunnerSystem({
         seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
@@ -706,6 +716,7 @@ export class Game {
     if (this.bodyFrom < 0) this.bodyFrom = now;
     else if (!this.bodyLate && now - this.bodyFrom >= COMPILE_DEADLINE_MS) this.bodyLate = true;
     const workStart = performance.now();
+    this.feet.clear();
 
     const paused = this.control.checkPause();
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
@@ -735,7 +746,9 @@ export class Game {
       sound.tp = tp;
       sound.hidden = this.night.hiddenIn >= 0;
       sound.silentSteps = this.ui.blackout.active || this.doors.escaping;
+      sound.view = this.you.figure !== null ? 'third' : 'first'; // your body shown at the last frame drawn: your steps are its feet's
       this.soundscape.update(sound);
+      this.life.footsteps(this.feet, this.player);
       this.updateMusic(tp);
     }
     this.armMusicLater(now);
@@ -1281,11 +1294,13 @@ export class Game {
       const work = third && chase ? this.workShown : null;
       this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime, carrying);
     }
+    this.you.feet(this.feet); // your touch-downs, while your body is shown: the soundscape hears them
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
     // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
     this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex());
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
+    this.peopleSystem.view.feet(this.feet); // theirs, as just drawn, near the eye: base life hears them
     // The tools in hand, at the fists as this frame's mixers and proportions left them: yours above, the people's in
     // their draw. None in first person (your body is not shown) nor in a hand that is not fully animated.
     this.heldThings.update();

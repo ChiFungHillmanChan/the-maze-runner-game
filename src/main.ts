@@ -4,6 +4,7 @@ import { BASE_PIECES } from './audio/musicFiles';
 import { PieceLoader, armWhenReady } from './audio/musicLoader';
 import { ROAR_FILES } from './audio/sfxFiles';
 import { SampleLoader } from './audio/sampleLoader';
+import { STEP_FILES } from './audio/stepFiles';
 import { musicPlays, titleSoundAct, type TitleEvent } from './audio/titleAudio';
 import { seedFromText } from './core/rng';
 import {
@@ -21,6 +22,7 @@ import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { WARM_STEPS } from './people/warm';
 import { KIT_URL } from './render/baked/kitUrl';
+import type { Surface } from './render/base/pure/surface';
 import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
 import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController } from './render/gfx/controller';
@@ -154,6 +156,10 @@ audio.setMaster(settings.volume);
 audio.setMusic(settings.musicOn, settings.music);
 /** The Husk's recorded roars: loaded once the sound is ready (armMusic), whatever the Music setting, as they are effects. */
 const roars = new SampleLoader(ROAR_FILES, (bytes) => audio.decode(bytes), (buffers) => audio.setRoars(buffers));
+/** The recorded footsteps, a loader for each ground: loaded as the roars are, each ground's takes handed over as they land. */
+const steps = (Object.keys(STEP_FILES) as Surface[]).map(
+  (ground) => new SampleLoader(STEP_FILES[ground], (bytes) => audio.decode(bytes), (buffers) => audio.setSteps(ground, buffers)),
+);
 /**
  * The music, one for the page: the base pieces, fetched and decoded one at a time once armed (armMusic), and the
  * director that the runs and the title drive (audio/musicDirector). With Music off it asks for nothing.
@@ -168,10 +174,12 @@ let benchArmHeld = false;
  * Lets the base pieces load once the sound's graph is built (AudioEngine.ready), never in the tap's own tick (ruling
  * R24), and lifts the hold a run's start puts on them (R33); says whether to stop asking (armWhenReady). The title asks
  * at each of its ticks, a run from a few seconds after its first frame drawn. It arms the sound effects too (the Husk's
- * roars), first, outside the bench's hold and whatever the Music setting, as the title and every run ask with Music off.
+ * roars and the footsteps), first, outside the bench's hold and whatever the Music setting, as the title and every run
+ * ask with Music off.
  */
 const armMusic = (): boolean => {
   armWhenReady(roars, audio);
+  for (const s of steps) armWhenReady(s, audio);
   return !(import.meta.env.DEV && benchArmHeld) && armWhenReady(pieces, audio);
 };
 if (import.meta.env.DEV) window.__music = musicReader(audio, music, pieces); // the music's dev read (W-MU: its timing on Low)

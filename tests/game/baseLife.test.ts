@@ -4,9 +4,9 @@ import type { SoundPos } from '../../src/audio/audio';
 import { cookhouseLevel } from '../../src/audio/soundscape';
 import { CONFIG } from '../../src/config';
 import { PHASE_LENGTH, clockJumped, type TimePoint } from '../../src/core/clock';
-import { BASE_PROPS } from '../../src/core/baseLayout';
+import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
-import { BaseLife, bellSwing, cageAt, toolOf, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
+import { BaseLife, HOOF_NEAR, HOOF_VOICES, STEP_NEAR, STEP_VOICES, bellSwing, cageAt, toolOf, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
@@ -20,7 +20,9 @@ import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { TASK_BEATS, TASK_SECONDS, workMotion } from '../../src/people/work';
 import { newRunner } from '../../src/people/runner';
 import { MEAL_TIMES, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
-import { GOAT_COUNT } from '../../src/render/animals';
+import { GOAT_COUNT, goatSpot } from '../../src/render/animals';
+import { surfaceAt, type Surface } from '../../src/render/base/pure/surface';
+import { FootRing } from '../../src/render/footfall';
 
 // Base life (game/baseLife): meals at the cookhouse, the cage every seventh day, the dusk bell, the goats and the
 // stumps, and the base's tool and cookhouse sounds (ruling C9, C10).
@@ -41,7 +43,11 @@ const working = (id: NpcId, place: PlaceId, slot = 0, o: Partial<NpcPose> = {}):
 
 /** A BaseLife on a run of seed SEED from `start`, played the way Game plays it: onClock, anchors, use, step and draw. */
 function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), poses: NpcPose[] = []) {
-  const sounds = { bell: [] as SoundPos[], lift: [] as [SoundPos, number][], tool: [] as [string, SoundPos][], cookhouse: [] as number[] };
+  const sounds = {
+    bell: [] as SoundPos[], lift: [] as [SoundPos, number][], tool: [] as [string, SoundPos][], cookhouse: [] as number[],
+    /** Each step: its ground, where (a copy: the caller may reuse its own), at a run or not, its volume and its rate. */
+    step: [] as { surface: Surface; at: SoundPos | null; run: boolean; volume: number; rate: number }[],
+  };
   const toasts: string[] = [];
   const felled: number[] = [];
   const scene = new THREE.Group();
@@ -52,6 +58,7 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
     audio: {
       bell: (pos) => void sounds.bell.push(pos), cageLift: (pos, s) => void sounds.lift.push([pos, s]),
       tool: (kind, pos) => void sounds.tool.push([kind, pos]), cookhouse: (level) => void sounds.cookhouse.push(level),
+      step: (surface, at, run, volume = 1, rate = 1) => void sounds.step.push({ surface, at: at && { x: at.x, z: at.z }, run, volume, rate }),
     },
     notify: (text) => void toasts.push(text), journalOpen: () => journal,
   };
@@ -365,6 +372,75 @@ describe('the dusk bell and the base', () => {
     const still = r.sounds.tool.length;
     for (let i = 0; i < 30; i++) r.frame();
     expect(r.sounds.tool).toHaveLength(still);
+  });
+
+  test('the three nearest people within 15 m are heard stepping, on their surfaces', () => {
+    expect([STEP_NEAR, STEP_VOICES]).toEqual([15, 3]);
+    const r = rig(at(2, 'day', 150));
+    const you = { x: 6, z: 5 };
+    // This frame's touch-downs, in no order: four people within 15 m (the fourth farthest), one past it, and yours.
+    const feet = new FootRing();
+    feet.push(-6, 10, false, 3); // 13 m
+    feet.push(6, 21, false, 4); // 16 m: too far
+    feet.push(6.3, 5, false, -1); // yours: the soundscape's, not base life's
+    feet.push(0, 0, false, 0); // the cage's planks, 7.8 m
+    feet.push(15, 12, true, 1); // the campfire ring's dirt, 11.4 m, at a run
+    feet.push(4, 8, false, 2); // 3.6 m
+    r.sys.footsteps(feet, you);
+    const heard = r.sounds.step;
+    expect(heard).toHaveLength(3);
+    const want = [[4, 8, false], [0, 0, false], [15, 12, true]] as const;
+    expect(new Set(heard.map((h) => `${h.at!.x},${h.at!.z},${h.run}`))).toEqual(new Set(want.map(([x, z, run]) => `${x},${z},${run}`)));
+    for (const h of heard) {
+      expect(h.surface).toBe(surfaceAt(h.at!.x, h.at!.z)); // the ground under that foot
+      expect([h.volume, h.rate]).toEqual([1, 1]);
+    }
+    expect(new Set(heard.map((h) => h.surface)).size).toBeGreaterThanOrEqual(2);
+    expect(heard.find((h) => h.at!.x === 0)!.surface).toBe('plank');
+    expect(heard.find((h) => h.at!.x === 15)!.surface).toBe('dirt');
+    // Fewer than three within 15 m: each is heard; none, none.
+    const few = new FootRing();
+    few.push(8, 5, false, 5);
+    few.push(30, 5, false, 6);
+    r.sys.footsteps(few, you);
+    expect(r.sounds.step.slice(3).map((h) => h.at)).toEqual([{ x: 8, z: 5 }]);
+    r.sys.footsteps(new FootRing(), you);
+    expect(r.sounds.step).toHaveLength(4);
+  });
+
+  test('one goat within 10 m is heard, softly', () => {
+    expect([HOOF_NEAR, HOOF_VOICES]).toEqual([10, 1]);
+    const pen = footprint(BASE_PROPS.find((p) => p.kind === 'pen')!);
+    const r = rig(at(2, 'day', 150));
+    // Standing in the pen among the goats for a minute of play: base life's clock runs DT a step from 0.
+    r.player.x = (pen.minX + pen.maxX) / 2;
+    r.player.z = (pen.minZ + pen.maxZ) / 2;
+    const heard: number[] = [];
+    for (let i = 1; i <= 600; i++) {
+      const before = r.sounds.step.length;
+      r.frame();
+      const now = i * DT;
+      expect(r.sounds.step.length - before).toBeLessThanOrEqual(1); // one goat's hoof a step at most
+      if (r.sounds.step.length === before) continue;
+      heard.push(i);
+      const hoof = r.sounds.step.at(-1)!;
+      // The dirt step, a touch higher and soft, where the nearest goat stands now.
+      expect([hoof.surface, hoof.run, hoof.volume, hoof.rate]).toEqual(['dirt', false, 0.3, 1.6]);
+      const spots = Array.from({ length: GOAT_COUNT }, (_, g) => goatSpot(g, now, pen));
+      const dist = (g: { x: number; z: number }) => Math.hypot(g.x - r.player.x, g.z - r.player.z);
+      const nearest = spots.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+      expect(hoof.at!.x).toBeCloseTo(nearest.x, 9);
+      expect(hoof.at!.z).toBeCloseTo(nearest.z, 9);
+      expect(dist(nearest)).toBeLessThanOrEqual(10);
+    }
+    // Hooves fall as the goat ambles: now and then, not every step.
+    expect(heard.length).toBeGreaterThan(10);
+    expect(heard.length).toBeLessThan(300);
+    // Far from the pen, none.
+    r.player.x = pen.maxX + 30;
+    const far = r.sounds.step.length;
+    for (let i = 0; i < 300; i++) r.frame();
+    expect(r.sounds.step).toHaveLength(far);
   });
 
   test('the cookhouse murmurs while people eat there, louder nearer', () => {

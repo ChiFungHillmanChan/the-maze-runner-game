@@ -33,6 +33,8 @@ function rig(day = 1, poses: NpcPose[] = []) {
   let line: string | null = null;
   const cuts: [NpcId, number, number][] = [];
   const tools: [string, { x: number; z: number }][] = [];
+  /** Each step made in code the duties asked for: at a run, and its volume. */
+  const footsteps: [boolean, number | undefined][] = [];
   const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
   const scene = new THREE.Group();
   let journal = false;
@@ -40,7 +42,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const host: DutyHost = {
     seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: {
-      footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
+      footstep: (sprint, volume) => void footsteps.push([sprint, volume]), pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
     },
     journalOpen: () => journal,
     boardWords: (w) => void boards.push(w), readBoard: (w) => void reads.push(w),
@@ -104,7 +106,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const setJournal = (open: boolean) => void (journal = open);
   /** Moves the clock to day `d` (by day, at t 100), as a night's turning over would. */
   const setDay = (d: number) => void (tp = { day: d, phase: 'day', t: 100 });
-  return { boards, reads, setDay, sys, people, toasts, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
+  return { boards, reads, setDay, sys, people, toasts, panels, crowd, cuts, tools, footsteps, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -449,6 +451,20 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(s.toasts.at(-1)).toBe('Fen got up and went.');
     expect(s.people.stores.herbs).toBe(herbs);
     expect(s.cuts).toEqual([]);
+  });
+
+  test('the rhythm beat still calls footstep(false, 0.8)', () => {
+    // A counted beat of a step with no tool of its own (STEP_TOOLS null: the bandage's Bind) is the step made in code, at
+    // 0.8, and stays so with the recorded steps in (spec line 228): never a recorded step, never on a ground.
+    expect(STEP_TOOLS['heal.bandage'][1]).toBeNull();
+    const r = rig(2, [lying('bram')]);
+    r.stand('healerDoor');
+    r.frame({ interact: true }, 'duty', 'healerDoor');
+    expect(r.sys.runner.run!.def.id).toBe('heal.bandage');
+    r.work();
+    expect(r.toasts.at(-1)).toBe('Bram is bandaged.');
+    expect(r.footsteps.length).toBeGreaterThan(0);
+    expect(r.footsteps.every(([sprint, volume]) => sprint === false && volume === 0.8)).toBe(true);
   });
 
   test("a live special a task unlocks is told with the task's toast; a hook's unlocks without a word", () => {

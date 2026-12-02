@@ -501,12 +501,14 @@ export class PeopleView extends THREE.Group {
    * Pushes this frame's touch-downs into `ring`, each as the person's place in CAST (render/footfall putFeet): of those
    * the last update stepped fully animated (animTier's 'full'; one stepped now and then makes none), drawn the frame
    * before too, at a stride their own clip plays, within `near` m of the eye (flat), each foot whose FOOT_DOWN that step
-   * passed, where it is in the world. Once a frame, after update. It makes nothing.
+   * passed, where it is in the world. Once a frame, after update: they are put once, so a second call before the next
+   * update puts none (R25). It makes nothing.
    */
   feet(ring: FootRing, near = 20): void {
     for (let i = 0; i < this.list.length; i++) {
       const f = this.list[i];
       if (f.pace !== null && f.dist <= near) putFeet(ring, f.pace, f.paceFrom, f.paceTo, f.feet, f.root, f.index, this.footAt);
+      f.pace = null;
     }
   }
 

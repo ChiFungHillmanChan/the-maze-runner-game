@@ -220,6 +220,31 @@ test("a person's events are at their feet, the kit's Foot bones", () => {
   }
 }, 60_000);
 
+test('a second feet() call in the same frame pushes nothing', () => {
+  // R25: a frame's touch-downs are put once; asked again before the next update (or with none since), none again.
+  const fig = new PlayerFigure('man'), v = new PeopleView(), cam = camera(), ring = new FootRing(), again = new FootRing(), dt = 1 / 60;
+  fig.setKit(rigKit());
+  v.setKit(rigKit());
+  let x = 0, yours = 0, theirs = 0;
+  for (let k = 0; k < 300; k++) {
+    x += 1.2 * dt;
+    ring.clear();
+    again.clear();
+    fig.update(x, 0, 0, Math.PI / 2, false, true, dt);
+    fig.feet(ring);
+    const mine = ring.count;
+    fig.feet(again);
+    v.update([walking('rook', -2 + x, 10)], cam, dt, 'high');
+    v.feet(ring);
+    v.feet(again);
+    yours += mine;
+    theirs += ring.count - mine;
+    expect(again.count, `frame ${k}`).toBe(0);
+  }
+  expect(yours).toBeGreaterThan(4);
+  expect(theirs).toBeGreaterThan(4);
+});
+
 test('crossed handles the wrap at 1', () => {
   // Forward within the cycle: (from, to], so a phase on its mark counts on the frame that reaches it, and once.
   expect(crossed(0.1, 0.3, 0.2)).toBe(true);

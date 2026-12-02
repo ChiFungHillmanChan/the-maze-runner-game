@@ -11,15 +11,18 @@ import type { PlaceId } from '../people/places';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { canEat, canTakeBowl, eat, sprintScaleOn, takeBowl, type PeopleState } from '../people/state';
 import { BELL_TOLLS, beatIn, workMotion, type Task } from '../people/work';
-import { Goats } from '../render/animals';
+import { GOAT_COUNT, Goats, goatInto, type GoatSpot } from '../render/animals';
 import { CageView } from '../render/base';
+import { surfaceAt } from '../render/base/pure/surface';
+import type { FootRing } from '../render/footfall';
 import type { Interaction, UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
 
 // Base life as a run system (spec §6.6, §13; rulings C9, C10): meals at the cookhouse's serving table, the cage coming
 // up every seventh day with supplies or someone new, the dusk bell, the goats in the pen and the stumps in the forest,
-// and the sounds of the base at work: the tools of the people working near the player and the cookhouse at mealtimes.
-// (The player's own tool strokes sound where they are counted, in the duties: game/duties STEP_TOOLS.)
+// and the sounds of the base at work: the tools of the people working near the player, the cookhouse at mealtimes, the
+// steps of the people walking near and the hooves of the nearest goat. (The player's own tool strokes sound where they
+// are counted, in the duties: game/duties STEP_TOOLS; the player's own steps are the soundscape's.)
 
 const HATCH = BASE_PROPS.find((p) => p.kind === 'cage')!;
 const TOWER = BASE_PROPS.find((p) => p.kind === 'bellTower')!;
@@ -49,6 +52,53 @@ const TASK_TOOLS: Partial<Readonly<Record<Task, Partial<Readonly<Record<PlaceId,
   pound: { workshop: 'hammer', pen: 'hammer' },
   bench: { cookhouse: 'stir', healer: 'stir' },
 };
+
+/** People's steps are heard within STEP_NEAR m of the player, the STEP_VOICES nearest of a frame's touch-downs (spec §4.1). */
+export const STEP_NEAR = 15;
+export const STEP_VOICES = 3;
+/**
+ * The goats' hooves (spec §4.1, plan P4): the HOOF_VOICES nearest within HOOF_NEAR m are heard, a hoof each HOOF_EVERY
+ * m a goat ambles (four hooves to a stride of about a metre), each the dirt step played HOOF.rate times as fast (so a
+ * small, light hoof) at HOOF.volume.
+ */
+export const HOOF_NEAR = 10;
+export const HOOF_VOICES = 1;
+const HOOF_EVERY = 0.25;
+const HOOF = { ground: 'dirt', rate: 1.6, volume: 0.3 } as const;
+
+/**
+ * The nearest few of a frame's candidates, in fixed slots made once: each one's index and squared distance, nearest
+ * first, `count` of them filled (at most `size`). Offering one makes nothing.
+ */
+export class Nearest {
+  readonly index: Int32Array;
+  readonly d2: Float64Array;
+  count = 0;
+
+  constructor(readonly size: number) {
+    this.index = new Int32Array(size);
+    this.d2 = new Float64Array(size);
+  }
+
+  clear(): void {
+    this.count = 0;
+  }
+
+  /** Candidate `i`, `d2` (squared metres) away: kept in its place by distance if it is among the `size` nearest so far. */
+  offer(i: number, d2: number): void {
+    let k = this.count;
+    if (k === this.size) {
+      if (d2 >= this.d2[k - 1]) return;
+      k--;
+    } else this.count++;
+    for (; k > 0 && this.d2[k - 1] > d2; k--) {
+      this.d2[k] = this.d2[k - 1];
+      this.index[k] = this.index[k - 1];
+    }
+    this.d2[k] = d2;
+    this.index[k] = i;
+  }
+}
 
 /** The sound of what `pose` is at, or null for quiet work, a rest, or nothing in hand at all. */
 export function toolOf(pose: Pick<NpcPose, 'task' | 'place'>): Tool | null {
@@ -105,7 +155,7 @@ export interface BaseLifeHost {
   readonly base: { readonly bell: THREE.Object3D; setFelled(count: number): void };
   /** The clock's time now: a draw shows the cage and the bell as it says. */
   timePoint(): TimePoint;
-  readonly audio: Pick<AudioEngine, 'bell' | 'cageLift' | 'tool' | 'cookhouse'>;
+  readonly audio: Pick<AudioEngine, 'bell' | 'cageLift' | 'tool' | 'cookhouse' | 'step'>;
   /** A toast on the next HUD update. */
   notify(text: string): void;
   /** The journal is open: the serving table answers nobody until it closes. */
@@ -133,6 +183,16 @@ export class BaseLife implements RunSystem {
   private shownFelled = -1;
   /** Each person heard at work: how long they had been at their step (NpcPose.since) at the last frame. */
   private readonly working = new Map<NpcId, number>();
+  /** The people's steps heard this frame (footsteps): the nearest touch-downs' places in the ring. */
+  private readonly stepping = new Nearest(STEP_VOICES);
+  /** The goats heard (hooves); each goat's place at the last step (x, z; NaN before the first) and metres ambled since its last hoof. */
+  private readonly hoofing = new Nearest(HOOF_VOICES);
+  private readonly goatWas = new Float64Array(GOAT_COUNT * 2).fill(NaN);
+  private readonly ambled = new Float64Array(GOAT_COUNT);
+  /** Whether each goat's hoof fell this step, a goat's place as worked out (goatInto), and where a hoof is heard: written in place. */
+  private readonly hoofFell = new Uint8Array(GOAT_COUNT);
+  private readonly goatAt: GoatSpot = { x: 0, z: 0, yaw: 0 };
+  private readonly hoofAt = { x: 0, z: 0 };
 
   constructor(private readonly host: BaseLifeHost) {
     this.last = { ...host.timePoint() };
@@ -169,7 +229,7 @@ export class BaseLife implements RunSystem {
     this.tolled = 0;
   }
 
-  /** The cage's rises since the last step, today's sprint, the bell's tolls, and the base's sounds. */
+  /** The cage's rises since the last step, today's sprint, the bell's tolls, and the base's sounds, the goats' hooves too. */
   step(f: StepFrame): void {
     this.now += f.dt;
     const st = this.host.people;
@@ -186,6 +246,27 @@ export class BaseLife implements RunSystem {
     this.toll(f.tp);
     this.tools(f);
     this.host.audio.cookhouse(this.cookhouse(f.player));
+    this.hooves(f.player);
+  }
+
+  /**
+   * The people near heard stepping (spec §4.1): of this frame's touch-downs in `feet` (render/footfall; the people's are
+   * who ≥ 0), the STEP_VOICES nearest the player within STEP_NEAR m, each placed where its foot fell, on the ground there
+   * (surfaceAt), at a run as its stride was. Once a frame, after the people are drawn (Game). It makes nothing.
+   */
+  footsteps(feet: FootRing, player: SoundPos): void {
+    const near = this.stepping;
+    near.clear();
+    for (let i = 0; i < feet.count; i++) {
+      const e = feet.events[i];
+      if (e.who < 0) continue;
+      const dx = e.x - player.x, dz = e.z - player.z, d2 = dx * dx + dz * dz;
+      if (d2 <= STEP_NEAR * STEP_NEAR) near.offer(i, d2);
+    }
+    for (let k = 0; k < near.count; k++) {
+      const e = feet.events[near.index[k]];
+      this.host.audio.step(surfaceAt(e.x, e.z), e, e.run);
+    }
   }
 
   /** The stumps as the people state has them, the goats, the cage and the bell as the clock has them, every drawn frame. */
@@ -235,6 +316,35 @@ export class BaseLife implements RunSystem {
       const since = p.since ?? 0, was = this.working.get(p.id);
       this.working.set(p.id, since);
       if (was !== undefined && since > was && beatIn(workMotion(p.task!, p.place), was, since)) this.host.audio.tool(toolOf(p)!, p);
+    }
+  }
+
+  /**
+   * The goats' hooves, as they amble on base life's clock (render/animals goatInto, as the goats are drawn): a goat's
+   * hoof falls each HOOF_EVERY m it goes (once a step at most: a jump of the clock is no gallop), and the HOOF_VOICES
+   * nearest the player within HOOF_NEAR m are heard, the dirt step soft and high (HOOF), where the goat stands. It
+   * makes nothing.
+   */
+  private hooves(player: SoundPos): void {
+    const near = this.hoofing, at = this.goatAt, was = this.goatWas;
+    near.clear();
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      goatInto(i, this.now, PEN, at);
+      const dx = at.x - was[2 * i], dz = at.z - was[2 * i + 1], moved = Math.sqrt(dx * dx + dz * dz);
+      was[2 * i] = at.x;
+      was[2 * i + 1] = at.z;
+      this.ambled[i] += moved > 0 ? moved : 0; // NaN on the first step: nothing ambled yet
+      this.hoofFell[i] = this.ambled[i] >= HOOF_EVERY ? 1 : 0;
+      if (this.hoofFell[i] === 1) this.ambled[i] %= HOOF_EVERY;
+      const px = at.x - player.x, pz = at.z - player.z, d2 = px * px + pz * pz;
+      if (d2 <= HOOF_NEAR * HOOF_NEAR) near.offer(i, d2);
+    }
+    for (let k = 0; k < near.count; k++) {
+      const i = near.index[k];
+      if (this.hoofFell[i] === 0) continue;
+      this.hoofAt.x = was[2 * i];
+      this.hoofAt.z = was[2 * i + 1];
+      this.host.audio.step(HOOF.ground, this.hoofAt, false, HOOF.volume, HOOF.rate);
     }
   }
 

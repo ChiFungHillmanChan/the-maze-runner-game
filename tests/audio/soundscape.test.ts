@@ -8,18 +8,28 @@ import { newHusk, type Husk, type HuskMode } from '../../src/core/husk';
 import type { Vault } from '../../src/core/vaults';
 import type { BoxSource } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
+import { surfaceAt, type Surface } from '../../src/render/base/pure/surface';
+import { FootRing } from '../../src/render/footfall';
 
 const DT = 1 / 60;
 const A = CONFIG.AUDIO;
 const NO_BOXES: BoxSource = () => [];
+const NO_FEET = new FootRing();
 const DAY: TimePoint = { day: 1, phase: 'day', t: 30 };
 const NIGHT: TimePoint = { day: 1, phase: 'night', t: 30 };
 
-/** Records every call the soundscape makes, stamped with the test's clock. */
+/**
+ * Records every call the soundscape makes, stamped with the test's clock. A step (AudioEngine.step) is logged as the
+ * footstep it plays before its ground's takes decode, with the args footstep would get (at a run, then the volume if one
+ * is given), and its ground and place beside them: the first-person cadence reads the same as it always has.
+ */
 class Recorder {
   now = 0;
-  readonly calls: { t: number; name: string; args: unknown[] }[] = [];
+  readonly calls: { t: number; name: string; args: unknown[]; surface?: Surface; at?: SoundPos | null }[] = [];
   footstep(sprint: boolean, volume?: number) { if (volume === undefined) this.log('footstep', sprint); else this.log('footstep', sprint, volume); }
+  step(surface: Surface, at: SoundPos | null, run: boolean, volume?: number) {
+    this.calls.push({ t: this.now, name: 'footstep', args: volume === undefined ? [run] : [run, volume], surface, at: at && { x: at.x, z: at.z } });
+  }
   grindStart(id: number, pos: SoundPos, ratchet?: boolean) { this.log('grindStart', id, { x: pos.x, z: pos.z }, ratchet); }
   grindStop(id: number) { this.log('grindStop', id); }
   heartbeat(bpm: number) { this.log('heartbeat', bpm); }
@@ -39,7 +49,7 @@ function setup() {
   const rec = new Recorder();
   const scape = new Soundscape(rec);
   const player = newPlayer(YARD_CENTRE);
-  const base: SoundFrame = { dt: DT, tp: DAY, player, hidden: false, silentSteps: false, husks: [], movers: [] };
+  const base: SoundFrame = { dt: DT, tp: DAY, player, hidden: false, silentSteps: false, husks: [], movers: [], view: 'first', feet: new FootRing() };
   /** Runs `seconds` of frames; `each` may change the frame or move things before each update. */
   const run = (seconds: number, over: Partial<SoundFrame> = {}, each?: (f: SoundFrame) => void) => {
     const f = { ...base, ...over };
@@ -111,6 +121,77 @@ test('no footsteps while hidden, while steps are silenced (blackout, door openin
   run(2);
   run(0.1, {}, () => (player.x += 10)); // a wake in the Yard or stepping out of a hide spot moves the player at once
   expect(rec.of('footstep')).toHaveLength(0);
+});
+
+test('in third person with the body shown, steps fall on the feet, not the timer', () => {
+  const { rec, player, run } = setup();
+  const feet = new FootRing();
+  // Walking with your body shown and no foot down: no step at all, whatever the timer would say.
+  run(2, { view: 'third', feet }, () => walk(player));
+  expect(rec.of('footstep')).toHaveLength(0);
+  // Each of your touch-downs (who −1) is a step, on the listener, at a run as the stride was; the people's (who ≥ 0) are
+  // not yours to hear (base life's).
+  let frame = 0;
+  run(1, { view: 'third', feet }, () => {
+    walk(player);
+    feet.clear();
+    if (frame % 15 === 0) feet.push(player.x - 0.1, player.z, frame % 30 === 0, -1);
+    if (frame % 10 === 0) feet.push(player.x + 3, player.z, false, 4);
+    frame++;
+  });
+  const steps = rec.of('footstep');
+  expect(steps).toHaveLength(4);
+  expect(steps.map((s) => s.args)).toEqual([[true], [false], [true], [false]]);
+  for (const s of steps) expect(s.at).toBeNull();
+  // Crouched, soft (CROUCH.stepVolume); hidden or with steps silenced (a blackout, the door opening), none.
+  const one = (over: Partial<SoundFrame>, crouched = false) => {
+    const r = setup();
+    r.player.crouched = crouched;
+    const ring = new FootRing();
+    ring.push(r.player.x, r.player.z, false, -1);
+    r.run(DT, { view: 'third', feet: ring, ...over });
+    return r.rec.of('footstep');
+  };
+  expect(one({}, true).map((s) => s.args)).toEqual([[false, CONFIG.CROUCH.stepVolume]]);
+  expect(one({ hidden: true })).toHaveLength(0);
+  expect(one({ silentSteps: true })).toHaveLength(0);
+  // First person again: the timer's steps, on its 0.5 s, with the feet left unheard.
+  const before = rec.of('footstep').length;
+  run(2, { view: 'first', feet }, () => {
+    walk(player);
+    feet.clear();
+    feet.push(player.x, player.z, false, -1);
+  });
+  const timed = rec.of('footstep').slice(before);
+  expect(timed.length).toBeGreaterThanOrEqual(Math.floor(2 / A.stepWalk));
+  expect(timed.length).toBeLessThanOrEqual(Math.ceil(2 / A.stepWalk) + 1);
+  gaps(timed.map((s) => s.t)).forEach((g) => expect(Math.abs(g - A.stepWalk)).toBeLessThanOrEqual(DT + 1e-9));
+});
+
+test('the surface is the one under the player', () => {
+  // First person: each step of the timer on the ground you stand on (render/base/pure/surface's known points), walking
+  // to and fro on the spot at a walk.
+  for (const [x, z, ground] of [[100, 0, 'stone'], [26, -34, 'soil'], [0, 30, 'dirt'], [0, 0, 'plank'], [10000, 0, 'grass']] as const) {
+    expect(surfaceAt(x, z)).toBe(ground);
+    const { rec, player, run } = setup();
+    let k = 0;
+    run(1.5, {}, () => {
+      player.x = x + (k++ % 2) * 1.6 * DT;
+      player.z = z;
+    });
+    const steps = rec.of('footstep');
+    expect(steps.length, ground).toBeGreaterThanOrEqual(2);
+    for (const s of steps) expect([s.surface, s.at], ground).toEqual([ground, null]);
+  }
+  // Third person: each on the ground under the foot that came down.
+  const { rec, player, run } = setup();
+  player.x = 0;
+  player.z = 0;
+  const feet = new FootRing();
+  feet.push(100, 0, false, -1);
+  feet.push(26, -34, true, -1);
+  run(DT, { view: 'third', feet });
+  expect(rec.of('footstep').map((s) => [s.surface, s.args])).toEqual([['stone', [false]], ['soil', [true]]]);
 });
 
 // ---- Husk breathing (M10) ----
@@ -282,7 +363,7 @@ function nightRun(scape: Soundscape, rec: Recorder, day: number, t0: number, t1:
   let seen = 0;
   for (let t = t0; t < t1; t += DT) {
     rec.now = t;
-    scape.update({ dt: DT, tp: { day, phase: 'night', t }, player, hidden: false, silentSteps: false, husks: [], movers });
+    scape.update({ dt: DT, tp: { day, phase: 'night', t }, player, hidden: false, silentSteps: false, husks: [], movers, view: 'first', feet: NO_FEET });
     for (; seen < rec.calls.length; seen++) {
       const c = rec.calls[seen];
       if (c.name === 'grindStart') on.add(c.args[0] as number);
