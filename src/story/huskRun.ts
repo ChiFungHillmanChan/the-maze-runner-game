@@ -57,6 +57,15 @@ export function copyHuskRun(r: HuskRun): HuskRun {
  * The people stage 04 has cut (`dropped.<id>`) and `run` has no Husk for yet, added to `extra` by the day they were
  * cut, then cast order. True when any was added. Room for MAX_HUSKS − HUSK_COUNT at most; past that a cut has no Husk.
  */
+/**
+ * The people cut this run whom `people` (the save a rollback or Back to day 1 goes to) still has cut: a rollback to before
+ * a cut undoes its Husk, while the catches stay (beta 15d). A new block; NPC_11+'s order is kept.
+ */
+export function keepCut(run: HuskRun, people: PeopleSave): HuskRun {
+  const flags = people.story.flags;
+  return { extra: run.extra.filter((id) => Object.hasOwn(flags, `${DROPPED_PREFIX}${id}`)), catches: { ...run.catches } };
+}
+
 export function rollIn(run: HuskRun, people: PeopleSave): boolean {
   const flags = people.story.flags;
   const fresh: { id: NpcId; day: number; at: number }[] = [];

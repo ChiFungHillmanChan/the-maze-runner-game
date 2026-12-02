@@ -51,13 +51,14 @@ export function cutFixedAt(d: DevSave, day: number): number | null {
  * Who rule P5 cuts at day `day`'s 21:00 build, or null: of the named people on `r` who were in the base both days
  * (`stayed`), those with no interaction on `day` − 1 nor on `day` (on `day` only those before `until`, absOf seconds,
  * when given: cutFixedAt); of them the one with the fewest interactions this pass, the earlier slot on a tie. Nobody
- * before CUT_FROM_DAY.
+ * before CUT_FROM_DAY, and nobody whose slot is theirs from today (back from `_cut/` this morning: beta 15d).
  */
 export function cutTonight(d: DevSave, r: RosterSave, day: number, stayed: (id: NpcId) => boolean, until: number | null = null): NpcId | null {
   if (day < CUT_FROM_DAY) return null;
   let best: NpcId | null = null, fewest = Infinity;
   for (const id of rosterPeople(r)) {
     if (!stayed(id) || talksOn(d, id, day, until) > 0 || interactionsOn(d, id, day - 1) > 0) continue;
+    if (r.slots.some((s) => s.who === id && s.since >= day)) continue; // back from `_cut/` today: not two days in yet (beta 15d)
     const n = interactionsTotal(d, id);
     if (n < fewest) {
       best = id;

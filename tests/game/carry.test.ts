@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { DAY1_CARRY, REINSTALL_START, day1Save, reinstallSave, rollbackSave } from '../../src/game/carry';
 import { POCKET_PAGES, dawnSave, startSave } from '../../src/game/runFlow';
 import { newRun } from '../../src/core/rules';
-import { livePeople, newPeople } from '../../src/people/state';
+import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { newRunner } from '../../src/people/runner';
 import { newStory } from '../../src/story/state';
 import type { SaveData } from '../../src/core/save';
@@ -63,13 +63,22 @@ test("the run's Husks (beta stage 06): a rollback and Back to day 1 carry each H
   const husks = { extra: ['pell' as const], catches: { ivo: 2, you: 1 } };
   const now: SaveData = { ...live(), story: { ...live().story!, husks } };
   const last: SaveData = { ...startSave(99, 'woman', 7), cycle: 3, story: newStory() };
+  setFlag(last.people, 'dropped.pell', 3); // the dawn it goes back to had Pell cut already
   const back = rollbackSave(last, now, null).story!.husks;
   expect(back).toEqual(husks);
   expect(back).not.toBe(husks); // a copy: the next run never writes into this one's
   back.catches.ivo = 3;
   expect(husks.catches.ivo).toBe(2);
-  expect(day1Save(now, 'crash').story!.husks).toEqual(husks);
+  expect(day1Save(now, 'crash').story!.husks).toEqual({ ...husks, extra: [] }); // day 1: Pell is back on the roster
   expect(reinstallSave(1, undefined, 2, 'clear').story!.husks).toEqual(newStory().husks);
+});
+
+test('a rollback to before a cut undoes its Husk: the people cut are carried only while the save gone back to has them cut (beta 15d)', () => {
+  const husks = { extra: ['pell' as const, 'kit' as const], catches: { ivo: 2 } };
+  const now: SaveData = { ...live(), story: { ...live().story!, husks } };
+  const last: SaveData = { ...startSave(99, 'woman', 7), cycle: 3, story: newStory() };
+  setFlag(last.people, 'dropped.kit', 2); // Kit's cut was before this dawn; Pell's after it
+  expect(rollbackSave(last, now, null).story!.husks).toEqual({ extra: ['kit'], catches: { ivo: 2 } });
 });
 
 test('the delete tool (beta stage 10): a rollback and Back to day 1 keep it and its deletions; a Reinstall starts without', () => {

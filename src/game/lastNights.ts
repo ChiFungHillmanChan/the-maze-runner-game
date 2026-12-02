@@ -24,7 +24,7 @@ import {
   NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, endsAtBuild, lastCall, lastMode, strikeReady, strikers, talkOpen,
   type BuildPlan, type SaidLine,
 } from '../story/lastNights';
-import { NIGHT_SIX, pickedChoice, type NightSixChoice } from '../story/nightSix';
+import { NIGHT_SIX, everyoneMet, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { S18B } from '../story/script/s18b';
 import { S18W } from '../story/script/s18w';
 import { NIGHT_TALK } from '../story/script/s7night';
@@ -227,8 +227,9 @@ export class LastNights implements RunSystem {
     if (this.lastNight(tp, now)) {
       if (mode === 'release') this.skyBar(f.dt);
       if (mode === 'all') this.talkOn(now);
-      // Everyone's dawn: at the deadline's hold, ahead of its Release (game: one ending a run).
-      if (mode === 'all' && tp.t >= CONFIG.FINAL.holdAt - 1e-6) return this.reach('all');
+      // Everyone's dawn: at the deadline's hold, ahead of its Release (game: one ending a run), while §11.1's needs still
+      // hold (a cut or a deletion since the pick: the deadline's Release; beta 15d).
+      if (mode === 'all' && tp.t >= CONFIG.FINAL.holdAt - 1e-6 && everyoneMet(rosterOf(this.host.people), this.remyBack())) return this.reach('all');
     }
     const stop = this.stop;
     if (stop === null || stop.day !== tp.day || now < buildTime(tp.day, 1)) return;

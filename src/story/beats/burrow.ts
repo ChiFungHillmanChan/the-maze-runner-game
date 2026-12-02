@@ -9,6 +9,7 @@ import {
 } from '../cutBeds';
 import type { DeepState } from '../deep';
 import { LIFT_OUT, lidShut, type LiftRun } from '../lift';
+import { lastMode } from '../lastNights';
 import { propYawFromScene } from '../scene';
 import { LIFT_TOAST, LIFT_UI, type LiftPromptId } from '../script/s18lift';
 import { NAME_LOOK, NAME_LOOK_VERB } from '../script/s10';
@@ -234,8 +235,9 @@ export function burrowBeat(deep: DeepState, run: LiftRun): Beat {
         if (phase !== 'below') return;
       }
     }
-    // Recycle Bin (§12.2): here as night 7's 21:00 build comes.
-    if (!binDone && c.tp.day === BED_NIGHT && c.tp.phase === 'night') {
+    // Recycle Bin (§12.2): here as night 7's 21:00 build comes, on Release's night only: no other night 7 empties `_cut/`
+    // (§11.2; beta 15d).
+    if (!binDone && c.tp.day === BED_NIGHT && c.tp.phase === 'night' && lastMode(c.people.story.flags) === 'release') {
       binDone = true;
       out.push({ kind: 'ending', id: 'bin' });
     }

@@ -38,7 +38,7 @@ import { newStory } from '../../src/story/state';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
 import { S5 } from '../../src/story/script/s5';
-import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
+import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, rescuedFlag, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -81,7 +81,7 @@ import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
 import { ROOM_WAKE } from '../../src/core/baseLayout';
 import { tpAt } from '../../src/core/hours';
-import { ROSTER_START, rosterOf } from '../../src/people/roster';
+import { ROSTER_START, UNNAMED_ACTORS, rosterOf } from '../../src/people/roster';
 import { strikeFlag } from '../../src/story/castLines';
 import { deleteName } from '../../src/story/deleteTool';
 import { appendEntry } from '../../src/story/devlog';
@@ -6409,9 +6409,17 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     toCard(c, 'ship');
   });
 
+  /** Night 7 after "Everyone, together." with everyone back: the nine in reserve and Remy rescued (§11.1 met). */
+  const everyoneNight = (): SaveData => {
+    const save = lastNight('all');
+    rosterOf(save.people).reserves.push(...UNNAMED_ACTORS);
+    setFlag(save.people, rescuedFlag('you'), NIGHT_SIX);
+    return save;
+  };
+
   test("Everyone: no builds on night 7, the talk typed and answered on the board, and its dawn ahead of the deadline's Release", () => {
     fakes.story.make = fakes.story.real; // the run's own beats: the deadline would cue Release at the hold
-    const c = endRig({ save: lastNight('all') }), g = c.g;
+    const c = endRig({ save: everyoneNight() }), g = c.g;
     g.clock.jumpTo(tpAt(NIGHT_SEVEN, '21:00'));
     c.r.tick();
     expect(c.said.mock.calls.map(([id]) => id)).toContain('n7.talk.why');
@@ -6425,6 +6433,17 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     until(c, 20);
     expect([1, 2, 3].map((b) => builtOn(g, NIGHT_SEVEN, b))).toEqual([false, false, false]);
     expect(toCard(c, 'all').crowd!.length).toBeGreaterThanOrEqual(10);
+  });
+
+  test('Everyone re-read at the hold (beta 15d): someone cut on day 7 after the pick, and the dawn is Release, not Everyone', () => {
+    fakes.story.make = fakes.story.real;
+    const c = endRig({ save: everyoneNight() }), g = c.g;
+    g.clock.jumpTo(tpAt(NIGHT_SEVEN, '10:00'));
+    c.r.tick();
+    expect(g.cast.cutOnBoard('kit')).toBe(true);
+    g.clock.jumpTo(night(NIGHT_SEVEN, CONFIG.FINAL.holdAt - 0.02));
+    until(c, 20);
+    expect(c.r.endings.map((e) => e.id)).toEqual(['ship']);
   });
 
   test('Co-Developer: the desk in your room opens the editor and holds the night; Done is the ending', () => {
