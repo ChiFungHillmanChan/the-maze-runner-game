@@ -84,13 +84,13 @@ describe('the climb looks', () => {
     const mesh = view.object!;
     expect(mesh.visible).toBe(true);
     expect(scene.children).toEqual([mesh]);
-    expect(mesh.geometry.getAttribute('position').count).toBe(13 * 6); // two triangles a note
+    expect(mesh.geometry.getAttribute('position').count).toBe(13 * 12); // two triangles a side, a front and a back a note
     view.update(true, 'a', notes);
     view.update(false, 'a', notes);
     expect([view.object, mesh.visible, reads]).toEqual([mesh, false, 1]);
     view.update(true, 'b', () => floatNotes(world, 4242, { x: 10, z: 10, y: 30 }, true));
     expect(view.object).not.toBe(mesh);
-    expect(view.object!.geometry.getAttribute('position').count).toBe(15 * 6);
+    expect(view.object!.geometry.getAttribute('position').count).toBe(15 * 12);
     expect(scene.children).toEqual([view.object]);
     view.dispose();
     expect(scene.children).toHaveLength(0);
@@ -114,7 +114,7 @@ describe('the climb looks', () => {
     v.dispose();
   });
 
-  test('Low stays light: up on a top at the ladder\'s worst, with the notes, the spikes, the air wall, two full stacks and the bench, it is 7 draws', () => {
+  test('Low stays light: up on a top at the ladder\'s worst, with the notes, the spikes, the air wall, two full stacks and the bench, it is 6 draws', () => {
     const scene = new THREE.Scene();
     const notes = new FloatNotesView(scene, fakeCanvas), fixes = new TopFixesView(scene), props = new StoryPropsView(scene);
     const before = drawCost(scene);
@@ -128,11 +128,32 @@ describe('the climb looks', () => {
     ]);
     tell(scene, LOW);
     const cost = drawCost(scene);
-    // The notes (one mesh, both sides: two), the spikes, the air wall, the two stacks and the bench.
-    expect(cost.draws - before.draws).toBe(7);
+    // The notes (one mesh, one-sided: its back faces are quads of their own), the spikes, the air wall, the two stacks and the bench.
+    expect(cost.draws - before.draws).toBe(6);
     expect(cost.casting - before.casting).toBeLessThanOrEqual(3); // the stacks and the bench; the fixes and notes cast none
     expect(cost.triangles - before.triangles).toBeLessThan(2 * DEEP_TRIS.stack + DEEP_TRIS.bench + MAX_SPIKES * 8 + 12 * 48 + 2 * 15 * 2);
     notes.dispose(); fixes.dispose(); props.dispose();
   });
 });
 
+
+test('a floating note reads left to right from both sides: a front facing the centre and a back facing away, each one-sided', () => {
+  const view = new FloatNotesView(new THREE.Group(), fakeCanvas);
+  view.update(true, 'a', () => [{ id: 'note.sky', text: '// sky: placeholder', x: 40, y: 34, z: 0, pink: false }]);
+  const mesh = view.object!, pos = mesh.geometry.getAttribute('position'), uv = mesh.geometry.getAttribute('uv');
+  expect((mesh.material as THREE.Material).side).toBe(THREE.FrontSide);
+  const v = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i);
+  const normal = (i: number) => v(i + 1).sub(v(i)).cross(v(i + 2).sub(v(i))).normalize();
+  // The note at x = 40 faces the centre (-x); its back faces +x.
+  expect(normal(0).x).toBeCloseTo(-1);
+  expect(normal(6).x).toBeCloseTo(1);
+  // Seen from its own side, each face's u runs left to right: from the centre (looking +x) right is +z; from beyond
+  // it (looking -x) right is -z.
+  const rightward = (first: number, right: THREE.Vector3) => {
+    const a = v(first), b = v(first + 1); // bottom-left then bottom-right in each face's own winding
+    return [Math.sign(b.sub(a).dot(right)), uv.getX(first + 1) - uv.getX(first) > 0];
+  };
+  expect(rightward(0, new THREE.Vector3(0, 0, 1))).toEqual([1, true]);
+  expect(rightward(6, new THREE.Vector3(0, 0, -1))).toEqual([1, true]);
+  view.dispose();
+});
