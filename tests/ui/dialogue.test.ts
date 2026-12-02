@@ -14,6 +14,18 @@ class El extends EventTarget {
   hidden = false;
   type = '';
   scrollTop = 0;
+  scrollHeight = 0;
+  clientHeight = 0;
+  readonly classList = {
+    toggle: (c: string, on?: boolean): boolean => {
+      const set = new Set(this.className.split(' ').filter(Boolean));
+      const want = on ?? !set.has(c);
+      if (want) set.add(c);
+      else set.delete(c);
+      this.className = [...set].join(' ');
+      return want;
+    },
+  };
   parent: El | null = null;
   readonly kids: (El | string)[] = [];
   private readonly attrs = new Map<string, string>();
@@ -191,4 +203,22 @@ test('on a desktop a reply leads with its key in a cap of its own, then its text
   expect(find('dialogue-reply-text').map((e) => e.text.trim())).toEqual(['Where am I?', 'Later.']);
   p.open('Rook', VIEW, true);
   expect(find('dialogue-reply-key')).toHaveLength(0);
+});
+
+test('lines that run on below the box are faded at its foot until they are scrolled to their end', () => {
+  // The beta's play-test (2026-12-02): Pell's first talk at 568x320 showed cut through a line, with no sign of more.
+  const { p, find } = panel();
+  const [lines] = find('dialogue-lines');
+  const more = () => lines.className.split(' ').includes('dialogue-more');
+  Object.assign(lines, { scrollHeight: 120, clientHeight: 80 });
+  p.open('Pell', VIEW, false);
+  expect(more()).toBe(true);
+  lines.scrollTop = 40;
+  lines.dispatchEvent(new Event('scroll'));
+  expect(more()).toBe(false);
+  // The next node opens at its top again, and a node that fits has no fade.
+  lines.scrollHeight = 80;
+  p.open('Pell', VIEW, false);
+  expect(lines.scrollTop).toBe(0);
+  expect(more()).toBe(false);
 });

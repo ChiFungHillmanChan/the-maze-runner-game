@@ -75,6 +75,7 @@ export class DialoguePanel {
     const box = this.root.appendChild(div(doc, 'dialogue-box'));
     box.setAttribute('role', 'dialog');
     this.lines = box.appendChild(div(doc, 'dialogue-lines'));
+    this.lines.addEventListener('scroll', this.markMore, { passive: true });
     this.replies = box.appendChild(div(doc, 'dialogue-replies'));
     this.foot = box.appendChild(div(doc, 'dialogue-foot'));
     this.foot.append(span(doc, 'dialogue-key', WALK_AWAY.key), ` ${WALK_AWAY.text}`);
@@ -127,7 +128,17 @@ export class DialoguePanel {
       return b;
     }));
     this.shown = view.replies.length;
+    this.markMore();
   }
+
+  /**
+   * Whether the lines run on below the box's foot, marked by a fade there (`dialogue-more`) until they are scrolled to
+   * their end (the beta's play-test, 2026-12-02: a first talk at 568x320 showed cut through a line, with no sign of more).
+   */
+  private readonly markMore = (): void => {
+    const l = this.lines;
+    l.classList.toggle('dialogue-more', l.scrollHeight - l.scrollTop - l.clientHeight > 1);
+  };
 
   close(): void {
     this.isOpen = false;

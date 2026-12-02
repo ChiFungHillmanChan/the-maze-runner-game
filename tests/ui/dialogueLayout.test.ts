@@ -108,9 +108,19 @@ test('in touch mode at full size the replies and the close control are 44 px, an
   expect(close + parseFloat(rule('.dialogue-close').right)).toBeLessThanOrEqual(decl('.dialogue.dialogue-touch .dialogue-box', 'padding-right'));
 });
 
-test("a desktop's Esc hint keeps clear of the lines in the compact layout, where it sits in the box's corner", () => {
+test("a desktop's Esc hint keeps clear of the first line in the compact layout, where it sits in the box's corner", () => {
   const compact = css.slice(css.indexOf('@media (max-height: 500px)'));
   const foot = compact.slice(compact.indexOf('  .dialogue-foot {'));
   expect(foot.slice(0, foot.indexOf('}'))).toMatch(/position: absolute/);
-  expect(compact).toMatch(/\.dialogue:not\(\.dialogue-touch\) \.dialogue-lines \{\s*padding-right: 100px;/);
+  // A one-line float clears the hint, so the lines under it run the box's full width (the play-test, 2026-12-02: a
+  // gutter down the whole box wrapped a first talk to four lines at 568x320, and the last showed cut through).
+  const spacer = rule('.dialogue:not(.dialogue-touch) .dialogue-lines::before');
+  expect([spacer.float, spacer.width, spacer.height]).toEqual(['right', '100px', '1.3em']);
+  expect(compact).not.toMatch(/\.dialogue:not\(\.dialogue-touch\) \.dialogue-lines \{\s*padding-right/);
+});
+
+test('lines that run on are faded at the foot of the box, the sign there is more to scroll', () => {
+  const fade = rule('.dialogue-lines.dialogue-more');
+  expect(fade['mask-image']).toMatch(/^linear-gradient\(to bottom, #000 calc\(100% - [\d.]+em\), transparent\)$/);
+  expect(fade['-webkit-mask-image']).toBe(fade['mask-image']);
 });

@@ -44,6 +44,12 @@
   font: 19px/1.45 var(--font-serif);
 }
 
+/* Lines that run on below the box fade out at its foot, the sign there is more to scroll (DialoguePanel markMore). */
+.dialogue-lines.dialogue-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.2em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.2em), transparent);
+}
+
 .dialogue-line {
   margin: 0 0 4px;
 }

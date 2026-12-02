@@ -514,17 +514,23 @@
     font-size: 13px;
   }
 
-  /* A desktop's "Esc Walk away" goes up into the box's top-right corner, and the lines keep a gutter clear of it (as the
-     touch box does for its close control), so it never sits over a line. */
+  /* A desktop's "Esc Walk away" goes up into the box's top-right corner, and a float one line tall keeps the first line
+     clear of it, so it never sits over a line; the lines under it run the box's full width (the play-test, 2026-12-02: a
+     gutter down the whole box wrapped a first talk to four lines). Scrolled lines pass under its own ground. */
   .dialogue-foot {
     position: absolute;
+    padding-left: 6px;
+    background: var(--c-talk-box);
     top: 6px;
     right: 10px;
     font-size: 11px;
   }
 
-  .dialogue:not(.dialogue-touch) .dialogue-lines {
-    padding-right: 100px;
+  .dialogue:not(.dialogue-touch) .dialogue-lines::before {
+    content: '';
+    float: right;
+    width: 100px;
+    height: 1.3em;
   }
 
   .dialogue-replies {
