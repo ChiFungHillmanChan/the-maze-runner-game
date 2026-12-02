@@ -5,7 +5,7 @@ import { CONFIG } from '../config';
 import { PHASE_LENGTH, type ClockEvent, type TimePoint } from '../core/clock';
 import { BASE_PROPS, footprint } from '../core/baseLayout';
 import { arriveAt, cageArrive, cageEvent, cageRises } from '../people/cage';
-import type { NpcId } from '../people/cast';
+import { CAST, type NpcId } from '../people/cast';
 import { stationSpot } from '../people/duties';
 import type { PlaceId } from '../people/places';
 import { cycleSeconds, type NpcPose } from '../people/routine';
@@ -53,7 +53,7 @@ const TASK_TOOLS: Partial<Readonly<Record<Task, Partial<Readonly<Record<PlaceId,
   bench: { cookhouse: 'stir', healer: 'stir' },
 };
 
-/** People's steps are heard within STEP_NEAR m of the player, the STEP_VOICES nearest of a frame's touch-downs (spec §4.1). */
+/** People's steps are heard within STEP_NEAR m of the player: the STEP_VOICES nearest people walking (spec §4.1, R35). */
 export const STEP_NEAR = 15;
 export const STEP_VOICES = 3;
 /**
@@ -183,7 +183,7 @@ export class BaseLife implements RunSystem {
   private shownFelled = -1;
   /** Each person heard at work: how long they had been at their step (NpcPose.since) at the last frame. */
   private readonly working = new Map<NpcId, number>();
-  /** The people's steps heard this frame (footsteps): the nearest touch-downs' places in the ring. */
+  /** The people heard stepping this frame (footsteps): the nearest walkers' places in the poses. */
   private readonly stepping = new Nearest(STEP_VOICES);
   /** The goats heard (hooves); each goat's place at the last step (x, z; NaN before the first) and metres ambled since its last hoof. */
   private readonly hoofing = new Nearest(HOOF_VOICES);
@@ -250,22 +250,28 @@ export class BaseLife implements RunSystem {
   }
 
   /**
-   * The people near heard stepping (spec §4.1): of this frame's touch-downs in `feet` (render/footfall; the people's are
-   * who ≥ 0), the STEP_VOICES nearest the player within STEP_NEAR m, each placed where its foot fell, on the ground there
-   * (surfaceAt), at a run as its stride was. Once a frame, after the people are drawn (Game). It makes nothing.
+   * The people near heard stepping (spec §4.1, R35): the STEP_VOICES nearest people walking (on stage, not still)
+   * within STEP_NEAR m of the player are the voices, picked each frame as TOOL_VOICES picks the people at work; of this
+   * frame's touch-downs in `feet` (render/footfall; the people's are who ≥ 0, their place in CAST), theirs alone are
+   * heard, each placed where its foot fell, on the ground there (surfaceAt), at a run as its stride was. Once a frame,
+   * after the people are drawn (Game). It makes nothing.
    */
   footsteps(feet: FootRing, player: SoundPos): void {
-    const near = this.stepping;
+    const near = this.stepping, poses = this.host.crowd.sim.poses;
     near.clear();
-    for (let i = 0; i < feet.count; i++) {
-      const e = feet.events[i];
-      if (e.who < 0) continue;
-      const dx = e.x - player.x, dz = e.z - player.z, d2 = dx * dx + dz * dz;
+    for (let i = 0; i < poses.length; i++) {
+      const p = poses[i];
+      if (!p.onStage || p.gait === 'still') continue;
+      const dx = p.x - player.x, dz = p.z - player.z, d2 = dx * dx + dz * dz;
       if (d2 <= STEP_NEAR * STEP_NEAR) near.offer(i, d2);
     }
-    for (let k = 0; k < near.count; k++) {
-      const e = feet.events[near.index[k]];
-      this.host.audio.step(surfaceAt(e.x, e.z), e, e.run);
+    for (let i = 0; i < feet.count; i++) {
+      const e = feet.events[i];
+      if (e.who < 0 || e.who >= CAST.length) continue;
+      const id = CAST[e.who].id;
+      let voiced = false;
+      for (let k = 0; k < near.count && !voiced; k++) voiced = poses[near.index[k]].id === id;
+      if (voiced) this.host.audio.step(surfaceAt(e.x, e.z), e, e.run);
     }
   }
 

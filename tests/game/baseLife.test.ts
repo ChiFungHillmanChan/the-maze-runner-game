@@ -13,7 +13,7 @@ import { newPlayer } from '../../src/game/player';
 import { dawnSave } from '../../src/game/runFlow';
 import type { StepFrame } from '../../src/game/system';
 import { arriveAt, cageArrive, cageRises } from '../../src/people/cage';
-import type { NpcId } from '../../src/people/cast';
+import { CAST, type NpcId } from '../../src/people/cast';
 import { FELL_ORDER, stationSpot } from '../../src/people/duties';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
@@ -40,6 +40,9 @@ const working = (id: NpcId, place: PlaceId, slot = 0, o: Partial<NpcPose> = {}):
   const s = placeSpot(place, slot);
   return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'work', place, onStage: true, ...o };
 };
+/** The person at `who` in CAST (a touch-down's who) on the way at (x, z), at `gait`. */
+const walker = (who: number, x: number, z: number, gait: NpcPose['gait'] = 'walk'): NpcPose =>
+  ({ id: CAST[who].id, x, z, yaw: 0, gait, speed: gait === 'still' ? 0 : gait === 'jog' ? 3 : 1.2, activity: 'idle', place: 'campfire', onStage: true });
 
 /** A BaseLife on a run of seed SEED from `start`, played the way Game plays it: onClock, anchors, use, step and draw. */
 function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), poses: NpcPose[] = []) {
@@ -376,9 +379,12 @@ describe('the dusk bell and the base', () => {
 
   test('the three nearest people within 15 m are heard stepping, on their surfaces', () => {
     expect([STEP_NEAR, STEP_VOICES]).toEqual([15, 3]);
-    const r = rig(at(2, 'day', 150));
+    const poses: NpcPose[] = [];
+    const r = rig(at(2, 'day', 150), livePeople(newPeople()), poses);
     const you = { x: 6, z: 5 };
-    // This frame's touch-downs, in no order: four people within 15 m (the fourth farthest), one past it, and yours.
+    // Five people walking, each where their foot falls: four within 15 m (the fourth farthest), one past it.
+    poses.push(walker(3, -6, 10), walker(4, 6, 21), walker(0, 0, 0), walker(1, 15, 12, 'jog'), walker(2, 4, 8));
+    // This frame's touch-downs, in no order: theirs, and yours.
     const feet = new FootRing();
     feet.push(-6, 10, false, 3); // 13 m
     feet.push(6, 21, false, 4); // 16 m: too far
@@ -399,6 +405,8 @@ describe('the dusk bell and the base', () => {
     expect(heard.find((h) => h.at!.x === 0)!.surface).toBe('plank');
     expect(heard.find((h) => h.at!.x === 15)!.surface).toBe('dirt');
     // Fewer than three within 15 m: each is heard; none, none.
+    poses.length = 0;
+    poses.push(walker(5, 8, 5), walker(6, 30, 5));
     const few = new FootRing();
     few.push(8, 5, false, 5);
     few.push(30, 5, false, 6);
@@ -406,6 +414,32 @@ describe('the dusk bell and the base', () => {
     expect(r.sounds.step.slice(3).map((h) => h.at)).toEqual([{ x: 8, z: 5 }]);
     r.sys.footsteps(new FootRing(), you);
     expect(r.sounds.step).toHaveLength(4);
+  });
+
+  test('over a second of eight people walking within 15 m, only the three nearest are ever heard stepping (R35)', () => {
+    // Spec §4.1: at most STEP_VOICES voices at once, the nearest, as TOOL_VOICES picks people (not a frame's nearest
+    // touch-downs, which over a second would be everyone's).
+    const poses: NpcPose[] = [];
+    const r = rig(at(2, 'day', 150), livePeople(newPeople()), poses);
+    const you = { x: 6, z: 5 };
+    // Eight walkers 2 to 12.5 m east of you, each stepping 4 times a second on frames of their own; nearer than all of
+    // them, one standing at work and one off stage, whose feet (were any put down) are no walker's.
+    for (let k = 0; k < 8; k++) poses.push(walker(k, you.x + 2 + 1.5 * k, you.z, k % 2 === 0 ? 'walk' : 'jog'));
+    poses.push(walker(8, you.x + 1, you.z, 'still'), { ...walker(9, you.x + 0.5, you.z), onStage: false });
+    const feet = new FootRing();
+    const heard = new Map<number, number>();
+    for (let frame = 0; frame < 60; frame++) {
+      feet.clear();
+      for (let k = 0; k < 10; k++) if ((frame + 3 * k) % 15 === 0) feet.push(poses[k].x, poses[k].z, poses[k].gait === 'jog', k);
+      const before = r.sounds.step.length;
+      r.sys.footsteps(feet, you);
+      for (const h of r.sounds.step.slice(before)) {
+        const who = poses.findIndex((p) => p.x === h.at!.x && p.z === h.at!.z);
+        heard.set(who, (heard.get(who) ?? 0) + 1);
+      }
+    }
+    expect([...heard.keys()].sort()).toEqual([0, 1, 2]);
+    for (const k of [0, 1, 2]) expect(heard.get(k), `walker ${k}`).toBe(4); // every step of theirs
   });
 
   test('one goat within 10 m is heard, softly', () => {
