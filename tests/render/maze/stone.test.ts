@@ -28,8 +28,11 @@ const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s a
 const lt = layoutTexture(fixtureLayout().layout), M = mazeMaterials(new Surfaces('high', null), lt);
 /** LAYOUT_GLSL's wallDist as the JS port below follows it. */
 const WALL_DIST_SHA = '5fe97b12c274';
-/** The wall kinds' wallBlock as the JS port below follows it. */
-const WALL_BLOCK_SHA = '5c124a4afc38';
+/**
+ * The wall kinds' wallBlock as the JS port below follows it. Re-pinned in the final fix wave (was 5c124a4afc38): the copy
+ * along is counted in the course's own slid frame, so a block crossing the map's copy edge keeps one id.
+ */
+const WALL_BLOCK_SHA = 'bdcb2f55ac8a';
 const all = (): THREE.MeshStandardMaterial[] => [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf];
 
 describe('the patch', () => {
@@ -341,16 +344,41 @@ describe('part 7: the far relief', () => {
       expect(f, m.customProgramCacheKey()).not.toContain('stoneNm'); expect(f, m.customProgramCacheKey()).not.toContain('uFarRelief');
     }
   });
+
+  test('the far normal never goes NaN: an exactly edge-on pixel, or no far relief there, keeps the normal', () => {
+    const GUARD = 'return k * abs( det ) > 0.0 ? normalize( abs( det ) * n - k * sign( det ) * ( hx * r1 + hy * r2 ) ) : n;';
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor)]) {
+      const f = compiled(m).fragmentShader, at = f.indexOf('vec3 stoneFarNormal(');
+      expect(at).toBeGreaterThan(0);
+      const body = f.slice(at, f.indexOf('\n}', at));
+      expect(body).toContain(GUARD);
+      expect(body.match(/\breturn\b/g)).toHaveLength(1);
+    }
+    // The return line ported (GLSL's normalize divides by the length, so 0 gives NaN): edge-on, det is 0.
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const unit = (v: THREE.Vector3) => v.clone().divideScalar(v.length());
+    const bend = (n: THREE.Vector3, sx: THREE.Vector3, sy: THREE.Vector3, hx: number, hy: number, k: number, guard: boolean) => {
+      const r1 = V(0, 0, 0).crossVectors(sy, n), r2 = V(0, 0, 0).crossVectors(n, sx), det = sx.dot(r1);
+      const b = n.clone().multiplyScalar(Math.abs(det)).sub(r1.clone().multiplyScalar(hx).add(r2.clone().multiplyScalar(hy)).multiplyScalar(k * Math.sign(det)));
+      return !guard || k * Math.abs(det) > 0 ? unit(b) : n;
+    };
+    const n = V(0, 0, 1), edgeOn = [n, V(1, 0, 0), V(0, 0, 1)] as const; // the screen's y step runs along the normal: det 0
+    expect(V(0, 0, 0).crossVectors(edgeOn[2], n).dot(edgeOn[1])).toBe(0);
+    expect(Number.isNaN(bend(...edgeOn, 0.02, 0.01, 1.6, false).x)).toBe(true); // what it was
+    expect(bend(...edgeOn, 0.02, 0.01, 1.6, true).toArray()).toEqual([0, 0, 1]);
+    expect(bend(n, V(1, 0, 0), V(0, 1, 0), 0.02, 0.01, 0, true)).toBe(n); // no far relief here: the normal as it came
+    const bent = bend(n, V(1, 0, 0), V(0, 1, 0), 0.02, 0.01, 1.6, true); // face on, with relief: bent, and a unit
+    expect(bent.length()).toBeCloseTo(1, 9); expect(bent.z).toBeLessThan(1); expect(bent.x).toBeLessThan(0);
+  });
 });
 
 describe('part 7: the far tone', () => {
   const wallFs = (): string => compiled(M.wall).fragmentShader;
-
-  test('wallBlock, ported line for line from its GLSL, finds the block the wall painter laid', () => {
-    const f = wallFs(), at = f.indexOf('vec4 wallBlock( vec2 t ) {');
-    expect(at).toBeGreaterThan(0);
-    const body = f.slice(at, f.indexOf('\n}\n', at) + 3);
-    expect(createHash('sha1').update(body).digest('hex').slice(0, 12), 'wallBlock changed: port it again').toBe(WALL_BLOCK_SHA);
+  const toneOf = (f: string): string => f.slice(f.indexOf('// far tone (part 7)'), f.indexOf('// far tone end'));
+  const block = () => ({ dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0] as readonly number[], r: 0, j: 0 });
+  /** The wall's GLSL numbers wallBlock reads, and wallBlock ported line for line from it: [course, block, copy along (slid), copy up]. */
+  const wallGlsl = () => {
+    const f = wallFs();
     const num = (name: string): number => Number(f.match(new RegExp(`const (?:float|int) ${name} = ([-0-9.e]+);`))![1]);
     const arr = (name: string): number[] => {
       const m = f.match(new RegExp(`const float ${name}\\[ (\\d+) \\] = float\\[ \\1 \\]\\( ([^)]*) \\);`))!;
@@ -359,30 +387,112 @@ describe('part 7: the far tone', () => {
       return v;
     };
     const WM = num('WALL_M'), K = num('WALL_K'), YS = arr('WALL_YS'), OFF = arr('WALL_OFF'), XS = arr('WALL_XS');
-    expect(WM).toBe(4); expect(YS).toHaveLength(8); expect(OFF).toHaveLength(7); expect(XS).toHaveLength(7 * K);
-    expect(K).toBe(Math.max(...WALL_GRID.rows.map((r) => r.xs.length)));
-    // a slot past a course's last block holds 10000, and so does the course's own end bound
-    WALL_GRID.rows.forEach((row, r) => { for (let i = row.xs.length - 1; i < K; i++) expect(XS[r * K + i]).toBe(10000); });
-    const port = (u: number, v: number) => {
-      const cx = Math.floor(u), cy = Math.floor(v), mx = (u - cx) * WM, my = (v - cy) * WM;
+    const port = (u: number, v: number): [number, number, number, number] => {
+      const cy = Math.floor(v), my = (v - cy) * WM;
       let r = 0; for (let i = 1; i < YS.length - 1; i++) if (my >= YS[i]) r = i;
-      const s = mx + OFF[r], xx = s - WM * Math.floor(s / WM);
+      const s = u * WM + OFF[r], cx = Math.floor(s / WM), xx = s - cx * WM;
       let j = 0; for (let i = 1; i < K - 1; i++) if (xx >= XS[r * K + i]) j = i;
       return [r, j, cx, cy];
     };
+    return { WM, K, YS, OFF, XS, port };
+  };
+  /** A course's middle, in copies up the map, for course `r`. */
+  const courseMid = (YS: readonly number[], WM: number, r: number): number => (YS[r] + YS[r + 1]) / 2 / WM;
+
+  test('wallBlock, ported line for line from its GLSL, finds the block the wall painter laid', () => {
+    const f = wallFs(), at = f.indexOf('vec4 wallBlock( vec2 t ) {');
+    expect(at).toBeGreaterThan(0);
+    const body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    expect(createHash('sha1').update(body).digest('hex').slice(0, 12), 'wallBlock changed: port it again').toBe(WALL_BLOCK_SHA);
+    const { WM, K, YS, OFF, XS, port } = wallGlsl();
+    expect(WM).toBe(4); expect(YS).toHaveLength(8); expect(OFF).toHaveLength(7); expect(XS).toHaveLength(7 * K);
+    expect(K).toBe(Math.max(...WALL_GRID.rows.map((r) => r.xs.length)));
+    // the slides are WALL_GRID's own (one source): the GLSL and the painter cannot drift
+    expect(OFF).toEqual(WALL_GRID.rows.map((r) => r.off));
+    // a slot past a course's last block holds 10000, and so does the course's own end bound
+    WALL_GRID.rows.forEach((row, r) => { for (let i = row.xs.length - 1; i < K; i++) expect(XS[r * K + i]).toBe(10000); });
     let seed = 5;
     const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-    const c = { dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0], r: 0, j: 0 };
+    const c = block();
     const rows = new Set<number>(), blocks = new Set<number>();
     for (let i = 0; i < 20000; i++) {
-      const u = -40 + 80 * rand(), v = -40 + 80 * rand(), [r, j, cx, cy] = port(u, v);
-      WALL_GRID((u - Math.floor(u)) * 4, (v - Math.floor(v)) * 4, c);
+      const u = -40 + 80 * rand(), v = -40 + 80 * rand(), [r, j, cx, cy] = port(u, v), X = (u - Math.floor(u)) * 4;
+      WALL_GRID(X, (v - Math.floor(v)) * 4, c);
       expect([c.r, c.j]).toEqual([r, j]);
-      expect([cx, cy]).toEqual([Math.floor(u), Math.floor(v)]);
+      // The painter lays X from the block at ( X + off ) mod M: the copy along is the map's, and one more where that wrapped.
+      expect([cx, cy]).toEqual([Math.floor(u) + (X + OFF[r] >= WM ? 1 : 0), Math.floor(v)]);
       rows.add(r); blocks.add(r * K + j);
     }
     expect(rows.size).toBe(7);
     expect(blocks.size).toBe(WALL_GRID.rows.reduce((n, row) => n + row.xs.length - 1, 0)); // every block is found
+  });
+
+  test('a block that crosses the map\'s copy edge keeps one id, in every course: its course\'s slid frame keys it', () => {
+    const { WM, YS, port } = wallGlsl(), c = block(), e = 1e-4;
+    for (let r = 0; r < 7; r++) {
+      const mid = courseMid(YS, WM, r);
+      // The painter's own block either side of the edge is one block (no joint within 0.4 mm of the edge) ...
+      WALL_GRID(WM * (1 - e), mid * WM, c);
+      const before = [c.r, c.j];
+      WALL_GRID(WM * e, mid * WM, c);
+      expect([c.r, c.j], `course ${r}`).toEqual(before);
+      for (const k of [-13, -5, -2, -1, 0, 1, 2, 3, 7, 20]) for (const cy of [-4, 0, 3]) {
+        const lo = port(k - e, cy + mid), hi = port(k + e, cy + mid);
+        // ... and it has one id, where the map's copy (floor( u ), the old key) gave it two: a seam down the block's middle.
+        expect(lo, `course ${r}, u ${k}`).toEqual(hi);
+        expect(lo[0]).toBe(r); expect(lo[3]).toBe(cy);
+        expect(Math.floor(k - e)).not.toBe(Math.floor(k + e));
+      }
+    }
+  });
+
+  test('along every course a block\'s id changes at a painted joint and nowhere else', () => {
+    const { WM, YS, port } = wallGlsl(), c = block(), step = 1 / 2048; // in copies: 2 mm
+    let changes = 0;
+    for (let r = 0; r < 7; r++) for (const cy of [-2, 1]) {
+      const mid = courseMid(YS, WM, r), v = cy + mid;
+      WALL_GRID(0, mid * WM, c); // u = -3: the map's copy starts
+      let prev = port(-3, v).join(), prevJ = c.j;
+      for (let i = 1; i <= 6 * 2048; i++) {
+        const u = -3 + i * step, id = port(u, v).join();
+        WALL_GRID((u - Math.floor(u)) * WM, mid * WM, c);
+        // the painter's block changed between the two samples exactly when the id did
+        expect(id !== prev, `course ${r}, u ${u}`).toBe(c.j !== prevJ);
+        if (id !== prev) { expect(c.dx0, `course ${r}, u ${u}`).toBeLessThan(step * WM + 1e-9); changes++; }
+        prev = id; prevJ = c.j;
+      }
+    }
+    expect(changes).toBeGreaterThan(14 * 6 * 2); // at least the blocks' two a copy, in each course and copy walked
+  });
+
+  test('a course\'s darker run ends at a joint: it counts its own blocks\' slid copies, FAR.courseRun metres of them', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550)]) {
+      const tone = toneOf(compiled(m).fragmentShader);
+      expect(tone).toContain('float hC = stoneHash( vec4( blk.w, blk.x, floor( blk.z / ( FAR_COURSE_RUN / WALL_M ) ), plane + 0.5 ) );');
+      expect(tone).not.toMatch(/\balong\b/); // not the world's metres, which end a run mid-block
+    }
+    const { WM, YS, OFF, port } = wallGlsl(), c = block(), per = FAR.courseRun / WM, step = 1 / 2048;
+    expect(Number.isInteger(per)).toBe(true); // a run is a whole number of copies: 12 m is 3
+    for (let r = 0; r < 7; r++) {
+      const mid = courseMid(YS, WM, r), run = (u: number): number => Math.floor(port(u, mid)[2] / per);
+      const ends: number[] = [];
+      let prev = run(-10);
+      for (let i = 1; i <= 20 * 2048; i++) {
+        const u = -10 + i * step, now = run(u);
+        if (now === prev) continue;
+        // the run changes where a block begins: the painter's block here starts within this step
+        WALL_GRID((u - Math.floor(u)) * WM, mid * WM, c);
+        expect(c.dx0, `course ${r}, u ${u}`).toBeLessThan(step * WM + 1e-9);
+        ends.push(u); prev = now;
+      }
+      // every run is FAR.courseRun metres long, and its ends sit at the course's slid joint, u M + off = 12 k
+      expect(ends.length, `course ${r}`).toBeGreaterThanOrEqual(6);
+      for (let i = 1; i < ends.length; i++) expect(ends[i] - ends[i - 1]).toBeCloseTo(per, 2);
+      for (const u of ends) {
+        const at = (u * WM + OFF[r]) / FAR.courseRun;
+        expect(at - Math.floor(at), `course ${r}, u ${u}`).toBeLessThan(step * WM / FAR.courseRun + 1e-9);
+      }
+    }
   });
 
   test('the far tone rides on the stone\'s own UV and place, on the wall kinds only (M3)', () => {
@@ -390,14 +500,32 @@ describe('part 7: the far tone', () => {
       const f = compiled(m).fragmentShader, a = f.indexOf('// far tone (part 7)'), b = f.indexOf('// far tone end');
       expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a);
       const tone = f.slice(a, b);
-      expect(tone).toContain('wallBlock( vMapUv )');
+      // The block is found at the albedo's UV, the parallax's pUv, so a joint's sunken side keeps its own block's tone.
+      // pUv is the map's UV, written only by the parallax (whose view ray reads the camera's direction, as the albedo's
+      // does), so on a riding kind it rides with the wall's own UVs (M3).
+      expect(tone).toContain('vec4 blk = wallBlock( pUv );');
+      expect(tone).not.toContain('vMapUv');
+      expect(f).toContain('textureGrad( map, pUv, gUx, gUy )');
+      expect(f.match(/\bpUv\s*=(?!=)[^;]*;/g)).toEqual([
+        'pUv = vMapUv;', 'pUv = vec2( 0.0 );',
+        'pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );',
+      ]);
+      expect(f.indexOf('vec2 pUv = vMapUv;')).toBeLessThan(a);
       expect(tone).toContain('texture2D( tDetail, q / FAR_PATCH');
       expect(tone).not.toContain('vWPos');
+      // a fixed wall's two sides part by their plane; a riding piece's both round to 0, and the comment says so
+      expect(tone).toContain('float plane = floor( dot( STONE_P, Nw ) + 0.5 ); // parts a fixed wall\'s two sides; a riding piece\'s');
       // the wall's stone keeps its one patch read: today's three reads of tDetail and the streak's two, plus the tone's one
       expect(f.match(/texture2D\( tDetail,/g)!.length).toBe(
         compiled(M.stones).fragmentShader.match(/texture2D\( tDetail,/g)!.length + 1);
     }
     for (const m of [M.floor, M.rock, M.stones]) expect(compiled(m).fragmentShader).not.toContain('wallBlock(');
+    const plane = (d: number): number => Math.floor(d + 0.5), half = CONFIG.WALL_T / 2;
+    expect(plane(half)).toBe(0); // a riding piece's sides: each half a wall out along its own normal, so both 0
+    for (let k = -12; k <= 12; k++) { // a fixed wall stands on a cell's edge, k CELL + CELL / 2, its sides half a wall either way
+      const c = k * CONFIG.CELL + CONFIG.CELL / 2;
+      expect(plane(c + half), `wall at ${c}`).not.toBe(plane(-(c - half)));
+    }
   });
 
   test('the far numbers in the GLSL are FAR\'s', () => {

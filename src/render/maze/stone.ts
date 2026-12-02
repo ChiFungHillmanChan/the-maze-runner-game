@@ -24,9 +24,10 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 // - The relief, the canyon's light and the mist follow uniforms alone (Detail distance, the Sky, a scene's dark), so a
 //   setting changed in play never compiles anything. On Low (Detail distance `near`) the relief's loop is skipped by a
 //   uniform branch: the cheap path.
-// - Part 7's far tone (the walls' blocks and patches over 5-20 m) is keyed on the map's UV and the stone's own place
-//   (STONE_P), never on vWPos or the layout map, so a wall that moves carries it (M3). Its blocks are the wall set's own
-//   courses (WALL_GRID, ported into GLSL as wallBlock); its hash has no sine.
+// - Part 7's far tone (the walls' blocks and patches over 5-20 m) is keyed on the map's UV (the albedo's, after the
+//   parallax) and the stone's own place (STONE_P), never on vWPos or the layout map, so a wall that moves carries it (M3).
+//   Its blocks are the wall set's own courses (WALL_GRID, ported into GLSL as wallBlock), each keyed in its course's own
+//   slid frame, so a block is one tone and a darker run ends at a joint; its hash has no sine.
 // - Part 7's far relief needs no Detail-distance compile: it reuses the normal map's one read, bends the normal by its
 //   height's screen slope beyond the parallax, and is Low's only relief.
 // - Part 7's weathering grows bolder from afar (stoneFar) and on the Yard (stoneOpen), on the wall kinds only: near the
@@ -89,7 +90,8 @@ export const FAR_RELIEF = { gain: 1.6, ref: 30, lo: 0.3, hi: 3 } as const;
 /**
  * The far look (part 7), on the wall kinds.
  * - The tone: how much a block's tone varies (`block`, of its hash), how far a darker course run takes the stone (`course`,
- *   over `courseShare` of its runs, each `courseRun` metres), how many blocks are another stone (`swapShare`, by
+ *   over `courseShare` of its runs, each `courseRun` metres of the course's own blocks, joint to joint: a whole number of
+ *   the wall set's copies), how many blocks are another stone (`swapShare`, by
  *   `swapTone`), the metres of the patch noise (`patch`) and how much its pale and dark patches move the tone.
  * - The weathering, bolder from afar (stoneFar: 0 nearer than `near` metres, 1 past `full`) and on the Yard (stoneOpen):
  *   the streaks run longer on the Yard (`streakLong`), and from afar or on the Yard there are `streakMore` of them; from
@@ -420,11 +422,12 @@ function patchVertex(src: string, o: StoneOpts, k: Kind): string {
 const WALL_COL = 'vec3 col = diffuseColor.rgb * ( 0.8 + 0.4 * dC.a );';
 /** The wall weathering's last moss line: the bolder moss and the cracks' go in before it. */
 const MOSS_CLAMP = 'm = clamp( m, 0.0, 1.0 );';
-const FAR_TONE_GLSL = `{ // far tone (part 7): the wall set's own blocks, at the map's UV and the stone's own place (a riding wall carries it)
-  vec4 blk = wallBlock( vMapUv );
-  float plane = floor( dot( STONE_P, Nw ) + 0.5 ); // two parallel faces differ
+const FAR_TONE_GLSL = `{ // far tone (part 7): the wall set's own blocks, at the albedo's UV and the stone's own place (a riding wall carries it)
+  vec4 blk = wallBlock( pUv ); // pUv: the map's UV after the parallax, so a joint's sunken side keeps its own block's tone
+  float plane = floor( dot( STONE_P, Nw ) + 0.5 ); // parts a fixed wall's two sides; a riding piece's (0.3 m either side of its own middle) both round to 0
   float hB = stoneHash( vec4( blk.zw, blk.x * 8.0 + blk.y, plane ) );
-  float hC = stoneHash( vec4( blk.w, blk.x, floor( along / FAR_COURSE_RUN ), plane + 0.5 ) );
+  // a course's darker runs: FAR_COURSE_RUN metres of its own slid copies (blk.z), so a run starts and ends at a joint
+  float hC = stoneHash( vec4( blk.w, blk.x, floor( blk.z / ( FAR_COURSE_RUN / WALL_M ) ), plane + 0.5 ) );
   col *= 1.0 + FAR_BLOCK * ( hB - 0.5 );
   col *= 1.0 - FAR_COURSE * step( 1.0 - FAR_COURSE_SHARE, hC );
   col = mix( col, col * FAR_SWAP_TONE, step( 1.0 - FAR_SWAP_SHARE, fract( hB * 61.7 ) ) );
@@ -575,7 +578,8 @@ vec4 stoneKeepNm( vec4 t ) {
 vec3 stoneFarNormal( vec3 n, vec3 sx, vec3 sy, float hx, float hy, float k ) {
   vec3 r1 = cross( sy, n ), r2 = cross( n, sx );
   float det = dot( sx, r1 );
-  return normalize( abs( det ) * n - k * sign( det ) * ( hx * r1 + hy * r2 ) );
+  // an exactly edge-on pixel (det 0) or no far relief there (k 0) keeps the normal: it never normalizes 0 into NaN
+  return k * abs( det ) > 0.0 ? normalize( abs( det ) * n - k * sign( det ) * ( hx * r1 + hy * r2 ) ) : n;
 }`;
 
 /** Before today's moss and water flatten, on the wall kinds: the normal bent by the far relief, outside every branch. */
@@ -589,10 +593,15 @@ const FAR_RELIEF_GLSL = `{ // far relief (part 7): the slope across the pixel of
 
 /**
  * The wall set's courses as GLSL (part 7): `wallBlock( t )` finds the block the painter laid at the map's UV `t` (in copies):
- * x the course, y the block in it, zw the copy. It is WALL_GRID's own find (mazeSets.ts `courses`) over its numbers: the
- * courses' bounds up the copy (`WALL_YS`), each course's slide (`WALL_OFF`) and its blocks' bounds along it (`WALL_XS`, `WALL_K`
- * a course). A slot past a course's last block holds 10000, and so does its end bound (4), so a `mod` that rounds up to the
- * end never steps past the last block.
+ * x the course, y the block in it, z the block's copy along its course's own slid frame, w the copy up. It is WALL_GRID's
+ * own find (mazeSets.ts `courses`) over its numbers: the courses' bounds up the copy (`WALL_YS`), each course's slide
+ * (`WALL_OFF`) and its blocks' bounds along it (`WALL_XS`, `WALL_K` a course).
+ * - The painter lays a texel `X` metres along the copy from the block at `( X + off ) mod M`, so a course's blocks run on
+ *   across the map's copy edge (u = k), and one block can sit either side of it. The copy along is counted in that slid
+ *   frame (`s`), where it steps at the course's joint `xx` 0, never mid-block. Up the copy no slide: its edge is the bed
+ *   joint under the first course.
+ * - A slot past a course's last block holds 10000, and so does its end bound (4), so an `xx` a hair under the end never
+ *   steps past the last block.
  */
 const WALL_BLOCK_GLSL = (() => {
   const { ys, rows } = WALL_GRID, k = Math.max(...rows.map((r) => r.xs.length));
@@ -605,13 +614,13 @@ const WALL_BLOCK_GLSL = (() => {
     arr('WALL_OFF', rows.map((r) => r.off)),
     arr('WALL_XS', xs),
     `vec4 wallBlock( vec2 t ) {
-  vec2 cp = floor( t ), m = ( t - cp ) * WALL_M;
+  float cy = floor( t.y ), my = ( t.y - cy ) * WALL_M;
   int r = 0;
-  for ( int i = 1; i < ${rows.length}; i ++ ) if ( m.y >= WALL_YS[ i ] ) r = i;
-  float xx = mod( m.x + WALL_OFF[ r ], WALL_M );
+  for ( int i = 1; i < ${rows.length}; i ++ ) if ( my >= WALL_YS[ i ] ) r = i;
+  float s = t.x * WALL_M + WALL_OFF[ r ], cx = floor( s / WALL_M ), xx = s - cx * WALL_M;
   int j = 0;
   for ( int i = 1; i < WALL_K - 1; i ++ ) if ( xx >= WALL_XS[ r * WALL_K + i ] ) j = i;
-  return vec4( float( r ), float( j ), cp );
+  return vec4( float( r ), float( j ), cx, cy );
 }`,
   ].join('\n');
 })();
