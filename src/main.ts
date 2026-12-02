@@ -2,6 +2,8 @@ import { AudioEngine } from './audio/audio';
 import { MusicDirector } from './audio/musicDirector';
 import { BASE_PIECES } from './audio/musicFiles';
 import { PieceLoader, armWhenReady } from './audio/musicLoader';
+import { ROAR_FILES } from './audio/sfxFiles';
+import { SampleLoader } from './audio/sampleLoader';
 import { musicPlays, titleSoundAct, type TitleEvent } from './audio/titleAudio';
 import { seedFromText } from './core/rng';
 import {
@@ -148,6 +150,8 @@ followTextureQuality(graphics, sessionSurfaces(), textureBank);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 audio.setMusic(settings.musicOn, settings.music);
+/** The Husk's recorded roars: loaded once the sound is ready (armMusic), whatever the Music setting, as they are effects. */
+const roars = new SampleLoader(ROAR_FILES, (bytes) => audio.decode(bytes), (buffers) => audio.setRoars(buffers));
 /**
  * The music, one for the page: the base pieces, fetched and decoded one at a time once armed (armMusic), and the
  * director that the runs and the title drive (audio/musicDirector). With Music off it asks for nothing.
@@ -161,9 +165,13 @@ let benchArmHeld = false;
 /**
  * Lets the base pieces load once the sound's graph is built (AudioEngine.ready), never in the tap's own tick (ruling
  * R24), and lifts the hold a run's start puts on them (R33); says whether to stop asking (armWhenReady). The title asks
- * at each of its ticks, a run from a few seconds after its first frame drawn.
+ * at each of its ticks, a run from a few seconds after its first frame drawn. It arms the sound effects too (the Husk's
+ * roars), first, outside the bench's hold and whatever the Music setting, as the title and every run ask with Music off.
  */
-const armMusic = (): boolean => !(import.meta.env.DEV && benchArmHeld) && armWhenReady(pieces, audio);
+const armMusic = (): boolean => {
+  armWhenReady(roars, audio);
+  return !(import.meta.env.DEV && benchArmHeld) && armWhenReady(pieces, audio);
+};
 if (import.meta.env.DEV) window.__music = musicReader(audio, music, pieces); // the music's dev read (W-MU: its timing on Low)
 /**
  * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling

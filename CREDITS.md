@@ -1,7 +1,7 @@
 # Credits
 
 Third-party work used in The Maze of Forgotten Names, with its authors and licences. Everything not listed here (the maze, the Husks,
-the base's buildings and props, the textures, every sound but the base's one piece of music, and all the writing)
+the base's buildings and props, the textures, every sound but those listed under Music and Sounds, and all the writing)
 is made for the game, in code. The title screen's video and pictures, in `src/ui/title/`, are recorded from the game
 itself.
 
@@ -22,10 +22,16 @@ code from the pack's clips. CC0 asks for no credit; it is given here anyway, wit
 The base's music is one recording, released under
 [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) (CC0 1.0, public domain), from OpenGameArt.
 CC0 asks for no credit; it is given here anyway, with thanks. It was levelled to one loudness and encoded as AAC by
-`scripts/level-music.mjs`, into `src/audio/music/`. Every other sound is made in code. The CC0 licence on the
-piece's own page was read on 2026-11-29.
+`scripts/level-music.mjs`, into `src/audio/music/`. The other sounds are made in code, but for those under Sounds.
+The CC0 licence on the piece's own page was read on 2026-11-29.
 
 - **Etirwer** by Kistol. CC0 1.0 (public domain). Source: https://opengameart.org/content/etirwer. Levelled; kept whole.
+
+## Sounds
+
+The Husks' roars, in `src/audio/sfx/`, were generated with ElevenLabs' sound-effects model (AI-generated) for this
+game: three takes kept of a dozen, trimmed, made mono, levelled to one loudness and encoded as AAC by
+`scripts/level-music.mjs --mono`. If they can't load, the game falls back to a scream made in code.
 
 ## Fonts
 
