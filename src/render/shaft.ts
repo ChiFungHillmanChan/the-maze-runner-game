@@ -4,7 +4,7 @@ import { shaftWallMaterial } from './cutscene/shaftLook';
 
 // The lift shaft under the base's hatch, drawn for the story's cutscenes (the cage rising from the dark). It is a
 // separate group, hidden until a scene shows it, in the hatch's own frame: its middle on the cage's axis, y = 0 at the
-// ground and the shaft going down from there. The walls are one merged mesh and the lamps are two (their cages and their bulbs): three draws.
+// ground and the shaft going down from there. The walls are one merged mesh (the panels, ribs and the two guide rails the cage runs along) and the lamps are two (their cages and their bulbs): three draws.
 
 /** The shaft is SHAFT_SIDE m square, measured between its wall faces (the ribs stand inside them), and SHAFT_DEPTH m deep. */
 export const SHAFT_SIDE = 4;
@@ -17,6 +17,13 @@ const IRON = 0x3a3c3e;
 const BULB = 0xffd58a;
 /** Gap between the ribs running round the walls, in metres. */
 const RIB_GAP = 1.25;
+/** The guide rails: they run from the floor to RAIL_TOP, their flange stands at RAIL_FLANGE, and a bracket every BRACKET_GAP m holds each to the wall. */
+const RAIL_TOP = -0.1;
+const RAIL_LEN = SHAFT_DEPTH + RAIL_TOP;
+const RAIL_MID = -SHAFT_DEPTH + RAIL_LEN / 2;
+const RAIL_FLANGE = 1.16;
+const BRACKET_GAP = 2.5;
+const BRACKET_LEN = HALF - RAIL_FLANGE; // the bracket reaches the wall face, so none floats
 /**
  * The lamps' heights above the cage's floor, one on each of two opposite walls. They ride up with the cage but stop
  * short of the ground (the highest comes to rest LAMP_TOP_GAP m under it), so none ever shows above the shaft's top.
@@ -29,7 +36,7 @@ const WALL_UNLIT = 0.08;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
 
-/** The four walls and the floor: plain panels with a rib every RIB_GAP m and a post in each corner. */
+/** The four walls and the floor: plain panels with a rib every RIB_GAP m and a post in each corner, and a guide rail on each ±x wall. */
 function wallParts(): Part[] {
   const out: Part[] = [];
   const t = 0.1; // panel thickness, behind the face at ±HALF
@@ -43,6 +50,15 @@ function wallParts(): Part[] {
     for (const s of [-1, 1]) {
       out.push(part(box(SHAFT_SIDE, 0.12, 0.1), RIB, [0, y, s * (HALF - 0.05)]));
       out.push(part(box(0.1, 0.12, SHAFT_SIDE), RIB, [s * (HALF - 0.05), y, 0]));
+    }
+  }
+  // Two guide rails for the car's barred ±x sides to run along (the car is at ±1.035, so they clear it): a blade and a
+  // flange on each ±x wall at z = 0, from the floor to just under the ground, held out by a bracket every BRACKET_GAP m.
+  for (const s of [-1, 1]) {
+    out.push(part(box(0.06, RAIL_LEN, 0.1), IRON, [s * 1.11, RAIL_MID, 0]));
+    out.push(part(box(0.04, RAIL_LEN, 0.2), IRON, [s * 1.16, RAIL_MID, 0]));
+    for (let y = -BRACKET_GAP / 2; y > -SHAFT_DEPTH; y -= BRACKET_GAP) {
+      out.push(part(box(BRACKET_LEN, 0.06, 0.08), RIB, [s * (RAIL_FLANGE + BRACKET_LEN / 2), y, 0])); // flange to wall face
     }
   }
   return out;

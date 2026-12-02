@@ -80,8 +80,8 @@ const LIFT_FROM = 2;
 const LIFT_TO = 7.4;
 /**
  * The hatch starts to slide open here, while the car is still rising, so its leaves are fully apart before the car's top
- * reaches them (storyCage eases the lift on to LIFT_TO through the `open` cue). The car's top meets the leaves at about
- * lift 0.94, at 6.6 s; a test pins that the hatch is open by then.
+ * reaches them (storyCage eases the lift on to LIFT_TO through the `open` cue). The yoke over the car meets the leaves at about
+ * lift 0.924, at 6.5 s; a test pins that the hatch is open by then.
  */
 const HATCH_OPENS = 4.4;
 /** The sky's light comes as the leaves finish parting. */

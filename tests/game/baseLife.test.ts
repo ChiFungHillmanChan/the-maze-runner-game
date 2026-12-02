@@ -174,15 +174,16 @@ describe('the cage (spec §6.6; ruling C9)', () => {
   test('the cage is drawn from the clock: up from riseAt, crates by it until dusk, then back down', () => {
     expect(cageAt(at(6, 'day', 300))).toBeNull(); // a day it stays down
     expect(cageAt(at(7, 'day', riseAt - 1))).toBeNull();
-    expect(cageAt(at(7, 'day', riseAt + 1))).toEqual({ s: 1, crates: false });
-    expect(cageAt(at(7, 'day', arriveAt))).toEqual({ s: hatch + liftSeconds, crates: true });
-    expect(cageAt(at(7, 'day', 500))).toEqual({ s: 500 - riseAt, crates: true });
+    expect(cageAt(at(7, 'day', riseAt + 1))).toEqual({ s: 1, crates: false, load: true });
+    expect(cageAt(at(7, 'day', arriveAt))).toEqual({ s: hatch + liftSeconds, crates: true, load: false });
+    expect(cageAt(at(7, 'day', riseAt + hatch + liftSeconds / 2))).toEqual({ s: hatch + liftSeconds / 2, crates: false, load: true });
+    expect(cageAt(at(7, 'day', 500))).toEqual({ s: 500 - riseAt, crates: true, load: false });
     // At dusk the crates are gone and it runs back down the way it came: the lift, then the hatch.
-    expect(cageAt(at(7, 'dusk', 0))).toEqual({ s: hatch + liftSeconds, crates: false });
-    expect(cageAt(at(7, 'dusk', liftSeconds))).toEqual({ s: hatch, crates: false });
+    expect(cageAt(at(7, 'dusk', 0))).toEqual({ s: hatch + liftSeconds, crates: false, load: false });
+    expect(cageAt(at(7, 'dusk', liftSeconds))).toEqual({ s: hatch, crates: false, load: false });
     expect(cageAt(at(7, 'dusk', liftSeconds + hatch))).toBeNull();
     expect(cageAt(at(7, 'night', 5))).toBeNull();
-    expect(cageAt(at(18, 'day', arriveAt + 5))).toEqual({ s: hatch + liftSeconds + 5, crates: true });
+    expect(cageAt(at(18, 'day', arriveAt + 5))).toEqual({ s: hatch + liftSeconds + 5, crates: true, load: false });
     // The run's cage follows it, even with no step since (a jump while paused).
     const r = rig(at(7, 'day', 0));
     const car = r.scene.getObjectByName('cageCar')!;
@@ -191,6 +192,15 @@ describe('the cage (spec §6.6; ruling C9)', () => {
     r.frame(at(7, 'day', 200));
     expect(car.visible).toBe(true);
     expect(r.scene.getObjectByName('cageCrates')!.visible).toBe(true);
+    // Near the top of the rise the crates ride inside the car, on its floor; once it is up they stand by the hatch.
+    const crates = r.scene.getObjectByName('cageCrates')!;
+    r.frame(at(7, 'day', riseAt + hatch + liftSeconds - 0.3));
+    const world = (o: THREE.Object3D) => {
+      o.updateMatrixWorld(true);
+      return new THREE.Box3().setFromObject(o);
+    };
+    expect(crates.visible).toBe(true);
+    expect(Math.abs(world(crates).min.y - (world(car).min.y + 0.08))).toBeLessThan(0.01);
     r.sys.dispose();
     expect(r.scene.getObjectByName('cageCar')).toBeUndefined();
   });

@@ -77,18 +77,19 @@ export function bellSwing(s: number): number {
 }
 
 /**
- * The cage as the clock has it at `tp` (render/base CageView): `s` s into its rise (cagePose), and whether the crates
- * stand by it; null when it is down and shut. On a day it comes up (people/cage cageEvent) it rises from CAGE.riseAt
- * and stays up, the crates by it once it is up, until dusk; then it runs back down the way it came, the lift and then
- * the hatch. A pure function of the time, so a reload or a jump shows it where it should be.
+ * The cage as the clock has it at `tp` (render/base CageView): `s` s into its rise (cagePose), whether the crates stand
+ * by it, and whether its load is lashed in the car; null when it is down and shut. On a day it comes up (people/cage
+ * cageEvent) it rises from CAGE.riseAt and stays up, the crates by it once it is up, until dusk; the load rides in the
+ * car while it rises, by day only. At dusk it runs back down the way it came, the lift and then the hatch, empty. A pure
+ * function of the time, so a reload or a jump shows it where it should be.
  */
-export function cageAt(tp: TimePoint): { s: number; crates: boolean } | null {
+export function cageAt(tp: TimePoint): { s: number; crates: boolean; load: boolean } | null {
   if (!cageEvent(tp.day)) return null;
   const { riseAt, hatch, liftSeconds } = CONFIG.CAGE, up = hatch + liftSeconds, cs = cycleSeconds(tp), dusk = PHASE_LENGTH.day;
   if (cs < riseAt) return null;
-  if (cs < dusk) return { s: cs - riseAt, crates: cs - riseAt >= up };
+  if (cs < dusk) return { s: cs - riseAt, crates: cs - riseAt >= up, load: cs - riseAt < up };
   const s = up - (cs - dusk);
-  return s > 0 ? { s, crates: false } : null;
+  return s > 0 ? { s, crates: false, load: false } : null;
 }
 
 /** What base life needs of a run (Game). */
@@ -196,7 +197,7 @@ export class BaseLife implements RunSystem {
     }
     this.goats.update(this.now);
     const tp = this.host.timePoint(), c = cageAt(tp);
-    this.cage.pose(c ? c.s : null, c?.crates ?? false);
+    this.cage.pose(c ? c.s : null, c?.crates ?? false, c?.load ?? false);
     this.host.base.bell.rotation.x = tp.day === this.ringDay && tp.phase === 'dusk' ? bellSwing(tp.t) : 0;
   }
 

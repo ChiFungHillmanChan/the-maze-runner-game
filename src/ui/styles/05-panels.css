@@ -109,6 +109,31 @@
   margin-bottom: 0.45em;
 }
 
+/* The duty board's papers: a paper pinned to the sheet each (the notice, the duty list, the standing notices). */
+.chart-board-paper {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  background: var(--c-paper);
+  border-radius: var(--r-1);
+  box-shadow: 0 1px 3px var(--c-journal-edge);
+}
+
+.chart-board-notice {
+  font-size: 1.25em;
+}
+
+.chart-board-hand {
+  font-style: italic;
+}
+
+.chart-board-paper-head {
+  margin-bottom: 4px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
 .chart-board-foot {
   margin-top: 10px;
   text-align: right;
