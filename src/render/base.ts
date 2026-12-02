@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { BASE_PROPS, SHELTER_WALL, frontOf, type BaseProp } from '../core/baseLayout';
 import type { Dir } from '../core/grid';
+import type { DutyBoardWords } from '../people/dutyBoard';
 import { composeBase, type BaseLook } from './base/compose';
 import { PULLEY_Y, ROPE_R } from './base/lift';
 import { LiftWheels } from './base/liftWheels';
@@ -845,6 +846,11 @@ export class BaseProps extends THREE.Group {
    */
   setFelled(count: number): void {
     this.look.forest.fell(count);
+  }
+
+  /** Paints the day's words on the duty board (and leaves the Chart House map's as it is); the same words twice paint nothing. */
+  showDutyBoard(words: DutyBoardWords): void {
+    this.look.words.show(words);
   }
 
   /**

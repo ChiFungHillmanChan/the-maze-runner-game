@@ -144,6 +144,11 @@ const fakes = vi.hoisted(() => {
     notify(text: string): void {
       this.toasts.push(text);
     }
+    /** The duty board's panel (GameUi.openDutyBoard): the words it was last opened on. */
+    dutyRead: unknown = null;
+    openDutyBoard(words: unknown): void {
+      this.dutyRead = words;
+    }
     openBoard(view: BoardView, tp: TimePoint): void {
       this.board.open(boardLines(view, tp, this.run.world));
     }
@@ -1073,6 +1078,14 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
     return r.ui.toasts.at(-1);
   };
   const RUNNER_BOARD = 'Runners run. Your zone is on the Chart House board.';
+
+  test("the duty board's words are on the base's board from the first frames of play", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const words = (g as unknown as { base: THREE.Object3D }).base.getObjectByName('baseWords') as unknown as { painter: { painted: string[] } };
+    expect(words.painter.painted).toContain(`Day ${g.clock.timePoint().day}.`);
+  });
 
   test('the map knows what the runners know (UiRun.knowledge), with the same board between ticks until what it shows changes', () => {
     const r = rig(), g = r.game;

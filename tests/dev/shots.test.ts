@@ -39,7 +39,7 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import { LIFT_AT, LIFT_TIMES, LIFT_VIEWS } from '../../src/dev/shots';
-import { THIRD_NOT_ASKED, TP_AT, TP_LEAD, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, filmStep, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
+import { BOARD_VIEWS, THIRD_NOT_ASKED, TP_AT, TP_LEAD, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, filmStep, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
 import { PlayerFigure, STILL_SPEED, playerGait } from '../../src/render/playerFigure';
 import { storyCage } from '../../src/game/cutscene';
@@ -396,10 +396,12 @@ const partC = (): number => PART_C_VIEWS.length;
 const guide = (): number => GUIDE_VIEWS.length;
 /** The third-person views, appended after the guide's (TP_VIEWS). */
 const tp = (): number => TP_VIEWS.length;
-/** The base detail's lift views, appended after the third-person views (LIFT_VIEWS). */
+/** The duty board's and the Chart House map's views, appended after the third-person views (BOARD_VIEWS). */
+const board = (): number => BOARD_VIEWS.length;
+/** The base detail's lift views, appended after the board's (LIFT_VIEWS). */
 const lift = (): number => LIFT_VIEWS.length;
-/** What Part B's blocks count their places from the end past: Part C's views, then the guide's, then the third-person views, then the lift's. */
-const afterB = (): number => partC() + guide() + tp() + lift();
+/** What Part B's blocks count their places from the end past: Part C's views, the guide's, the third-person views, the board's, then the lift's. */
+const afterB = (): number => partC() + guide() + tp() + board() + lift();
 /** What every block before Part B's counts its place from the end past. */
 const tail = (): number => partB() + afterB();
 const endingViews = ENDING_VIEWS as readonly ShotName[];
@@ -855,7 +857,7 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     const order = shotOrder(SHOTS);
     // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the third-person views, the ending's views
     expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([
-      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...LIFT_VIEWS, ...ENDING_VIEWS,
+      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...BOARD_VIEWS, ...LIFT_VIEWS, ...ENDING_VIEWS,
     ]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
@@ -1527,7 +1529,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
       'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
       'ending-out', 'ending-back', 'ending-sky', 'story-programs',
     ]);
-    expect(SHOTS.slice(-afterB(), -guide() - tp() - lift())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-afterB(), -guide() - tp() - board() - lift())).toEqual(PART_C_VIEWS);
     expect(SHOTS.slice(-afterB() - WIND_VIEWS.length, -afterB())).toEqual(WIND_VIEWS); // Part B's last block just before
   });
 
@@ -1666,12 +1668,12 @@ describe("the guide's views: the Today card and its footprint trail by day in th
 
   test("they come after Part C's in SHOTS, the third-person views after them, are shot before the ending's views, and --only names the three alone", () => {
     expect(GUIDE_VIEWS).toEqual(['guide-day', 'guide-dusk', 'guide-night']);
-    expect(SHOTS.slice(-guide() - tp() - lift(), -tp() - lift())).toEqual(GUIDE_VIEWS);
+    expect(SHOTS.slice(-guide() - tp() - board() - lift(), -tp() - board() - lift())).toEqual(GUIDE_VIEWS);
     for (const v of GUIDE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     // scripts/shots.mjs --only guide-day,guide-dusk,guide-night: three planned (no leader, no ending view), in this order
     expect(shotOrder(shotsWanted('?shots=1&only=guide-day,guide-dusk,guide-night')!)).toEqual(GUIDE_VIEWS);
     expect(shotOrder(shotsWanted('?shots=1&only=guide-night,guide-day')!)).toEqual(['guide-day', 'guide-night']);
-    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - tp() - guide(), -ENDING_VIEWS.length - lift() - tp())).toEqual(GUIDE_VIEWS); // the ending's light comes after
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - board() - tp() - guide(), -ENDING_VIEWS.length - lift() - board() - tp())).toEqual(GUIDE_VIEWS); // the ending's light comes after
   });
 
   test("their clocks: noon on day 1; a third into day 2's dusk, before the gates begin to close; the views' night", () => {
@@ -1806,12 +1808,13 @@ describe('the third-person views (?view=third): your body on screen, shot only w
     for (const page of [shotsPage, benchPage]) expect(page).not.toMatch(/saveSettings|keepSettings/);
   });
 
-  test('the third-person views come last but for the base detail\'s views, and each skips unless the page asked for view=third', async () => {
+  test("the third-person views come before the base detail's (the board's, then the lift's), and each skips unless the page asked for view=third", async () => {
     const names = ['tp-wall', 'tp-orbit', 'tp-arrival', 'tp-trailer', 'tp-climb'];
     expect(TP_VIEWS).toEqual(names);
-    expect(SHOTS.slice(-5 - lift(), -lift())).toEqual(names);
+    expect(SHOTS.slice(-5 - board() - lift(), -board() - lift())).toEqual(names);
     for (const v of TP_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
-    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - tp(), -ENDING_VIEWS.length - lift())).toEqual(TP_VIEWS); // before the ending's light
+    // before the board's and the lift's views and the ending's light
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - board() - tp(), -ENDING_VIEWS.length - lift() - board())).toEqual(TP_VIEWS);
     expect(shotsWanted('?shots=1&only=tp-climb,tp-wall')).toEqual(['tp-wall', 'tp-climb']);
     // Not asked: each throws its reason before it touches the run (here a game with nothing on it), and is skipped with it.
     expect(THIRD_NOT_ASKED).toBe('third person not asked for');
@@ -2063,6 +2066,13 @@ describe('the third-person views (?view=third): your body on screen, shot only w
       expect(TP_LEAD).toBeGreaterThan(0.25); // longer than a gait's crossfade (FADE)
     });
   });
+});
+
+test('the board\'s views come after the third-person views and before the lift\'s, once each, shot before the ending\'s light (BOARD_VIEWS)', () => {
+  expect(BOARD_VIEWS).toEqual(['board-near', 'board-far', 'chart-map']);
+  expect(SHOTS.slice(-board() - lift(), -lift())).toEqual([...BOARD_VIEWS]);
+  expect(new Set(SHOTS).size).toBe(SHOTS.length);
+  expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - lift() - board(), -ENDING_VIEWS.length - lift())).toEqual([...BOARD_VIEWS]);
 });
 
 describe("the lift's views (base detail, part 3): the car up with its crates by the hatch, and its last stretch up with the load lashed in", () => {

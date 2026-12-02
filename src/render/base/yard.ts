@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { BEDROLL_ANCHOR, BED_OFFSET, SHELTER, type BaseProp } from '../../core/baseLayout';
+import { BASE_PROPS, BEDROLL_ANCHOR, BED_OFFSET, SHELTER, type BaseProp } from '../../core/baseLayout';
 import { PLACE_SLOTS, placeSpot } from '../../people/places';
 import { SEAT } from '../characters';
 import { BEAM_Y, COIL_R, DRUM_AT, DRUM_Y, PULLEY_Y, ROPE_R, SHEAVE_AT, ropeRun, turnedFrame } from './lift';
 import { OAK, PLANK_BAND } from './materials';
 import { Solid, frameOf, type ShapeOpts, type Slot } from './solid';
+import type { Quad, Vec3 } from './vec3';
 
 // The yard's things in look C (the mockup's `props` and `campfire`), built with the solid kit: the pen, the campfire's ring and
 // logs, the duty board, the woodpile, the herb bed, the fields' edging, what stays still of the hatch, the fire's seats and
@@ -37,7 +38,6 @@ const SOIL_RIDGE = 0x644a32;
 const ASH = 0x1a1410;
 const IRON = 0x3a3c3e;
 const STRAW = 0xb39457;
-const PAPER = 0xe9dfc2;
 /** The sawn ends of a woodpile's logs. */
 const LOG_END = 0xe8d2b0;
 /** Tints for the seats' logs, and for the woodpile's, which stay under the sawn ends' 0xe8d2b0 so the ends read lighter (over the timber set, whose own colour is dark). */
@@ -113,16 +113,96 @@ function campfire(s: Solid): void {
   for (let k = 0; k < 4; k++) lying(s, 0, 0.23 + 0.07 * (k % 2), 0, 0.08, 1.1, 7, { tilt: 0.25, turnY: 0.3 + (k * Math.PI) / 2, color: CHAR });
 }
 
-/** The duty board: two posts, a plank board with a cap and a rail, and three papers pinned to its face. */
-function board(s: Solid, p: BaseProp): void {
-  const { w } = p, post = 0.14, plank = 0.1;
-  for (const sx of [-1, 1]) s.box('wood', sx * (w / 2 - 0.1), 0, 0, post, 2.2, post, { color: OAK, band: PLANK_BAND });
-  s.box('wood', 0, 0.95, 0, w, 1.1, plank, { color: BOARD });
-  s.box('wood', 0, 2.12 - 0.04, 0, w + 0.2, 0.08, 0.3, { color: OAK, band: PLANK_BAND });
-  s.box('wood', 0, 0.98 - 0.03, 0, w - 0.1, 0.06, 0.12, { color: OAK, band: PLANK_BAND });
-  // Papers of different sizes, their backs on the plank's face.
-  const notes: readonly (readonly [number, number, number, number, number])[] = [[-0.7, 1.6, 0.5, 0.42, 0xe9dfc2], [0.0, 1.52, 0.4, 0.5, 0xdcd2b2], [0.7, 1.58, 0.45, 0.36, 0xf0e8d0]];
-  for (const [u, y, nw, nh, c] of notes) s.box('plaster', u, y - nh / 2, plank / 2 + 0.01, nw, nh, 0.02, { color: c ?? PAPER });
+/**
+ * Where the duty board's painted page lies, in the board prop's frame (x along its front, +z out): the papers, the header's letters
+ * and the nails are painted onto it (render/base/words.ts), not built. 2.04 x 1.275 m, aspect 1.6, its top `header` m being the
+ * header board; it floats 6 mm before the backing's face (z 0.05) and between the posts.
+ */
+export const BOARD_SHEET = { x0: -1.02, x1: 1.02, y0: 1.025, y1: 2.3, z: 0.056, header: 0.3 } as const;
+
+/** The painted page's corners in the world, bottom-left, bottom-right, top-right, top-left seen from the front. */
+export function boardSheet(): Quad {
+  const to = frameOf(BASE_PROPS.find((p) => p.id === 'dutyBoard')!), { x0, x1, y0, y1, z } = BOARD_SHEET;
+  const at = (x: number, y: number): Vec3 => { const v = new THREE.Vector3(x, y, z).applyMatrix4(to); return { x: v.x, y: v.y, z: v.z }; };
+  return [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+}
+
+/** A colour with each channel scaled by `k` (below 1 darkens it), for a plank's or a shingle's own tint. */
+function shade(c: number, k: number): number {
+  const ch = (shift: number): number => Math.min(255, Math.round(((c >> shift) & 255) * k));
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+
+/** A mix of two colours, `t` of the way from `a` to `b`. */
+function mix(a: number, b: number, t: number): number {
+  const ch = (shift: number): number => Math.round(((a >> shift) & 255) * (1 - t) + ((b >> shift) & 255) * t);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+
+/** The pent roof's pitch, from the back edge at height 2.78 (z -0.2) down to the front edge at 2.58 (z 0.42). */
+const ROOF_BACK = { y: 2.78, z: -0.2 }, ROOF_FRONT = { y: 2.58, z: 0.42 };
+const ROOF_RUN = ROOF_FRONT.z - ROOF_BACK.z, ROOF_FALL = ROOF_BACK.y - ROOF_FRONT.y;
+const ROOF_SLOPE = Math.hypot(ROOF_RUN, ROOF_FALL), ROOF_TILT = Math.atan2(ROOF_FALL, ROOF_RUN);
+/** The roof board's thickness, and how far its top follows the pitch line (the underside is that much lower). */
+const ROOF_BOARD = 0.05;
+/** The posts' top: 2.64 m, where the roof board's underside meets the posts' front face, so no post pokes through the roof (a taller one did, by 3 cm). */
+const POST_TOP = 2.64;
+
+/**
+ * The duty board, a village notice board: two oak posts under a small shingled pent roof (a roof board with four rows of wood
+ * shingles, braced from each post), between them a backing of five planks under a header board with a cap moulding, a ledge
+ * rail at its foot, and an iron lantern hook on the right post's front (the stone slot: no lantern, no glass, no light). The
+ * papers, the header's letters and the nails that hold them are not built: they are painted onto `BOARD_SHEET` (render/base/words.ts).
+ */
+function board(s: Solid): void {
+  const post = 0.16, px = 1.1, plank = 0.1, rows = 4;
+  // The posts: oak, from the ground up under the roof.
+  for (const sx of [-1, 1]) s.box('wood', sx * px, 0, 0, post, POST_TOP, post, { color: OAK, band: PLANK_BAND });
+  // The backing: five planks stacked from 0.95 to 2.0, each its own tint and its own strip of the timber set, so the seams read.
+  const bands: readonly (readonly [number, number])[] = [[0.03, 0.17], [0.23, 0.37], [0.43, 0.57], [0.63, 0.77], [0.83, 0.97]];
+  for (let i = 0; i < 5; i++) {
+    s.box('wood', 0, 0.95 + (i * 1.05) / 5, 0, 2.04, 1.05 / 5, plank, { color: shade(BOARD, 0.94 + 0.06 * jitter(i, 41)), band: bands[i] });
+  }
+  // The header board above them, oak, its face painted over with the letters; a cap moulding on it (its front 5 mm proud of the posts' faces, so the two never z-fight), and a ledge rail at the foot.
+  s.box('wood', 0, 2.0, 0, 2.04, 0.3, plank, { color: OAK, band: PLANK_BAND });
+  s.box('wood', 0, 2.3, 0.01, 2.16, 0.06, 0.15, { color: OAK, band: PLANK_BAND });
+  s.box('wood', 0, 0.92, 0.025, 2.12, 0.06, 0.17, { color: OAK, band: PLANK_BAND });
+
+  // The roof, in its own frame: `u` m down the slope from the back edge, `h` m along its normal from the roof board's top.
+  // A box turned about x by the tilt lies along the slope with its top facing out and up.
+  const yAt = (u: number, h: number): number => ROOF_BACK.y - u * Math.sin(ROOF_TILT) + h * Math.cos(ROOF_TILT);
+  const zAt = (u: number, h: number): number => ROOF_BACK.z + u * Math.cos(ROOF_TILT) + h * Math.sin(ROOF_TILT);
+  const onRoof = (x: number, u0: number, len: number, h0: number, h1: number, wide: number, color: number): void => {
+    const uc = u0 + len / 2, hc = (h0 + h1) / 2;
+    s.box('wood', x, yAt(uc, hc) - (h1 - h0) / 2, zAt(uc, hc), wide, h1 - h0, len, { rot: [ROOF_TILT, 0, 0], color });
+  };
+  onRoof(0, 0, ROOF_SLOPE, -ROOF_BOARD, 0, 2.7, shade(OAK, 0.9));
+  // A wedge on each post's top fills the gap the pitch leaves under the roof board, flush with the post's front and back.
+  const wedge = post / Math.cos(ROOF_TILT), wedgeU = (0.2 + 0.09 * Math.sin(ROOF_TILT)) / Math.cos(ROOF_TILT) - wedge / 2; // centred on the post's z = 0 at h = -0.09
+  for (const sx of [-1, 1]) onRoof(sx * px, wedgeU, wedge, -0.14, -0.04, post - 0.01, OAK);
+  // Four rows of shingles, the back row highest and lapping the next, staggered by half a shingle row on row, each its own length and tint.
+  const SH = 0.225, cols = Math.round(2.7 / SH), lap = (ROOF_SLOPE - 0.26) / (rows - 1);
+  for (let r = 0; r < rows; r++) {
+    const thick = 0.025 + 0.012 * (rows - 1 - r), off = (r % 2) * (SH / 2);
+    for (let c = 0; c <= cols; c++) {
+      const x0 = Math.max(-1.35, -1.35 + c * SH - off), x1 = Math.min(1.35, -1.35 + (c + 1) * SH - off);
+      if (x1 - x0 < 0.05) continue;
+      const len = 0.26 + (jitter(r * 7 + c, 3) - 0.5) * 0.06, tint = mix(0x9a8670, 0xb09a80, jitter(c, r + 17));
+      onRoof((x0 + x1) / 2, Math.min(r * lap, ROOF_SLOPE - len), len, 0, thick, x1 - x0 - 0.006, tint);
+    }
+  }
+  // A brace from each post's front, at the header's top, up and out to the roof's front underside.
+  const braceX = 1.15, y0 = 2.3, z0 = 0.06, zEnd = 0.38;
+  const yEnd = ROOF_BACK.y - (zEnd - ROOF_BACK.z) * (ROOF_FALL / ROOF_RUN) - ROOF_BOARD / Math.cos(ROOF_TILT) + 0.01;
+  const rise = Math.atan2(yEnd - y0, zEnd - z0), blen = Math.hypot(zEnd - z0, yEnd - y0);
+  for (const sx of [-1, 1]) {
+    s.box('wood', sx * braceX, (y0 + yEnd) / 2 - 0.02, (z0 + zEnd) / 2, 0.04, 0.04, blen, { rot: [-rise, 0, 0], color: OAK, band: PLANK_BAND });
+  }
+
+  // The lantern hook, iron: an arm out from the right post's front, and a hook hanging from its end with its tip turned back.
+  s.box('stone', 1.06, 2.42, 0.2, 0.03, 0.02, 0.24, { color: IRON });
+  s.box('stone', 1.06, 2.32, 0.305, 0.02, 0.12, 0.02, { color: IRON });
+  s.box('stone', 1.06, 2.32, 0.27, 0.02, 0.02, 0.055, { color: IRON });
 }
 
 /** The woodpile: logs lying along its front in rows of 5, 4, 3 and 2, held at each end by two stakes, their sawn ends lighter. */

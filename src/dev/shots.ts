@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
+import { BASE_PROPS, footprint, toWorld, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import type { ViewSetting } from '../core/save';
 import {
@@ -90,6 +90,7 @@ export type ShotName =
   | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
   | 'guide-day' | 'guide-dusk' | 'guide-night'
   | 'tp-wall' | 'tp-orbit' | 'tp-arrival' | 'tp-trailer' | 'tp-climb'
+  | 'board-near' | 'board-far' | 'chart-map'
   | 'lift-close' | 'lift-load'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number];
@@ -313,10 +314,18 @@ export type GuideView = (typeof GUIDE_VIEWS)[number];
 export const TP_VIEWS = ['tp-wall', 'tp-orbit', 'tp-arrival', 'tp-trailer', 'tp-climb'] as const satisfies readonly ShotName[];
 
 /**
+ * The duty board and the Chart House map, in the afternoon (base detail, part 2): board-near stands 2.5 m in front of
+ * the board's face (today's notice must read there), board-far 15 m back (its "DUTIES" header must read), chart-map 4 m
+ * in front of the Chart House's map (its title and zone letters). Placed from BASE_PROPS and toWorld only, so the same
+ * views shoot on a tree without the board's words, for a before and after. Appended after TP_VIEWS.
+ */
+export const BOARD_VIEWS = ['board-near', 'board-far', 'chart-map'] as const satisfies readonly ShotName[];
+
+/**
  * Part 3's lift close-ups (base detail), shot in first person on any page: from LIFT_AT, in the clear north-west quarter,
  * looking at the hatch low, the winch in front, the headframe, the sheave and the car behind them. lift-close is day 7
  * once the car is up and its crates are set by the hatch; lift-load is the car mid-rise, with its load lashed
- * inside and the wheels turned mid-run. Appended after TP_VIEWS; shot before the ending's views, as every view is
+ * inside and the wheels turned mid-run. Appended after BOARD_VIEWS; shot before the ending's views, as every view is
  * (shotOrder).
  */
 export const LIFT_VIEWS = ['lift-close', 'lift-load'] as const satisfies readonly ShotName[];
@@ -348,6 +357,7 @@ export const SHOTS: readonly ShotName[] = [
   ...PART_C_VIEWS,
   ...GUIDE_VIEWS,
   ...TP_VIEWS,
+  ...BOARD_VIEWS,
   ...LIFT_VIEWS,
 ];
 
@@ -3316,11 +3326,25 @@ function views(): Record<ShotName, View> {
     'tp-arrival': thirdOnly(asked, tpScene('arrival', 'tp-arrival')),
     'tp-trailer': thirdOnly(asked, tpScene('trailer', 'tp-trailer')),
     'tp-climb': thirdOnly(asked, tpScene('arrival', 'tp-climb')),
+    'board-near': facing('dutyBoard', 0, 2.5, 0),
+    'board-far': facing('dutyBoard', 0, 15, 0.03),
+    'chart-map': facing('chartHouse', 2.6, 4, 0),
     // The lift's (LIFT_VIEWS): the car up with its crates by the hatch, and its last stretch up with the load lashed in.
     'lift-close': liftAt(LIFT_TIMES.close),
     'lift-load': liftAt(LIFT_TIMES.load),
   };
 }
+
+/**
+ * A view in the afternoon standing `back` m out from the front face of the prop `id`, at `along` m along it, looking
+ * square at that point of the face with `pitch` (BOARD_VIEWS).
+ */
+const facing = (id: string, along: number, back: number, pitch: number): View => async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  const p = BASE_PROPS.find((q) => q.id === id)!;
+  const at = toWorld(p, along, p.d / 2 + back), face = toWorld(p, along, p.d / 2);
+  stand(game, at.x, at.z, yawToward(at.x, at.z, face.x, face.z), pitch);
+};
 
 /**
  * Reads the frame on the canvas: its luma, its centre half's, and the draw calls it took (renderer.info counts a whole
