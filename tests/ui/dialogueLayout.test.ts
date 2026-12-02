@@ -121,6 +121,9 @@ test("a desktop's Esc hint keeps clear of the first line in the compact layout, 
 
 test('lines that run on are faded at the foot of the box, the sign there is more to scroll', () => {
   const fade = rule('.dialogue-lines.dialogue-more');
-  expect(fade['mask-image']).toMatch(/^linear-gradient\(to bottom, #000 calc\(100% - [\d.]+em\), transparent\)$/);
+  const m = /^linear-gradient\(to bottom, #000 calc\(100% - ([\d.]+)em\), transparent calc\(100% - ([\d.]+)em\)\)$/.exec(fade['mask-image']);
+  expect(m, 'a fade from opaque to clear at the foot').not.toBeNull();
+  // Taller than a line (1.45 at full size, 1.3 compact), so a box cut cleanly between two lines still shows its last going.
+  expect(Number(m![1]) - Number(m![2])).toBeGreaterThan(1.45);
   expect(fade['-webkit-mask-image']).toBe(fade['mask-image']);
 });
