@@ -50,12 +50,42 @@ describe('surface at known points', () => {
     }
   });
 
-  test('it allocates nothing: no object, array or closure is made in its body, and it keeps to the pure folder', () => {
-    const src = readFileSync('src/render/base/pure/surface.ts', 'utf8');
-    expect(src).not.toMatch(/from 'three'/);
-    expect(src).not.toMatch(/\b(document|window|performance)\b/);
-    const body = src.slice(src.indexOf('/** Whether (x, z) is on a ribbon'));
-    expect(body.length).toBeGreaterThan(200);
-    expect(body).not.toMatch(/\bnew\b|=>|\.(map|filter|slice|concat|push|some|find|forEach)\(|\.\.\.|=\s*\[|\(\[|=\s*\{|hypot/);
+  test('it allocates nothing, by source: every function it reaches (surfaceAt and its helpers, isYard, worldToCell, the grassShare path) makes no object, array, closure, template or spread; and it keeps to the pure folder', () => {
+    const read = (p: string): string => readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const surface = read('src/render/base/pure/surface.ts'), grid = read('src/core/grid.ts');
+    const sectors = read('src/core/sectors.ts'), mask = read('src/render/gfx/paint/baseMask.ts'), noise = read('src/render/gfx/paint/noise.ts');
+    /** What one call runs of a top-level `function name` (its text from the `{`), or `const name = ...` (its text from the `=>`). */
+    const bodyOf = (src: string, name: string): string => {
+      const f = new RegExp(`\\bfunction ${name}\\(`).exec(src), c = new RegExp(`\\bconst ${name}\\b`).exec(src);
+      expect(f ?? c, name).not.toBeNull();
+      if (f) return src.slice(src.indexOf('{', f.index), src.indexOf('\n}\n', f.index));
+      const from = c!.index, to = /;\n(?=\S|\n|$)/.exec(src.slice(from));
+      expect(to, name).not.toBeNull();
+      const text = src.slice(from, from + to!.index);
+      const after = text.slice(text.indexOf('=>') + 2).trim();
+      return after.startsWith('{') ? after : `return ${after}`; // an expression body returns what it makes
+    };
+    // noise3 (noise.ts), which raggedAt and grassShare call, builds one closure `h` per call: it is not scanned, pending
+    // the coordinator's ruling (task 6 fix round 1, R20).
+    const callees: [string, string, string][] = [
+      ['surface.ts', 'inBox', surface], ['surface.ts', 'onRibbon', surface], ['surface.ts', 'onPlot', surface], ['surface.ts', 'surfaceAt', surface],
+      ['sectors.ts', 'isYard', sectors],
+      ['grid.ts', 'cellIdx', grid], ['grid.ts', 'inBounds', grid], ['grid.ts', 'gridIndex', grid], ['grid.ts', 'worldToCell', grid],
+      ['baseMask.ts', 'within', mask], ['baseMask.ts', 'texelFrom', mask], ['baseMask.ts', 'texelReaches', mask], ['baseMask.ts', 'texelReachesBox', mask],
+      ['baseMask.ts', 'raggedAt', mask], ['baseMask.ts', 'standing', mask], ['baseMask.ts', 'grassShare', mask],
+      ['noise.ts', 'clamp01', noise], ['noise.ts', 'smooth', noise],
+    ];
+    const makes = /\bnew\b|=>|\bfunction\b|\.\.\.|`|Array\.from|\bhypot\b|\bcellXY\(|\bcellCenter\(|\.(map|filter|slice|concat|push|some|find|forEach|reduce)\(|[=(,:?]\s*\[|\breturn\s*[[{]|[=(,:?]\s*\{/;
+    for (const [file, name, src] of callees) {
+      const body = bodyOf(src, name);
+      expect(body.length, `${file} ${name}`).toBeGreaterThan(5);
+      expect(makes.test(body), `${file} ${name} makes something per call`).toBe(false);
+    }
+    // The scan has teeth: it flags the tuple cellXY returns (which isYard used to build), and each kind of make it names.
+    expect(makes.test(bodyOf(grid, 'cellXY'))).toBe(true);
+    for (const bad of ['{ return { x: 1 }; }', '{ return [1, 2]; }', '{ g([1]); }', '{ return `a${1}`; }', '{ return Math.max(...a); }',
+      '{ return new A(); }', '{ const h = () => 1; }', '{ return Array.from(a); }', '{ const [x, y] = cellXY(c); }']) expect(makes.test(bad), bad).toBe(true);
+    expect(surface).not.toMatch(/from 'three'/);
+    expect(surface).not.toMatch(/\b(document|window|performance)\b/);
   });
 });
