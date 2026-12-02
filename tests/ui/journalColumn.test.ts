@@ -251,3 +251,14 @@ test('every tab with its longest count ends inside the sheet, its rule with it: 
     }
   }
 });
+
+test('in the compact layout the open journal fills the view, so a toast and the patch slip wait unseen while it is open', () => {
+  // The beta's play-test (2026-12-02) at 568 x 320: "A name, remembered: Remy" stood over the tabs and "Patch 0.2.3 · No
+  // changes." over the page. The selector holds a comma inside :is(), so the rule is found in the text, not in RULES.
+  const at = css.indexOf('.game-ui:has(> .journal:not([hidden])) > :is(.toast, .patch-slip) {');
+  expect(at, 'the rule').toBeGreaterThan(-1);
+  expect(enclosingBlock(css, depth, at)).toBe(COMPACT);
+  expect(css.slice(at, css.indexOf('}', at))).toMatch(/visibility: hidden;/);
+  // Only there: at full size the journal leaves the toast its strip above the book and the slip its corner.
+  expect(css.split('.game-ui:has(> .journal:not([hidden]))').length).toBe(2);
+});

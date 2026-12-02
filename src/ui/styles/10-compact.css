@@ -192,6 +192,13 @@
     transform: none;
   }
 
+  /* The open journal fills the view here, and the beta's play-test (2026-12-02, 568x320) found a toast ("A name,
+     remembered: …") over its tabs and the patch slip over its page. While it is open they wait unseen; one still up when
+     it closes shows again, and both are kept (the slip on the board's Patch notes, a name in the names book). */
+  .game-ui:has(> .journal:not([hidden])) > :is(.toast, .patch-slip) {
+    visibility: hidden;
+  }
+
   .chart-board-title {
     margin-bottom: 4px;
     font-size: 11px;
