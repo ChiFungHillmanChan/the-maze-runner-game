@@ -105,6 +105,45 @@ describe('day 3: out at night, seen by a Husk, back', () => {
   });
 });
 
+describe('beta 15d: todo_fast on every route line', () => {
+  const fast = (dev: DevSave): string[] => dev.log.filter((e) => e.kind === 'todo_fast').map((e) => e.subject!);
+
+  test('day 3: out, seen and back with no stop on the way is todo_fast; a stop out there (hiding counts) is not', () => {
+    const out = cellCenter(WORLD.vaults[0].cell);
+    const n = (t: number): TimePoint => ({ day: 3, phase: 'night', t });
+    const r = rig();
+    r.step(n(1), out.x, out.z, 1);
+    r.husks.push({ mode: 'chase' });
+    r.step(n(2), out.x + 2, out.z, 1);
+    r.step(n(3), 0, 4, 1);
+    expect([r.todos(), fast(r.dev)]).toEqual([['todo.3.a'], ['todo.3.a']]);
+    const hid = rig();
+    hid.step(n(1), out.x, out.z, 1);
+    for (let i = 0; i < 40; i++) hid.step(n(1.1 + i * 0.1), out.x, out.z, 0.1);
+    hid.husks.push({ mode: 'chase' });
+    hid.step(n(6), out.x + 2, out.z, 1);
+    hid.step(n(7), 0, 4, 1);
+    expect([hid.todos(), fast(hid.dev)]).toEqual([['todo.3.a'], []]);
+  });
+
+  test("day 7: from the build's first step to the sealed zone with no stop is todo_fast; waiting out the build is no stop", () => {
+    const inside = cellCenter(WORLD.base.sealed.inside);
+    const b = buildTime(7, 1) - absOf(7, 0) - PHASE_START.night;
+    const n = (t: number): TimePoint => ({ day: 7, phase: 'night', t });
+    const r = rig();
+    for (let i = 0; i < 60; i++) r.step(n(b - 1 + i * 0.1), 0, 4, 0.1); // standing through the build
+    r.step(n(b + 6), inside.x / 2, inside.z / 2, 1);
+    r.step(n(b + 7), inside.x, inside.z, 1);
+    expect([r.todos(), fast(r.dev)]).toEqual([['todo.7.a'], ['todo.7.a']]);
+    const slow = rig();
+    slow.step(n(b + 1), 0, 4, 1);
+    slow.step(n(b + 2), inside.x / 2, inside.z / 2, 1);
+    for (let i = 0; i < 40; i++) slow.step(n(b + 2.1 + i * 0.1), inside.x / 2, inside.z / 2, 0.1);
+    slow.step(n(b + 8), inside.x, inside.z, 1);
+    expect([slow.todos(), fast(slow.dev)]).toEqual([['todo.7.a'], []]);
+  });
+});
+
 describe('day 5: the outer vault and back', () => {
   const outer = () => WORLD.vaults.map((v) => cellCenter(v.cell)).sort((a, b) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z))[0];
 
