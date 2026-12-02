@@ -50,7 +50,7 @@ test('a second base paints its own words', () => {
   const s = new Surfaces('high', null), a = composeBase(s), b = composeBase(s);
   expect(a.words.painter.texture).not.toBe(b.words.painter.texture);
   const n = b.words.painter.paints;
-  a.words.show(dutyBoardWords(5, 'cook', false));
+  a.words.show(dutyBoardWords(5, ['Walk to the outer vault door and back.'], ['Rook']));
   expect(a.words.painter.painted).toContain('Day 5.');
   expect(b.words.painter.paints).toBe(n);
   expect(b.words.painter.painted).not.toContain('Day 5.');

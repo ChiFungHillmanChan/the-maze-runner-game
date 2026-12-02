@@ -6,6 +6,7 @@ import { npcDef } from '../people/cast';
 import type { RotaEntry } from '../people/rota';
 import { zoneLetter } from '../people/runnerTypes';
 import type { DutyBoardWords } from '../people/dutyBoard';
+import { BOARD_TABS } from '../story/script/s18';
 
 // The Chart House board (C11): its lines, worded once for the board's own panel and the journal's Schedule tab, and
 // the panel the board is read on. Reading it holds nothing still: the walls and the clock run on.
@@ -199,7 +200,7 @@ export class ChartBoardPanel {
   }
 
   /**
-   * Shows the duty board's papers in place of any shown before: today's notice, the duty list, then each standing
+   * Shows the duty board's papers in place of any shown before: today's notice, the roster, then each standing
    * notice in a hand of its own. It is the same sheet as the Chart House board's, so it takes the same keys, tap and
    * fit; only the root's `duty-board` class tells the two apart.
    */
@@ -215,7 +216,7 @@ export class ChartBoardPanel {
     this.root.className = 'chart-board duty-board';
     this.list.replaceChildren(
       paper('chart-board-notice', ...lines('chart-board-line', words.notice)),
-      paper('', div(doc, 'chart-board-paper-head', 'Duties'), ...lines('chart-board-line', words.duties)),
+      paper('', div(doc, 'chart-board-paper-head', BOARD_TABS.roster), ...lines('chart-board-line', words.roster)),
       ...words.standing.map((n) => paper('chart-board-hand', ...lines('chart-board-line', n))),
     );
     this.show();

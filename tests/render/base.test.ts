@@ -140,10 +140,11 @@ describe('the base, built (spec §5.3)', () => {
 
   test("showDutyBoard paints the day's words on the board", () => {
     const g = buildBase(makeTextures());
-    g.showDutyBoard(dutyBoardWords(4, null, false));
+    g.showDutyBoard(dutyBoardWords(4, ['Return 5 mementos to their landmarks.'], ['Rook', 'Unnamed']));
     const painter = (g.getObjectByName('baseWords') as BaseWords).painter;
     expect(painter.painted).toContain('Day 4.');
-    expect(painter.painted).toContain('No duty today.');
+    expect(painter.painted).toContain('Return 5 mementos to their landmarks.');
+    expect(painter.painted).toContain('Unnamed');
   });
 
   test('setFelled fells the forest; update moves the wind and flickers the fire without chance', () => {

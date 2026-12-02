@@ -102,6 +102,31 @@ export function rosterCards(s: PeopleSave, day: number, nameOf: (id: NpcId) => s
 }
 
 /**
+ * Today's lines on the board painted in the yard (people/dutyBoard dutyBoardWords; beta spec §5): what tops the Today
+ * tab on `day`. The dev's note once they know (devNote); else the top TODO card's lines, today's, or on a day with none
+ * the latest card the tab still pins (one of the two days before) under its head; nothing with neither. The tab's
+ * ticks are the dev's pen, not words, so they are not painted. Pure.
+ */
+export function paintedToday(dev: DevSave, day: number, idles = 0): string[] {
+  const note = devNote(dev, day);
+  if (note !== null) return [note];
+  const card = todayCards(dev, day, 0, idles)[0];
+  if (card === undefined) return [];
+  const lines = card.lines.map((l) => l.text);
+  return card.day === day ? lines : [fill(BOARD_LINES.todo, { day: card.day }), ...lines];
+}
+
+/**
+ * The roster on the board painted in the yard (beta spec §5, §17.4): the ten slots as the Roster tab's cards name them,
+ * one line each in slot order. A name, or "Unnamed"; a slot someone was cut from keeps its card's stamp in words
+ * ("CUT · day 6"); an empty or deleted slot is a blank line. Only a slot's holder and its cut decide a line (a holder
+ * by name is never the unnamed character's actor, so their own name is the one the tab shows). Pure.
+ */
+export function paintedRoster(s: PeopleSave, day: number): string[] {
+  return rosterCards(s, day, (id) => npcDef(id).name).map((c) => [c.name, c.stamp].filter((t) => t !== null).join(', '));
+}
+
+/**
  * The old patch notes slip pinned on the board from day 1, under the dev's own (§16.4: "beside it an old patch notes
  * slip"; S17 patch.first_old): the nine cut before the test. Its header is the build before night 1's. Beta 15a.
  */

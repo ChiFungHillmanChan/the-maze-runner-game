@@ -8,12 +8,15 @@ import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, stationWork, type DutyId, type Repair, type StationId } from '../people/duties';
 import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords } from '../people/dutyBoard';
 import { perkScale } from '../people/perks';
+import { rosterOf, type RosterSave, type SlotWho } from '../people/roster';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
 import type { DutyWork as PlayerWork } from '../render/playerFigure';
+import type { DevSave } from '../story/devlog';
+import { paintedRoster, paintedToday } from '../story/dutyBoard';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { DutyGuideView, FreeView, GuideTask } from './guide';
 import type { Interaction, UseAnchor } from './interact';
@@ -149,9 +152,78 @@ export interface DutyHost {
   readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
   /** The journal is open: no work is offered or counted until it closes (a task waits). */
   journalOpen(): boolean;
-  /** The board's words changed (a new day, today's duty, a runner day): the base paints them (BaseProps.showDutyBoard). */
+  /**
+   * The board's words changed (a new day, today's TODO, the roster): the base paints them (BaseProps.showDutyBoard). They
+   * are the beta's board (story/dutyBoard paintedToday, paintedRoster), read from `dev`, `idles` and the people's roster.
+   */
   boardWords(w: DutyBoardWords): void;
+  /** The run's dev log (BetaLog.dev): today's TODO and the dev's note are read from it. */
+  dev(): DevSave;
+  /** No Response's restarts (StorySave.idles): the third puts "Get up." on today's TODO. */
+  idles(): number;
 }
+
+/**
+ * What the yard's board is painted from, as it stood when last seen (DutySystem.tellBoard): the day, the dev log (its
+ * arrays, their lengths and the last entry's count, which a merged entry grows in place), the idles, and each roster
+ * slot's holder and the day of its cut. `changed` compares them field by field and makes nothing, so it can run every
+ * drawn frame (G2); any path that changes the roster or the log (a build's cut, A Week Late, an arrival, a deletion, a
+ * rollback) is seen without being told.
+ */
+class BoardInputs {
+  private day = 0;
+  private dev: DevSave | null = null;
+  private log: DevSave['log'] | null = null;
+  private logLength = -1;
+  private lastN = -1;
+  private notes: DevSave['notes'] | null = null;
+  private noteCount = -1;
+  private pass = -1;
+  private base = -1;
+  private idles = -1;
+  private roster: RosterSave | null = null;
+  private readonly who: SlotWho[] = [];
+  private readonly cutDay: number[] = [];
+
+  /** Whether anything differs from the last call (the first call: yes), and keeps what it saw. */
+  changed(day: number, dev: DevSave, idles: number, roster: RosterSave): boolean {
+    const last = dev.log.length > 0 ? dev.log[dev.log.length - 1].n : 0;
+    if (
+      day === this.day && dev === this.dev && dev.log === this.log && dev.log.length === this.logLength && last === this.lastN
+      && dev.notes === this.notes && dev.notes.length === this.noteCount && dev.pass === this.pass && dev.base === this.base
+      && idles === this.idles && roster === this.roster && this.sameSlots(roster)
+    ) return false;
+    this.day = day;
+    this.dev = dev;
+    this.log = dev.log;
+    this.logLength = dev.log.length;
+    this.lastN = last;
+    this.notes = dev.notes;
+    this.noteCount = dev.notes.length;
+    this.pass = dev.pass;
+    this.base = dev.base;
+    this.idles = idles;
+    this.roster = roster;
+    this.who.length = this.cutDay.length = roster.slots.length;
+    roster.slots.forEach((s, i) => {
+      this.who[i] = s.who;
+      this.cutDay[i] = s.cut?.day ?? 0;
+    });
+    return true;
+  }
+
+  private sameSlots(r: RosterSave): boolean {
+    if (r.slots.length !== this.who.length) return false;
+    for (let i = 0; i < r.slots.length; i++) {
+      const s = r.slots[i];
+      if (s.who !== this.who[i] || (s.cut?.day ?? 0) !== this.cutDay[i]) return false;
+    }
+    return true;
+  }
+}
+
+/** Whether two lists of lines say the same. */
+const sameLines = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i]);
 
 /**
  * The duty board, the duties' work and the task running now. The board and every station with work (people/tasks
@@ -185,10 +257,9 @@ export class DutySystem implements RunSystem {
   private duty: DutyId | null = null;
   /** That day's repair (people/duties repairToday). */
   private repair: Repair;
-  /** The day, duty and runner flag the board was last told (toldDay 0: none yet), so a frame with no change tells nothing. */
-  private toldDay = 0;
-  private toldDuty: DutyId | null = null;
-  private toldRunner = false;
+  /** What the board was last painted from, and the words it was last told (null: none yet). */
+  private readonly boardFrom = new BoardInputs();
+  private told: DutyBoardWords | null = null;
   /** The day the player learnt that day's duty, reading the board or beginning its work; the HUD names it from then. */
   private knownOn = 0;
   /** The day a task of that day's duty was done. */
@@ -399,18 +470,21 @@ export class DutySystem implements RunSystem {
   }
 
   /**
-   * Tells the board its words when its day, today's duty or the runner day changed since it was last told, so its page
-   * repaints only then (G2) and a frame with no change makes nothing. Nothing is told before the first step has worked
-   * the day's duty out. Knowing the duty is the HUD's and changes nothing on the board.
+   * Tells the board its words (the beta's board: the day, today's TODO as the Today tab words it, the roster as the
+   * Roster tab names it) when they changed since it was last told, so its page repaints only then (G2). A frame with
+   * nothing new to read makes nothing (BoardInputs), and a read that words the board the same (a log entry that changes
+   * no line) tells nothing; someone waiting or in reserve is off the ten, so nothing new to read. Nothing is told before
+   * the first step has worked the day out. Today's duty and a runner day are the HUD's and the mission board's, and
+   * change nothing painted.
    */
   private tellBoard(): void {
     if (this.day === 0) return;
-    const runner = this.runsToday(this.day);
-    if (this.day === this.toldDay && this.duty === this.toldDuty && runner === this.toldRunner) return;
-    this.toldDay = this.day;
-    this.toldDuty = this.duty;
-    this.toldRunner = runner;
-    this.host.boardWords(dutyBoardWords(this.day, this.duty, runner));
+    const dev = this.host.dev(), idles = this.host.idles(), people = this.host.people;
+    if (!this.boardFrom.changed(this.day, dev, idles, rosterOf(people))) return;
+    const words = dutyBoardWords(this.day, paintedToday(dev, this.day, idles), paintedRoster(people, this.day));
+    if (this.told && sameLines(this.told.notice, words.notice) && sameLines(this.told.roster, words.roster)) return;
+    this.told = words;
+    this.host.boardWords(words);
   }
 
   /**

@@ -562,7 +562,7 @@ test('walking off the duty board puts it away; standing at it keeps it', () => {
 
 test('the duty board opens on its words, and a walk off closes it', () => {
   const { ui, board, player } = boardUi();
-  const w = dutyBoardWords(7, 'farmer', false);
+  const w = dutyBoardWords(7, ['After the 21:00 build, walk into the sealed zone.'], ['Rook']);
   Object.assign(player, { x: DUTY_BOARD_FACE.x, z: DUTY_BOARD_FACE.z });
   ui.openDutyBoard(w);
   expect(board.duty).toBe(w);
@@ -576,7 +576,7 @@ test('the duty board opens on its words, and a walk off closes it', () => {
 
 test("an open duty board is never swapped for the Chart House board at the map tick (Review Focus 4)", () => {
   const { ui, board, player } = boardUi();
-  const w = dutyBoardWords(7, 'farmer', false);
+  const w = dutyBoardWords(7, ['After the 21:00 build, walk into the sealed zone.'], ['Rook']);
   Object.assign(player, { x: DUTY_BOARD_FACE.x, z: DUTY_BOARD_FACE.z }); // no walk-off closes it
   ui.openDutyBoard(w);
   ui.stepMap(0.3, DUSK);

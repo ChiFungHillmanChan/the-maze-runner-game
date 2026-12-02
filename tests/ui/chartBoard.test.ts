@@ -346,11 +346,11 @@ test("the duty board's panel shows its papers; the Chart House board after it sh
   const parent = new El(doc);
   const panel = new ChartBoardPanel(parent as unknown as HTMLElement);
   const root = parent.kids[0];
-  panel.openDuty(dutyBoardWords(7, 'farmer', false));
+  panel.openDuty(dutyBoardWords(7, ['After the 21:00 build, walk into the sealed zone.'], ['Rook', 'Unnamed']));
   expect(panel.isOpen).toBe(true);
   expect(root.className).toContain('duty-board');
   expect(root.texts()).toEqual(
-    expect.arrayContaining(['The duty board', 'Day 7.', 'Today: Farming with Bram.', 'Duties', 'Herding: Fen', '— Rook']),
+    expect.arrayContaining(['The duty board', 'Day 7.', 'After the 21:00 build, walk into the sealed zone.', 'Roster', 'Unnamed', '— Rook']),
   );
   panel.open(['No new locks.']);
   expect(root.texts()).toContain('The Chart House board');

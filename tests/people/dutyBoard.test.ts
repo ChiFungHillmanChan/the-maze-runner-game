@@ -1,30 +1,96 @@
 import { expect, test } from 'vitest';
 import { BASE_PROPS, toWorld } from '../../src/core/baseLayout';
 import { npcDef } from '../../src/people/cast';
-import { DUTY_BOARD_FACE, RUNNER_BOARD, STANDING_NOTICES, dutyBoardWords, noticeLine } from '../../src/people/dutyBoard';
-import { BOARD_DUTIES } from '../../src/people/duties';
+import { DUTY_BOARD_FACE, RUNNER_BOARD, STANDING_NOTICES, dutyBoardWords, noticeLine, type DutyBoardWords } from '../../src/people/dutyBoard';
+import { ROSTER_START, UNNAMED_ACTORS, arrive, deleteFromRoster, dropFromRoster, fillUnnamed, rosterOf, waitReserve } from '../../src/people/roster';
+import { newPeople } from '../../src/people/state';
+import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
+import { dutyBoardView, paintedRoster, paintedToday } from '../../src/story/dutyBoard';
+import { NOTES } from '../../src/story/script/s8';
+import { TODO_EXTRA, TODO_LINES } from '../../src/story/script/s18';
 
-// The duty board's words, worded once: the board, its toast and the reading panel all read them from here.
+// The duty board's words, worded once: the board, its toast and the reading panel all read them from here. In the beta
+// the painted board is the dev's board (beta spec §5, §17.4): today's TODO and the roster, as the mission board's
+// Today and Roster tabs word them, and never main's duty list, whose leads are cut characters the player has to find.
 
-test("today's notice: the day, then what the board says", () => {
-  expect(dutyBoardWords(7, 'farmer', false).notice).toEqual(['Day 7.', 'Today: Farming with Bram.']);
-  expect(dutyBoardWords(3, null, false).notice).toEqual(['Day 3.', 'No duty today.']);
-  expect(dutyBoardWords(9, null, true).notice).toEqual(['Day 9.', 'Wayfinders run. Your zone is on the Chart House board.']);
+const THE_TEN = ['Rook', 'Mara', 'Pell', 'Kit', 'Hollis', 'Lio', 'Tamsin', 'Sol', 'Dace', 'Tove'];
+/** The cut characters asleep in `_cut/` at the start: the pool's unnamed actors, none of them in the base. */
+const CUT_NAMES = UNNAMED_ACTORS.filter((id) => !ROSTER_START.includes(id)).map((id) => npcDef(id).name);
+/** Every line the board paints. */
+const allLines = (w: DutyBoardWords): string[] => [...w.notice, ...w.roster, ...w.standing.flat()];
+/** The painted board of a run's `dev` and `people` on `day`, as game/duties tells it. */
+const painted = (dev: DevSave, people = newPeople(), day = 1, idles = 0): DutyBoardWords =>
+  dutyBoardWords(day, paintedToday(dev, day, idles), paintedRoster(people, day));
+
+test("today's notice: the day, then today's lines", () => {
+  expect(dutyBoardWords(7, ['One.', 'Two.'], []).notice).toEqual(['Day 7.', 'One.', 'Two.']);
+  expect(dutyBoardWords(3, [], []).notice).toEqual(['Day 3.']);
+  expect(dutyBoardWords(3, [], THE_TEN).roster).toEqual(THE_TEN);
 });
 
-test("the duty list names each duty and who leads it, in the board's order", () => {
-  const list = ['Farming: Bram', 'Woodcutting: Bram', 'Cooking: Tamsin', 'Healing: Juno', 'Building: Ewan', 'Herding: Fen'];
-  for (const day of [1, 2, 30]) {
-    for (const duty of [null, ...BOARD_DUTIES]) {
-      for (const runner of [false, true]) expect(dutyBoardWords(day, duty, runner).duties).toEqual(list);
-    }
+test("day 1's painted board: the day's TODO as the Today tab has it, and the ten by name", () => {
+  const w = painted(newDev());
+  expect(w.notice).toEqual(['Day 1.', 'Talk to every character once. (dialogue test)', 'Be back in your room by 18:00.']);
+  expect(w.roster).toEqual(THE_TEN);
+  expect(w.roster).toEqual(ROSTER_START.map((id) => npcDef(id).name));
+});
+
+test("no cut character's name is painted on day 1, nor on any day of the test with nobody cut", () => {
+  expect(CUT_NAMES).toEqual(expect.arrayContaining(['Bram', 'Juno', 'Ewan', 'Fen']));
+  expect(CUT_NAMES).toHaveLength(9);
+  for (let day = 1; day <= 8; day++) {
+    const text = allLines(painted(newDev(), newPeople(), day)).join('\n');
+    for (const name of CUT_NAMES) expect(text, `day ${day}: ${name}`).not.toMatch(new RegExp(`\\b${name}\\b`, 'i'));
   }
+});
+
+test("today's lines are the Today tab's: today's card, the extras, the dev's note once they know", () => {
+  const dev = newDev();
+  expect(paintedToday(dev, 2)).toEqual([...TODO_LINES[2]]);
+  expect(paintedToday(dev, 6)).toEqual(['Cut one character on the roster. (testing the remove feature)']);
+  expect(paintedToday(dev, 3, 3)).toEqual([TODO_LINES[3][0], TODO_EXTRA.getup]); // the third No Response
+  // On a day with no TODO of its own, the latest card the tab still pins, under its head; then nothing.
+  expect(paintedToday(dev, 9)).toEqual(['TODO · day 7', TODO_LINES[7][0]]);
+  expect(paintedToday(dev, 10)).toEqual([]);
+  // The tab's own words, on each day: its top card's lines, or its note.
+  const view = (d: number) => dutyBoardView({ dev, people: newPeople(), day: d, now: 0, today: null, tonight: null, nameOf: (id) => npcDef(id).name });
+  for (const d of [1, 2, 5, 7]) expect(paintedToday(dev, d)).toEqual(view(d).todo.cards[0].lines.map((l) => l.text));
+  // Once the dev knows (Humanity 16 on day 3, as tests/story/todos has it), their note instead, and nothing required.
+  for (let i = 0; i < 8; i++) appendEntry(dev, entryAt(dev, { day: i < 4 ? 1 : 3, phase: 'day', t: 10 + i }, 'callright', `husk${i}`));
+  expect(paintedToday(dev, 3)).toEqual([NOTES.first]);
+  expect(paintedToday(dev, 4)).toEqual([NOTES[4]]);
+  expect(view(4).todo.note).toBe(NOTES[4]);
+});
+
+test("the roster is the Roster tab's ten: a cut's stamp, the unnamed, an arrival, a deletion's blank", () => {
+  const people = newPeople(), r = rosterOf(people);
+  const names = (day: number) => dutyBoardView({ dev: newDev(), people, day, now: 0, today: null, tonight: null, nameOf: (id) => npcDef(id).name })
+    .roster.cards.map((c) => c.name);
+  dropFromRoster(people, 'kit', 3, 'rule'); // the 21:00 build cuts Kit
+  expect(paintedRoster(people, 3)[3]).toBe('CUT · day 3');
+  fillUnnamed(r, 4); // and the unnamed character comes at dawn
+  expect(paintedRoster(people, 4)[3]).toBe('Unnamed, CUT · day 3');
+  expect(names(4)[3]).toBe('Unnamed');
+  arrive(r, 'bram', 5); // brought back: Bram takes the unnamed slot, by name, and the stamp goes
+  const full = paintedRoster(people, 5);
+  expect(full[3]).toBe('Bram');
+  // A full roster's newcomer waits, then sits with the reserves: off the ten, so nothing painted changes.
+  expect(arrive(r, 'juno', 5)).toBe('full');
+  expect(paintedRoster(people, 5)).toEqual(full);
+  waitReserve(r);
+  expect(paintedRoster(people, 5)).toEqual(full);
+  deleteFromRoster(r, 'sol', 6); // an empty pin
+  const lines = paintedRoster(people, 6);
+  expect(lines[7]).toBe('');
+  expect(lines).toHaveLength(10);
+  // Every slot's line starts with the tab's name for it.
+  lines.forEach((l, i) => expect(l.startsWith(names(6)[i] ?? '')).toBe(true));
 });
 
 test('the standing notices: short, signed by people of the cast', () => {
   expect(STANDING_NOTICES.length).toBeGreaterThanOrEqual(2);
   expect(STANDING_NOTICES.length).toBeLessThanOrEqual(3);
-  const standing = dutyBoardWords(1, 'farmer', false).standing;
+  const standing = dutyBoardWords(1, [], []).standing;
   STANDING_NOTICES.forEach((n, i) => {
     const words = [...n.lines, npcDef(n.by).name].join(' ').match(/[A-Za-z']+/g) ?? [];
     expect(words.length).toBeLessThanOrEqual(12);
@@ -33,7 +99,7 @@ test('the standing notices: short, signed by people of the cast', () => {
   });
 });
 
-test('the toast reads as it did', () => {
+test("the mission board's Today line (E at the board) reads as it did", () => {
   expect(noticeLine('farmer', false)).toBe('Today: Farming with Bram.');
   expect(noticeLine('cook', true)).toBe(RUNNER_BOARD);
 });

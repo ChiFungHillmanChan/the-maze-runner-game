@@ -10,11 +10,14 @@ import type { StepFrame } from '../../src/game/system';
 import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, repairToday, stationSpot, stationWork, type StationId } from '../../src/people/duties';
 import { RUNNER_BOARD, dutyBoardWords, type DutyBoardWords } from '../../src/people/dutyBoard';
+import { ROSTER_START, UNNAMED_ACTORS, arrive, dropFromRoster, fillUnnamed, rosterOf } from '../../src/people/roster';
 import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { TASKS, type TaskId } from '../../src/people/tasks';
 import { TASK_SECONDS, TASK_STROKES, strokeSeconds, strokeTime } from '../../src/people/work';
+import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
+import { TODO_EXTRA, TODO_LINES } from '../../src/story/script/s18';
 import type { TaskPanelState } from '../../src/ui/taskHud';
 
 const D = CONFIG.DUTIES;
@@ -40,6 +43,9 @@ function rig(day = 1, poses: NpcPose[] = []) {
   let journal = false;
   /** The words the board was told to paint (DutyHost.boardWords). */
   const painted: DutyBoardWords[] = [];
+  /** The run's dev log and No Response's restarts, which the painted board reads. */
+  const dev = newDev();
+  let idles = 0;
   const host: DutyHost = {
     seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), openBoard: (today) => void boards.push(today), audio: {
@@ -47,6 +53,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
     },
     journalOpen: () => journal,
     boardWords: (w) => void painted.push(w),
+    dev: () => dev, idles: () => idles,
   };
   const sys = new DutySystem(host);
   const player = newPlayer(0);
@@ -107,7 +114,9 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const setJournal = (open: boolean) => void (journal = open);
   /** Moves the clock to day `d` (by day, at t 100), as a night's turning over would. */
   const setDay = (d: number) => void (tp = { day: d, phase: 'day', t: 100 });
-  return { painted, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
+  /** No Response restarted the day `n` times in all. */
+  const setIdles = (n: number) => void (idles = n);
+  return { painted, dev, setIdles, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -117,36 +126,80 @@ describe('DutySystem (game/duties)', () => {
     expect(r.painted).toEqual([]);
   });
 
-  test('the board is told its words once a day, and again only when they change', () => {
+  test("the board is told the beta's board, once a day, and again only when its words change", () => {
     const r = rig(1);
     for (let i = 0; i < 5; i++) r.frame({}, null);
     expect(r.painted).toHaveLength(1);
-    expect(r.painted[0]).toEqual(dutyBoardWords(1, 'farmer', false));
+    expect(r.painted[0]).toEqual(dutyBoardWords(1, TODO_LINES[1], ['Rook', 'Mara', 'Pell', 'Kit', 'Hollis', 'Lio', 'Tamsin', 'Sol', 'Dace', 'Tove']));
     r.setDay(2);
     r.frame({}, null);
     expect(r.painted).toHaveLength(2);
-    expect(r.painted[1].notice[0]).toBe('Day 2.');
+    expect(r.painted[1].notice).toEqual(['Day 2.', ...TODO_LINES[2]]);
+  });
+
+  test("day 1's painted words name no cut character: not Bram, Juno, Ewan, Fen or any of the nine in _cut/", () => {
+    const r = rig(1);
+    r.frame({}, null);
+    const w = r.painted[0], text = [...w.notice, ...w.roster, ...w.standing.flat()].join('\n');
+    const cut = UNNAMED_ACTORS.filter((id) => !ROSTER_START.includes(id));
+    expect(cut).toEqual(expect.arrayContaining(['bram', 'juno', 'ewan', 'fen']));
+    for (const id of cut) expect(text, id).not.toMatch(new RegExp(`\\b${id}\\b`, 'i'));
+    expect(text).not.toMatch(/Farming|Herding|Duties/);
+  });
+
+  test("a cut at the build repaints the roster, and the next day's board shows the unnamed in the slot, stamped", () => {
+    const r = rig(3);
+    r.frame({}, null);
+    expect(r.painted).toHaveLength(1);
+    expect(r.painted[0].roster[3]).toBe('Kit');
+    dropFromRoster(r.people, 'kit', 3, 'rule'); // P5 at the 21:00 build
+    r.frame({}, null);
+    expect(r.painted).toHaveLength(2);
+    expect(r.painted[1].roster[3]).toBe('CUT · day 3');
+    expect(r.painted[1].roster.join(' ')).not.toContain('Kit');
+    r.setDay(4);
+    fillUnnamed(rosterOf(r.people), 4); // dawn: the unnamed character comes up the lift
+    r.frame({}, null);
+    expect(r.painted).toHaveLength(3);
+    expect(r.painted[2].notice).toEqual(['Day 4.', ...TODO_LINES[4]]);
+    expect(r.painted[2].roster[3]).toBe('Unnamed, CUT · day 3');
+    for (let i = 0; i < 5; i++) r.frame({}, null);
+    expect(r.painted).toHaveLength(3); // nothing new: nothing painted
+  });
+
+  test("today's TODO repaints when a line is added, and a log entry or a wait that words nothing new paints nothing", () => {
+    const r = rig(3);
+    r.frame({}, null);
+    appendEntry(r.dev, entryAt(r.dev, r.tp(), 'journal')); // read, worded the same
+    r.frame({}, null);
+    arrive(rosterOf(r.people), 'bram', 3); // the roster is full: Bram waits, off the ten
+    r.frame({}, null);
+    expect(r.painted).toHaveLength(1);
+    r.setIdles(3); // the third No Response puts "Get up." up
+    r.frame({}, null);
+    expect(r.painted).toHaveLength(2);
+    expect(r.painted[1].notice).toEqual(['Day 3.', TODO_LINES[3][0], TODO_EXTRA.getup]);
   });
 
   // Main's E opened the board's papers with a toast; in the beta E opens the mission board (beta stage 04), which wins.
-  test("E at the board opens the mission board on the painted notice's line, with no toast, and paints nothing new", () => {
+  test("E at the board opens the mission board on today's duty line, with no toast, and paints nothing new", () => {
     const r = rig(1);
     r.frame({}, null);
     const told = r.painted.length;
     r.frame({ interact: true }, { kind: 'board' });
-    expect(r.boards).toEqual([r.painted[0].notice[1]]);
-    expect(r.boards[0]).toBe('Today: Farming with Bram.');
+    expect(r.boards).toEqual(['Today: Farming with Bram.']);
     expect(r.toasts).toEqual([]);
     r.frame({}, null);
     expect(r.painted).toHaveLength(told); // knowing the duty changes nothing painted
   });
 
-  test("a runner day's board says to run, painted and on the mission board alike", () => {
+  test("a runner day's mission board says to run; the painted board is the beta's all the same", () => {
     const r = rig(1);
     r.sys.runsToday = (d) => d === 1;
     r.frame({}, null);
     r.frame({ interact: true }, { kind: 'board' });
-    expect(r.painted.at(-1)!.notice[1]).toBe(RUNNER_BOARD);
+    expect(r.painted).toHaveLength(1);
+    expect(r.painted[0].notice).toEqual(['Day 1.', ...TODO_LINES[1]]);
     expect(r.boards).toEqual([RUNNER_BOARD]);
   });
 
