@@ -553,6 +553,21 @@
     max-height: max(calc(40 * var(--vh) - 6px - var(--safe-bottom)), 140px);
   }
 
+  /* The same in a desktop window as short as a phone's view (the beta's play-test, 2026-12-02: 568x320 with the mouse):
+     four replies in one column filled the bottom 40%, and Pell's first words showed as one line cut off mid-sentence.
+     So the mouse's replies go in two columns too, and the box may rise as far as three lines over two rows of them
+     (6 + 6 + 4 px, 2 x 20 + 2 px, 3 x 17 px, and a little over); the lines scroll from there. */
+  .dialogue:not(.dialogue-touch) .dialogue-replies {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    flex: none;
+    overflow: visible;
+  }
+
+  .dialogue:not(.dialogue-touch) .dialogue-box {
+    max-height: max(calc(40 * var(--vh) - 6px - var(--safe-bottom)), 116px);
+  }
+
   .journal-people {
     grid-template-columns: repeat(auto-fill, minmax(calc(160px * var(--fit)), 1fr));
     gap: calc(4px * var(--fit)) calc(10px * var(--fit));

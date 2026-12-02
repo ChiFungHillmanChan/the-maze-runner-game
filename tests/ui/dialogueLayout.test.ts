@@ -56,6 +56,21 @@ test('on a short phone the compact touch box rises past 40% far enough for three
   expect(floor).toBeLessThanOrEqual(needed + 12);
 });
 
+test("in a desktop window as short as a phone's the mouse's replies go in two columns and the box may rise for three lines", () => {
+  // The beta's play-test (2026-12-02), 568x320 with the mouse: four replies in one column filled the bottom 40%, and
+  // the first line of a talk showed cut off mid-sentence.
+  const compact = css.slice(css.indexOf('@media (max-height: 500px)'));
+  expect(compact).toContain('.dialogue:not(.dialogue-touch) .dialogue-replies {');
+  const r = rule('.dialogue:not(.dialogue-touch) .dialogue-replies');
+  expect([r.display, r['grid-template-columns'], r.flex, r.overflow]).toEqual(['grid', '1fr 1fr', 'none', 'visible']);
+  const m = /^max\(calc\(40 \* var\(--vh\) - 6px - var\(--safe-bottom\)\), (\d+)px\)$/.exec(rule('.dialogue:not(.dialogue-touch) .dialogue-box')['max-height']);
+  expect(m, 'the 40% rule, with a floor').not.toBeNull();
+  // The box's padding and gap, two rows of 20 px replies and their 2 px gap, and three 13 px lines at 1.3.
+  const needed = 6 + 6 + 4 + 2 * 20 + 2 + 3 * 13 * 1.3;
+  expect(Number(m![1])).toBeGreaterThanOrEqual(needed);
+  expect(Number(m![1])).toBeLessThanOrEqual(needed + 12);
+});
+
 test('the touch box keeps a gutter for the close control, which is 36 px wide and inset 2 px', () => {
   const close = rule('.dialogue-close');
   const gutter = parseFloat(rule('.dialogue-touch .dialogue-box')['padding-right']);
