@@ -10,16 +10,20 @@
 // are taken with Page.captureScreenshot: <dir>/NN-what.png at 1512x945, and for the UI's screens <dir>/NN-what-568.png
 // at 568x320 as well. It writes <dir>/smoke.json: each step's result, the errors, the layout leads and the words seen.
 //
-// The steps (--only takes any of them; each loads the page itself, so each runs alone): boot (the content notice and
-// the title), newgame (the opening, a walk, the HUD), ending10 (dying twice: the full card, then the short one), journal
-// (every tab, the wheel's mark and T's pin, the request cards, the board), book (the endings book, Export and Import),
-// password (the box's keypad, ending 9, the false name's card), truck (in, a drive, out, the gate trap), memory (a
-// keepsake found and given back), climb (Kit's chalked route to ending 14, a wrong mark, an emptied grip), gunline (the
-// gun taken with the right password, Ivo, Mara in the gate), yard (the landing where the old lift stood).
+// The steps (--only takes any of them; each loads the page itself, so each runs alone): boot (the content notice, the
+// title, and its look after four tests: `Test #004` and Release's sticker), newgame (the first-start card, Who are
+// you?, `Test #001 started.` on black, the 12:00 wake in your room, the HUD), board (the duty board read, and the Today
+// card after it), captions (the dev's lunch caption at 12:30 and dusk caption at 18:00, each with its glyph), build (a
+// day that earns a patch, and the 21:00 build's patch slip), climb (Kit's route up, a walk on the top, down again, and
+// the ladder's first fix), lift (Bram's axe, the chain cut, the ride down), cut (a walk in `_cut/`, a bed's plate and
+// sleep talk), call (a name learned at a bedside and called with the ring), grey (out through the pink stretch at 03:00
+// and home through it), endings (one ending card of each group: Up, Down, Out, Stay, Dev) and book (the endings book's
+// map page and an ending's page).
 //
-// It plays in save slot 3 only, and never reads, writes or clears slots 1 and 2. To reach late states quickly it seeds
-// the throwaway profile's storage before the game boots (the endings book, the content notice's mark); where a step moves the clock or the player by hand it says so in its
-// result (`shortcuts`). Node only, no dependencies.
+// It plays in save slot 3 only, and never reads, writes or clears slots 1 and 2. Every step starts from a New Game and
+// reaches what it shows by the game's own triggers; where it moves the clock (the debug keys' jump, the time scale) or
+// puts the player somewhere by hand it says so in its result (`shortcuts`), and the one state seeded before a page
+// loads is the endings book and the test record (the title's look and the book). Node only, no dependencies.
 //
 // Two things stand in for the browser. Headless Chrome refuses the pointer lock, so the page gets a stand-in that
 // follows Chrome's rules (see pageHelpers): the browser's own grant is the one thing this cannot test. And the 568x320
@@ -34,11 +38,10 @@
 // program 'game' and not this command line, for a session that looks for the game in full command lines.
 //
 // --built (after `npm run build`): the boot check of the production build. It serves dist with `vite preview` on the
-// port and plays one step, `built`, in place of the twelve: a first visit's notice and title, New Game in slot 3 and the
-// opening to its end, a minute's walk, the journal's People, Missions and Endings tabs, an Export, and an ending's movie.
-// A build has no `window.game`, so that step plays and reads by the page alone (its DOM, keys, the mouse); the one thing
-// put there by hand is slot 3's save for the ending, made in Node by the game's own source and seeded before the page
-// loads. Every request is kept too: the step fails on one that failed, and names the script files the page fetched.
+// port and plays one step, `built`, in place of the twelve: a first visit's notice and title, New Game in slot 3 (the
+// first-start card, Who are you?), the black's first line, 12:00 on day 1, a walk, the journal, and an Export. A build
+// has no `window.game`, so that step plays and reads by the page alone (its DOM, keys, the mouse). Every request is kept
+// too: the step fails on one that failed, and names the script files the page fetched.
 //
 // Exits 0 when every step asked for was played with no error kept and no problem found, 1 otherwise, 2 for a bad
 // command line, 3 when it gave way before it started.
@@ -685,54 +688,11 @@ async function openSession() {
   return S;
 }
 
-// --- --built: what the step needs from the game's own source --------------------------------------------------------
-
-/**
- * Read in Node through Vite, from the source the build was made of: the opening's lines and each ending movie's, to know
- * them on the page, and slot 3's save for the ending: the game's own start of chapter 2 (chapterSave), moved to the
- * dusk before its first morning (`resume`, which a save may hold) and beside the home burrow of a Husk that is not the
- * player's own (the one farthest from theirs), facing it. The save is stored by the game's own saveSlot, into a map.
- */
-async function sourceFacts() {
-  const { createServer } = await import('vite');
-  const vite = await createServer({ root: ROOT, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' });
-  try {
-    const load = (path) => vite.ssrLoadModule(path);
-    const { SCENES } = await load('/src/story/scenes/index.ts'), { MOVIE_IDS } = await load('/src/story/movies.ts');
-    const { startSave } = await load('/src/game/runFlow.ts');
-    const { createWorld } = await load('/src/core/world.ts'), { cellCenter } = await load('/src/core/grid.ts');
-    const save = await load('/src/core/save.ts'), husks = await load('/src/people/husks.ts'), { CAST } = await load('/src/people/cast.ts');
-    const SEED = 20261201;
-    const homes = husks.huskHomes(createWorld(SEED)), own = cellCenter(homes[husks.OWN_HUSK]);
-    const here = new Set(CAST.filter((d) => d.arrivesOn === undefined).map((d) => d.id));
-    let pick = null;
-    for (let id = 0; id < husks.HUSK_COUNT; id++) {
-      const owner = husks.ownerOf(id);
-      if (id === husks.OWN_HUSK || !here.has(owner)) continue;
-      const c = cellCenter(homes[id]), far = Math.hypot(c.x - own.x, c.z - own.z);
-      if (!pick || far > pick.far) pick = { id, owner, name: CAST.find((d) => d.id === owner).name, x: c.x, z: c.z, far };
-    }
-    const store = new Map();
-    const kv = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
-    const data = { ...startSave(SEED), cycle: 1, pos: { x: pick.x + 1.2, z: pick.z, yaw: -Math.PI / 2 }, resume: 'dusk' };
-    if (!save.saveSlot(kv, SLOT, data, [])) throw new Error('the game refused the seeded save');
-    for (const k of store.keys()) if (k !== KEYS.slot && k !== KEYS.marks) throw new Error(`the seeded save wrote ${k}`);
-    const lines = (id) => SCENES[id].lines.map((l) => l.text).filter((t) => typeof t === 'string' && t.length > 0);
-    return {
-      found: { length: SCENES.found.length, lines: lines('found') },
-      movies: Object.fromEntries(MOVIE_IDS.map((id) => [id, lines(id)])),
-      evening: { storage: Object.fromEntries(store), day: 2, seed: SEED, husk: pick },
-    };
-  } finally {
-    await vite.close();
-  }
-}
-
 // --- Playing: what the steps share -----------------------------------------------------------------------------------
 
 const q = JSON.stringify;
-/** An endings book holding these endings, as the browser stores it. */
-const bookOf = (...ns) => q(Object.fromEntries(ns.map((n) => [n, { firstDay: 41, times: 1 }])));
+/** An endings book holding these endings (their ids), as the browser stores it: first seen on day 3 of test 2. */
+const bookOf = (...ids) => q(Object.fromEntries(ids.map((id) => [id, { firstDay: 3, times: 1, firstTest: 2 }])));
 /** A clean start: the notice seen, and slot 3, its marks and the endings book as given (null: none). */
 const fresh = (endings = null, more = {}) => ({ [KEYS.notice]: '1', [KEYS.endings]: endings, [KEYS.slot]: null, [KEYS.marks]: null, ...KEPT_CLEAR, ...more });
 /** The run as the steps read it, or null while there is none (a reload). */
@@ -742,6 +702,8 @@ const STATE = `(() => { const g = window.game; if (!g) return null; const tp = g
   x: g.player.x, z: g.player.z, yaw: g.player.yaw }; })()`;
 const TALK = `(() => { const d = __smoke.find('.dialogue'); return d ? { lines: [...d.querySelectorAll('.dialogue-line')].map((e) => e.textContent.trim()), replies: [...d.querySelectorAll('.dialogue-reply')].map((e) => e.textContent.trim()) } : null; })()`;
 const PLAYING = `!!window.game && game.run.status === 'playing' && __smoke.locked && !game.control.pause.reason && !game.cutscene.playingId && !game.ui.blackout.active`;
+/** The build's patch slip as a player reads it, its lines joined; null while it is not up. */
+const SLIP = `(() => { const s = document.querySelector('.patch-slip'); return s && __smoke.shown(s) && s.innerText.trim() ? s.innerText.trim().replace(/\\s*\\n\\s*/g, ' / ') : null; })()`;
 
 /** The player's hands and eyes for the steps. A shortcut it takes (the clock run fast, the player put somewhere) is written into the step's result. */
 function player(S) {
@@ -797,33 +759,46 @@ function player(S) {
      */
     slot: async (name) => {
       const pane = name === 'New Game' ? 'New Game' : 'Load Game', label = name === 'New Game' ? 'Start here' : name;
-      if (await S.eval(`!!__smoke.find('button', ${q(pane)}, true)`)) {
-        await S.press('button', pane, true);
-        await sleep(300);
-      }
-      const at = await S.eval(`(() => { const row = [...document.querySelectorAll('.menu-slot')].find((r) => __smoke.shown(r) && (r.querySelector('.menu-slot-label')?.textContent ?? '').startsWith('Slot ${SLOT}'));
+      const where = `(() => { const row = [...document.querySelectorAll('.menu-slot')].find((r) => __smoke.shown(r) && (r.querySelector('.menu-slot-label')?.textContent ?? '').startsWith('Slot ${SLOT}'));
         const b = row && [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === ${q(label)} && __smoke.shown(b)); if (!b) return null;
-        const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+      // The title's list can take a moment to answer after a load: the pane is asked for again until its rows show.
+      let at = null;
+      for (let i = 0; i < 6 && !at; i++) {
+        if (await S.eval(`!!__smoke.find('button', ${q(pane)}, true)`)) await S.press('button', pane, true);
+        at = await S.maybe(where, 2);
+      }
       if (!at) throw new Error(`slot ${SLOT} has no ${name} button`);
-      await S.click(at.x, at.y);
+      // The pane slides in: the button is clicked where it has come to rest, and again if the click met it on its way.
+      const gone = `!(${where})`;
+      for (let i = 0; i < 3; i++) {
+        await sleep(400);
+        at = (await S.eval(where)) ?? at;
+        await S.click(at.x, at.y);
+        if (await S.maybe(`${gone} || !!__smoke.find('button', 'Play', true) || !!__smoke.find('button', 'Start', true)`, 3)) return;
+      }
+      throw new Error(`slot ${SLOT}'s ${name} did not answer three clicks`);
     },
     /**
-     * New Game in slot 3 from the title: the first-start card's Play, then the run with the pointer held. There is no
-     * chapter pick any more (beta stage 01): `_chapter` is kept for the old steps' calls, which stage 14 rewrites.
+     * New Game in slot 3 from the title: the first-start graphics card's Play (a first visit's), then the "Who are you?"
+     * card (a body and a view: Man, the view as it stands, Start), then the run with the pointer held. `onCard` and
+     * `onWho` are called while each card is up.
      */
-    start: async (_chapter = 1, onCard = null) => {
+    start: async (onCard = null, onWho = null) => {
       await G.slot('New Game');
       await sleep(400);
-      const got = await S.wait(`(window.game && game.run.status === 'playing') ? 'run' : __smoke.find('button', 'Play', true) ? 'card' : null`, 180, 'the run or the first-start card');
+      const next = `(window.game && game.run.status === 'playing') ? 'run' : __smoke.find('button', 'Play', true) ? 'card' : __smoke.find('button', 'Start', true) ? 'who' : null`;
+      let got = await S.wait(next, 180, 'the run, the first-start card or Who are you?');
       if (got === 'card') {
         if (onCard) await onCard();
         await S.press('button', 'Play', true);
+        await sleep(300);
+        got = await S.wait(`${next} === 'card' ? null : ${next}`, 60, 'the run or Who are you?');
       }
-      // Third person's "Who are you?" card (a body and a view) before a first run: a body, the view as it stands, Start.
-      const who = await S.wait(`(window.game && game.run.status === 'playing') ? 'run' : __smoke.find('button', 'Start', true) ? 'who' : null`, 60, 'the run or the who-are-you card');
-      if (who === 'who') {
+      if (got === 'who') {
         await S.press('button', 'Man', true);
         await sleep(200);
+        if (onWho) await onWho();
         await S.press('button', 'Start', true);
       }
       await S.wait(`!!window.game && game.run.status === 'playing' && __smoke.locked`, 180, 'the run, with the pointer held');
@@ -878,6 +853,14 @@ function player(S) {
         }
       }
       await S.wait(PLAYING, 10, `play ${when}`);
+    },
+    /** The test begun as a player begins it: W held (up to 5 s) until the clock, standing since the wake, runs. */
+    begin: async () => {
+      const t = await S.eval('game.clock.t');
+      await S.keyDown('KeyW');
+      const ran = await S.maybe(`game.clock.t !== ${t}`, 5);
+      await S.keyUp('KeyW');
+      if (!ran) throw new Error('W did not start the test: the clock stands');
     },
     /** W held for `ms`: the metres walked. */
     walk: async (ms = 1500) => {
@@ -957,97 +940,154 @@ function player(S) {
         await S.eval('window.game && (game.timeScale = 1)').catch(() => {});
       }
     },
-    toDay: () => G.clock(`game.clock.timePoint().phase === 'day'`, 20),
-    /**
-     * Dies to a Husk: out at a burrow at nightfall with the lantern lit, then put beside one of the night's Husks: of
-     * those that are not your own, the one farthest from your own (your own Husk's touch, let come standing still, is
-     * ending 11 and not 10). Answers with what followed: whether the movie played, and 'card' (an ending card is up) or
-     * 'caption' (play went on).
-     */
-    die: async (on = {}) => {
-      await G.clock(`game.clock.timePoint().phase === 'dusk'`, 60);
-      G.shortcut("to die, the player is put on a burrow at dusk and then beside one of the night's Husks that is not their own, lantern lit (standing still in the dark was not enough: a Husk sees 8 m there; their own Husk's touch is another ending, 11)");
-      const own = await S.eval(`(async () => { const g = await import('/src/core/grid.ts'), h = await import('/src/people/husks.ts'); let best = null, d = Infinity;
-        for (const b of game.world.burrows) { const c = g.cellCenter(typeof b === 'number' ? b : b.cell), r = Math.hypot(c.x, c.z); if (r < d) [best, d] = [c, r]; }
-        game.player.x = best.x; game.player.z = best.z; return h.OWN_HUSK; })()`);
-      await G.clock(`game.clock.timePoint().phase === 'night'`, 20);
-      const pick = await S.maybe(`(() => { const all = game.night.husks, o = all.find((h) => h.id === ${own}); let best = null, d = -1;
-        for (const h of all) { if (h.id === ${own}) continue; const r = o ? Math.hypot(h.x - o.x, h.z - o.z) : 1; if (r > d) [best, d] = [h, r]; }
-        if (!best) return null; game.player.x = best.x + 1.2; game.player.z = best.z; return { id: best.id, clear: Math.round(d) }; })()`, 120);
-      if (!pick) {
-        throw new Error(`no Husk but your own rose in 120 s: ${await S.eval(`JSON.stringify({ tp: game.clock.timePoint(), pause: game.control.pause.reason, scene: game.cutscene.playingId, scale: game.timeScale, husks: game.night.husks.map((h) => h.id), rules: game.storySystem.rules() })`)}`);
-      }
-      await S.key('KeyF');
-      return G.ending(on, pick.id);
+    /** The clock put at `hhmm` on `day`, as the debug keys' jump does (game.clock.jumpTo): what it passes is the game's catch-ups'. */
+    jump: async (day, hhmm) => {
+      G.shortcut("the clock is jumped (game.clock.jumpTo, the debug keys' jump) where the step would wait out hours");
+      await S.eval(`(async () => { const h = await import('/src/core/hours.ts'); game.clock.jumpTo(h.tpAt(${day}, ${q(hhmm)})); })()`);
+      await sleep(400);
     },
     /**
-     * Watches an ordinary ending come: its movie (the first time), the black, the reload. Answers with whether a movie
-     * played and with 'card' (an ending card is up) or 'caption' (play went on with the short line). With `husk` (a
-     * night Husk's id) the player is kept beside that Husk until it has them.
+     * The night slept away to day `day`'s morning, a dawn at a time, as the bedroll's sleep has it: each night's end is
+     * jumped to and its dawn crossed by the clock (the dawn's work and save), then the dawn's end.
      */
-    ending: async (on = {}, husk = null) => {
-      const out = { movie: null, how: null, seq: [] };
-      let died = false, movieShot = false, captionShot = false, clear = 0;
-      for (let i = 0; i < 500; i++) {
-        const s = await G.peek(`(() => { const g = window.game; if (!g) return null; const h = ${husk === null ? 'null' : `g.night.husks.find((h) => h.id === ${husk})`}, p = g.player, tp = g.clock.timePoint();
-          if (h && tp.phase === 'night' && g.run.status === 'playing' && !g.cutscene.playingId && !g.ui.blackout.active) { p.x = h.x + 1.2; p.z = h.z; }
-          return { scene: g.cutscene.playingId, black: g.ui.blackout.active, card: !!__smoke.find('.ending-card'), phase: tp.phase, pause: g.control.pause.reason, lock: __smoke.locked,
-            line: __smoke.text().filter((t) => /^Ending \\d|maze took/i.test(t)).join(' | ') }; })()`);
-        if (!s) { died = true; out.seq.push('reload'); await sleep(150); continue; }
-        const line = `scene=${s.scene} black=${s.black} card=${s.card} phase=${s.phase} pause=${s.pause} lock=${s.lock} "${s.line}"`;
-        if (out.seq[out.seq.length - 1] !== line) out.seq.push(line);
-        if (s.black || (s.scene && /^end\d/.test(s.scene))) died = true;
-        if (s.scene && /^end\d/.test(s.scene)) {
-          out.movie = s.scene;
-          if (!movieShot && on.movie) { movieShot = true; await sleep(2500); await on.movie(); }
-        }
-        if (s.card) { out.how = 'card'; break; }
-        if (died && /Ending \d/.test(s.line) && !s.scene && !captionShot && on.caption) { captionShot = true; await on.caption(); }
-        clear = died && !s.scene && !s.black ? clear + 1 : 0;
-        if (clear >= 4) { out.how = 'caption'; break; }
-        await sleep(150);
+    sleepTo: async (day) => {
+      G.shortcut("the nights are slept through by jumping the clock to each night's last moment, so the dawn itself is the game's");
+      for (let guard = 0; (await S.eval('game.clock.day')) < day; guard++) {
+        if (guard > 2 * day + 4) throw new Error(`the clock never reached day ${day}`);
+        const d = await S.eval('game.clock.day');
+        await S.eval(`(async () => { const c = await import('/src/core/clock.ts'); game.clock.jumpTo({ day: ${d}, phase: 'night', t: c.PHASE_LENGTH.night - 0.05 }); })()`);
+        await G.past(`game.clock.timePoint().phase === 'dawn' || game.clock.day > ${d}`, `night ${d}'s dawn`);
+        await S.eval(`(async () => { const c = await import('/src/core/clock.ts'); if (game.clock.timePoint().phase === 'dawn') game.clock.jumpTo({ day: ${d}, phase: 'dawn', t: c.PHASE_LENGTH.dawn - 0.05 }); })()`);
+        await G.past(`game.clock.day > ${d}`, `day ${d + 1}`);
+        await G.settle(`on day ${d + 1}'s morning`);
       }
-      return out;
+    },
+    /** Plays on until `cond` (a scene in the way skipped, a talk answered to its end), up to a minute. */
+    past: async (cond, what) => {
+      for (const until = Date.now() + 60_000; Date.now() < until;) {
+        if (await G.peek(`!!window.game && (${cond})`)) return;
+        const s = await G.peek();
+        if (s?.scene) await G.skip();
+        else if (s?.pause === 'talk') await G.finishTalk();
+        else await sleep(250);
+      }
+      throw new Error(`played a minute and never reached ${what}`);
+    },
+    /** The use offered now: its id (a story use's `use`), else its kind; null with none. */
+    useId: () => S.eval(`(() => { const u = game.ui.use; return u ? (u.use ?? u.kind) : null; })()`),
+    /** Put at `from` facing `at`, the use there waited for (`want`, or any), and E: what was offered. */
+    useAt: async (at, from, want = null) => {
+      G.shortcut('the player is put next to a thing instead of walking there, facing it, and presses E');
+      await S.eval(`(() => { const p = game.player; p.x = ${from.x}; p.z = ${from.z}; p.yaw = ${at.x === from.x && at.z === from.z ? 'p.yaw' : `Math.atan2(${at.x - from.x}, -(${at.z - from.z}))`}; p.pitch = 0; })()`);
+      const ok = `(() => { const u = game.ui.use, id = u ? (u.use ?? u.kind) : null; return ${want ? `id === ${q(want)}` : 'id !== null'} ? id : null; })()`;
+      const got = await S.maybe(ok, 5);
+      if (!got) throw new Error(`no ${want ?? 'use'} offered at (${at.x.toFixed(1)}, ${at.z.toFixed(1)}): ${await G.useId()}`);
+      await S.key('KeyE');
+      await sleep(450);
+      return got;
+    },
+    /** Where the steps go in the base, from the game's own source. */
+    spots: () => S.eval(`(async () => { const b = await import('/src/core/baseLayout.ts'), l = await import('/src/story/beats/lift.ts'), m = await import('/src/story/lift.ts');
+      const board = b.BASE_PROPS.find((p) => p.kind === 'board'), shop = b.BASE_PROPS.find((p) => p.kind === 'workshop');
+      return { axe: l.AXE_SPOT, chain: m.CHAIN_AT, lift: m.LIFT_SPOT, strikes: m.LIFT.strikes, wake: b.ROOM_WAKE,
+        board: b.toWorld(board, 0, board.d / 2), boardFrom: b.toWorld(board, 0, board.d / 2 + 1), shop: { x: shop.x, z: shop.z } }; })()`),
+    /** Back in your room, by the bed you wake in. */
+    home: async () => {
+      const w = (await G.spots()).wake;
+      G.shortcut('the player is put back in their room before a build, instead of walking home');
+      await S.eval(`Object.assign(game.player, { x: ${w.x}, z: ${w.z}, yaw: ${w.yaw}, pitch: 0 })`);
+      await sleep(300);
+    },
+    /** In the maze, in vault 2's cell (out of the base, as a day spent out is). */
+    outside: async () => {
+      G.shortcut('the player is put out in the maze (vault 2\'s cell) for the hours jumped past');
+      await S.eval(`(async () => { const g = await import('/src/core/grid.ts'); const c = g.cellCenter(game.world.vaults[1].cell); Object.assign(game.player, { x: c.x, z: c.z }); })()`);
+      await sleep(300);
+    },
+    /** Bram's axe from its block (once). */
+    axe: async () => {
+      if (await S.eval(`game.story.lift.axes.includes('bram')`)) return;
+      const P = await G.spots();
+      await G.useAt(P.axe, { x: P.axe.x, z: P.axe.z + 1 }, 'axeTake');
+    },
+    /** `n` strikes at the lift's chain, the axe in hand. */
+    strike: async (n) => {
+      const P = await G.spots();
+      for (let i = 0; i < n && (await S.eval(`game.story.lift.chain !== 'none'`)); i++) await G.useAt(P.chain, { x: P.chain.x, z: P.chain.z + 1 }, 'chainCut');
+    },
+    /** You are in `_cut/`. */
+    below: () => S.eval(`(async () => (await import('/src/story/burrow.ts')).isBelow(game.player.x, game.player.z))()`),
+    /** Where `owner`'s bed is in `_cut/` (its spot), or null. */
+    bedOf: (owner) => S.eval(`(async () => { const c = await import('/src/story/cutBeds.ts'); const b = c.bedsOf(game.story.husks.extra).find((b) => b.owner === ${q(owner)}); return b ? { x: b.spot.x, z: b.spot.z } : null; })()`),
+    /**
+     * Down to `_cut/` as §8.2 has it: the car waited for at the top (it runs on play's seconds), Bram's axe, five strikes
+     * at the chain, into the car and its button; the ride (its cut and scene) to the bottom. With `pictures`, the axe in
+     * hand, the cut chain and the ride.
+     */
+    down: async (pictures = false) => {
+      const P = await G.spots();
+      await S.wait(`game.lift.run.motion.at === 'top' && game.lift.run.motion.queue.length === 0`, 90, 'the lift car at the top');
+      await G.axe();
+      G.check(await S.eval(`game.story.lift.axes.includes('bram')`), "Bram's axe is taken from its block");
+      if (pictures) await G.both('axe');
+      await G.strike(P.strikes);
+      if (!G.check(await S.eval(`game.story.lift.chain === 'none'`), `${P.strikes} strikes cut the lift's chain (${await S.eval('game.story.lift.chain')})`)) throw new Error('the chain stands');
+      if (pictures) await G.both('chain-cut');
+      await G.useAt(P.lift, P.lift, 'liftDown');
+      let ride = false;
+      for (const until = Date.now() + 120_000; Date.now() < until;) {
+        const s = await G.peek(`(async () => ({ below: (await import('/src/story/burrow.ts')).isBelow(game.player.x, game.player.z), scene: game.cutscene.playingId, black: game.ui.blackout.active, lock: __smoke.locked }))()`);
+        if (s && s.scene && pictures && !ride) { ride = true; await sleep(1500); await G.sceneBoth(`the ride down (${s.scene})`, 'ride-down'); }
+        if (s && s.scene) { await G.skip(); continue; }
+        if (s && s.below && !s.black) break;
+        await sleep(300);
+      }
+      await G.settle('at the bottom');
+      if (!G.check(await G.below(), 'the car rides down, and you are in _cut/')) throw new Error('not below');
+    },
+    /**
+     * Out through the pink stretch at 03:00 on night 1 (§12.3): the clock jumped there with you out in the maze, then put
+     * in the stretch's middle cell facing out, and W held until you are off the grid on the grey.
+     */
+    out: async () => {
+      await G.outside();
+      await G.jump(1, '20:30');
+      await G.jump(1, '03:01');
+      await G.settle('at 03:00');
+      const s = await S.eval(`(async () => { const w = await import('/src/story/worldEdits.ts'), g = await import('/src/core/grid.ts');
+        const pink = w.pinkStretch(game.world, game.worldSys.pinkZone()), s = pink[pink.length >> 1], [ux, uz] = g.SIDE_UNIT[s.side], c = g.cellCenter(s.cell);
+        Object.assign(game.player, { x: c.x, z: c.z, yaw: Math.atan2(ux, -uz), pitch: 0 }); return { cell: s.cell, side: s.side, n: pink.length }; })()`);
+      G.shortcut('to go out, the player is put in the pink stretch\'s middle cell facing its wall, and walks out from there');
+      await S.keyDown('KeyW');
+      const out = await S.maybe('game.grey.inside', 20);
+      await S.keyUp('KeyW');
+      if (!G.check(out, `at 03:00 the pink stretch (${s.n} wall sides; cell ${s.cell} ${s.side}) lets you walk out onto the grey`)) throw new Error('not out on the grey');
+      await sleep(600);
     },
     /** The journal's tab now. */
     tab: () => S.eval(`document.querySelector('.journal-tab.active:not(.journal-tool)')?.textContent.trim() ?? null`),
-    /** Turns the open journal to the tab whose name starts with `name`, with Q, as a player under the pointer lock does. */
-    turnTo: async (name) => {
-      for (let i = 0; i < 9; i++) {
-        if ((await G.tab())?.startsWith(name)) return true;
-        await S.key('KeyQ');
+    /**
+     * Watches for an ending's card: a scene in the way skipped, the black let go, and after a Reinstall ending the special
+     * credits (ui/creditsRoll) let roll, pictured (`credits`, its picture's name) and their Continue pressed. The card's
+     * title, or null.
+     */
+    endingCard: async (seconds = 180, credits = null) => {
+      let rolled = false;
+      for (const until = Date.now() + seconds * 1000; Date.now() < until;) {
+        const s = await G.peek(`(() => { const t = __smoke.find('.ending-card-title'); return { card: t ? t.textContent.trim() : null, scene: !!window.game && !!game.cutscene.playingId, credits: !!__smoke.find('.credits-next') }; })()`);
+        if (s?.card) return s.card;
+        if (s?.credits && !rolled) {
+          rolled = true;
+          await sleep(4000); // the roll goes up the screen
+          G.did(`the special credits roll first: ${(await S.eval(`(__smoke.find('.credits-roll')?.innerText ?? '').trim().replace(/\\s*\\n\\s*/g, ' / ')`)).slice(0, 220)}`);
+          if (credits) await G.both(credits);
+          await S.press('.credits-next');
+          continue;
+        }
+        if (s?.scene) await G.skip();
         await sleep(300);
       }
-      return false;
-    },
-    /** What the gun's HUD holds: the bullets, the Husks still standing, the label under the crosshair. */
-    gun: () => S.eval(`(() => { const g = game.ui.storyView.hud && game.ui.storyView.hud.gun; const a = __smoke.find('.gun-aim');
-      return g ? { bullets: g.bullets, husks: g.targets.filter((t) => t.kind === 'husk').map((t) => t.id), label: a ? a.textContent : '' } : null; })()`),
-    /** Turns the view onto a target with the mouse, a few moves until the crosshair is on its chest. */
-    aim: async (kind, id) => {
-      for (let i = 0; i < 8; i++) {
-        const d = await S.eval(`(() => { const g = game.ui.storyView.hud && game.ui.storyView.hud.gun; const t = g && g.targets.find((t) => t.kind === ${q(kind)} && t.id === ${q(id)}); if (!t) return null;
-          const p = game.player, dist = Math.hypot(t.x - p.x, t.z - p.z), h = t.kind === 'husk' ? 1.9 * t.size : 1.75;
-          let yaw = Math.atan2(t.x - p.x, -(t.z - p.z)) - p.yaw; yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-          return { yaw, pitch: Math.atan2(h * 0.55 - 1.7, dist) - p.pitch }; })()`);
-        if (!d) return false;
-        if (Math.abs(d.yaw) < 0.004 && Math.abs(d.pitch) < 0.004) return true;
-        await G.turn(d.yaw, d.pitch);
-      }
-      return true;
-    },
-    /** The left button, pressed where the pointer is: under the lock the mouse's place does not matter, and moving it would turn the view. */
-    fire: async () => {
-      await S.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: BIG.w / 2, y: BIG.h / 2, button: 'left', buttons: 1, clickCount: 1 });
-      await sleep(40);
-      await S.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: BIG.w / 2, y: BIG.h / 2, button: 'left', buttons: 0, clickCount: 1 });
-      await sleep(250);
-    },
-    /** A New Game (the chapters are gone: beta stage 01), at its first day's morning. The steps that called a later chapter pin the retired story; stage 14 rewrites them. */
-    chapter: async (_n, endings) => {
-      await S.load('', fresh(endings));
-      await G.start();
-      await G.toDay();
+      return null;
     },
   };
   return G;
@@ -1079,1056 +1119,440 @@ function steps(S, G) {
     G.check(!!h && h.dots > 0 && h.loose === 0 && h.lead === 0, h ? `${where} no line of the controls hint starts with a dot: ${h.dots} dots, each tied to the control before it, on ${h.lines} line${h.lines === 1 ? '' : 's'} (${h.text})` : `${where} the controls hint shows`);
   };
   return {
-    /** 1. The content notice first, Continue brings the title, and the title carries the new name. */
+    /**
+     * 1. The content notice first, Continue brings the title and its name; then, with a test record of four runs whose
+     * last was Release, the title's look: the "v1.0" sticker on the logo and `Test #004` at the bottom right.
+     */
     boot: async () => {
-      await S.load('', { [KEYS.notice]: null, [KEYS.endings]: null, [KEYS.slot]: null, [KEYS.marks]: null });
+      await S.load('', { [KEYS.notice]: null, [KEYS.endings]: null, [KEYS.slot]: null, [KEYS.marks]: null, ...KEPT_CLEAR });
       G.check((await S.has('.menu-notice')) && (await S.text()).includes('Before you play'), 'the content notice comes first');
       await G.both('notice');
       await S.press('button', 'Continue', true);
       await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
-      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES'), 'Continue brings the title, and it carries the new name');
+      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES'), 'Continue brings the title, and it carries the name');
       G.check((await S.eval('document.title')) === 'The Maze of Forgotten Names', "the tab's name is The Maze of Forgotten Names");
       G.check((await stored(KEYS.notice)) === '1', 'the notice is marked seen');
+      G.check(!(await S.has('.title-test')) && !(await S.has('.title-sticker')), 'before any test the title has no test number and no mark');
       await hint('on the title');
       await G.both('title');
+      // The title after four tests, the last of them Release (story/titleLook: a "v1.0" sticker on the logo).
+      await S.load('', fresh(bookOf('ship'), { [KEYS.test]: q({ n: 4, last: 'ship' }) }));
+      G.shortcut('the title\'s look is seen with a test record (four tests, the last Release) and a book seeded before the page loads');
+      const test = await S.eval(`(__smoke.find('.title-test')?.textContent ?? '').trim()`);
+      G.check(test === 'Test #004', `with four tests run, the title shows the test's number at the bottom right: "${test}"`);
+      const sticker = await S.eval(`(() => { const e = document.querySelector('.title-sticker'); return e && !e.hidden ? e.textContent.trim() : ''; })()`);
+      G.check(sticker.length > 0 && (await S.eval(`document.querySelector('.title-folder').hidden && document.querySelector('.title-reinstalled').hidden`)), `and Release's look: the sticker on the logo ("${sticker}"), no other mark`);
+      await G.both('title-look');
     },
 
-    /** 2. New Game in slot 3: the opening plays and skips, you can walk, and the HUD, the guide card and the pin show. */
+    /** 2. New Game in slot 3: the first-start card, Who are you?, the black's first line, the 12:00 wake in your room, the HUD. */
     newgame: async () => {
       await S.load('', fresh(null, { [KEYS.graphics]: null }));
-      await G.start(1, async () => {
+      await G.start(async () => {
         G.did('the first-start graphics card comes before the first run');
         await G.both('first-start');
+      }, async () => {
+        G.check((await S.text()).includes('Who are you?'), 'then the Who are you? card: a body and a view');
+        await G.both('who-are-you');
       });
-      const s = await G.state();
-      G.check(s.scene === 'found', `the opening scene plays (${s.scene})`);
-      await sleep(5000);
-      await G.sceneBoth('the opening scene', 'opening');
-      await G.skip();
-      G.check(!(await G.state()).scene, 'holding Space skips the rest of it');
-      await S.wait(`!!__smoke.find('.dialogue')`, 10, "Rook's talk");
-      await G.shot('rook-talk');
-      await S.key('Digit1');
-      await sleep(800);
-      await G.leaveTalk();
-      await S.wait(PLAYING, 10, 'play after the talk');
-      await walks('you can walk');
+      G.check(G.seen('Test #001 started.'), 'the run opens on black, typed: "Test #001 started."');
+      const P = await G.spots();
+      const wake = await S.eval(`(async () => { const h = await import('/src/core/hours.ts'), tp = game.clock.timePoint();
+        return { day: tp.day, min: h.hourOf(tp), off: Math.hypot(game.player.x - ${P.wake.x}, game.player.z - ${P.wake.z}) }; })()`);
+      G.check(wake.day === 1 && wake.min === 720 && wake.off < 0.5, `you wake in your room at 12:00 on day 1 (day ${wake.day}, minute ${wake.min} of the day, ${wake.off.toFixed(1)} m from the wake spot)`);
+      const clock = await S.eval(`(__smoke.find('.hud-day')?.innerText ?? '').replace(/\\s+/g, ' ').trim()`);
+      G.check(/DAY 1/i.test(clock) && /12:00/.test(clock) && /next build 21:00/i.test(clock), `the HUD's clock: ${clock}`);
+      const t0 = await S.eval('game.clock.t');
+      await sleep(1500);
+      G.check((await S.eval('game.clock.t')) === t0, 'the test waits for the first input: the clock stands until you move');
+      await G.both('wake');
+      await walks('W walks you out of your room');
+      G.check((await S.eval('game.clock.t')) > t0, 'and with it the clock runs');
+      const card = await G.card();
+      G.check(/Your duty/.test(card) && /duty board/i.test(card), `the Today card: ${card}`);
+      G.check((await S.text()).includes('Pages 2 / 6'), 'pages 1 and 2 are in your pocket (Pages 2 / 6)');
       const yaw = (await G.state()).yaw;
-      await S.mouseMove(700, 400);
-      await S.mouseMove(790, 400);
-      await sleep(200);
-      G.check(Math.abs((await G.state()).yaw - yaw) > 0.01, "the mouse's travel turns the view");
-      const hud = await S.text();
-      G.check(hud.some((t) => /^Day \d+/.test(t)), 'the HUD shows the day');
-      G.check(hud.includes('Today'), 'the guide card (Today) shows');
-      G.check(await S.has('.hud-pin'), `the mission pin shows (${await S.eval(`__smoke.find('.hud-pin')?.textContent ?? ''`)})`);
+      await G.turn(0.4);
+      G.check(Math.abs((await G.state()).yaw - yaw) > 0.1, "the mouse's travel turns the view");
       G.check((await stored(KEYS.slot)) !== null, 'the run is saved in slot 3');
+      const t = JSON.parse((await stored(KEYS.test)) ?? 'null');
+      G.check(t?.n === 1, `the test record counts it: test ${t?.n}`);
       await G.both('hud');
     },
 
-    /** 3. Ending 10, twice: the movie and the full card the first time, the short card the second (held until its button), and play goes on from the dawn before. */
-    ending10: async () => {
+    /** 3. The duty board: walked up to and read, Close, and the Today card moves on to the day's duty. */
+    board: async () => {
       await S.load('', fresh());
-      await G.start(1);
-      await G.skip();
-      await S.maybe(`!!__smoke.find('.dialogue')`, 6);
-      await G.finishTalk();
-      await G.settle('after the opening');
-      const first = await G.die({ movie: async () => { await G.sceneHud("ending 10's movie"); await G.shot('ending10-movie'); } });
-      G.note(`first death: ${first.seq.join(' > ')}`);
-      G.check(first.movie, "the first death plays ending 10's movie");
-      if (!G.check(first.how === 'card', 'then the full ending card is up')) throw new Error('no ending card after the first death');
-      const card = await S.text();
-      G.check(card.some((t) => t.includes('Ending 10')) && card.includes('Go on from dawn'), `the card reads: ${card.filter((t) => !/^[A-Z]{1,2}$/.test(t)).slice(-6).join(' / ')}`);
-      await G.both('ending10-card');
-      await S.press('button', 'Go on from dawn', true);
-      await G.settle('after the card');
-      let s = await G.state();
-      G.check(s.phase !== 'night' && s.phase !== 'dusk', `play goes on from the dawn before (day ${s.day}, ${s.phase}, ${Math.round(s.t)} s in)`);
-      await walks('you can walk again');
-      await G.shot('after-ending10');
-      const second = await G.die();
-      G.note(`second death: ${second.seq.join(' > ')}`);
-      G.check(!second.movie, 'the second death plays no movie');
-      if (!G.check(second.how === 'card', 'and the short card comes up')) throw new Error('no card after the second death');
-      const again = await S.eval(`(() => { const c = __smoke.find('.ending-card'), t = (s) => { const e = c.querySelector(s); return e && __smoke.shown(e) ? e.textContent.trim() : null; };
-        return { title: t('.ending-card-title'), kind: t('.ending-card-kind'), reveal: t('.ending-card-reveal'), note: t('.ending-card-note'), buttons: [...c.querySelectorAll('button')].filter(__smoke.shown).map((b) => b.textContent.trim()) }; })()`);
-      G.check(/^Ending 10/.test(again.title ?? '') && !!again.reveal && again.note === null && again.buttons.join() === 'Go on from dawn',
-        `it is the short one: ${again.title} / ${again.kind} / its one line "${again.reveal}" / the button ${again.buttons.join(', ')}${again.note ? ` / and the note "${again.note}"` : ''}`);
-      await sleep(6000);
-      s = await G.state();
-      G.check((await S.has('.ending-card')) && s.pause !== null, `and it is held until its button (6 s on it is still up: pause=${s.pause})`);
-      const againShot = G.name('ending10-again');
-      await S.shot(againShot);
-      await S.phone(true);
-      const under = await S.eval(`(() => { const c = document.querySelector('.fade-caption'), b = document.querySelector('.ending-card-box'); if (!__smoke.shown(c) || !b) return null;
-        const r = c.getBoundingClientRect(), q = b.getBoundingClientRect(); return r.top >= q.top && r.bottom <= q.bottom ? null : c.textContent.trim(); })()`);
-      G.check(under === null, `at 568x320 nothing of the black's own caption shows from under the short card${under ? `: "${under}" is in sight below it` : ''}`);
-      await S.shot(againShot);
-      await S.phone(false);
-      await S.press('button', 'Go on from dawn', true);
-      await G.settle('after the short card');
-      s = await G.state();
-      G.check(s.phase !== 'night' && s.phase !== 'dusk', `play goes on from the dawn before again (day ${s.day}, ${s.phase})`);
-      await walks('you can walk again');
-      const book = JSON.parse((await stored(KEYS.endings)) ?? '{}');
-      G.check(book[10]?.times === 2, `the endings book holds ending 10 twice (${q(book)})`);
-    },
-
-    /**
-     * 6. A chapter 4 start: the council called at the fire at dusk, the exit night, the door's panel, the gun with its
-     * crosshair, count and a Husk's name, a shot Husk's memory, the twenty shots, an exit ending with its movie and its
-     * card, and the lines the People tab holds after it.
-     */
-    chapter4: async () => {
-      await G.chapter(4, bookOf(3));
-      G.did('with a final ending in the book, New Game offers the chapters, and chapter 4 starts');
-      // BS-3: the council is called in the first talk with Rook, so his keepsake ask is still waiting when the scene opens.
-      await G.clock(`game.clock.timePoint().phase === 'dusk'`, 30);
-      // SM2-2: at dusk the gates are closing, so in the Yard a run day's card gives way to the mission done at the fire.
-      // It is read twice: as dusk begins, and standing by Rook at the fire before a word is said.
-      const councils = (c) => /The council/.test(c) && c.includes('Tell Rook the way out is found, at the evening fire.') && !/\bRun:|Your run/.test(c);
-      const chip = () => S.eval(`(__smoke.find('.hud-duty')?.innerText ?? '(no chip)').trim().replace(/\\s*\\n\\s*/g, ' / ')`);
-      const duskCard = await G.card();
-      G.check(councils(duskCard), `as dusk begins on the council's day the Today card is the council's, not the day's run (${duskCard}); the chip under it reads: ${await chip()}`);
-      await S.wait(`game.peopleSystem.poses.some((p) => p.id === 'rook' && p.onStage && p.activity === 'fire')`, 45, 'Rook at the fire');
-      let fireCard = null;
-      for (let i = 0; ; i++) {
-        try {
-          await G.reach(() => G.person('rook'), 'talk:rook');
-          if (fireCard === null) {
-            fireCard = await G.card();
-            const phase = await S.eval('game.clock.timePoint().phase');
-            G.check(phase === 'dusk' && councils(fireCard), `by Rook at the fire, at ${phase} on the council's day, the Today card is the council's (${fireCard}); the chip under it reads: ${await chip()}`);
-            await G.shot('dusk-card-at-the-fire');
-          }
-          await G.talkTo('rook');
-          break;
-        } catch (e) {
-          if (i === 3) throw e; // he may still be walking to his seat
-          await sleep(2000);
-        }
-      }
-      const offer = await G.talk();
-      G.check(offer.replies.some((r) => r.includes('Call them')), `at the fire at dusk Rook offers the council (${offer.replies.join(' | ')})`);
-      await G.reply('Call them');
-      await S.wait(`game.cutscene.playingId === 'council'`, 10, 'the council');
-      G.did('Rook calls the council');
-      const own = await S.eval(`(async () => (await import('/src/story/scenes/index.ts')).SCENES.council.lines.map((l) => l.text))()`);
-      const rows = new Set(), toasts = new Set();
-      const listen = async (ms) => {
-        for (const until = Date.now() + ms; Date.now() < until;) {
-          const now = await S.eval(`({ rows: [...document.querySelectorAll('.cutscene-row:not([hidden])')].filter(__smoke.shown).map((e) => e.textContent), toast: __smoke.find('.toast')?.textContent.trim() ?? '' })`);
-          for (const r of now.rows) rows.add(r);
-          if (now.toast) toasts.add(now.toast);
-          await sleep(400);
-        }
-      };
-      await listen(6000);
-      await G.sceneBoth('the council', 'council');
-      await listen(6000);
-      await G.shot('council-later');
-      G.check(rows.size > 0 && [...rows].every((r) => own.some((t) => r.endsWith(t))), `the council opens with its own lines only (${[...rows].join(' | ')})`);
-      G.check(![...toasts].some((t) => /asked for your help/.test(t)), `and no keepsake ask's toast comes up inside the scene${toasts.size ? ` (toasts in it: ${[...toasts].join(' | ')})` : ''}`);
-      await G.skip();
-      await S.wait(`!!__smoke.find('.dialogue')`, 15, "Rook's question after the council");
-      await G.reply('Tomorrow night');
-      if (await G.talk()) await G.reply('ready');
-      await G.leaveTalk();
-      const day = (await G.state()).day;
-      G.check((await S.eval('game.story.final && game.story.final.day')) === day + 1, 'the exit night is set for tomorrow');
-      await sleep(1500);
-      if (G.seen('Rook asked for your help')) G.note('his keepsake ask comes after that talk, back in play (the toast: Rook asked for your help)');
-      G.shortcut('the night and the day before the exit night are waited out in the yard at 60x');
-      await S.eval('game.player.x = 0; game.player.z = 6; game.timeScale = 60');
-      for (let i = 0; ; i++) {
-        const s = await G.state();
-        if (s.scene === 'finalStart') break;
-        if (s.scene) await G.skip();
-        if (i > 600) throw new Error(`the exit night did not start: day ${s.day} ${s.phase}`);
-        await sleep(200);
-      }
-      await S.eval('game.timeScale = 1');
-      G.did('at the next dusk the exit night starts (finalStart)');
-      await sleep(1500);
-      await G.sceneBoth("the exit night's start", 'exit-night-starts');
-      await S.wait('!game.cutscene.playingId', 60, 'its scene to end');
-      await S.wait(PLAYING, 5, 'play');
-      // BS-9, SM2-1: on the exit night the Today card is the night's own, on the walk and at the stand. From the moment
-      // play is back after the start scene the card is read every 0.1 s for three seconds, and one reading of the day's
-      // run fails: the card turns on the frame the story takes the night, so there is no moment it may still show it.
-      const cardAt = Date.now(), runReads = [];
-      let walkCard = '';
-      for (let i = 0; i < 30; i++) {
-        walkCard = await G.card();
-        if (/\bRun:|Your run/.test(walkCard)) runReads.push(`at ${((Date.now() - cardAt) / 1000).toFixed(1)} s: ${walkCard}`);
-        await sleep(100);
-      }
-      const sawRun = runReads.length ? `it did in ${runReads.length} of 30 readings, ${runReads.slice(0, 3).join('; ')}, the last at ${runReads[runReads.length - 1].slice(3, runReads[runReads.length - 1].indexOf(' s:') + 2)}; then: ` : '';
-      G.check(runReads.length === 0, `after the exit night's start scene the Today card never shows the day's run, read every 0.1 s for 3 s (${sawRun}${walkCard})`);
-      await G.walk(2500);
-      await G.turn(Math.PI);
-      await sleep(1500);
-      await G.shot('exit-night-column');
-      G.shortcut('the walk to the exit door (445 m) is not played: the player is put at the door');
-      await S.eval(`(async () => { const g = await import('/src/core/grid.ts'); const e = game.world.exit, c = g.cellCenter(e.cell), a = g.anchorOf(e.cell, e.side), p = game.player;
-        p.x = c.x; p.z = c.z; p.yaw = Math.atan2(a.x - p.x, -(a.z - p.z)); p.pitch = 0; })()`);
-      await sleep(800);
-      G.check((await G.use()) === 'exit', 'the exit door offers its panel');
-      await S.key('KeyE');
-      await S.wait('game.ui.exitPanel.isOpen', 5, 'the exit panel');
-      const panel = G.name('exit-panel');
-      await S.shot(panel);
-      await S.press('.exit-action', 'Close', true);
-      await S.wait(PLAYING, 5, 'play after Close');
-      // The phone's picture is taken a phone's own way in: its Use button.
-      await S.phone(true);
-      await S.press('.touch-use');
-      await S.wait('game.ui.exitPanel.isOpen', 5, 'the exit panel by touch');
-      await S.shot(panel);
-      // BS-12: a mouse press after a touch, the panel still up: the pointer stays free, so its glyphs can be clicked.
-      await S.phone(false);
-      const free = await S.eval(`({ open: game.ui.exitPanel.isOpen, locked: __smoke.locked })`);
-      G.check(free.open && !free.locked, `back on the mouse with the panel up, the panel stays and the pointer stays free (open=${free.open}, pointer locked=${free.locked})`);
-      if (free.locked) {
-        await S.key('Escape');
-        await sleep(600);
-        if (await S.has('button', 'Resume', true)) await S.press('button', 'Resume', true);
-      }
-      if (!(await S.eval('game.ui.exitPanel.isOpen'))) {
-        await S.wait(PLAYING, 10, 'play before the panel is opened again');
-        await S.key('KeyE');
-        await S.wait('game.ui.exitPanel.isOpen', 5, 'the exit panel again');
-      }
-      for (const g of await S.eval('game.ui.exitPanel.model.code')) {
-        await S.press(`.exit-key[data-glyph="${g}"]`);
-        await sleep(150);
-      }
-      await S.wait(`game.cutscene.playingId === 'ending'`, 10, 'the door to open');
-      G.did('the six glyphs, each clicked with the mouse, open the door');
-      await sleep(5000);
-      await G.sceneHud('the door opening');
-      await G.shot('exit-door-opens');
-      await S.wait(`!game.cutscene.playingId && !!(game.ui.storyView.hud && game.ui.storyView.hud.gun)`, 40, 'the gun');
-      await S.wait(PLAYING, 5, 'play at the stand');
-      const standCard = await G.card();
-      G.check(!/\bRun:|Your run/.test(standCard), `at the stand the Today card offers no day's run (${standCard})`);
-      let gun = await G.gun();
-      G.check(gun.bullets === 20 && gun.husks.length === 20, `the gun is up: ${gun.bullets} bullets, ${gun.husks.length} Husks`);
-      const husks = gun.husks;
-      const holds = await S.eval(`(async () => { const h = await import('/src/people/husks.ts'); return { lines: h.HUSK_HOLDS, owners: Object.fromEntries(game.ui.storyView.hud.gun.targets.filter((t) => t.kind === 'husk').map((t) => [t.id, h.ownerOf(t.id)])) }; })()`);
-      const ivo = husks.find((id) => holds.owners[id] === 'ivo') ?? husks[3];
-      await G.aim('husk', ivo);
-      await sleep(300);
-      gun = await G.gun();
-      G.check(await S.has('.gun-cross'), 'the crosshair shows');
-      G.check((await S.text()).includes('Bullets 20'), 'the bullet count shows');
-      G.check(/Husk$/.test(gun.label), `a Husk's name shows under the crosshair (${gun.label})`);
-      // BS-6: on the phone the use prompt lies over nothing of the gun's HUD.
-      const aimed = G.name('gun-aim');
-      await S.shot(aimed);
-      await S.phone(true);
-      const prompt = await S.eval(`(() => { const p = document.querySelector('.prompt'); return { text: __smoke.shown(p) ? p.textContent.trim() : null,
-        over: ['.gun-aim', '.gun-bullets', '.gun-cross', '.gun-hint'].filter((s) => __smoke.over(p, document.querySelector(s))) }; })()`);
-      G.check(prompt.over.length === 0, `at 568x320 the use prompt (${prompt.text ?? 'put away'}) lies over nothing of the gun's HUD${prompt.over.length ? `: it covers ${prompt.over.join(', ')}` : ''}`);
-      await S.shot(aimed);
-      await S.phone(false);
-      await S.wait(PLAYING, 5, 'play at the stand');
-      // A shot Husk gives up what it held: its person's line, kept on their card in the People tab.
-      const lineNow = `(() => { const r = [...document.querySelectorAll('.cutscene-row.cutscene-live')].find(__smoke.shown); return r ? r.textContent : null; })()`;
-      const from = S.sawNow.size;
-      await G.aim('husk', ivo);
-      await sleep(120);
-      await G.fire();
-      const said = await S.maybe(lineNow, 6);
-      G.check((await G.gun())?.bullets === 19, 'a shot spends a bullet');
-      G.check(!!said && said.endsWith(holds.lines.ivo), `the shot Husk gives its person's line: ${said}`);
-      const lineShot = G.name('husk-line');
-      await S.shot(lineShot);
-      await S.phone(true);
-      if (await S.eval(lineNow)) await S.shot(lineShot);
-      else G.note('the line was gone before the phone picture could be taken');
-      await S.phone(false);
-      await S.wait(PLAYING, 5, 'play at the stand');
-      const freed = JSON.parse((await stored(KEYS.endings)) ?? '{}').freed ?? [];
-      G.check(freed.includes('ivo'), `and the endings book keeps who is free (${freed.join(', ')})`);
-      let fired = 1;
-      const lines = new Set(said ? [said] : []);
-      for (const id of husks) {
-        if (id === ivo || !(await G.aim('husk', id))) continue;
-        await sleep(120);
-        const before = (await G.gun())?.bullets;
-        await G.fire();
-        const after = (await G.gun())?.bullets ?? 0;
-        if (before !== undefined && after === before - 1) fired++;
-        const line = await G.peek(lineNow);
-        if (line) lines.add(line);
-        if (fired === 7) await G.shot('husks-hit');
-      }
-      G.check(fired === 20, `twenty shots fired, one at each Husk (${fired}); ${lines.size} of their lines were up as the shots went`);
-      let movie = null;
-      for (let i = 0; i < 400; i++) {
-        const s = await G.state();
-        if (s.scene && !movie) {
-          movie = s.scene;
-          await sleep(3000);
-          await G.sceneBoth("the exit ending's movie", 'exit-ending-movie');
-        }
-        if (s.status !== 'playing' && !s.scene) break;
-        await sleep(200);
-      }
-      G.check(movie !== null && /^end/.test(movie), `the exit ending plays its movie (${movie})`);
-      await S.wait(`!!__smoke.find('button', 'Title', true)`, 30, 'the end screen');
-      const end = (await S.text()).filter((t) => /Ending|Went out|Stayed/.test(t));
-      G.check(end.some((t) => /^Ending \d+/.test(t)), `the ending's card is up: ${end.join(' / ')}`);
-      await G.both('exit-ending-card');
-      G.note(`the endings book after it: ${await stored(KEYS.endings)}`);
-      // After the ending the lines are on their people's cards.
-      await S.press('button', 'Try the exit again', true);
-      await G.settle('after Try the exit again');
-      await S.key('Tab');
-      await S.wait('game.ui.journal.isOpen', 5, 'the journal');
-      await G.turnTo('People');
-      const people = await S.eval(`[...document.querySelectorAll('.journal-person')].map((c) => ({ name: c.querySelector('.journal-person-name')?.textContent.trim() ?? '', held: c.querySelector('.journal-person-held')?.textContent.trim() ?? null }))`);
-      const his = people.find((p) => p.name === 'Ivo')?.held ?? null;
-      G.check(his === `“${holds.lines.ivo}”`, `after the ending Ivo's card on the People tab holds his line: ${his}`);
-      const held = people.filter((p) => p.held);
-      G.check(held.length === fired, `${held.length} cards hold a line, one for each Husk shot${held.some((p) => p.name === 'You') ? ', your own among them' : ''}`);
-      await G.both('people-held');
-      const lena = [...Object.values(holds.lines), ...[...S.sawNow].slice(from), ...held.map((p) => p.held)].filter((t) => /\bLena\b/.test(t));
-      G.check(lena.length === 0, `no line at the stand, in the ending or on the People tab says "Lena"${lena.length ? `: ${lena.join(' | ')}` : ''}`);
-    },
-
-    /**
-     * 4. The journal: every tab at both sizes; on the Missions tab the request cards, the wheel's mark, T's pin and the
-     * Done list; on the phone a tap's pin; and the duty board's cards and pin.
-     */
-    journal: async () => {
-      await G.chapter(4, bookOf(3, 10));
-      // Rook asks after a talk that closes in play, which puts a second card on the board: one to pin besides the story's.
-      await G.talkTo('rook');
-      await G.leaveTalk();
-      await sleep(1200);
-      // His ask's toast and spoken line are let go by first, so the journal's pictures are of the journal.
-      await S.maybe(`!__smoke.find('.toast') && ![...document.querySelectorAll('.cutscene-row')].some(__smoke.shown)`, 20);
-      const hudPin = () => S.eval(`__smoke.find('.hud-pin')?.textContent ?? ''`);
-      const pin0 = await hudPin();
-      await S.key('Tab');
-      await S.wait('game.ui.journal.isOpen', 5, 'the journal');
-      G.did('Tab opens the journal');
-      const tabs = await S.eval(`[...document.querySelectorAll('.journal-tab:not(.journal-tool)')].map((t) => t.textContent.trim().replace(/[\\d/ ]+$/, ''))`);
-      G.check(tabs.join() === 'Map,Schedule,Pages,Code,People,Missions,Endings', `its tabs: ${tabs.join(', ')}`);
-      for (const name of tabs) {
-        if (!G.check(await G.turnTo(name), `Q turns to the ${name} tab`)) continue;
-        const pane = await S.eval(`(() => { const p = [...document.querySelectorAll('.journal-pane')].find(__smoke.shown); return p ? p.innerText.replace(/\\s+/g, ' ').slice(0, 70) : null; })()`);
-        G.check(pane !== null, `its pane shows (${pane}...)`);
-        const shot = G.name(`journal-${name.toLowerCase()}`);
-        await S.shot(shot);
-        // BS-5: on the small phone a pane is taller than the 116 px window it had (the map keeps its square), it lies
-        // inside the screen, and no text of the journal runs off it.
-        await S.phone(true);
-        const small = await S.eval(`(() => { const p = [...document.querySelectorAll('.journal-pane, canvas.journal-map')].find(__smoke.shown); if (!p) return null; const r = p.getBoundingClientRect();
-          return { what: p.tagName === 'CANVAS' ? 'map' : 'pane', w: Math.round(r.width), h: Math.round(r.height), inside: r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
-            past: __smoke.layout('.journal').filter((l) => l.why === 'past the window').map((l) => l.el + ' "' + l.text + '"') }; })()`);
-        G.check(!!small && (small.what === 'map' || small.h > 116) && small.inside && small.past.length === 0,
-          small ? `at 568x320 its ${small.what} is ${small.w} x ${small.h} px${small.inside ? ', inside the screen' : ', NOT inside the screen'}, and no text of the journal runs off it${small.past.length ? `: but ${small.past.join(', ')}` : ''}` : 'at 568x320 its pane shows');
-        await S.shot(shot);
-        await S.phone(false);
-      }
-      await G.turnTo('Missions');
-      const missions = () => S.eval(`(() => { const p = document.querySelector('.journal-missions'), pr = p.getBoundingClientRect();
-        const title = (c) => (c ? c.querySelector('.journal-mission-title').textContent.replace(/^[^A-Za-z]+/, '').trim() : null);
-        const done = [...p.querySelectorAll('.journal-mission.done')], last = done.length ? done[done.length - 1].getBoundingClientRect() : null;
-        return { keys: __smoke.find('.journal-missions-keys')?.textContent ?? null, open: [...p.querySelectorAll('.journal-mission.open')].map(title),
-          marked: title(p.querySelector('.journal-mission.current')), pinned: title(p.querySelector('.journal-mission.pinned')), done: done.map((d) => d.textContent.trim()),
-          lastDoneIn: !!last && last.top >= pr.top - 1 && last.bottom <= pr.bottom + 1, scroll: Math.round(p.scrollTop) }; })()`);
-      let m = await missions();
-      // The request cards: a person's next story step, and the daily asks.
-      const stories = m.open.filter((t) => /'s story$/.test(t)), asks = m.open.filter((t) => /^(A bowl for |Herbs for Juno$|Resin for Ewan$)/.test(t));
-      G.check(stories.length > 0, `a person's next story step has its card (${stories.join(', ')})`);
-      G.check(asks.length > 0, `and the daily asks have theirs (${asks.join(', ')})`);
-      // BS-1: under the pointer lock there is no cursor for a Pin button, so the wheel moves a mark from card to card
-      // and T pins the marked one.
-      const s0 = await G.state();
-      G.check(s0.lock && /Wheel/.test(m.keys ?? '') && /\bT\b/.test(m.keys ?? ''), `with the pointer locked, the tab names its keys: ${m.keys}`);
-      const before = await S.eval('game.story.pin');
-      const marks = [m.marked];
-      for (let i = 0; i < 2; i++) {
-        await G.wheel();
-        marks.push((await missions()).marked);
-      }
-      G.check(marks.every(Boolean) && new Set(marks).size === 3, `the wheel moves the mark from card to card: ${marks.join(' > ')}`);
-      // The arrows do the wheel's work, for a player with no wheel.
-      await S.key('ArrowDown');
-      await sleep(250);
-      const below = (await missions()).marked;
-      await S.key('ArrowUp');
-      await sleep(250);
-      const back = (await missions()).marked;
-      G.check(!!below && !marks.includes(below) && back === marks[2], `and so do the arrow keys: Down to ${below}, Up back to ${back}`);
-      await G.shot('missions-marked');
-      await S.key('KeyT');
-      await sleep(500);
-      m = await missions();
-      const pin = await S.eval('game.story.pin');
-      G.check(pin !== before && m.pinned === marks[2], `T pins the marked card (${before} to ${pin}; the tab says Pinned on: ${m.pinned})`);
-      // BS-4: past the last card the wheel scrolls on, to the end of the Done list.
-      let notches = 0;
-      for (; notches < 30 && !m.lastDoneIn; notches++) {
-        await G.wheel();
-        m = await missions();
-      }
-      G.check(m.done.length > 0 && m.lastDoneIn, `the wheel goes on to the Done list: the last of its ${m.done.length} rows is in sight after ${notches} more notches (${m.scroll} px down)`);
-      const twice = [...new Set(m.done.filter((d, i) => m.done.indexOf(d) !== i))];
-      G.check(twice.length === 0, `no title is in the Done list twice${twice.length ? `: but ${twice.join(', ')} ${twice.length === 1 ? 'is' : 'are'}` : ` (${m.done.slice(-3).join(', ')} at its end)`}`);
-      await G.shot('missions-done');
-      await S.key('Tab');
-      await S.wait(PLAYING, 5, 'play after the journal');
-      await sleep(400);
-      const pin1 = await hudPin();
-      G.check(pin1 !== pin0 && pin1.includes(marks[2]), `and the HUD's pin changes: "${pin0}" to "${pin1}"`);
-      await G.shot('pin-changed');
-      // The phone: a tap on a card's Pin.
-      await S.phone(true);
-      await S.press('.touch-journal');
-      await S.wait('game.ui.journal.isOpen', 5, 'the journal by touch');
-      await S.press('.journal-tab', 'Missions');
-      await sleep(400);
-      G.note(`in touch mode the keys line is ${(await S.has('.journal-missions-keys')) ? 'still shown' : 'put away: the Pin buttons are pressed'}`);
-      await S.press('button.journal-pin');
-      await sleep(500);
-      const pin2 = await S.eval('game.story.pin');
-      G.check(pin2 !== pin, `on the phone a tap on a card's Pin pins it (${pin} to ${pin2})`);
-      await S.shot(G.name('journal-pinned'));
-      await S.press('.journal-close');
-      await sleep(600);
-      const pin3 = await hudPin();
-      G.check(pin3 !== pin1 && pin3 !== '', `the HUD's pin changes: "${pin1}" to "${pin3}"`);
-      await S.shot(G.name('pin-changed'));
-      await S.phone(false);
-      await S.wait(PLAYING, 5, 'play');
-      // The duty board: its request cards, and a click's pin (the board frees the mouse).
-      await G.reach(() => S.eval(`(() => { const a = game.duties.anchors(game.clock.timePoint()).find((a) => a.target.kind === 'board'); return a ? { x: a.x, z: a.z } : null; })()`), 'board', 1.2);
-      await S.key('KeyE');
-      await S.wait(`!!__smoke.find('.mission-board')`, 5, 'the mission board');
-      G.did('E at the duty board opens the mission board');
-      const asked = await S.eval(`game.ui.storyView.board.requests.map((r) => r.title)`);
-      const onBoard = await S.eval(`__smoke.find('.mission-board').innerText`);
-      G.check(asked.length > 0 && asked.every((t) => onBoard.includes(t)), `the board carries the request cards: ${asked.join(', ')}`);
-      // BS-7: on the phone the mini map does not lie over the board.
-      const board = G.name('mission-board');
-      await S.shot(board);
-      await S.phone(true);
-      G.check(!(await S.eval(`__smoke.over(document.querySelector('.mini-map'), document.querySelector('.mission-board-sheet'))`)), 'at 568x320 the mini map does not lie over the mission board');
-      await S.shot(board);
-      await S.phone(false);
-      await S.press('.mission-board [data-pin]');
-      await sleep(500);
-      G.check((await S.eval('game.story.pin')) !== pin2, `on the desktop a click on the board's Pin pins a mission (${pin2} to ${await S.eval('game.story.pin')})`);
+      await G.start();
+      await G.begin();
+      const before = await G.card();
+      const P = await G.spots();
+      await G.useAt(P.board, P.boardFrom, 'board');
+      await S.wait(`!!__smoke.find('.mission-board')`, 5, 'the duty board');
+      const board = await S.eval(`(__smoke.find('.mission-board')?.innerText ?? '').trim().replace(/\\s*\\n\\s*/g, ' / ')`);
+      G.check(/TODO · DAY 1/.test(board) && /Today:/.test(board) && /Night 1/.test(board), `E at the board opens it on its Today tab: ${board.slice(0, 260)}`);
+      const tabs = await S.eval(`[...document.querySelectorAll('.duty-tab')].map((t) => t.textContent.trim())`);
+      G.check(tabs.length >= 3, `its tabs: ${tabs.join(', ')}`);
+      await G.both('duty-board');
       await S.press('.mission-board-close');
-      await S.wait(PLAYING, 5, 'play after the board');
-      G.check((await hudPin()) !== pin3, `and the HUD's pin changes again: "${pin3}" to "${await hudPin()}"`);
-      await G.shot('pin-from-board');
-    },
-
-    /** 5. The endings book on the title, and Export then Import keeping the book. */
-    book: async () => {
-      const found = async () => (await S.text()).find((t) => /found$/.test(t)) ?? null;
-      const openBook = async () => {
-        await S.press('button', 'Endings', true);
-        await S.wait(`!!__smoke.find('.endings-box')`, 5, 'the endings book');
-      };
-      await S.load('', fresh(bookOf(3, 10)));
-      await openBook();
-      G.check((await found()) === '2 / 20 found', `the title's Endings opens the book (${await found()})`);
-      await G.both('title-endings');
-      await S.press('.endings-box button', 'Close', true);
-      await G.start(1);
-      await G.skip();
-      await S.maybe(`!!__smoke.find('.dialogue')`, 6);
-      await G.finishTalk();
-      await G.settle('after the opening');
-      await S.key('Escape');
-      await sleep(600);
-      G.check(await S.has('button', 'Export save', true), 'Esc brings the pause menu');
-      await hint('on the pause menu');
-      await G.both('pause-menu');
-      await S.press('button', 'Export save', true);
-      for (let i = 0; i < 100 && !S.downloaded.some((d) => d.done); i++) await sleep(100);
-      const got = S.downloaded.find((d) => d.done);
-      if (!got) throw new Error('Export save downloaded nothing');
-      const file = join(S.downloads, got.name);
-      const data = JSON.parse(readFileSync(file, 'utf8'));
-      G.check(!!data.book && !!data.book[3] && !!data.book[10], `Export save downloads ${got.name}, the endings book in it (endings ${Object.keys(data.book ?? {}).join(' and ')})`);
-      // Another browser: no book, an empty slot 3.
-      await S.load('', fresh(null));
-      await openBook();
-      G.check((await found()) === '0 / 20 found', `with the storage cleared the book is empty (${await found()})`);
-      await S.press('.endings-box button', 'Close', true);
-      await S.chooseFile(file, () => G.slot('Import'));
-      const label = await S.wait(`(() => { const l = [...document.querySelectorAll('.menu-slot-label')].find((l) => l.textContent.startsWith('Slot ${SLOT}')); return l && !/Empty/.test(l.textContent) ? l.textContent : null; })()`, 5, 'the imported save in slot 3');
-      G.did(`Import puts the file in slot 3 (${label})`);
-      const book = JSON.parse((await stored(KEYS.endings)) ?? '{}');
-      G.check(!!book[3] && !!book[10], `and the endings book comes back with it (${q(book)})`);
-      await openBook();
-      G.check((await found()) === '2 / 20 found', `the title's book shows them again (${await found()})`);
-      await G.both('title-endings-imported');
-      await S.press('.endings-box button', 'Close', true);
-      await G.slot('Continue');
-      await S.wait(`!!window.game && game.run.status === 'playing'`, 120, 'the imported run');
-      await G.settle('in the imported run');
-      G.did('Continue plays the imported run');
-    },
-
-    /** 7. The wrong password: the keypad at both sizes, Escape then a click, the known code, the self-talk scene, ending 9, and the false name's card. */
-    password: async () => {
-      await S.load('', fresh(bookOf(3)));
-      await G.start(2);
-      // BS-9: a chapter starts at dawn, and its Today card is the dawn's, not last night's.
-      const dawn = await G.card();
-      G.check(dawn.includes('The gates are opening: the day starts soon') && !dawn.includes('Sleep on your bedroll'), `at a chapter's first dawn the Today card fits the hour (${dawn})`);
-      await G.shot('chapter-start');
-      await G.toDay();
-      const name = await S.eval('game.story.name');
-      const site = await S.eval(`(async () => (await import('/src/story/box.ts')).boxSite())()`);
-      const toBox = async () => {
-        G.shortcut('the player is put on the spot in front of the box');
-        await S.eval(`(() => { const p = game.player; p.x = ${site.spot.x}; p.z = ${site.spot.z}; p.yaw = Math.atan2(${site.at.x} - p.x, -(${site.at.z} - p.z)); p.pitch = -0.3; })()`);
-        await sleep(600);
-      };
-      const openPad = async () => {
-        await S.key('KeyE');
-        await S.wait(`!!__smoke.find('.box-keypad')`, 5, 'the keypad');
-        await sleep(300);
-      };
-      await toBox();
-      G.check((await G.use()) === 'Key a password into the box', `at the box the use reads: ${await G.use()}`);
-      await G.shot('box');
-      await openPad();
-      let s = await G.state();
-      G.did(`E opens the keypad (pause=${s.pause}, pointer locked=${s.lock})`);
-      const pad = G.name('keypad');
-      await S.shot(pad);
-      await S.key('Escape');
-      await sleep(700);
-      G.check(!(await S.has('.box-keypad')), 'Escape closes the keypad');
-      s = await G.state();
-      if (s.lock && !s.pause) G.did('and play goes on at once: the stand-in gives the pointer back with no click, as Chrome does when the page itself had let it go');
-      else G.note(`after Escape: pause=${s.pause} locked=${s.lock}`);
-      // The other way it goes, by the game's own note: the browser refuses the pointer after that Escape.
-      await toBox();
-      await openPad();
-      await S.eval('__smoke.refuseLock(1)');
-      await S.key('Escape');
-      const menu = await S.maybe(`!!__smoke.find('.menu-pause')`, 5);
-      s = await G.state();
-      G.check(!!menu && !s.lock, `with the pointer refused after Escape, the run waits on its pause menu (${(await S.text()).find((t) => /resume/i.test(t)) ?? ''}; pause=${s.pause})`);
-      await G.shot('keypad-escaped');
-      await S.click(300, 820);
-      if (await S.maybe(PLAYING, 4)) G.did('and one click on the view resumes play');
-      else {
-        G.problem('a click on the view beside the pause menu does not resume play');
-        await S.press('button', 'Resume', true);
-        await S.wait(PLAYING, 5, 'play after Resume');
-      }
-      await G.turn(Math.PI);
-      await walks('and you can walk');
-      // The phone's picture, a phone's own way in: its Use button.
-      await toBox();
-      await S.phone(true);
-      await S.press('.touch-use');
-      await S.wait(`!!__smoke.find('.box-keypad')`, 5, 'the keypad by touch');
-      await sleep(300);
-      await S.shot(pad);
-      await S.press('.box-keypad button', 'Step away');
-      await sleep(500);
-      G.check(!(await S.has('.box-keypad')), 'on the phone Step away closes it');
-      await S.phone(false);
-      await S.wait(PLAYING, 5, 'play');
-      await toBox();
-      await openPad();
-      const code = `${name[0].toUpperCase()}MICO`;
-      await S.type(code);
-      await sleep(300);
-      await G.shot('keypad-known-code');
-      await S.key('Enter');
-      await S.wait(`game.cutscene.playingId === 'wrongCode'`, 10, 'the self-talk scene');
-      G.did(`keying the known code (${code}) plays the self-talk scene`);
-      await sleep(2500);
-      await G.sceneHud('the self-talk scene');
-      await G.shot('self-talk');
-      const end = await G.ending({ movie: async () => { await G.sceneHud("ending 9's movie"); await G.shot('ending9-movie'); } });
-      G.note(`ending 9: ${end.seq.join(' > ')}`);
-      G.check(G.seen("Wait, why isn't the password right? It should be."), "you say: Wait, why isn't the password right? It should be.");
-      G.check(end.movie === 'end9', `ending 9's movie plays (${end.movie})`);
-      if (!G.check(end.how === 'card', 'then its ending card is up')) throw new Error('no ending card after the known code');
-      const card = await S.text();
-      G.check(card.some((t) => t.includes('Ending 9')), `the card reads: ${card.slice(-5).join(' / ')}`);
-      await G.both('ending9-card');
-      await S.press('button', 'Go on from dawn', true);
-      await G.settle('after the card');
-      await S.key('Tab');
-      await S.wait('game.ui.journal.isOpen', 5, 'the journal');
-      await G.turnTo('Missions');
-      G.check((await S.text()).some((t) => t.includes('Who has the false name?')), 'with ending 9 in the book, the card Who has the false name? is on the Missions tab');
-      await G.both('false-name-card');
-    },
-
-    /** 8. The truck: in, a drive, out, and wedged in a gate for the gate trap. */
-    truck: async () => {
-      await G.chapter(3, bookOf(3));
-      G.shortcut("the truck is made to run by setting the story's flags m.truck and m.drivelesson by hand (her fix and Lio's lesson are not played)");
-      await S.eval(`(() => { const f = game.people.story.flags, d = game.clock.timePoint().day; f['m.truck'] = d - 1; f['m.drivelesson'] = d - 1; })()`);
-      await sleep(600);
-      const truck = () => S.eval(`({ x: game.truck.pose.x, z: game.truck.pose.z, yaw: game.truck.pose.yaw, seated: !!game.truck.seated, jammed: game.truck.jammed })`);
-      const toCab = async () => {
-        const a = await S.eval(`(() => { const a = game.truck.anchors(game.clock.timePoint())[0]; return a ? { x: a.x, z: a.z, prompt: a.target.prompt } : null; })()`);
-        if (!a) throw new Error('the truck offers no use');
-        await G.stand(a.x, a.z, 1.0, -0.2);
-        return a;
-      };
-      await toCab();
-      const use = await G.use();
-      G.check(/drive/i.test(use ?? ''), `at her cab the use reads: ${use}`);
-      await G.both('truck');
-      await S.wait(PLAYING, 5, 'play');
-      await S.key('KeyE');
-      await sleep(900);
-      let t = await truck();
-      G.check(t.seated, 'E gets you in');
-      await S.keyDown('KeyW');
-      await sleep(2500);
-      await S.keyDown('KeyD');
-      await sleep(1200);
-      await S.keyUp('KeyD');
-      await S.keyUp('KeyW');
-      await sleep(400);
-      const t2 = await truck();
-      G.check(Math.hypot(t2.x - t.x, t2.z - t.z) > 2, `W drives her (${Math.hypot(t2.x - t.x, t2.z - t.z).toFixed(1)} m), and D turns her (${(t2.yaw - t.yaw).toFixed(2)} rad)`);
-      await G.shot('truck-driving');
-      await sleep(1500);
-      G.check((await G.use()) === 'Get out', `in the seat the use reads: ${await G.use()}`);
-      await S.key('KeyE');
-      await sleep(900);
-      G.check(!(await truck()).seated, 'E gets you out');
-      await G.shot('truck-out');
-      G.shortcut('for the gate trap the truck is put 14 m inside a gate, facing out, and driven forward from there (the nearest gate first, the next one when somebody stands in the gateway)');
-      const gates = await S.eval(`(async () => { const T = await import('/src/core/truck.ts'); const t = game.truck.pose, near = T.nearestGate(t.x, t.z); return [near, ...['N', 'E', 'S', 'W'].filter((g) => g !== near)]; })()`);
-      // In the morning a wayfinder stands in each gateway and she stops short of them, so this waits for the day's middle.
-      await G.clock('game.clock.timePoint().t > 280', 30);
-      let wedged = null;
-      for (const gate of gates) {
-        if ((await truck()).seated) {
-          await S.key('KeyE');
-          await sleep(900);
-        }
-        if ((await truck()).seated) throw new Error(`no way out of the seat: ${[...S.sawNow].filter((x) => /No room/.test(x)).pop() ?? ''}`);
-        await S.eval(`(async () => { const T = await import('/src/core/truck.ts'); const t = game.truck.pose, j = T.jamPose(${q(gate)});
-          t.x = j.x - Math.sin(j.yaw) * 14; t.z = j.z + Math.cos(j.yaw) * 14; t.yaw = j.yaw; t.speed = 0; })()`);
-        await sleep(600);
-        await toCab();
-        await S.key('KeyE');
-        await sleep(900);
-        if (!(await truck()).seated) {
-          G.note(`at the ${gate} gate E did not get you in (use: ${await G.use()})`);
-          continue;
-        }
-        await S.keyDown('KeyW');
-        const jam = await S.maybe('game.truck.jammed !== null', 12);
-        await S.keyUp('KeyW');
-        if (jam) { wedged = gate; break; }
-        G.note(`at the ${gate} gate she did not wedge: ${[...S.sawNow].filter((x) => /stop short/.test(x)).pop() ?? q(await truck())}`);
-      }
-      G.check(wedged !== null, `driven out through the ${wedged} gate, she wedges in it`);
-      await sleep(1200);
-      G.check(G.seen("The truck's wedged in the"), `the toast: ${[...S.sawNow].find((x) => x.includes("The truck's wedged")) ?? ''}`);
-      await G.shot('gate-trap');
-      const s = await G.state();
-      G.note(`after the jam: ${q(await truck())}; the player at (${s.x.toFixed(0)}, ${s.z.toFixed(0)}), use: ${s.use}`);
-    },
-
-    /** 9. A memory mission: Rook asks, his keepsake is found in the maze and given back. */
-    memory: async () => {
-      await G.chapter(4, bookOf(3));
-      await G.talkTo('rook');
-      const byDay = await G.talk();
-      G.check(byDay.lines.some((l) => l.includes('Come to the fire at dusk')) && !byDay.replies.some((r) => r.includes('Call them')),
-        `by day Rook sends you to the fire at dusk, and does not call the council yet (${byDay.lines[byDay.lines.length - 1]} [${byDay.replies.join(' | ')}])`);
-      await G.leaveTalk();
-      await sleep(1200);
-      G.check(G.seen('Rook asked for your help'), 'after a talk Rook asks (the toast: Rook asked for your help. It\'s on the board.)');
-      const card = await S.eval(`game.ui.storyView.board.requests.find((r) => r.id === 'memrook') ?? null`);
-      G.check(card !== null, `his card is on the board: ${card?.title}: ${card?.what}`);
-      G.shortcut("the walk to the keepsake and back is not played: the player is put by it, then by Rook");
-      const at = await S.eval(`(async () => { const m = await import('/src/story/memories.ts'), g = await import('/src/core/grid.ts'); return g.cellCenter(m.fragmentCell(game.world, 'rook')); })()`);
-      await G.stand(at.x, at.z, 0.8, -0.5);
-      G.check((await G.use()) === 'Pick up the small brass bell', `at the keepsake the use reads: ${await G.use()}`);
-      await G.both('keepsake');
-      await S.wait(PLAYING, 5, 'play');
-      await S.key('KeyE');
-      await sleep(800);
-      G.check(G.seen("You found Rook's small brass bell"), "E picks it up (You found Rook's small brass bell. Take it back to the base.)");
-      await G.reach(() => G.person('rook'), 'Give Rook the small brass bell');
-      G.did('by Rook the use reads: Give Rook the small brass bell');
-      await G.shot('keepsake-give');
-      await G.reach(() => G.person('rook'), 'Give Rook the small brass bell'); // he walks on while the picture is taken
-      await S.key('KeyE');
-      await sleep(1500);
-      G.check(G.seen('Rook remembers.'), 'E gives it back, and Rook remembers');
-      G.check(await S.eval(`Object.hasOwn(game.people.story.flags, 'm.memrook')`), 'the mission is done (m.memrook)');
-      await G.shot('rook-remembers');
+      await S.wait(PLAYING, 10, 'play after the board');
+      const after = await G.card();
+      G.check(after !== before && /Start work/.test(after), `the Today card moves on from "${before}" to "${after}"`);
+      await G.both('today-card');
     },
 
     /**
-     * 10. The climb to ending 14: Kit's chalked route up the north wall. A reach for the wrong mark, the phone's Use
-     * button and dragged look, a rest on a ledge, the rim with its movie and card, and then a grip hung empty.
+     * 4. The dev's captions by the clock on day 1 (S2): "Back to work." at 12:30 beside the fork and bowl, and "OK. I'm
+     * home. Let me read the log…" at 18:00 beside the editor; each typed out in full.
      */
+    captions: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      const said = await S.eval(`(async () => { const s = (await import('/src/story/script/s2.ts')).S2; return { noon: s['open.backtowork'], dusk: s['open.dusk1'] }; })()`);
+      /** The caption with `line` typed out in full beside `kind`'s glyph (and not the other's): the clock's label then, or null. */
+      const caption = (line, kind) => `(() => { const c = document.querySelector('.dev-caption'); if (!c || !__smoke.shown(c)) return null;
+        const g = (k) => { const e = c.querySelector('.dev-glyph-' + k); return !!e && __smoke.shown(e); };
+        if ((c.querySelector('.dev-caption-text')?.textContent ?? '').trim() !== ${q(line)} || !g(${q(kind)}) || g(${q(kind === 'lunch' ? 'editor' : 'lunch')})) return null;
+        return import('/src/core/hours.ts').then((h) => h.clockLabel(game.clock.timePoint())); })()`;
+      // The clock is run fast to two minutes before each, then at its own pace: the captions type in real time, so a
+      // clock run fast past them would leave them behind it.
+      const past = (min) => `import('/src/core/hours.ts').then((h) => h.hourOf(game.clock.timePoint()) >= ${min})`;
+      await G.clock(past(12 * 60 + 10), 20, 60); // before 12:15's board hint, which then types out before lunch as in play
+      const noon = await S.wait(caption(said.noon, 'lunch'), 60, `"${said.noon}" beside the bowl`);
+      G.check(/^12:3\d$/.test(noon), `at ${noon} the dev's lunch caption types out "${said.noon}" beside the fork and bowl`);
+      await G.both('caption-lunch');
+      await G.clock(past(17 * 60 + 58), 40, 120);
+      const dusk = await S.wait(caption(said.dusk, 'editor'), 60, `"${said.dusk}" beside the editor`);
+      G.check(/^18:0\d$/.test(dusk), `at ${dusk} the dev's dusk caption types out "${said.dusk}" beside the editor`);
+      await G.both('caption-dusk');
+    },
+
+    /** 5. A day that earns a patch: the lift's chain cut with Bram's axe (P13's `chain1`), and the 21:00 build's slip fixes it. */
+    build: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.axe();
+      await G.strike((await G.spots()).strikes);
+      G.check(await S.eval(`game.story.lift.chain === 'none' && game.betaLog.dev.log.some((e) => e.kind === 'chain1')`), "Bram's axe cuts the lift's chain in five strikes, and the dev's log has it (chain1)");
+      await G.home();
+      await G.jump(1, '20:59');
+      const slip = await S.wait(SLIP, 90, "the 21:00 build's patch slip");
+      await sleep(1500);
+      G.check(/chain/i.test(slip), `at 21:00 the build's slip carries the patch the day earned: ${slip}`);
+      await G.both('patch-slip');
+      G.check(await S.eval(`game.betaLog.dev.notes.some((n) => n.lines.some((l) => l.rule === 'P13'))`), "and the build's notes hold P13's line");
+    },
+
+    /** 6. Step 1 of the ladder: Kit's chalked route climbed to the top, a walk on it, down again, and the 21:00 build's fix. */
     climb: async () => {
-      await G.chapter(4, bookOf(3));
-      const C = await S.eval(`(async () => { const d = await import('/src/story/deepSites.ts'), r = await import('/src/story/climbRoute.ts'), b = await import('/src/story/beats/climb.ts');
-        return { site: d.climbSite(), top: r.TOP, ledges: r.ROUTE.ledges, rest: r.ROUTE.rest, grip: r.ROUTE.grip, reach: r.ROUTE.reach, fumble: r.ROUTE.fumble, winded: b.WINDED,
-          text: { climb: b.CLIMB.prompt, reach: b.REACH_FOR.prompt, down: b.CLIMB_DOWN.prompt, chalk: b.KIT_CHALK, start: b.KIT_START, ledge: b.KIT_LEDGE, slip: b.KIT_SLIP, fall: b.KIT_FALL, grip: b.GRIP } }; })()`);
-      const remember = async () => {
-        G.shortcut("Kit's memory mission is not played: the story's flag m.memkit is set by hand, which is what her chalked route waits for");
-        await S.eval(`game.people.story.flags['m.memkit'] = game.clock.timePoint().day`);
-        await sleep(1500);
-      };
-      const toFoot = async () => {
-        G.shortcut('the walk to the north wall is not played: the player is put at the foot of the route');
-        await S.eval(`(() => { const p = game.player; p.x = ${C.site.x}; p.z = ${C.site.z} + 0.3; p.yaw = ${C.site.yaw}; p.pitch = 0.3; })()`);
-        await sleep(700);
-      };
-      const offered = `!!game.ui.use && game.ui.use.prompt === ${q(C.text.climb)}`;
-      const onWall = `!!__smoke.find('.hud-story-meter')`;
-      const look = (from, to) => S.eval(`(async () => (await import('/src/story/climbRoute.ts')).lookAt(${from}, ${to}))()`);
-      const grip = () => S.eval(`(() => { const m = __smoke.find('.hud-story-meter'); if (!m) return null; const f = m.querySelector('.hud-meter-fill'), v = /scaleX\\(([\\d.]+)\\)/.exec(f ? f.style.transform : '');
-        return { label: m.querySelector('.hud-meter-label')?.textContent ?? '', value: v ? Number(v[1]) : NaN }; })()`);
-      await remember();
-      G.check(G.seen(C.text.chalk), `once Kit remembers, the toast: ${C.text.chalk}`);
-      await toFoot();
-      G.check((await G.use()) === C.text.climb, `at the foot of the north wall the use reads: ${await G.use()}`);
-      const foot = G.name('climb-foot');
-      await S.shot(foot);
-      // A Use on a wrong mark, with the mouse: nothing is offered there, it moves you nowhere and costs a little grip.
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.jump(1, '16:00');
+      G.shortcut("on the wall the view is put on each next mark (the look a player's mouse gives) before E; the top is walked with W");
+      const top = await S.eval(`(async () => { const d = await import('/src/story/deepSites.ts'), r = await import('/src/story/climbRoute.ts'); const s = d.climbSite();
+        Object.assign(game.player, { x: s.x, z: s.z, yaw: 0, pitch: 0 }); return r.topOf(r.kitRoute(false)); })()`);
+      await S.wait(`game.ui.use && game.ui.use.use === 'climbWall'`, 5, "Climb at Kit's chalk");
+      G.did("at Kit's chalk by the north gate the wall offers Climb");
+      await G.both('kit-chalk');
       await S.key('KeyE');
-      await S.wait(onWall, 5, 'the Grip meter');
-      await sleep(C.reach * 1000 + 200);
-      G.check(G.seen(C.text.start), `E takes you onto the wall, and Kit says: ${C.text.start}`);
-      let g = await grip();
-      G.check(g.label === C.text.grip && g.value < 1, `a ${g.label} meter comes up, and it runs down (${g.value})`);
-      const perch = () => S.eval(`({ x: game.player.x, z: game.player.z })`);
-      let l = await look(0, 1);
-      await G.lookTo(l.yaw, l.pitch);
-      G.check((await G.use()) === C.text.reach, `on the first mark, looking at the next one up, the use reads: ${await G.use()}`);
-      await G.shot('climb-next');
-      l = await look(0, 2);
-      await G.lookTo(l.yaw, l.pitch);
-      const wrong = await G.use();
-      G.check(wrong === null, `looking past the next mark at the one after it, nothing is offered (the use reads: ${wrong})`);
-      const was = await perch(), before = await grip();
-      await S.key('KeyE');
-      await sleep(400);
-      const after = await grip(), now = await perch();
-      const cost = after ? (before.value - after.value) * C.grip : NaN;
-      G.check(!!after && Math.hypot(now.x - was.x, now.z - was.z) < 0.05, `E on that wrong mark slides you nowhere: still on the wall, on the same perch`);
-      G.check(G.seen(C.text.slip), `and Kit says: ${C.text.slip}`);
-      G.check(cost > C.fumble - 0.3 && cost < C.fumble + 1.2, `it costs about ${C.fumble} s of grip (the meter ${before.value.toFixed(3)} to ${after?.value.toFixed(3)} in 0.4 s: ${cost.toFixed(1)} s of its ${C.grip} s)`);
-      await G.shot('climb-wrong');
-      // And off the wall the way you came: the look down at the ground, and E.
-      l = await look(0, -1);
-      await G.lookTo(l.yaw, l.pitch);
-      G.check((await G.use()) === C.text.down, `looking down at the ground the use reads: ${await G.use()}`);
-      await S.key('KeyE');
-      await S.wait(`!(${onWall})`, 6, 'the climb down');
-      await S.wait(offered, 10, 'the route offered again');
-      // The phone: its Use button onto the wall, the look dragged to the next mark, and Use again.
-      await S.phone(true);
-      const touchUse = () => S.eval(`__smoke.find('.touch-use')?.textContent.trim() ?? null`);
-      G.check((await touchUse()) === 'Climb', `on the phone the Use button reads: ${await touchUse()}`);
-      await S.shot(foot);
-      await S.press('.touch-use');
-      await S.wait(onWall, 5, 'the Grip meter by touch');
-      await sleep(C.reach * 1000 + 200);
-      l = await look(0, 1);
-      G.check(await G.dragTo(l.yaw, l.pitch), 'a finger drags the view up to the next mark');
-      G.check((await touchUse()) === 'Reach', `and the Use button reads: ${await touchUse()}`);
-      await S.shot(G.name('climb-wall'));
-      await S.press('.touch-use');
-      await sleep(C.reach * 1000 + 300);
-      g = await grip();
-      G.check(g !== null, `a tap on it takes the mark: still on the wall, Grip at ${g?.value}`);
-      await S.phone(false);
-      await S.wait('__smoke.locked', 5, 'the pointer again');
-      // On with the mouse: mark by mark, a rest on each ledge, to the rim.
-      const grips = [];
-      for (let at = 1; at < C.top;) {
-        l = await look(at, at + 1);
-        if (!(await G.lookTo(l.yaw, l.pitch))) throw new Error(`the view would not turn to mark ${at + 1}`);
-        const use = await G.use();
-        if (use !== C.text.reach) throw new Error(`on mark ${at}, looking at the next, the use reads ${use}`);
-        if (at === 4) await G.shot('climb-reach');
+      await sleep(300);
+      const mark = (from, to, route) => `(async () => { const r = await import('/src/story/climbRoute.ts'); Object.assign(game.player, r.lookAt(${from}, ${to}, ${route})); })()`;
+      for (let at = 0; at < top; at++) {
+        await S.eval(mark(at, at + 1, 'r.kitRoute(false)'));
+        await S.wait(`game.ui.use && game.ui.use.use === 'wallReach'`, 6, `mark ${at + 1}'s reach`);
+        if (await S.eval(`(async () => (await import('/src/story/climbRoute.ts')).ROUTE.ledges.includes(${at}))()`)) await sleep(3300); // a rest on a ledge fills the grip
+        if (at === 4) await G.both('on-the-wall');
         await S.key('KeyE');
-        await sleep(C.reach * 1000 + 250);
-        at++;
-        g = await grip();
-        if (at === C.top) break;
-        if (!g) throw new Error(`off the wall on the way to mark ${at}: the use reads ${await G.use()}`);
-        grips.push(g.value.toFixed(2));
-        if (!C.ledges.includes(at)) continue;
-        await sleep(C.rest * 1000);
-        const rested = await grip();
-        grips.push(`a rest, ${rested.value.toFixed(2)}`);
-        if (at !== C.ledges[0]) continue;
-        G.check(G.seen(C.text.ledge), `on the first ledge Kit says: ${C.text.ledge}`);
-        G.check(rested.value >= 0.99, `and a rest there fills the grip (${g.value.toFixed(2)} to ${rested.value.toFixed(2)} in ${C.rest} s)`);
-        await G.shot('climb-ledge');
+        await sleep(250);
       }
-      await S.wait(`game.cutscene.playingId === 'end14'`, 10, "ending 14's movie");
-      G.did(`${C.top - 1} more reaches with the mouse and a rest on each of the two ledges take you over the rim; the Grip meter on the way: ${grips.join(', ')}`);
-      const end = await G.ending({ movie: () => G.sceneBoth("ending 14's movie", 'ending14-movie') });
-      G.note(`ending 14: ${end.seq.join(' > ')}`);
-      if (!G.check(end.movie === 'end14' && end.how === 'card', "ending 14's movie plays, then its card is up")) throw new Error('no ending card after the climb');
-      const card = await S.text();
-      G.check(card.some((t) => t.includes('Ending 14')) && card.includes('Go on from dawn'), `the card reads: ${card.slice(-5).join(' / ')}`);
-      await G.both('ending14-card');
-      G.check(!!JSON.parse((await stored(KEYS.endings)) ?? '{}')[14], `the endings book holds ending 14 (${await stored(KEYS.endings)})`);
-      await S.press('button', 'Go on from dawn', true);
-      await G.settle('after the card');
-      // A grip hung empty: on the first mark until it is gone.
-      await G.toDay();
-      await remember();
-      await toFoot();
-      await S.wait(offered, 10, 'the route offered after the ending');
+      await S.wait(`game.storySystem.rules().top !== undefined`, 6, 'the top');
+      G.did(`Kit's route climbed, ${top} marks, to the top`);
+      await S.eval('game.player.pitch = 0');
+      await sleep(400);
+      await G.both('on-the-top');
+      await S.eval('game.player.yaw = Math.PI / 2');
+      await G.walk(1500);
+      G.check(await S.eval(`game.betaLog.dev.log.some((e) => e.kind === 'climb')`), "a walk on the top is in the dev's log (climb)");
+      // Down over the yard's side, a mark at a time, as the beat lays the column from where it puts you.
+      const rim = await S.eval(`game.storySystem.rules().top.y`);
+      await S.eval(`Object.assign(game.player, { yaw: Math.PI, pitch: -0.9 })`);
+      await S.wait(`game.ui.use && game.ui.use.use === 'wallDown'`, 5, 'Climb down at the rim');
       await S.key('KeyE');
-      await S.wait(onWall, 5, 'the Grip meter');
-      const t0 = Date.now();
-      await sleep(C.grip * 500);
-      g = await grip();
-      await G.shot('climb-hanging');
-      await S.wait(`!(${onWall})`, C.grip + 15, 'the grip to run out');
-      const hung = (Date.now() - t0) / 1000;
-      G.check(G.seen(C.text.fall), `hanging on the first mark, the grip (at ${g?.value} halfway) is gone after ${hung.toFixed(0)} s, and Kit says: ${C.text.fall}`);
-      await sleep(800);
-      const down = await G.state();
-      G.check(down.use === null, `you are on the ground again, and the route is shut while you get your breath (the use reads: ${down.use})`);
-      await G.shot('climb-fell');
-      await sleep(2500); // the fall's dark lifts
-      await G.shot('climb-winded');
-      await S.wait(offered, C.winded + 15, 'the route offered after the breath');
-      G.did(`after the breath (${C.winded} s) the route is offered again`);
+      await S.wait(`game.storySystem.rules().perch !== undefined`, 5, 'the hang below the rim');
+      const col = `r.columnRoute('down', window.__smokeHang, 0, 1, 0, ${rim})`;
+      const marks = await S.eval(`(async () => { const r = await import('/src/story/climbRoute.ts'); window.__smokeHang = { x: game.player.x, z: game.player.z - r.HANG_OFF }; return r.topOf(${col}); })()`);
+      for (let at = marks; at >= 0; at--) {
+        await S.eval(`(async () => { const r = await import('/src/story/climbRoute.ts'); Object.assign(game.player, r.lookAt(${at}, ${at === 0 ? 'r.FOOT' : at - 1}, ${col})); })()`);
+        await S.wait(`game.ui.use && game.ui.use.use === 'wallDown'`, 6, `down from mark ${at}`);
+        if (await S.eval(`(async () => { const r = await import('/src/story/climbRoute.ts'); return !!${col}.marks[${at}]?.ledge; })()`)) await sleep(3300);
+        await S.key('KeyE');
+        await sleep(250);
+      }
+      await S.wait(`game.storySystem.rules().perch === undefined && game.storySystem.rules().top === undefined`, 8, 'the ground');
+      G.did(`and down again, ${marks + 1} marks, to the yard`);
+      await S.eval('game.player.pitch = 0');
+      await G.home();
+      await G.jump(1, '20:59');
+      const slip = await S.wait(SLIP, 90, "the 21:00 build's patch slip");
+      await sleep(1500);
+      const step = await S.eval(`(async () => (await import('/src/story/ladder.ts')).ladderStep(game.betaLog.dev))()`);
+      G.check(step === 1 && /wall/i.test(slip), `the 21:00 build fixes the walk on the top: the ladder's step ${step}, "${slip}"`);
+      await G.both('ladder-step-1');
     },
 
-    /**
-     * 11. The stolen-gun line: the right password at the box, the gun taken, Ivo in your way, then Mara in the gate
-     * with her three lines; the gun put down there is ending 9.
-     */
-    gunline: async () => {
-      await G.chapter(4, bookOf(3));
-      const B = await S.eval(`(async () => { const b = await import('/src/story/box.ts'), l = await import('/src/story/beats/gunLine.ts'), t = await import('/src/core/truck.ts');
-        return { site: b.boxSite(), right: b.boxPassword(game.story.name), known: b.knownPassword(game.story.name), ivo: l.BLOCK_OBJECTIVE, flight: l.FLIGHT_OBJECTIVE, mara: l.MARA_OBJECTIVE,
-          lines: [...l.MARA_LINES], down: l.PUT_DOWN.prompt, gate: t.GATE_MOUTHS.S }; })()`);
-      const cardHas = (text) => `(__smoke.find('.hud-objective')?.innerText ?? '').includes(${q(text)})`;
-      G.shortcut(`the right password (${B.right}: Mara's letter is L, where the base thinks ${B.known}) is read from the game's own rule, not worked out from her story`);
-      G.shortcut('the player is put on the spot in front of the box');
-      await S.eval(`(() => { const p = game.player; p.x = ${B.site.spot.x}; p.z = ${B.site.spot.z}; p.yaw = Math.atan2(${B.site.at.x} - p.x, -(${B.site.at.z} - p.z)); p.pitch = -0.3; })()`);
-      await sleep(700);
-      G.check((await G.use()) === 'Key a password into the box', `at the box the use reads: ${await G.use()}`);
-      await S.key('KeyE');
-      await S.wait(`!!__smoke.find('.box-keypad')`, 5, 'the keypad');
-      await sleep(300);
-      await S.type(B.right);
-      await sleep(300);
-      await S.key('Enter');
-      await S.wait(`game.cutscene.playingId === 'gunTaken'`, 10, 'the gun taken');
-      G.did(`the right password (${B.right}) opens the box, and the gun is taken (the scene gunTaken)`);
-      await sleep(2500);
-      await G.sceneHud('the gun being taken');
-      await G.shot('gun-taken');
-      await S.wait('!game.cutscene.playingId', 30, 'the scene to end');
-      await S.wait(PLAYING, 10, 'play with the gun');
-      G.check(G.seen('What are you doing with that?') && G.seen("Put it down. You're not leaving with it."), "Ivo says: What are you doing with that? / Put it down. You're not leaving with it.");
-      G.check((await S.eval(cardHas(B.ivo))) && (await G.use()) === B.down, `then the Today card reads: ${await G.card()}; and the use: ${await G.use()}`);
-      await G.aim('person', 'ivo');
-      await sleep(200);
-      let gun = await G.gun();
-      G.check(gun.bullets === 20 && gun.label === 'Ivo', `the gun is up with ${gun.bullets} bullets, and under the crosshair it names: ${gun.label}`);
-      await G.both('gun-ivo');
-      await S.wait(PLAYING, 5, 'play');
-      await G.aim('person', 'ivo');
-      await sleep(150);
-      await G.fire();
-      await S.wait(cardHas(B.flight), 10, 'the flight');
-      await S.wait(PLAYING, 10, 'play after the cut to black');
-      G.did(`Ivo shot, a cut to black, and the Today card reads: ${await G.card()}`);
-      await G.shot('gun-flight');
-      G.shortcut('the run to a gate is not played: the player is put 12 m inside the south gate, and walks out from there');
-      await S.eval(`(() => { const g = ${q(B.gate)}, p = game.player; p.x = g.x - g.ox * 12; p.z = g.z - g.oz * 12; p.yaw = g.yaw; p.pitch = 0; })()`);
+    /** 7. The lift: Bram's axe, five strikes at the chain, and the ride down to `_cut/`. */
+    lift: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.down(true);
+      await G.both('cut-arrival');
+    },
+
+    /** 8. `_cut/`: walked in, and a sleeper's bed by day: its plate read and its sleep talk said. */
+    cut: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.down();
+      const m = await G.walk(1500);
+      G.check(m > 2 && (await G.below()), `you walk in _cut/ (W walked ${m.toFixed(1)} m in 1.5 s)`);
+      // A bed whose sleeper talks in words (Wren's only hushes, and NPC_10's is your own).
+      const bed = await S.eval(`(async () => { const c = await import('/src/story/cutBeds.ts'); const b = c.bedsOf(game.story.husks.extra).find((b) => b.owner !== 'you' && /[A-Za-z]{3}/.test(c.sleepLine(b.owner, game.clock.day)));
+        return b ? { owner: b.owner, x: b.spot.x, z: b.spot.z } : null; })()`);
+      if (!bed) throw new Error('no bed below talks in its sleep');
+      G.shortcut('below, the player is put by a bed instead of walking the tunnels to it');
+      await S.eval(`Object.assign(game.player, { x: ${bed.x}, z: ${bed.z + 1.4}, yaw: 0, pitch: -0.35 })`);
+      const plate = await S.wait(`game.lift.run.plate && game.lift.run.plate.line ? game.lift.run.plate : null`, 6, "the bed's plate and its sleep talk");
+      await sleep(1500);
+      G.check(G.seen(plate.line), `by ${bed.owner}'s bed, its sleeper asleep by day, the plate is read (${JSON.stringify(plate).slice(0, 160)}) and the sleep talk is said: "${plate.line}"`);
+      await G.both('sleep-talk');
+    },
+
+    /** 9. A Husk called by a learned name: Wren's, heard crouched still at her bedside, then called there with the ring. */
+    call: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.down();
+      const bed = await G.bedOf('wren');
+      G.shortcut('below, the player is put by a bed instead of walking the tunnels to it');
+      await S.eval(`Object.assign(game.player, { x: ${bed.x}, z: ${bed.z + 1}, yaw: 0, pitch: -0.35 })`);
+      const flag = await S.eval(`(async () => (await import('/src/story/huskNames.ts')).learnedFlag('wren'))()`);
+      const knows = `(async () => (await import('/src/people/state.ts')).hasFlag(game.people, ${q(flag)}))()`;
+      await S.key('KeyC'); // C crouches (a press, and again to stand)
+      const learned = await S.maybe(knows, 15);
+      G.check(learned, `a still crouch at her side hears her name (${flag})`);
+      await sleep(2500); // her name's line said, as a player hears it out
+      const ring = `(() => { const r = document.querySelector('.call-ring-names'); return !!r && !r.hidden; })()`;
+      let open = false;
+      for (let i = 0; i < 3 && !open; i++) {
+        await S.keyDown('KeyQ');
+        open = !!(await S.maybe(ring, 3));
+        if (!open) { G.note(`Q held at her bedside opened no ring (try ${i + 1}): ${await S.eval(`JSON.stringify({ crouched: game.player.crouched, bedside: game.lift.run.bedside, ring: game.husks.ringFor, owners: game.husks.ringOwners, hidden: game.husks.hidden })`)}`); await S.keyUp('KeyQ'); await sleep(1000); }
+      }
+      if (!open) throw new Error('no call ring at her bedside');
+      // The mouse steers the ring's pointer (story/calling ringPick: clockwise from the top): to her name's place.
+      const owners = await S.eval('game.husks.ringOwners'), i = owners.indexOf('wren'), a = (i * 2 * Math.PI) / owners.length;
+      await S.eval(`__smoke.look(${Math.round(160 * Math.sin(a))}, ${Math.round(-160 * Math.cos(a))})`);
       await sleep(500);
-      await S.keyDown('KeyW');
-      const met = await S.maybe(cardHas(B.mara), 15);
-      await S.keyUp('KeyW');
-      if (!G.check(!!met, `8 m from the gate Mara is in your way: the Today card reads: ${await G.card()}`)) throw new Error('Mara did not come into the way');
-      await S.wait(PLAYING, 10, 'play in the gate');
-      await S.maybe(`[...document.querySelectorAll('.cutscene-row')].some((r) => __smoke.shown(r) && r.textContent.startsWith('Mara'))`, 8);
-      await G.aim('person', 'mara');
-      await sleep(150);
-      await G.both('gun-mara');
-      await S.wait(PLAYING, 5, 'play');
-      for (let i = 0; i < 60 && !B.lines.every((t) => G.seen(t)); i++) await sleep(300);
-      G.check(B.lines.every((t) => G.seen(t)), `her three lines: ${B.lines.filter((t) => G.seen(t)).join(' / ')}`);
-      await G.aim('person', 'mara');
-      await sleep(150);
-      gun = await G.gun();
-      G.check(gun.label === 'Mara' && (await G.use()) === B.down, `the crosshair names ${gun.label} (${gun.bullets} bullets left), and the use reads: ${await G.use()}`);
-      // The gun put down there: ending 9.
-      await S.key('KeyE');
-      const end = await G.ending({ movie: async () => { await G.sceneHud("ending 9's movie"); await G.shot('gun-down-movie'); } });
-      G.note(`the gun put down: ${end.seq.join(' > ')}`);
-      G.check(end.movie === 'end9' && end.how === 'card', `Put the gun down is ending 9: its movie, then its card (${(await S.text()).find((t) => /^Ending 9/.test(t)) ?? 'no heading'})`);
-      await G.shot('gun-down-card');
+      G.did(`Q holds the call ring open on her bed's sleeper, the names learned on it (${owners.join(', ')}), and the mouse points at Wren: ${await S.eval(`document.querySelector('.call-ring')?.innerText.trim().replace(/\\s+/g, ' ')`)}`);
+      await G.shot('call-ring'); // only the big picture: touch mode would hand the ring to a finger
+      await S.keyUp('KeyQ');
+      await sleep(800);
+      await S.key('KeyC');
+      G.check(await S.eval(`game.lift.run.followers.includes('wren')`), `called by her name, Wren's Husk follows you (followers: ${await S.eval('JSON.stringify(game.lift.run.followers)')})`);
+      G.check(await S.eval(`game.betaLog.dev.log.some((e) => e.kind === 'callright' && e.subject === 'wren')`), "and the dev's log has the right call (callright)");
+      await S.eval('game.player.yaw = Math.PI');
+      await sleep(500);
+      await G.both('called');
     },
 
-    /** 12. The yard's landing: the stone curb and plank deck where the old lift stood, by day. */
-    yard: async () => {
-      await G.chapter(2, bookOf(3));
-      G.shortcut('the player is put in the yard, by its middle, looking at the landing');
-      await S.eval(`(() => { const p = game.player; p.x = 0; p.z = 7.5; p.yaw = 0; p.pitch = -0.28; })()`);
-      await sleep(900);
-      const s = await G.state();
-      G.check(s.phase === 'day', `by day (day ${s.day}), in the middle of the yard`);
-      await G.shot('yard-landing');
-      await S.eval(`(() => { const p = game.player; p.x = 2.8; p.z = 2.8; p.yaw = -Math.PI / 4; p.pitch = -0.55; })()`);
-      await sleep(700);
-      G.note(`standing at the landing, the use reads: ${await G.use()}`);
-      await G.shot('yard-landing-near');
+    /** 10. Out through the pink stretch at 03:00 into the grey zone, and home through it before it shuts. */
+    grey: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.out();
+      await G.both('grey-zone');
+      await S.eval('game.player.yaw += Math.PI');
+      await sleep(300);
+      await S.keyDown('KeyW');
+      const home = await S.maybe('!game.grey.inside', 20);
+      await S.keyUp('KeyW');
+      G.check(home && (await S.eval(`game.betaLog.dev.log.some((e) => e.kind === 'gray' && e.subject === 'home')`)), 'walked back through the opening while it is open, you are home in the maze (the log has gray, home)');
+      await sleep(800);
+      await G.both('home-from-grey');
     },
 
     /**
-     * 13 (--built only). The production build boots and plays: a first visit's notice and title, New Game in slot 3 and
-     * the opening, a minute's walk, the journal, an Export, and an ending's movie; no console error, no failed request.
-     * A build has no window.game: this step plays and reads by the page alone.
+     * 11. One ending card of each group, each from its own New Game and the game's own trigger: Up (Not Responding, 50
+     * logs on one cell), Down (Stand-In, your own empty bed at night), Out (Keep Them Company, Sit by a protagonist),
+     * Stay (Release, a week with nothing else), Dev (No Response, two still minutes).
+     */
+    endings: async () => {
+      const card = async (id, what) => {
+        const title = await S.eval(`(async () => (await import('/src/story/endings.ts')).endingTitle(${q(id)}))()`);
+        const got = await G.endingCard(180, `credits-${id}`);
+        if (!G.check(got === title, `${what}: its card is up, "${got}"`)) throw new Error(`no card for ${id}`);
+        await G.both(`ending-${id}`);
+      };
+      const fresh1 = async () => {
+        await S.load('', fresh());
+        await G.start();
+      };
+      // Up: Not Responding (§12.1), 50 logs set down on one yard cell: Bram's axe, 25 trees felled, 50 carries.
+      await fresh1();
+      await G.begin();
+      await G.axe();
+      const yard = await S.eval(`(async () => { const b = await import('/src/core/baseLayout.ts'), d = await import('/src/people/duties.ts'), s = await import('/src/story/stacks.ts');
+        const w = b.BASE_PROPS.find((p) => p.kind === 'workshop'); return { shop: { x: w.x, z: w.z }, spot: { x: w.x + 7, z: w.z }, need: s.STACK.crash }; })()`);
+      while ((await S.eval('game.people.stores.logs')) < yard.need) {
+        const t = await S.eval(`(async () => { const b = await import('/src/core/baseLayout.ts'), d = await import('/src/people/duties.ts'); const t = b.TREES[d.FELL_ORDER[game.people.felled]]; const k = 1 - (t.r + 1) / Math.hypot(t.x, t.z); return { at: { x: t.x, z: t.z }, from: { x: t.x * k, z: t.z * k } }; })()`);
+        await G.useAt(t.at, t.from, 'treeFell');
+      }
+      G.did(`${yard.need / 2} trees felled with the axe: ${await S.eval('game.people.stores.logs')} logs in the store`);
+      for (let i = 1; i <= yard.need; i++) {
+        await G.useAt(yard.shop, yard.spot, 'stackTake');
+        if (!(await S.maybe(`game.ui.use && game.ui.use.use === 'stackPlace'`, 4))) throw new Error(`log ${i}: no Set down`);
+        if (i === yard.need) await G.both('fiftieth-log');
+        await S.key('KeyE');
+        await sleep(250);
+        if (i === yard.need - 1) G.did(`${i} logs set down one on another on one yard cell (${await S.eval('JSON.stringify(game.story.climb.stacks)')})`);
+      }
+      await card('crash', 'Up: the 50th log is Not Responding');
+      // Down: Stand-In (§12.2), NPC_10's empty bed (your own Husk's) lain in at night.
+      await fresh1();
+      await G.begin();
+      await G.down();
+      await G.jump(1, '22:00');
+      await G.settle('below at 22:00');
+      const own = await G.bedOf('you');
+      G.shortcut("below, the player is put at NPC_10's bed (theirs) instead of walking the tunnels to it");
+      await S.eval(`Object.assign(game.player, { x: ${own.x}, z: ${own.z}, yaw: 0, pitch: -0.3 })`);
+      await S.wait(`game.ui.use && game.ui.use.use === 'bedSleep'`, 6, 'Lie down in the empty bed');
+      await S.key('KeyE');
+      await card('double', 'Down: lying down in your own empty bed at 22:00 is Stand-In');
+      // Out: Keep Them Company (§12.3), Sit by the first world's protagonist out on the grey.
+      await fresh1();
+      await G.begin();
+      await G.out();
+      const hero = await S.eval(`(async () => { const g = await import('/src/story/grey.ts'); const h = g.heroSpot(g.greyWorld(g.FIVE[0])); return { x: h.x, z: h.z }; })()`);
+      G.shortcut("out on the grey, the player is put by the first world's protagonist instead of walking there");
+      await G.useAt(hero, { x: hero.x, z: hero.z + 1.5 }, 'greySit');
+      await card('stay', 'Out: Sit by a protagonist is Keep Them Company');
+      // Stay: Release (§12.4), the week out to night 7's hold with nothing else reached.
+      await fresh1();
+      await G.begin();
+      for (let day = 1; day <= 7; day++) {
+        if (day > 1) await G.sleepTo(day);
+        await G.outside();
+        await G.jump(day, '20:30');
+      }
+      await G.jump(7, '21:01');
+      await G.settle("after night 7's build");
+      await G.home();
+      const hold = await S.eval(`(async () => { const c = await import('/src/config.ts'); return c.CONFIG.FINAL.holdAt; })()`);
+      await S.eval(`game.clock.jumpTo({ day: 7, phase: 'night', t: ${hold - 3} })`);
+      G.did(`seven days out and back, nothing else reached; night 7's hold (${hold} s into the night) comes in the base`);
+      await card('ship', 'Stay: the week\'s end is Release');
+      // Dev: No Response (§12.5), two real minutes untouched after waking.
+      await fresh1();
+      G.did('woken in your room, and nothing touched for two real minutes');
+      await sleep(118_000);
+      G.check((await S.eval(`(__smoke.find('.ending-card-title')?.textContent ?? '')`)) === '', 'at 1:58 still nothing');
+      await card('idle', 'Dev: two still minutes are No Response');
+    },
+
+    /** 12. The endings book from the title: the map page with three found, and a found ending's page. */
+    book: async () => {
+      await S.load('', fresh(bookOf('ship', 'idle', 'crash')));
+      await S.press('button', 'Endings', true);
+      await S.wait(`!!__smoke.find('.book-map')`, 6, "the book's map page");
+      const found = await S.eval(`(__smoke.find('.book-found')?.textContent ?? '').trim()`);
+      G.check(/\b3 \/ 20\b/.test(found), `the title's Endings opens the book on its map page: ${found}`);
+      await G.both('book-map');
+      const at = await S.eval(`(() => { const n = [...document.querySelectorAll('.book-node.found[data-page]')].find(__smoke.shown); if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, page: n.getAttribute('data-page') }; })()`);
+      if (!at) throw new Error('no found ending on the map');
+      await S.click(at.x, at.y);
+      await S.wait(`!!__smoke.find('.book-ending')`, 5, "an ending's page");
+      const page = await S.eval(`(__smoke.find('.book-ending')?.innerText ?? '').trim().replace(/\\s*\\n\\s*/g, ' / ')`);
+      G.check(page.length > 20 && !/\?\?\?/.test(page), `a found ending on the map opens its page (${at.page}): ${page.slice(0, 200)}`);
+      await G.both('book-ending');
+    },
+
+    /**
+     * 13 (--built only). The production build boots to the title and starts a game: a first visit's notice and title,
+     * New Game in slot 3 (the first-start card, Who are you?), the black's first line, 12:00 on day 1, a walk, the
+     * journal, an Export; no console error, no failed request. A build has no window.game: this step plays and reads by
+     * the page alone.
      */
     built: async () => {
       if (!opts.built) throw new Error("the step 'built' plays the production build: use --built");
-      const F = await sourceFacts();
-      const filming = `(() => { const c = document.querySelector('.cutscene.filming'); return !!c && !c.hidden; })()`;
-      const inPlay = `__smoke.locked && !(${filming}) && !__smoke.find('.dialogue') && !__smoke.find('.menu')`;
+      const inPlay = `__smoke.locked && !__smoke.find('.dialogue') && !__smoke.find('.menu')`;
       const hudDay = () => S.eval(`(__smoke.find('.hud-day')?.innerText ?? '').replace(/\\s+/g, ' ').trim()`);
-      const pinNow = () => S.eval(`(__smoke.find('.hud-pin')?.textContent ?? '').trim()`);
-      /** Seconds to dusk, off the clock chip ("Dusk in 4:56"); null with none. */
-      const toDusk = (chip) => { const m = /(\d+):(\d\d)/.exec(chip); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
-      /** Gets to play, as a player would: a talk is left with Esc, the pause menu with Resume, a lost pointer with a click on the view. */
+      /** Gets to play, as a player would: a talk left with Esc, the pause menu with Resume, a lost pointer with a click on the view. */
       const play = async (when) => {
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 20; i++) {
           if (await S.maybe(inPlay, 2)) return;
-          if (await S.eval(filming)) { await sleep(1500); continue; }
-          if (await S.has('.name-entry')) {
-            // The story asks your name (a sprint into something in the base brings the name's flash, then this): kept as offered.
-            const name = await S.eval(`document.querySelector('.name-entry-field').value`);
-            await S.press('.name-entry-ok');
-            await S.wait(`!__smoke.find('.name-entry')`, 5, 'the name entry to close');
-            G.did(`${when} the story asks your name; the name it offers, "${name}", is kept with That's me`);
-            continue;
-          }
           if (await S.has('.dialogue')) { await S.key('Escape'); await sleep(500); }
           if (await S.has('button', 'Resume', true)) await S.press('button', 'Resume', true);
           else if (!(await S.eval('__smoke.locked')) && !(await S.has('.dialogue'))) await S.click(BIG.w / 2, BIG.h / 2);
           await sleep(500);
         }
-        await S.wait(inPlay, 10, `play ${when.replace(/,$/, '')}`);
+        await S.wait(inPlay, 10, `play ${when}`);
       };
-
-      // A first visit: nothing in the profile's storage.
-      await S.load('', { [KEYS.notice]: null, [KEYS.endings]: null, [KEYS.slot]: null, [KEYS.marks]: null, [KEYS.graphics]: null });
+      await S.load('', { [KEYS.notice]: null, [KEYS.endings]: null, [KEYS.slot]: null, [KEYS.marks]: null, [KEYS.graphics]: null, ...KEPT_CLEAR });
       G.check(await S.eval(`typeof window.game === 'undefined'`), 'the build shows no window.game: everything below is played and read by the page alone');
       G.check((await S.has('.menu-notice')) && (await S.text()).includes('Before you play'), 'a first visit meets the content notice');
       await S.press('button', 'Continue', true);
       await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
-      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES') && (await S.eval('document.title')) === 'The Maze of Forgotten Names', 'the title comes up, the new name on it and on the tab');
+      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES') && (await S.eval('document.title')) === 'The Maze of Forgotten Names', 'the title comes up, the name on it and on the tab');
       await G.both('built-title');
-
-      // New Game in slot 3: the first-start card, then the opening, watched to its end.
       await G.slot('New Game');
-      const first = await S.wait(`__smoke.find('button', 'Play', true) ? 'card' : (${filming}) ? 'scene' : null`, 240, 'the first-start card or the opening');
+      const first = await S.wait(`__smoke.find('button', 'Play', true) ? 'card' : __smoke.find('button', 'Start', true) ? 'who' : null`, 240, 'the first-start card or Who are you?');
       if (first === 'card') {
         G.did('New Game in slot 3 brings the first-start graphics card');
         await G.shot('built-first-start');
         await S.press('button', 'Play', true);
       }
-      // The "Who are you?" card (a body and a view) before a first run, as start() passes it: a body, the view as it stands, Start.
-      const who = await S.wait(`__smoke.find('button', 'Start', true) ? 'who' : (${filming}) ? 'scene' : null`, 60, 'the who-are-you card or the opening');
-      if (who === 'who') {
-        await S.press('button', 'Man', true);
-        await sleep(200);
-        await S.press('button', 'Start', true);
-      }
-      await S.wait(filming, 240, 'the opening');
-      const began = Date.now();
-      await sleep(6000);
-      G.check((await S.eval('__smoke.hud()')).length === 0, 'the opening plays, and no HUD piece shows over it');
-      await G.shot('built-found');
-      await S.wait(`!(${filming})`, F.found.length + 45, 'the opening to play out');
-      const said = F.found.lines.filter((t) => G.seen(t));
-      G.check(said.length === F.found.lines.length && said.length > 0, `"Found" plays to its end (${((Date.now() - began) / 1000).toFixed(0)} s; its length is ${F.found.length} s), with ${said.length} of its ${F.found.lines.length} lines shown: "${F.found.lines[0]}" to "${F.found.lines[F.found.lines.length - 1]}"`);
-      if (await S.maybe(`!!__smoke.find('.dialogue')`, 12)) {
-        G.did(`then a talk opens: ${(await S.eval(`(__smoke.find('.dialogue')?.innerText ?? '').trim().replace(/\\s*\\n\\s*/g, ' / ')`)).slice(0, 160)}`);
-        await G.shot('built-talk');
-        await S.key('Digit1');
-        await sleep(800);
-      }
-      await play('after the opening,');
+      await S.wait(`!!__smoke.find('button', 'Start', true)`, 60, 'Who are you?');
+      G.check((await S.text()).includes('Who are you?'), 'then Who are you?');
+      await G.shot('built-who');
+      await S.press('button', 'Man', true);
+      await sleep(200);
+      await S.press('button', 'Start', true);
+      await S.wait(`__smoke.locked && !!__smoke.find('.hud-day')`, 240, 'play');
+      if (!G.check(G.seen('Test #001 started.'), 'the run opens on black: "Test #001 started."')) G.note(`the texts seen with "Test" in them: ${q([...S.sawNow].filter((t) => /Test #|started|OK\. Bot/.test(t)).slice(0, 30))}`);
+      const day0 = await hudDay();
+      G.check(/DAY 1/i.test(day0) && /12:00/.test(day0), `you wake at 12:00 on day 1 (${day0})`);
       G.check((await stored(KEYS.slot)) !== null, 'the run is saved in slot 3');
-
-      // A minute of play in the base: legs of a walk round a square (a quarter turn of the mouse before each, at the
-      // default sensitivity), a sprint on every third, so it stays near where the opening left you.
-      const chip0 = await hudDay(), pins = new Set([await pinNow()]), t0 = Date.now();
-      /** A key held for `ms`, and let go at once if play stops; never pressed while the name entry is up (its field would take the letter). */
-      const hold = async (code, ms) => {
-        if (!(await S.eval(inPlay))) return;
-        await S.keyDown(code);
-        for (const until = Date.now() + ms; Date.now() < until && (await S.eval(inPlay));) await sleep(120);
-        await S.keyUp(code);
-      };
-      let legs = 0, stops = 0, played = 0, pictured = false;
-      while (played < 60_000) {
-        if (Date.now() - t0 > 240_000) throw new Error(`a minute of play did not add up in four minutes (${(played / 1000).toFixed(0)} s played)`);
-        if (!(await S.eval(inPlay))) { stops++; await play('in the walk,'); }
-        const leg = Date.now();
-        await S.eval(`__smoke.look(714, ${legs % 3 === 0 ? 30 : -15})`);
-        await sleep(250);
-        if (legs % 3 === 1) await S.keyDown('ShiftLeft');
-        await hold('KeyW', 2600);
-        if (legs % 3 === 1) await S.keyUp('ShiftLeft');
-        await hold(legs % 2 ? 'KeyA' : 'KeyD', 600);
-        if (await S.eval(inPlay)) { played += Date.now() - leg; pins.add(await pinNow()); }
-        legs++;
-        if (!pictured && played > 30_000 && (await S.eval(inPlay))) { pictured = true; await G.shot('built-play'); }
+      const t0 = Date.now();
+      for (let leg = 0; leg < 6; leg++) {
+        if (!(await S.eval(inPlay))) await play('in the walk');
+        await S.eval(`__smoke.look(${leg % 2 ? 500 : -500}, 0)`);
+        await sleep(200);
+        await S.keyDown('KeyW');
+        await sleep(2400);
+        await S.keyUp('KeyW');
       }
-      if (!(await S.eval(inPlay))) await play('after the walk,');
-      const wall = (Date.now() - t0) / 1000, chip1 = await hudDay(), ran = (toDusk(chip0) ?? NaN) - (toDusk(chip1) ?? NaN);
-      G.check(ran >= 55 && ran <= wall + 3, `a minute of play: ${legs} legs of walking, sprinting and turning, ${(played / 1000).toFixed(0)} s of them in play (${stops} stops for a scene, a talk or the name), and the clock chip went from "${chip0}" to "${chip1}", ${ran} s of the day in ${wall.toFixed(0)} s`);
-      G.check(pins.size > 1, `the pinned mission's way changed as you walked and turned: ${[...pins].slice(0, 4).join(' | ')}`);
-      const hud = await S.text();
-      G.check(hud.some((t) => /^Day \d+/.test(t)) && hud.includes('Today'), 'the HUD shows the day and the Today card');
-      await G.shot('built-hud');
-
-      // The journal: its tabs, and the redesign's three opened.
+      const day1 = await hudDay();
+      G.check(day1 !== day0, `a walk of ${((Date.now() - t0) / 1000).toFixed(0)} s, and the clock runs ("${day0}" to "${day1}")`);
+      const card = await S.eval(`(__smoke.find('.hud-objective')?.innerText ?? '').trim().replace(/\\s*\\n\\s*/g, ' / ')`);
+      G.check(/TODAY/i.test(card), `the HUD shows the Today card: ${card}`);
+      await G.both('built-hud');
+      await play('before the journal');
       await S.key('Tab');
       await S.wait(`!!__smoke.find('.journal')`, 5, 'the journal');
-      const tabs = await S.eval(`[...document.querySelectorAll('.journal-tab:not(.journal-tool)')].map((t) => t.textContent.trim().replace(/[\\d/ ]+$/, ''))`);
-      G.check(['People', 'Missions', 'Endings'].every((t) => tabs.includes(t)), `Tab opens the journal; its tabs: ${tabs.join(', ')}`);
-      for (const name of ['People', 'Missions', 'Endings']) {
-        if (!(await G.turnTo(name))) throw new Error(`Q never reached the ${name} tab`);
-        await sleep(500);
-        const pane = await S.eval(`(() => { const p = __smoke.find('.journal-pane'); return p ? p.innerText.trim().replace(/\\s+/g, ' ') : ''; })()`);
-        G.check(pane.length > 20, `the ${name} tab opens: ${pane.slice(0, 130)}`);
-        await G.shot(`built-journal-${name.toLowerCase()}`);
-      }
+      const tabs = await S.eval(`[...document.querySelectorAll('.journal-tab:not(.journal-tool)')].map((t) => t.textContent.trim())`);
+      G.check(tabs.length > 1, `Tab opens the journal; its tabs: ${tabs.join(', ')}`);
+      await G.shot('built-journal');
       await S.key('Tab');
       await S.wait(`!__smoke.find('.journal')`, 5, 'the journal to close');
-
-      // An Export, off the pause menu.
-      await play('after the journal,');
+      await play('after the journal');
       await S.key('Escape');
       await S.wait(`!!__smoke.find('button', 'Export save', true)`, 5, 'the pause menu');
       await G.shot('built-pause');
@@ -2138,48 +1562,6 @@ function steps(S, G) {
       if (!got) throw new Error('Export save downloaded nothing');
       const file = JSON.parse(readFileSync(join(S.downloads, got.name), 'utf8'));
       G.check(file.kind === 'shiftwall-save' && Number.isInteger(file.save?.seed) && file.save.cycle === 0, `Esc brings the pause menu, and Export save downloads ${got.name}: a ${file.kind}, version ${file.v}, seed ${file.save?.seed}, day ${file.save?.cycle + 1}`);
-
-      // An ending's movie. Slot 3 and the book are seeded before the page loads; the dusk and the Husk are then the game's own.
-      const E = F.evening;
-      G.shortcut(`for the ending, slot 3 is seeded before the page loads with a New Game's start save (startSave, seed ${E.seed}), moved to the dusk before its first morning (day ${E.day - 1}'s: the resume a save may hold) and put beside the burrow that ${E.husk.name}'s Husk rises from, facing it; from there on nothing is touched: the minute of dusk, the nightfall and the Husk are the game's`);
-      await S.load('', { [KEYS.notice]: '1', [KEYS.endings]: bookOf(3), ...E.storage });
-      const label = await S.eval(`[...document.querySelectorAll('.menu-slot-label')].find((l) => l.textContent.startsWith('Slot ${SLOT}'))?.textContent ?? ''`);
-      G.check(/evening/.test(label), `on the reload the title lists the seeded run: ${label}`);
-      await G.slot('Continue');
-      await S.wait(`!!__smoke.find('.hud-day') || (${filming})`, 240, 'the seeded run');
-      await play('in the seeded run,');
-      await sleep(1000);
-      const dusk = await hudDay();
-      await S.key('KeyF');
-      await sleep(800);
-      await G.shot('built-dusk');
-      const seq = [];
-      let movie = null, card = null, shot = false;
-      for (const until = Date.now() + 240_000; Date.now() < until && !card;) {
-        const s = await G.peek(`(() => { if (!window.__smoke || !document.getElementById('ui')) return null; const c = __smoke.find('.ending-card');
-          return { filming: ${filming}, lock: __smoke.locked, talk: !!__smoke.find('.dialogue'), chip: (__smoke.find('.hud-day')?.innerText ?? '').replace(/\\s+/g, ' ').trim().replace(/\\d+:\\d\\d/, 'm:ss'),
-            card: c ? c.innerText.trim().replace(/\\s*\\n\\s*/g, ' / ') : null }; })()`);
-        if (!s) { if (seq[seq.length - 1] !== 'reload') seq.push('reload'); await sleep(200); continue; }
-        const line = `${s.filming ? 'a scene filmed' : s.card ? 'the card' : s.talk ? 'a talk' : s.lock ? `play (${s.chip})` : 'no pointer'}`;
-        if (seq[seq.length - 1] !== line) seq.push(line);
-        if (s.filming && !movie) movie = Object.keys(F.movies).find((id) => F.movies[id].some((t) => G.seen(t))) ?? null;
-        if (s.filming && movie && !shot) {
-          shot = true;
-          G.check((await S.eval('__smoke.hud()')).length === 0, `the movie of ${movie} starts, and no HUD piece shows over it`);
-          await G.shot('built-ending-movie');
-        }
-        if (s.talk) { await S.key('Escape'); await sleep(400); if (await S.has('button', 'Resume', true)) await S.press('button', 'Resume', true); }
-        card = s.card;
-        await sleep(200);
-      }
-      G.note(`from Continue ("${dusk}", lantern lit) to the card: ${seq.join(' > ')}`);
-      const shown = movie ? F.movies[movie].filter((t) => G.seen(t)) : [];
-      G.check(!!movie, movie ? `an ending's movie plays in the build: ${movie}, ${shown.length} of its ${F.movies[movie].length} lines shown ("${shown[0]}")` : "an ending's movie plays in the build");
-      if (!G.check(!!card && /Ending \d+/.test(card), `then its card is up: ${card}`)) throw new Error('no ending card in the build');
-      G.check(movie === `end${/Ending (\d+)/.exec(card)[1]}`, `the card is that movie's ending (${/Ending \d+/.exec(card)[0]})`);
-      await G.shot('built-ending-card');
-      const book = JSON.parse((await stored(KEYS.endings)) ?? '{}');
-      G.check(Object.keys(book).length === 2, `the endings book holds it beside the seeded one (endings ${Object.keys(book).join(' and ')})`);
 
       // The requests: none failed, and the script files the page fetched.
       const reqs = [...S.requests.values()].filter((r) => /^https?:/.test(r.url));
@@ -2238,7 +1620,9 @@ const BANNED = [
 ];
 
 /** The steps in the order they are played: what a first player meets first, then the late game. */
-const ORDER = ['boot', 'newgame', 'ending10', 'journal', 'book', 'password', 'truck', 'memory', 'climb', 'gunline', 'yard'];
+const ORDER = ['boot', 'newgame', 'board', 'captions', 'build', 'climb', 'lift', 'cut', 'call', 'grey', 'endings', 'book'];
+/** A step's longest play: `endings` plays five runs, one of them a week and one two still minutes. */
+const LIMIT = { endings: 40 };
 
 const newReport = (name) => ({ name, status: 'not reached', did: [], problems: [], notes: [], shortcuts: [], stopped: null });
 
@@ -2274,7 +1658,7 @@ try {
       S.sawNow = new Set();
       const from = S.shots.length;
       try {
-        await Promise.race([STEPS[name](), sleep(900_000).then(() => { throw new Error('the step took over 15 minutes'); })]);
+        await Promise.race([STEPS[name](), sleep((LIMIT[name] ?? 15) * 60_000).then(() => { throw new Error(`the step took over ${LIMIT[name] ?? 15} minutes`); })]);
         S.R.status = 'played';
       } catch (e) {
         S.R.stopped = e.message;

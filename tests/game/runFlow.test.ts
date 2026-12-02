@@ -125,10 +125,13 @@ describe('caught', () => {
 });
 
 describe('a death with only the start save reloads the morning of day 1 (Review Focus 2)', () => {
-  test('the New Game save: cycle 0, pages 1 and 2 in your pocket and nothing found, nothing seen, the core door shut, no spot', () => {
+  test('the New Game save: cycle 0, pages 1 and 2 in your pocket and nothing else found, nothing seen, the core door shut, no spot', () => {
     const s = startSave(123);
+    // Beta spec §10.5: "In your pocket at the start" your v0.1 and v0.2 backgrounds, pages 1 and 2 (beta stage 14:
+    // without them the terminal never opened, so Write Yourself could not be reached).
+    const pages = new Array<boolean>(CONFIG.PAGES).fill(false).map((_, i) => i < 2);
     expect(s).toEqual({
-      v: 4, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false).fill(true, 0, POCKET_PAGES), caught: 0, nightsOutside: 0,
+      v: 4, seed: 123, cycle: 0, pages, caught: 0, nightsOutside: 0,
       seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(), runner: newRunner(), story: newStory(),
     });
     expect('pos' in s).toBe(false);

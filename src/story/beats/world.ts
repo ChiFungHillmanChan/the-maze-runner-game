@@ -13,6 +13,19 @@ import { MAX_DOORS, type WallId } from '../worldSave';
 import { worldSpots, type WallNote } from '../worldSpots';
 import { NIGHT_SIX, pickedChoice } from '../nightSix';
 
+/**
+ * Walk out at the `// TODO` door, your name written: over the climb's Use on the same wall (beats/climb's 2, a white
+ * model stretch in front of you), as night 7's own ways out are (game/lastNights, 4). At the keepsakes' 2 the nearer
+ * climb won a step from the door, and Walk out showed only further back (beta stage 14).
+ */
+export const WRITE_OUT_PRIORITY = 4;
+/**
+ * The door tool on the outer wall: over the climb's Use (beats/climb's 2, offered at your own spot on any white-model
+ * face, and the outer wall is white all along), so its ways out (the grey zone, White at the `// TODO` cell) are reached.
+ * Inner walls keep 0: Kit's route and the climbs come first there (beta stage 14).
+ */
+export const DOOR_OUT_PRIORITY = 3;
+
 // The world (beta stage 08, spec §3.2, §7.1, §10.2): what the player does to the maze and finds in it.
 // - Shortcuts: each crossing of one (story/shortcuts) is logged `shortcut`, its zone the place; P3 seals one taken three
 //   times in a day (game/worldSystem writes the seal at the build).
@@ -168,10 +181,10 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
       const f = doorFace(c);
       if (f) {
         const x = c.player.x - f.nx * (f.dist - DOOR_OUT), z = c.player.z - f.nz * (f.dist - DOOR_OUT);
-        out.push({ use: 'doorMake', x, z, reach: DOOR_REACH, priority: 0, prompt: S18W['world.tool.use'], verb: S18W['world.tool.use.verb'] });
+        out.push({ use: 'doorMake', x, z, reach: DOOR_REACH, priority: f.edge < 0 ? DOOR_OUT_PRIORITY : 0, prompt: S18W['world.tool.use'], verb: S18W['world.tool.use.verb'] });
       }
       if (written(c) && near(c, spots.todo.at, NAME_REACH * 2)) {
-        out.push({ use: 'writeOut', x: spots.todo.at.x, z: spots.todo.at.z, reach: NAME_REACH, priority: KEEPSAKE_PRIORITY, prompt: S18W['world.write.out'], verb: S18W['world.write.out.verb'] });
+        out.push({ use: 'writeOut', x: spots.todo.at.x, z: spots.todo.at.z, reach: NAME_REACH, priority: WRITE_OUT_PRIORITY, prompt: S18W['world.write.out'], verb: S18W['world.write.out.verb'] });
       }
       return out;
     },

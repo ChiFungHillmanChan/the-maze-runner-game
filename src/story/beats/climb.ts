@@ -399,7 +399,10 @@ export function climbBeat(): Beat {
       // its dusk is No Walls, once a pass.
       if (c.dev && flatMorningDue(c.dev, c.tp, kept)) {
         kept.flatPass = c.dev.pass;
-        out.push({ kind: 'scene', id: 'nowall.morning', site: { crowd: c.poses.filter((p) => p.onStage).map((p) => p.id) } }); // the ten outside the gate
+        // Its camera is at your eye (`site`, your spot) and the ten outside the gate (`crowd`). The scene's site is the
+        // whole site it is filmed on: with no `site` it could not be placed, and the run skipped it (beta stage 14).
+        const site = { x: c.player.x, z: c.player.z, yaw: c.player.yaw };
+        out.push({ kind: 'scene', id: 'nowall.morning', site: { site, crowd: c.poses.filter((p) => p.onStage).map((p) => p.id) } });
       }
       if (c.dev && noWallsReached(c.dev, c.tp, kept)) {
         kept.nowallPass = c.dev.pass;

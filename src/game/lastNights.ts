@@ -24,7 +24,7 @@ import {
   NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, endsAtBuild, lastCall, lastMode, strikeReady, strikers, talkOpen,
   type BuildPlan, type SaidLine,
 } from '../story/lastNights';
-import { NIGHT_SIX, everyoneMet, pickedChoice, type NightSixChoice } from '../story/nightSix';
+import { NIGHT_SIX, everyoneMet, pickedChoice, questionUp, type NightSixChoice } from '../story/nightSix';
 import { S18B } from '../story/script/s18b';
 import { S18W } from '../story/script/s18w';
 import { NIGHT_TALK } from '../story/script/s7night';
@@ -191,6 +191,11 @@ export class LastNights implements RunSystem {
     }
     if (this.lastNight(tp, now) && lastMode(flags) === 'coop') {
       out.push({ x: ROOM_WAKE.x, z: ROOM_WAKE.z, reach: REACH, priority: PRIORITY, target: story('editorSit', S18B['editor.sit'], S18B['editor.sit.verb']) });
+    }
+    // Night 6's question (§11.1: at 21:00 "the board lights up and the dev asks"): the board, shut by night (duties),
+    // answers until one is pinned; the duty board opens it on the question (lane 14: it was never offered by night).
+    if (questionUp(this.host.dev(), tp.day, now, pickedChoice(flags) !== null)) {
+      out.push({ ...BOARD_FACE, reach: CONFIG.DUTIES.reach, priority: PRIORITY, target: { kind: 'board' } });
     }
     // Everyone's night: the board (shut by night: duties) answers while an exchange waits for its reply.
     if (this.lastNight(tp, now) && lastMode(flags) === 'all' && this.waiting(now) !== undefined) {
