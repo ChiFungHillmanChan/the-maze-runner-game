@@ -36,6 +36,9 @@ import { WATCHERS, foundDue, makeOpeningBeats } from '../../src/story/beats/open
 import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
 import { bedsOf, inBed } from '../../src/story/cutBeds';
+import { noteY, wallNotes } from '../../src/story/wallNotes';
+import { wallNotesBeat } from '../../src/story/beats/wallNotes';
+import { isRaised, ladderStep } from '../../src/story/ladder';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
 import { S5 } from '../../src/story/script/s5';
@@ -6650,5 +6653,27 @@ describe('beta 15e: a called Husk across a reload', () => {
     g.night.dawn();
     g.husks.onDawn!(3);
     expect(g.story.husks.called).toEqual(['ivo']);
+  });
+});
+
+describe('beta 15e: the wall-top name notes', () => {
+  test("up on the top by the Ashen Reach statue, Use reads Cass's note: her name learned", () => {
+    fakes.story.make = () => [wallNotesBeat()]; // the rig's story runs only the beats a test gives it
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 60 });
+    r.tick();
+    const n = wallNotes(g.world).find((k) => k.source === 'cass.note')!;
+    const along = n.yaw === 0 ? { x: 0, z: 0.6 } : { x: 0.6, z: 0 };
+    const at = { x: n.x + along.x, z: n.z + along.z };
+    const raised = isRaised(ladderStep(g.betaLog.dev)); // the night's builds may have raised the walls already
+    g.story.climb.up = { ...at, y: noteY(n, raised), sit: false }; // where the climb keeps you while you are up
+    Object.assign(g.player, { ...at, yaw: Math.atan2(n.x - at.x, -(n.z - at.z)), pitch: 0 });
+    r.tick();
+    expect(hasFlag(g.people, 'learned.cass')).toBe(false);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(hasFlag(g.people, 'learned.cass')).toBe(true);
+    expect(g.husks.learned).toContain('cass');
   });
 });

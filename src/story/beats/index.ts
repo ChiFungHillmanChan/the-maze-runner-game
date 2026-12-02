@@ -17,6 +17,7 @@ import { leavingBeat } from './leaving';
 import { strikeBeat } from './strike';
 import { bellBeat } from './bell';
 import { huskNamesBeat } from './huskNames';
+import { wallNotesBeat } from './wallNotes';
 import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
 import { newcomersBeat } from './newcomers';
@@ -48,6 +49,7 @@ export function makeBeats(lift: LiftRun = newLiftRun()): Beat[] {
     deadlineBeat(),
     strikeBeat(), // beta stage 12: the Strike's stand at the fire
     huskNamesBeat(), // beta stage 06: where the Husks' names are learned
+    wallNotesBeat(), // beta 15e: the three wall-top name notes
     endingsABeat(), // beta stage 11: Not Responding's line at the next dusk, Bram's at the pile
     worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
     memoriesBeat(), oldCampBeat(), truckBeat(),

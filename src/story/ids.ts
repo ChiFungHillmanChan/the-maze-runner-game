@@ -77,6 +77,8 @@ export const STORY_PROPS = [
   'axe', 'fireCase', 'chain', 'bed', 'sign', 'terminal', 'console', 'follower',
   // Beta stage 11: Keep Them Company's second sitter, you, beside a protagonist in the grey.
   'sitter',
+  // Beta 15e: a name note on a wall top (Ivo's, Cass's, Oren's).
+  'wallNote',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
