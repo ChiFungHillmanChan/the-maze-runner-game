@@ -1,9 +1,10 @@
 # Credits
 
-Third-party work used in The Maze of Forgotten Names, with its authors and licences. Everything not listed here (the maze, the Husks,
-the base's buildings and props, the textures, every sound but the recordings listed under Music and Sounds, and all the
-writing) is made for the game, in code. Those recordings are the base's music, the Husks' roars and the footsteps. The
-title screen's video and pictures, in `src/ui/title/`, are recorded from the game itself.
+Third-party work used in The Maze of Forgotten Names, with its authors and licences, and what was made for it with AI
+tools. Everything not listed here is made for the game, in code: the maze, the Husks, the base's buildings, every prop
+but the hand tools and objects listed under Models (AI-generated with Tripo), the textures, every sound but the
+recordings listed under Music and Sounds, and all the writing. Those recordings are the base's music, the Husks' roars
+and the footsteps. The title screen's video and pictures, in `src/ui/title/`, are recorded from the game itself.
 
 ## People
 
@@ -16,6 +17,13 @@ Female, with the pack's 17 animations. Repacked to GLB by `scripts/pack-characte
 (one file per body, about 7 MB in all); clips stored once, in `anims.glb`; OldClassy's top hats left out. The game
 tints each figure per person and paints the eyes and brows dark; crouch-walk and other missing motions are built in
 code from the pack's clips. CC0 asks for no credit; it is given here anyway, with thanks.
+
+## Models
+
+The hand tools and objects, in `assets/props/clean/`, were generated with Tripo AI's text-to-model
+service (AI-generated) for this game: the hoe and the stew bowl. Each was cleaned with Blender by
+`scripts/props/clean.mjs` (cut to its triangle budget, stood upright and sized in metres, its texture shrunk) and baked
+into `src/render/baked/props.bin` by `npm run bake:props`.
 
 ## Music
 
