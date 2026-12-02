@@ -88,3 +88,15 @@ test("the day-sleep veil's line sits in the middle, clear of the Get up prompt a
   expect(rule).toContain('align-items: center;');
   expect(rule).not.toMatch(/padding-bottom/);
 });
+
+test("a line said in play: the HUD's bottom group rises over the subtitle rows, or by touch steps aside (the items ran under Rook's line)", () => {
+  const ruleOf = (sel: string): string => {
+    const at = STYLES.indexOf(sel);
+    expect(at, sel).toBeGreaterThan(-1);
+    return STYLES.slice(at, STYLES.indexOf('}', at));
+  };
+  const line = ':has(> .cutscene:not(.filming):not([hidden]) .cutscene-row:not([hidden])) .hud-bottom {';
+  expect(ruleOf(`.game-ui:not(.touch-mode)${line}`)).toMatch(/bottom: calc\(max\(var\(--cutscene-subs, 0px\), 52px\) \+ var\(--s-2\)\);/);
+  // By touch it would rise onto the buttons in the corner (it sat on Lantern at 568x320).
+  expect(ruleOf(`.game-ui.touch-mode${line}`)).toContain('visibility: hidden;');
+});
