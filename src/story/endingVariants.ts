@@ -1,5 +1,5 @@
 import type { NpcId } from '../people/cast';
-import type { RosterSave } from '../people/roster';
+import { poolOnly, type RosterSave } from '../people/roster';
 import type { EndingsBook } from './book';
 import { zeroTodoDays, type DevSave } from './devlog';
 import { CUT_DAY } from './dutyBoard';
@@ -61,7 +61,7 @@ export function variantHolds(tag: string, f: VariantFacts): boolean {
 
 /** The people the run's roster names who are not in the base to be filmed: the cut not back, and the deleted. */
 export function goneFrom(roster: Pick<RosterSave, 'cuts' | 'deleted' | 'reserves' | 'slots'>): NpcId[] {
-  const on = new Set(roster.slots.map((s) => s.who).filter((w): w is NpcId => w !== null && w !== 'unnamed'));
+  const on = new Set(poolOnly(roster.slots.map((s) => (s.who === 'unnamed' ? null : s.who))));
   const back = (id: NpcId): boolean => on.has(id) || roster.reserves.includes(id);
   const out = new Set<NpcId>(roster.deleted);
   for (const c of roster.cuts) if (!back(c.id)) out.add(c.id);

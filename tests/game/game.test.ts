@@ -37,6 +37,7 @@ import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
 import { bedsOf, inBed } from '../../src/story/cutBeds';
 import { noteY, wallNotes } from '../../src/story/wallNotes';
+import { REMY_BY_FIRE, REMY_BY_LIFT } from '../../src/story/remy';
 import { wallNotesBeat } from '../../src/story/beats/wallNotes';
 import { isRaised, ladderStep } from '../../src/story/ladder';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
@@ -993,8 +994,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the axe's swing (beta 15e), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
-    expect(own).toHaveLength(23);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the axe's swing and Remy restored (beta 15e), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
+    expect(own).toHaveLength(24);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6675,5 +6676,35 @@ describe('beta 15e: the wall-top name notes', () => {
     r.tick();
     expect(hasFlag(g.people, 'learned.cass')).toBe(true);
     expect(g.husks.learned).toContain('cass');
+  });
+});
+
+describe('beta 15e: Remy (NPC_10) restored', () => {
+  test('brought up from _cut/ to a free slot he holds it, stands by the campfire by day, and is gone at night', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 60 });
+    rosterOf(g.people).slots[3] = { who: null, since: 2 };
+    expect(g.cast.arrive('remy')).toBe('slot');
+    r.tick();
+    expect(rosterOf(g.people).slots[3].who).toBe('remy');
+    expect(g.remy.standing).toEqual(REMY_BY_FIRE);
+    expect(g.cast.inBase('rook')).toBe(true); // the pool's people as ever
+    g.clock.jumpTo({ day: 3, phase: 'night', t: 30 });
+    r.tick();
+    expect(g.remy.standing).toBeNull();
+  });
+
+  test('with the roster full he waits by the lift; Wait keeps him there as a reserve', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 60 });
+    expect(g.cast.arrive('remy')).toBe('full');
+    r.tick();
+    expect(g.remy.standing).toEqual(REMY_BY_LIFT);
+    g.cast.waitOnBoard();
+    r.tick();
+    expect(rosterOf(g.people).reserves).toContain('remy');
+    expect(g.remy.standing).toEqual(REMY_BY_LIFT);
   });
 });

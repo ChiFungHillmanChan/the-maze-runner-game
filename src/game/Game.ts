@@ -67,6 +67,7 @@ import { ScriptTerminal } from '../ui/scriptTerminal';
 import { makeBeats } from '../story/beats/index';
 import { sleepersInSight } from '../story/sleeperShots';
 import { AxeSwingSystem } from './axeSwing';
+import { RemySystem } from './remy';
 import { LiftSystem } from './liftSystem';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
@@ -368,6 +369,8 @@ export class Game {
   readonly lift: LiftSystem;
   /** Beta 15e: the axe swung at a Husk (game/axeSwing). */
   readonly axe: AxeSwingSystem;
+  /** Beta 15e: Remy (NPC_10) restored, standing in the base by day. */
+  readonly remy: RemySystem;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
@@ -804,6 +807,8 @@ export class Game {
         blocked: () => this.cutscene.filming() || this.ui.journal.isOpen || this.husks.ringOpen,
       });
       this.systems.push(this.axe);
+      this.remy = new RemySystem({ roster: () => this.cast.roster, timePoint: () => this.clock.timePoint() }, this.view.scene, opts.characters, this.ui.nameTags.root); // beta 15e
+      this.systems.push(this.remy);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
@@ -1930,6 +1935,7 @@ export class Game {
     // a menu) or the journal is open.
     this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.tagged);
     this.husks.drawPlates(this.view.camera, paused || shot !== null || this.ui.journal.isOpen); // beta stage 06: the plates and the ring
+    this.remy.drawTag(this.view.camera, paused || shot !== null || this.ui.journal.isOpen); // beta 15e: Remy's plate
   }
 
   /**

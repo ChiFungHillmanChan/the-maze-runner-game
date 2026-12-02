@@ -1,3 +1,4 @@
+import type { RosterWho } from '../people/roster';
 import type { ClockEvent, TimePoint } from '../core/clock';
 import type { Walls } from '../core/grid';
 import type { HuskMode } from '../core/husk';
@@ -217,7 +218,7 @@ export type StoryCue =
   | { kind: 'terminal' }
   | { kind: 'console' }
   /** Beta stage 07: someone back from `_cut/` takes a roster slot, or waits for one (CastSystem.arrive). */
-  | { kind: 'arrive'; id: NpcId }
+  | { kind: 'arrive'; id: RosterWho }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */

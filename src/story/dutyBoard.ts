@@ -1,6 +1,7 @@
+import { huskName } from './huskNames';
 import { npcDef, type NpcId } from '../people/cast';
 import { arrived } from '../people/lives';
-import { rosterOf, type RosterSave } from '../people/roster';
+import { isRemy, rosterOf, type RosterSave } from '../people/roster';
 import type { PeopleSave } from '../people/state';
 import type { DevSave } from './devlog';
 import { canLeave, pinnedMessages, slips, type MessageSlip, type PinnedMessage } from './messages';
@@ -17,6 +18,9 @@ import { devNote, todayCards, type TodoCard } from './todos';
 
 export const BOARD_TAB_IDS = ['today', 'notes', 'roster', 'message'] as const;
 export type BoardTab = (typeof BOARD_TAB_IDS)[number];
+/** Remy's name on the board (NPC_10's, as the plate and the ring write it). */
+const REMY_NAME = huskName('you');
+
 /** The day whose TODO is a cut on the roster. */
 export const CUT_DAY = 6;
 
@@ -90,6 +94,8 @@ export function rosterCards(s: PeopleSave, day: number, nameOf: (id: NpcId) => s
     const stamp = slot.cut ? fill(BOARD_LINES.stamp, { day: slot.cut.day }) : null;
     if (slot.who === null) return { slot: i, id: null, kind: 'empty', name: null, job: null, stamp, cuttable: false };
     if (slot.who === 'unnamed') return { slot: i, id: null, kind: 'unnamed', name: BOARD_LINES.unnamed, job: null, stamp, cuttable: false };
+    // Beta 15e: Remy (NPC_10) restored holds a slot by name; no duty, and never cut.
+    if (isRemy(slot.who)) return { slot: i, id: null, kind: 'person', name: REMY_NAME, job: null, stamp: null, cuttable: false };
     const id = slot.who, here = arrived(s, id, day);
     return { slot: i, id, kind: here ? 'person' : 'pending', name: nameOf(id), job: npcDef(id).dutyLabel, stamp: null, cuttable: can && here };
   });
@@ -124,8 +130,8 @@ export function dutyBoardView(i: BoardInput): DutyBoardView {
     ],
     roster: {
       cards: rosterCards(i.people, i.day, i.nameOf),
-      reserves: r.reserves.map(i.nameOf),
-      waiting: r.waiting === null ? null : i.nameOf(r.waiting),
+      reserves: r.reserves.map((w) => (isRemy(w) ? REMY_NAME : i.nameOf(w))),
+      waiting: r.waiting === null ? null : isRemy(r.waiting) ? REMY_NAME : i.nameOf(r.waiting),
       canCut: cutOpen(r, i.day),
     },
     message: { slips: slips(), canLeave: canLeave(i.dev, i.day), pinned: pinnedMessages(i.dev, i.now) },

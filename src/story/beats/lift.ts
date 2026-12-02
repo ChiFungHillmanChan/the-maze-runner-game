@@ -3,7 +3,7 @@ import { BASE_PROPS, TREES } from '../../core/baseLayout';
 import { FELL_ORDER } from '../../people/duties';
 import { ownerOf, rescuedFlag, type HuskOwner } from '../../people/husks';
 import { isAlive } from '../../people/lives';
-import { freeSlot, onRoster, rosterOf } from '../../people/roster';
+import { REMY, freeSlot, onRoster, rosterOf } from '../../people/roster';
 import { MAX_STORE, applyTrust, hasFlag, setFlag } from '../../people/state';
 import type { Beat, PropView, Pt, StoryCtx, StoryCue, StoryHud, StoryInput, StoryUse } from '../beat';
 import { BOTTOM } from '../cutBeds';
@@ -100,13 +100,11 @@ export function liftBeat(run: LiftRun): Beat {
   function restore(c: StoryCtx, owner: HuskOwner, out: StoryCue[]): void {
     if (hasFlag(c.people, rescuedFlag(owner))) return;
     setFlag(c.people, rescuedFlag(owner), c.tp.day);
-    if (owner === 'you') {
-      out.push({ kind: 'log', log: 'rescue', subject: owner, place: 'roster' }); // Remy has no place in the cast: restored as a flag
-      return;
-    }
+    // Remy (NPC_10, beta 15e) takes his place on the roster by the same rules as anyone brought back, as 'remy'.
+    const who = owner === 'you' ? REMY : owner;
     const r = rosterOf(c.people);
-    const full = !onRoster(r, owner) && !r.reserves.includes(owner) && freeSlot(r) < 0;
-    out.push({ kind: 'arrive', id: owner }, { kind: 'log', log: 'rescue', subject: owner, place: full ? 'reserve' : 'roster' });
+    const full = !onRoster(r, who) && !r.reserves.includes(who) && r.waiting !== who && freeSlot(r) < 0;
+    out.push({ kind: 'arrive', id: who }, { kind: 'log', log: 'rescue', subject: owner, place: full ? 'reserve' : 'roster' });
   }
 
   /** The car arrived: at the top, what it brought (a restored person; the rest is the trip's look); the followers with you. */

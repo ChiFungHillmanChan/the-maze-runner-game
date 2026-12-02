@@ -22,7 +22,16 @@ export const UNNAMED_ACTORS: readonly NpcId[] = Object.freeze(['arlo', 'wren', '
 /** The flag a cut sets: `dropped.<id>`, the day. ("cut" names meetings and scenes already.) */
 export const DROPPED_FLAG = 'dropped.';
 
-export type SlotWho = NpcId | 'unnamed' | null;
+/**
+ * Someone the roster can hold by name: a person of the pool, or Remy (NPC_10, the v0.2 protagonist: no person of the
+ * pool), brought back from `_cut/` (beta 15e). Remy is never cut, by the rule or on the board.
+ */
+export type RosterWho = NpcId | 'remy';
+/** Remy's roster id. */
+export const REMY = 'remy';
+export const isRemy = (x: unknown): x is 'remy' => x === REMY;
+
+export type SlotWho = RosterWho | 'unnamed' | null;
 
 export interface RosterSlot {
   who: SlotWho;
@@ -46,17 +55,19 @@ export interface RosterSave {
   /** ROSTER_CAP of them, in the board's order (two rows of five). */
   slots: RosterSlot[];
   /** People back from `_cut/` who waited for a slot ("Wait"): they sit by the lift. */
-  reserves: NpcId[];
+  reserves: RosterWho[];
   /** Every cut this run, oldest first. */
   cuts: RosterCut[];
   /** Deleted for good (stage 10's delete tool): an empty pin on the board, a blank row in the credits. */
   deleted: NpcId[];
   /** Someone back from `_cut/` while the roster was full, waiting for the board's Cut… or Wait. */
-  waiting: NpcId | null;
+  waiting: RosterWho | null;
 }
 
 const IDS: ReadonlySet<string> = new Set(CAST.map((c) => c.id));
 const isId = (x: unknown): x is NpcId => typeof x === 'string' && IDS.has(x);
+/** A person of the pool or Remy (beta 15e). */
+const isWho = (x: unknown): x is RosterWho => isId(x) || isRemy(x);
 const isDay = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 9999;
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
@@ -84,12 +95,12 @@ export function copyRoster(r: RosterSave): RosterSave {
  */
 export function readRoster(raw: unknown): RosterSave {
   if (!isObject(raw)) return newRoster();
-  const seen = new Set<NpcId>();
-  const take = (id: NpcId): boolean => (seen.has(id) ? false : (seen.add(id), true));
+  const seen = new Set<RosterWho>();
+  const take = (id: RosterWho): boolean => (seen.has(id) ? false : (seen.add(id), true));
   const list = Array.isArray(raw.slots) ? raw.slots.slice(0, ROSTER_CAP) : [];
   const slots: (RosterSlot | null)[] = list.map((s) => {
     if (!isObject(s)) return null;
-    const who = s.who === null || s.who === 'unnamed' ? s.who : isId(s.who) && take(s.who) ? s.who : undefined;
+    const who = s.who === null || s.who === 'unnamed' ? s.who : isWho(s.who) && take(s.who) ? s.who : undefined;
     if (who === undefined) return null;
     const slot: RosterSlot = { who, since: isDay(s.since) ? s.since : 1 };
     if (isObject(s.cut) && isId(s.cut.id) && isDay(s.cut.day)) slot.cut = { id: s.cut.id, day: s.cut.day };
@@ -106,8 +117,8 @@ export function readRoster(raw: unknown): RosterSave {
       return [cut];
     })
     : [];
-  const reserves = ids(raw.reserves).filter(take);
-  const waiting = isId(raw.waiting) && take(raw.waiting) ? raw.waiting : null;
+  const reserves = (Array.isArray(raw.reserves) ? raw.reserves.filter(isWho) : []).filter(take);
+  const waiting = isWho(raw.waiting) && take(raw.waiting) ? raw.waiting : null;
   return { v: 1, slots: out, reserves, cuts, deleted: [...new Set(ids(raw.deleted))], waiting };
 }
 
@@ -118,16 +129,26 @@ export function rosterOf(s: PeopleSave): RosterSave {
 
 /** The named people in the slots, in slot order (Tove whether she has come or not). */
 export function rosterPeople(r: RosterSave): NpcId[] {
-  return r.slots.flatMap((s) => (s.who !== null && s.who !== 'unnamed' ? [s.who] : []));
+  return r.slots.flatMap((s) => (s.who !== null && s.who !== 'unnamed' && !isRemy(s.who) ? [s.who] : []));
+}
+
+/** The pool's people among `list` (the reserves, a wait): Remy left out (beta 15e). */
+export const poolOnly = (list: readonly (RosterWho | null)[]): NpcId[] => list.filter((w): w is NpcId => w !== null && !isRemy(w));
+
+/** Where Remy is on the roster (beta 15e): in a slot, waiting for the board's choice, with the reserves, or nowhere. */
+export function remyPlace(r: RosterSave): 'slot' | 'waiting' | 'reserve' | null {
+  if (r.slots.some((s) => s.who === REMY)) return 'slot';
+  if (r.waiting === REMY) return 'waiting';
+  return r.reserves.includes(REMY) ? 'reserve' : null;
 }
 
 /** Whether `id` holds a slot. */
-export function onRoster(r: RosterSave, id: NpcId): boolean {
+export function onRoster(r: RosterSave, id: RosterWho): boolean {
   return r.slots.some((s) => s.who === id);
 }
 
 /** The slot `id` holds, or -1. */
-export function slotOf(r: RosterSave, id: NpcId): number {
+export function slotOf(r: RosterSave, id: RosterWho): number {
   return r.slots.findIndex((s) => s.who === id);
 }
 
@@ -136,8 +157,8 @@ export function slotOf(r: RosterSave, id: NpcId): number {
  * slot, no reserve, not waiting, never cut and not deleted. A slot with no actor left (all nine back) has none.
  */
 export function unnamedActors(r: RosterSave): Map<number, NpcId> {
-  const busy = new Set<NpcId>([...rosterPeople(r), ...r.reserves, ...r.deleted, ...r.cuts.map((c) => c.id)]);
-  if (r.waiting) busy.add(r.waiting);
+  const busy = new Set<NpcId>([...rosterPeople(r), ...poolOnly(r.reserves), ...r.deleted, ...r.cuts.map((c) => c.id)]);
+  if (r.waiting && !isRemy(r.waiting)) busy.add(r.waiting);
   const free = UNNAMED_ACTORS.filter((id) => !busy.has(id));
   const out = new Map<number, NpcId>();
   r.slots.forEach((s, i) => {
@@ -204,7 +225,7 @@ export function freeSlot(r: RosterSave): number {
  * with someone waiting already (two brought up at once), sit with the reserves, as Wait would have them (beta 15a).
  * Someone already on it, waiting or in reserve changes nothing ('slot').
  */
-export function arrive(r: RosterSave, id: NpcId, day: number): 'slot' | 'full' {
+export function arrive(r: RosterSave, id: RosterWho, day: number): 'slot' | 'full' {
   if (onRoster(r, id) || r.reserves.includes(id) || r.waiting === id) return 'slot';
   const at = freeSlot(r);
   if (at < 0) {
