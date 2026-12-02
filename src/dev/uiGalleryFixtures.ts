@@ -18,6 +18,7 @@ import { controlsShown } from '../game/touch';
 import type { PauseReason } from '../game/pause';
 import { boardView, type BoardView } from '../people/board';
 import type { NpcId } from '../people/cast';
+import { dutyBoardWords } from '../people/dutyBoard';
 import { lastDusk, rotaOfDay } from '../people/rota';
 import type { MapStage } from '../people/runnerTypes';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../people/state';
@@ -574,6 +575,10 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   }),
   runScreen('board', 'day', 'base', 'both', (l, s) => {
     l.board.open(boardLines(s.board, s.tp, s.world));
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: { objective: OBJECTIVES.forecast, meter: null, items: null } } });
+  }),
+  runScreen('duty-board', 'day', 'base', 'both', (l, s) => {
+    l.board.openDuty(dutyBoardWords(s.tp.day, 'woodcutter', false));
     drawRun(l, s, { hud: { duty: DAY_DUTY, story: { objective: OBJECTIVES.forecast, meter: null, items: null } } });
   }),
   {

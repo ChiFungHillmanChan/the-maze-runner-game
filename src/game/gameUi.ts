@@ -9,6 +9,7 @@ import type { World } from '../core/world';
 import type { BoardView } from '../people/board';
 import { npcDef } from '../people/cast';
 import { isAlive } from '../people/lives';
+import { DUTY_BOARD_FACE, type DutyBoardWords } from '../people/dutyBoard';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { MapStage } from '../people/runnerTypes';
 import type { PeopleSave, PeopleState } from '../people/state';
@@ -56,7 +57,7 @@ function sameWalls(a: Walls, b: Walls): boolean {
   return true;
 }
 
-/** The Chart House board is put away once the player is this many metres past its reach (MAP.boardReach). */
+/** The Chart House board, and the duty board, are put away once the player is this many metres past their reach (MAP.boardReach, DUTIES.reach). */
 const BOARD_WALK_OFF = 1;
 
 /** What E or the Use button would do this frame: an Interaction in reach, or stepping out of the vines. */
@@ -129,6 +130,10 @@ const isTonight = (v: BoardView, tp: TimePoint): boolean => (tp.phase === 'day' 
 /** Whether the player at (`x`, `z`) has walked off from the Chart House board: past its reach by BOARD_WALK_OFF. */
 export const walkedOffBoard = (x: number, z: number): boolean =>
   Math.hypot(x - CHART_BOARD.x, z - CHART_BOARD.z) > CONFIG.MAP.boardReach + BOARD_WALK_OFF;
+
+/** Whether the player at (`x`, `z`) has walked off from the duty board: past its reach by BOARD_WALK_OFF. */
+export const walkedOffDutyBoard = (x: number, z: number): boolean =>
+  Math.hypot(x - DUTY_BOARD_FACE.x, z - DUTY_BOARD_FACE.z) > CONFIG.DUTIES.reach + BOARD_WALK_OFF;
 
 /**
  * E or Esc puts an open Chart House board away, and the E goes no further, so it neither reads the board again nor
@@ -232,6 +237,8 @@ export class GameUi {
    * hold), to tell when it has turned over under a reader without making its lines again.
    */
   private boardShown: { view: BoardView; tonight: boolean } | null = null;
+  /** Which board the panel was last opened on: the duty board's papers are never swapped for the Chart House board's at the map tick. */
+  private reading: 'chart' | 'duty' = 'chart';
   /** Whether the board was open at the last map step: a change redraws the mini map that frame (it hides while the board is up). */
   private boardWasUp = false;
   /** A scene holds the map (holdMap): the mini map stays hidden and the board shut until it lets go. */
@@ -309,9 +316,21 @@ export class GameUi {
    * what it says turns over (at nightfall), so a reader's lines are never a night old.
    */
   openBoard(view: BoardView, tp: TimePoint): void {
+    this.reading = 'chart';
     this.boardShown = { view, tonight: isTonight(view, tp) };
     this.board.open(boardLines(view, tp, this.r.world));
     this.miniMap.show(false); // from this frame: the mini map's corner would cover the sheet's
+  }
+
+  /**
+   * The duty board, open on its papers. Its words are the day's and do not turn over at nightfall, so it keeps no view
+   * to refresh, and the map tick leaves it be; it is put away on a walk off from its own face (walkedOffDutyBoard).
+   */
+  openDutyBoard(words: DutyBoardWords): void {
+    this.reading = 'duty';
+    this.boardShown = null;
+    this.board.openDuty(words);
+    this.miniMap.show(false); // as openBoard: the mini map's corner would cover the sheet's
   }
 
   /**
@@ -376,7 +395,7 @@ export class GameUi {
    */
   stepMap(dt: number, tp: TimePoint): void {
     const { world, memory, run, player, night, people } = this.r;
-    if (this.board.isOpen && walkedOffBoard(player.x, player.z)) this.board.close();
+    if (this.board.isOpen && (this.reading === 'duty' ? walkedOffDutyBoard : walkedOffBoard)(player.x, player.z)) this.board.close();
     if (this.board.isOpen !== this.boardWasUp) {
       this.boardWasUp = this.board.isOpen;
       this.mapTick.reset(); // the mini map hides with the board, and comes back with it, on this step
@@ -392,7 +411,7 @@ export class GameUi {
     this.journal.setStage(known.stage);
     this.journal.setBoard(known.board ?? null);
     const shown = this.boardShown;
-    if (this.board.isOpen && known.board && (shown?.view !== known.board || shown.tonight !== isTonight(known.board, tp))) {
+    if (this.board.isOpen && this.reading === 'chart' && known.board && (shown?.view !== known.board || shown.tonight !== isTonight(known.board, tp))) {
       this.openBoard(known.board, tp);
     }
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;

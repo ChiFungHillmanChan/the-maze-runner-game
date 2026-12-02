@@ -2,11 +2,11 @@ import type * as THREE from 'three';
 import type { AudioEngine, Tool } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { ClockEvent, TimePoint } from '../core/clock';
-import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, stationWork, type DutyId, type Repair, type StationId } from '../people/duties';
+import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords } from '../people/dutyBoard';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
@@ -25,26 +25,15 @@ import type { RunSystem, StepFrame } from './system';
 // (render/crops); the stumps and the goats are base life's (game/baseLife). What the player does at a step is also what
 // their own body shows in third person (STEP_WORK, `working`): Game hands it to the player's figure.
 
+/** The board's words live in people/dutyBoard (the board, its toast and its panel all read them); these stay named here. */
+export { boardText, dutyLabel } from '../people/dutyBoard';
+
 const D = CONFIG.DUTIES;
 
 /** Real seconds after a task ends before a field offers the next: the presses still coming in rhythm start nothing. */
 const REST = 1;
 /** Real seconds a count, or a missed beat, lights the panel. */
 const FLASH = 0.18;
-
-/** What each duty is, in a word, for `Today: Farming with Bram.` */
-const DUTY_WORK: Readonly<Record<DutyId, string>> = {
-  farmer: 'Farming', woodcutter: 'Woodcutting', cook: 'Cooking', healer: 'Healing', builder: 'Building', herder: 'Herding',
-};
-
-/** A duty as the board and the HUD name it: the work and who it is done with. */
-export const dutyLabel = (d: DutyId): string => `${DUTY_WORK[d]} with ${npcDef(DUTY_WITH[d]).name}`;
-
-/** What the duty board says on a day with duty `d`, or with none. */
-export const boardText = (d: DutyId | null): string => (d ? `Today: ${dutyLabel(d)}.` : 'No duty today.');
-
-/** What the duty board says on a day the player runs: the day's work is the run. */
-const RUNNER_BOARD = 'Runners run. Your zone is on the Chart House board.';
 
 /** Who a task is for and the day's repair: what the words for a bandage and a repair name. */
 interface Named {
@@ -119,10 +108,6 @@ const bedOf = (id: StationId): number | null => {
   return n < 0 ? null : n + 1;
 };
 
-const BOARD = BASE_PROPS.find((p) => p.id === 'dutyBoard')!;
-/** The board answers at its face, so it is in view from its station and from anywhere closer. */
-const BOARD_FACE = toWorld(BOARD, 0, BOARD.d / 2);
-
 type Pt = { x: number; z: number };
 
 /** Metres from `p` to the segment a..b. */
@@ -161,6 +146,10 @@ export interface DutyHost {
   readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
   /** The journal is open: no work is offered or counted until it closes (a task waits). */
   journalOpen(): boolean;
+  /** The board's words changed (a new day, today's duty, a runner day): the base paints them (BaseProps.showDutyBoard). */
+  boardWords(w: DutyBoardWords): void;
+  /** E at the board: its papers open to read (GameUi.openDutyBoard). */
+  readBoard(w: DutyBoardWords): void;
 }
 
 /**
@@ -171,7 +160,8 @@ export interface DutyHost {
  * on into its work, and one long press works a hold step through (TaskRun). Everything the task asks is counted on real
  * seconds of play (`now`), which stand still while the run is paused. A task is dropped, consuming nothing (Review
  * Focus 4), DUTIES.leave m from its stations and its carries' ways between them, at nightfall and dawn, on any jump of
- * the clock (StepFrame.jumped), and, for a bandage, once its patient is no longer lying there to bandage.
+ * the clock (StepFrame.jumped), and, for a bandage, once its patient is no longer lying there to bandage. The board is
+ * told its words on the draw after a change (tellBoard), and read close on E.
  */
 export class DutySystem implements RunSystem {
   /**
@@ -194,6 +184,10 @@ export class DutySystem implements RunSystem {
   private duty: DutyId | null = null;
   /** That day's repair (people/duties repairToday). */
   private repair: Repair;
+  /** The day, duty and runner flag the board was last told (toldDay 0: none yet), so a frame with no change tells nothing. */
+  private toldDay = 0;
+  private toldDuty: DutyId | null = null;
+  private toldRunner = false;
   /** The day the player learnt that day's duty, reading the board or beginning its work; the HUD names it from then. */
   private knownOn = 0;
   /** The day a task of that day's duty was done. */
@@ -221,7 +215,7 @@ export class DutySystem implements RunSystem {
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
     if (this.host.journalOpen() || !working(tp)) return [];
-    const out: UseAnchor[] = [{ ...BOARD_FACE, reach: D.reach, priority: 0, target: { kind: 'board' } }];
+    const out: UseAnchor[] = [{ ...DUTY_BOARD_FACE, reach: D.reach, priority: 0, target: { kind: 'board' } }];
     const run = this.runner.run;
     if (run) {
       out.push({ ...this.spot(this.stationNow(run), tp), reach: D.reach, priority: 2, target: this.taskTarget(run) });
@@ -248,7 +242,9 @@ export class DutySystem implements RunSystem {
     if (t.kind === 'board') {
       const duty = this.dutyOn(day);
       if (duty) this.knownOn = day;
-      this.host.notify(this.runsToday(day) ? RUNNER_BOARD : boardText(duty));
+      const runner = this.runsToday(day);
+      this.host.notify(noticeLine(duty, runner));
+      this.host.readBoard(dutyBoardWords(day, duty, runner));
       return true;
     }
     if (t.kind === 'task') return true;
@@ -400,6 +396,22 @@ export class DutySystem implements RunSystem {
     const run = this.runner.run, flash = this.flash && this.now < this.flash.until ? this.flash.kind : null;
     this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash, { repair: this.repair.label }) : null);
     this.host.dutyLine(this.line());
+    this.tellBoard();
+  }
+
+  /**
+   * Tells the board its words when its day, today's duty or the runner day changed since it was last told, so its page
+   * repaints only then (G2) and a frame with no change makes nothing. Nothing is told before the first step has worked
+   * the day's duty out. Knowing the duty is the HUD's and changes nothing on the board.
+   */
+  private tellBoard(): void {
+    if (this.day === 0) return;
+    const runner = this.runsToday(this.day);
+    if (this.day === this.toldDay && this.duty === this.toldDuty && runner === this.toldRunner) return;
+    this.toldDay = this.day;
+    this.toldDuty = this.duty;
+    this.toldRunner = runner;
+    this.host.boardWords(dutyBoardWords(this.day, this.duty, runner));
   }
 
   /**
