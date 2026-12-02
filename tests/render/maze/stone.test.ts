@@ -474,6 +474,15 @@ describe('part 7: the weathering from afar, and the cracks', () => {
   const STONE_FAR = 'stoneFar = smoothstep( FAR_NEAR, FAR_FULL, length( vWPos - cameraPosition ) );';
   const CLAMP = 'm = clamp( m, 0.0, 1.0 );';
   const CRACK_FW = 'float crackFw = max( fwidth( abs( Nw.z ) > abs( Nw.x ) ? vWPos.x : vWPos.z ), 1e-4 );';
+  /** stoneCrack's lines for a crack's place and its halo, as the JS port below follows them. */
+  const CRACK_SLANT = 'float slant = FAR_CRACK_SLANT * ( 2.0 * fract( h * 97.0 ) - 1.0 );';
+  const CRACK_ROOM = 'float run = slant * len, room = 0.5 * LAYOUT_CELL - FAR_CRACK_WANDER - FAR_CRACK_HALO;';
+  const CRACK_X0 = 'float x0 = clamp( FAR_CRACK_X * ( 2.0 * fract( h * 89.0 ) - 1.0 ), - room - min( run, 0.0 ), room - max( run, 0.0 ) );';
+  const CRACK_PATH = 'float path = x0 + slant * ( top - P.y ) + FAR_CRACK_WANDER * ( 2.0 * stoneCrackNoise( P.y / FAR_CRACK_STEP + 37.0 * h ) - 1.0 );';
+  const CRACK_TAPER = 'float taper = sin( PI * s ), w = FAR_CRACK_W * taper, hw = FAR_CRACK_HALO * ( 0.4 + 0.6 * taper ), d = abs( a - path );';
+  const CRACK_CORE = 'core = max( core, ( 1.0 - smoothstep( 0.0, max( w, fw ), d ) ) * min( 1.0, w / fw ) );';
+  const CRACK_ENDS = 'float ends = smoothstep( 0.0, 0.08, s ) * ( 1.0 - smoothstep( 0.92, 1.0, s ) );';
+  const CRACK_HALO = 'halo = max( halo, ( 1.0 - smoothstep( 0.0, max( hw, fw ), d ) ) * min( 1.0, hw / fw ) * ends );';
 
   test('near and off the Yard the weathering is today\'s: each bolder term is nothing at stoneFar 0 and stoneOpen 0', () => {
     for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor)]) {
@@ -548,15 +557,107 @@ describe('part 7: the weathering from afar, and the cracks', () => {
     expect(body).toContain('for ( int i = 0; i < FAR_CRACKS; i ++ ) {');
     expect(body).toContain('float h = stoneHash( vec4( floor( stoneCell.b * 255.0 + 0.5 ), bit, float( i ), g.x + 157.0 * g.y ) );');
     expect(body).toContain('if ( h >= FAR_CRACK_SHARE[ i ] ) continue;');
-    // thin at both ends, at least a pixel wide at its true share of darkness; its halo the widest at its middle
-    expect(body).toContain('core = max( core, ( 1.0 - smoothstep( 0.0, max( w, fw ), d ) ) * min( 1.0, w / fw ) );');
-    expect(body).toContain('halo = max( halo, 1.0 - smoothstep( 0.0, FAR_CRACK_HALO * ( 0.4 + 0.6 * taper ) + fw, d ) );');
+    // its middle held so its whole run stays on its cell's face (the slant drawn first), and its path
+    for (const pin of [CRACK_SLANT, CRACK_ROOM, CRACK_X0, CRACK_PATH]) expect(body, pin).toContain(pin);
+    expect(body.indexOf(CRACK_SLANT)).toBeLessThan(body.indexOf(CRACK_ROOM));
+    expect(body.indexOf(CRACK_ROOM)).toBeLessThan(body.indexOf(CRACK_X0));
+    expect(body.indexOf(CRACK_X0)).toBeLessThan(body.indexOf(CRACK_PATH));
+    // thin at both ends, at least a pixel wide at its true share of darkness; its halo the widest at its middle, faded out
+    // at both ends, and at its true share far off as the core is
+    for (const pin of [CRACK_TAPER, CRACK_CORE, CRACK_ENDS, CRACK_HALO]) expect(body, pin).toContain(pin);
+    expect(body).not.toMatch(/smoothstep\( 1\.0,/); // GLSL leaves smoothstep with edge0 >= edge1 undefined
     // Walls that never move: the fixed walls, the exit's doorway, a plaque. Not a wall that moves (it leaves its cells
     // behind), a gate, the floor, the rubble or the near-detail stones.
     for (const m of [M.wall, M.staticWall(SECTORS[2].wallColor), M.piece(0x7a6248, 0, 1, false)]) expect(compiled(m).fragmentShader).toContain('float stoneCrack(');
     for (const m of [M.riding, M.piece(0x5a5550), M.floor, M.rock, M.stones]) {
       const g = compiled(m).fragmentShader;
       expect(g, m.customProgramCacheKey()).not.toContain('stoneCrack'); expect(g, m.customProgramCacheKey()).not.toContain('crackFw');
+    }
+  });
+
+  /** GLSL's smoothstep. */
+  const smooth = (e0: number, e1: number, x: number): number => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  test('a crack stays on its own cell\'s face: its run, wander and halo inside ±LAYOUT_CELL / 2, so no cell\'s edge cuts it', () => {
+    const f = compiled(M.wall).fragmentShader, at = f.indexOf('float stoneCrack('), body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    for (const pin of [CRACK_SLANT, CRACK_ROOM, CRACK_X0, CRACK_PATH, CRACK_TAPER]) expect(body, pin).toContain(pin); // what the port follows
+    expect(f).toContain('mix( stoneHash( vec4( i, 5.0, 3.0, 1.0 ) ), stoneHash( vec4( i + 1.0, 5.0, 3.0, 1.0 ) ), smoothstep( 0.0, 1.0, t - i ) );');
+    const CELL = Number(LAYOUT_GLSL.match(/const float LAYOUT_CELL = ([-0-9.e]+);/)![1]), half = CELL / 2;
+    expect(CELL).toBe(CONFIG.CELL);
+    // The clamp's range is never empty: the longest, most slanted run fits between the margins. The core lies in the halo.
+    expect(FAR.crackSlant * FAR.crackLen[1]).toBeLessThan(2 * (half - FAR.crackWander - FAR.crackHalo));
+    expect(FAR.crackW).toBeLessThanOrEqual(FAR.crackHalo * 0.4);
+    // The draw, ported from the GLSL in float32 (stoneHash and stoneCrackNoise as written), over random cell bytes, sides,
+    // cracks and cells (any run's seed): every crack's path, its wander and its halo's half-width stay within ±half.
+    const f32 = Math.fround, fract = (x: number): number => f32(x - Math.floor(x));
+    const hash = (x: number, y: number, z: number, w: number): number => {
+      let a = fract(f32(x * 0.1031)), b = fract(f32(y * 0.1030)), c = fract(f32(z * 0.0973)), e = fract(f32(w * 0.1099));
+      const dot = f32(a * f32(e + 33.33) + b * f32(c + 33.33) + c * f32(a + 33.33) + e * f32(b + 33.33)); // dot( p, p.wzxy + 33.33 )
+      a = f32(a + dot); b = f32(b + dot); c = f32(c + dot); e = f32(e + dot);
+      return fract(f32(f32(a + b) * f32(c + e)));
+    };
+    const noise = (t: number): number => {
+      const i = Math.floor(t);
+      const lo = hash(i, 5, 3, 1), hi = hash(i + 1, 5, 3, 1);
+      return lo + (hi - lo) * smooth(0, 1, t - i);
+    };
+    const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+    let seed = 11;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    let cracks = 0, worst = 0, cut = 0, x0Lo = 0, x0Hi = 0;
+    for (let k = 0; k < 4000; k++) {
+      const own = Math.floor(rand() * 256), bit = [1, 2, 4, 8][Math.floor(rand() * 4)], i = Math.floor(rand() * FAR.cracks);
+      const gx = Math.floor(rand() * N), gy = Math.floor(rand() * N);
+      const h = hash(own, bit, i, gx + 157 * gy);
+      if (h >= FAR.crackShare[i]) continue;
+      cracks++;
+      const top = mix(FAR.crackTop[0], FAR.crackTop[1], fract(h * 53)), len = mix(FAR.crackLen[0], FAR.crackLen[1], fract(h * 71));
+      const slant = FAR.crackSlant * (2 * fract(h * 97) - 1);
+      const run = slant * len, room = 0.5 * CELL - FAR.crackWander - FAR.crackHalo;
+      const drawn = FAR.crackX * (2 * fract(h * 89) - 1), x0 = Math.min(Math.max(drawn, -room - Math.min(run, 0)), room - Math.max(run, 0));
+      x0Lo = Math.min(x0Lo, x0); x0Hi = Math.max(x0Hi, x0);
+      let left = false;
+      for (let y = top - len; y <= top; y += 0.05) {
+        const s = (top - y) / len, wander = FAR.crackWander * (2 * noise(y / FAR.crackStep + 37 * h) - 1);
+        const hw = FAR.crackHalo * (0.4 + 0.6 * Math.sin(Math.PI * s));
+        worst = Math.max(worst, Math.abs(x0 + slant * (top - y) + wander) + hw);
+        if (Math.abs(drawn + slant * (top - y) + wander) + hw > half) left = true; // as it was drawn before the clamp
+      }
+      if (left) cut++;
+    }
+    expect(cracks).toBeGreaterThan(1000);
+    expect(worst).toBeLessThanOrEqual(half + 1e-6);
+    // the clamp holds a crack near the edge, no further in (the halo is narrowest at the run's ends, where it drifts most)
+    expect(worst).toBeGreaterThan(half - 0.2);
+    expect(cut).toBeGreaterThan(0); // unclamped, some cracks did leave their cell (the cut the clamp prevents)
+    expect(x0Lo).toBeLessThan(-1); expect(x0Hi).toBeGreaterThan(1); // the cracks still spread across the face
+  });
+
+  test('a crack\'s halo fades out at both its ends, and far off keeps its true share, as the core does', () => {
+    const f = compiled(M.wall).fragmentShader;
+    expect(f).toContain(CRACK_ENDS); expect(f).toContain(CRACK_HALO);
+    // CRACK_ENDS and CRACK_HALO, as written
+    const ends = (s: number): number => smooth(0, 0.08, s) * (1 - smooth(0.92, 1, s));
+    const halo = (d: number, hw: number, fw: number, s: number): number => (1 - smooth(0, Math.max(hw, fw), d)) * Math.min(1, hw / fw) * ends(s);
+    expect(ends(0)).toBe(0); expect(ends(1)).toBe(0);
+    for (const s of [0.08, 0.3, 0.5, 0.92]) expect(ends(s)).toBe(1);
+    for (const s of [0.04, 0.96]) expect(ends(s)).toBeCloseTo(0.5, 6);
+    // Its strength summed across the crack is its true half-width's at any pixel size: far off it thins, it is not widened
+    // to a pixel at full stain and moss. It stays in 0..1.
+    for (const hw of [FAR.crackHalo * 0.4, FAR.crackHalo]) {
+      for (const fw of [1e-3, 0.01, 0.05, hw, 0.3, 1]) {
+        const span = Math.max(hw, fw), n = 4000;
+        let sum = 0;
+        for (let k = 0; k < n; k++) sum += (halo(((k + 0.5) / n) * span, hw, fw, 0.5) * span) / n;
+        expect(sum / (hw / 2), `hw ${hw} fw ${fw}`).toBeCloseTo(1, 3);
+        for (let k = 0; k <= 20; k++) {
+          const v = halo((k / 20) * span, hw, fw, 0.5);
+          expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1);
+        }
+      }
     }
   });
 });

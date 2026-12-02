@@ -667,13 +667,18 @@ float stoneCrack( vec3 P, vec3 N, float fw, out float halo ) {
     float len = mix( FAR_CRACK_LEN.x, FAR_CRACK_LEN.y, fract( h * 71.0 ) );
     float s = ( top - P.y ) / len; // 0 at its top, 1 at its foot
     if ( s < 0.0 || s > 1.0 ) continue;
-    float x0 = FAR_CRACK_X * ( 2.0 * fract( h * 89.0 ) - 1.0 );
     float slant = FAR_CRACK_SLANT * ( 2.0 * fract( h * 97.0 ) - 1.0 );
+    // Its middle is held so the whole run (it drifts by slant * ( top - P.y ), 0 to run), its wander and its halo stay on
+    // its own cell's face: a crack that left it would be cut at the cell's edge.
+    float run = slant * len, room = 0.5 * LAYOUT_CELL - FAR_CRACK_WANDER - FAR_CRACK_HALO;
+    float x0 = clamp( FAR_CRACK_X * ( 2.0 * fract( h * 89.0 ) - 1.0 ), - room - min( run, 0.0 ), room - max( run, 0.0 ) );
     float path = x0 + slant * ( top - P.y ) + FAR_CRACK_WANDER * ( 2.0 * stoneCrackNoise( P.y / FAR_CRACK_STEP + 37.0 * h ) - 1.0 );
-    float taper = sin( PI * s ), w = FAR_CRACK_W * taper, d = abs( a - path );
-    // at least a pixel wide, at its true share of darkness: far off it thins to a faint line, and neither goes nor crawls
+    float taper = sin( PI * s ), w = FAR_CRACK_W * taper, hw = FAR_CRACK_HALO * ( 0.4 + 0.6 * taper ), d = abs( a - path );
+    // At least a pixel wide, at its true share of darkness: far off it thins to a faint line, and neither goes nor crawls.
+    // The halo the same way, faded out at both ends.
     core = max( core, ( 1.0 - smoothstep( 0.0, max( w, fw ), d ) ) * min( 1.0, w / fw ) );
-    halo = max( halo, 1.0 - smoothstep( 0.0, FAR_CRACK_HALO * ( 0.4 + 0.6 * taper ) + fw, d ) );
+    float ends = smoothstep( 0.0, 0.08, s ) * ( 1.0 - smoothstep( 0.92, 1.0, s ) );
+    halo = max( halo, ( 1.0 - smoothstep( 0.0, max( hw, fw ), d ) ) * min( 1.0, hw / fw ) * ends );
   }
   return core;
 }`;
