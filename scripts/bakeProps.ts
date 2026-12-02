@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ATLAS_GRID, PROP_IDS, atlasUv, decodeProps, encodeProps,
+  ATLAS_GRID, PROP_IDS, ROPE_CELL, atlasUv, decodeProps, encodeProps,
   type BakedProp, type Cell, type PropId,
 } from '../src/render/propsFile';
 
@@ -137,9 +137,11 @@ export function parseCleanGlb(file: Uint8Array, name: string): CleanModel {
 /**
  * Each object's block of the atlas: the 2-blocks first, then the 1-blocks, each group in the order given, each taking the
  * first free block scanning rows top to bottom and columns left to right. The same objects always get the same cells.
+ * The rope's cell (ROPE_CELL, the bell rope's flat colour) is never given.
  */
 export function assignCells<T extends { id: PropId; span: 1 | 2 }>(items: readonly T[]): Map<PropId, Cell> {
   const taken = Array.from({ length: ATLAS_GRID }, () => new Array<boolean>(ATLAS_GRID).fill(false));
+  taken[ROPE_CELL[1]][ROPE_CELL[0]] = true;
   const cells = new Map<PropId, Cell>();
   for (const span of [2, 1] as const) {
     for (const item of items.filter((it) => it.span === span)) {

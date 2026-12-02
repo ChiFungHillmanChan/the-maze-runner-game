@@ -5,7 +5,7 @@ import { hashKey } from '../core/rng';
 import type { BodyId, Palette } from '../people/bodies';
 import { blinkAmount } from '../people/faces';
 import { TASK_STROKES, type StrokeTask } from '../people/work';
-import { applyProportions, disposePerson, figureYaw, type CharacterKit } from './characters';
+import { applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit } from './characters';
 import { roundClip } from './clips';
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer } from './figure/faceLayer';
@@ -43,8 +43,9 @@ export const PLAYER_BODY: Readonly<Record<PlayerBody, BodyId>> = Object.freeze({
 /** What the player's figure can be doing. */
 export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk';
 /**
- * A duty's work the figure can show, with empty hands (people/work's tasks of those names): bent to the ground, taking
- * something up or setting it down, hands at a sill, the fist knocking something home.
+ * A duty's work the figure can show (people/work's tasks of those names): bent to the ground, taking something up or
+ * setting it down, hands at a sill, the fist knocking something home. Hands hold the tool of the job while working, and
+ * are empty otherwise (render/held puts the step's tool, people/held heldByPlayer, in the right fist).
  */
 export type PlayerWork = StrokeTask | 'gather';
 /** The figure's locomotion clips: those with a ground speed of their own. */
@@ -106,6 +107,8 @@ interface Built extends DressedFigure {
   readonly works: Readonly<Record<PlayerWork, THREE.AnimationAction | null>>;
   /** The action playing, or fading in; null before the first update shows it. */
   action: THREE.AnimationAction | null;
+  /** The right Fist bone, which holds a tool (render/held); null for a body without one. */
+  readonly fist: THREE.Bone | null;
 }
 
 /**
@@ -138,6 +141,9 @@ export class PlayerFigure extends THREE.Group {
   private pendingFrames = 0;
   /** The body was hidden at the last update, or never shown since it was built: the next shown frame cuts to its gait (M3). */
   private hidden = true;
+  /** What the last update showed, for the tool in hand (render/held): the body, and the work it played (null: none). */
+  private shownNow = false;
+  private workingNow: PlayerWork | null = null;
 
   constructor(private readonly body: PlayerBody) {
     super();
@@ -192,7 +198,7 @@ export class PlayerFigure extends THREE.Group {
     };
     const gather = kit.clips.get('gather');
     const works = { tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound') };
-    this.built = { ...dressed, mixer, actions, works, action: null };
+    this.built = { ...dressed, mixer, actions, works, action: null, fist: rightFist(dressed.bones) };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
   }
 
@@ -232,6 +238,8 @@ export class PlayerFigure extends THREE.Group {
     }
     this.lastX = x;
     this.lastZ = z;
+    this.shownNow = false;
+    this.workingNow = null;
     const b = this.built;
     if (b === null) return;
     if (!shown) {
@@ -246,6 +254,8 @@ export class PlayerFigure extends THREE.Group {
     b.root.position.set(x, y, z);
     b.root.rotation.y = figureYaw(yaw);
     const doing = work !== null && this.speed < STILL_SPEED ? b.works[work] : null;
+    this.shownNow = true;
+    this.workingNow = doing !== null ? work : null;
     if (this.hidden) {
       // Shown again (or for the first time): the gait its speed says now, at once, with nothing of a stale clip faded out.
       this.hidden = false;
@@ -339,6 +349,19 @@ export class PlayerFigure extends THREE.Group {
   /** The flat ground speed (m/s) the last update read: how far the body moved since the one before, over its `dt`. */
   get groundSpeed(): number {
     return this.speed;
+  }
+
+  /**
+   * The right Fist bone while the last update showed the body (the same bone every frame), for the tool in hand
+   * (render/held); null in first person, hidden, or with no figure: then no tool shows.
+   */
+  get fist(): THREE.Object3D | null {
+    return this.shownNow && this.built !== null ? this.built.fist : null;
+  }
+
+  /** The duty's work the last update played (standing at it: a walk between strokes plays the gait), or null. */
+  get working(): PlayerWork | null {
+    return this.workingNow;
   }
 
   /**

@@ -5,7 +5,7 @@ import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces'
 import type { NpcPose } from '../people/routine';
 import type { Task } from '../people/work';
 import {
-  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, type CharacterKit, type Motion, type ProportionBones,
+  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer } from './figure/faceLayer';
@@ -114,9 +114,10 @@ export function animTier(dist: number, inView: boolean, tier: Tier): AnimTier {
 }
 
 /**
- * The motion of each task of work (people/work): its own, of the same name, each made for empty hands at something that
- * stands in the base (render/clips); standing easy is the idle. One go of a task is one loop of its motion
- * (work TASK_SECONDS; tests/render/people pins the two), so a step of whole goes ends as the figure straightens.
+ * The motion of each task of work (people/work): its own, of the same name, each made at something that stands in the
+ * base (render/clips); hands hold the tool of the job while working, and are empty otherwise (render/held, people/held);
+ * standing easy is the idle. One go of a task is one loop of its motion (work TASK_SECONDS; tests/render/people pins the
+ * two), so a step of whole goes ends as the figure straightens.
  */
 const TASK_MOTION: Readonly<Record<Task, Motion>> = {
   tend: 'tend', gather: 'gather', bench: 'bench', pound: 'pound', scan: 'scan', ring: 'ring', chart: 'chart', rest: 'idle',
@@ -159,6 +160,17 @@ export interface TalkPartner {
   z: number;
 }
 
+/**
+ * A person's right hand as the last update left it (PeopleView.hands), for the tools in hand (render/held): written in
+ * place every frame, the same object for the person always.
+ */
+export interface PersonHand {
+  /** Their right Fist bone (the same bone every frame), while their figure is drawn and fully animated this frame; else null. */
+  fist: THREE.Object3D | null;
+  /** The pose that drew it, while its motion is its own work's (not a talk, not a scene's motion); else null. */
+  pose: Pick<NpcPose, 'task' | 'place' | 'activity' | 'gait'> | null;
+}
+
 /** One person's figure: its root (placed and turned), its one skinned draw and the mixer that moves it. */
 export interface Figure {
   readonly id: NpcId;
@@ -176,6 +188,8 @@ interface LiveFigure extends Figure {
   readonly material: THREE.MeshPhysicalMaterial;
   /** The bones the proportions scale; null for a body with no Head bone. */
   readonly bones: ProportionBones | null;
+  /** Of those, the right Fist bone, which holds a tool (PersonHand); null for none. */
+  readonly fist: THREE.Bone | null;
   /** Its face; null for a body with no Head bone or no Face part, which keeps the model's own features. */
   readonly face: FaceOf | null;
   /** Its blink seed (blinkSeed). */
@@ -225,6 +239,11 @@ export class PeopleView extends THREE.Group {
   mixersStepped = 0;
   /** Every face, one instance each, CAST.length of them at most: kept from kit to kit, freed by dispose. */
   readonly faces: FaceLayer;
+  /**
+   * Each person's right hand, in CAST order, as the last update left it (PersonHand): the fist of a figure drawn and fully
+   * animated (within draw.animate: animTier's 'full'), with the pose it worked by; none for anyone else. Made once.
+   */
+  readonly hands: readonly PersonHand[] = CAST.map((): PersonHand => ({ fist: null, pose: null }));
   private kit: CharacterKit | null = null;
   private readonly figures = new Map<NpcId, LiveFigure>();
   /** The figures in CAST order, for the frame's loops (no iterator). */
@@ -299,7 +318,7 @@ export class PeopleView extends THREE.Group {
       this.add(root);
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
-        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
         stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0,
       };
       this.figures.set(def.id, f);
@@ -381,6 +400,7 @@ export class PeopleView extends THREE.Group {
     // R19: a chase camera no higher than HIDE_OVER_HEAD over a head passes through whoever it stands within hidePeople of.
     const reach2 = CONFIG.CHASE.hidePeople * CONFIG.CHASE.hidePeople;
     const cx = chaseAt === null ? 0 : chaseAt.x, cy = chaseAt === null ? Infinity : chaseAt.y, cz = chaseAt === null ? 0 : chaseAt.z;
+    this.emptyHands();
     let ranked = 0;
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
@@ -442,6 +462,12 @@ export class PeopleView extends THREE.Group {
         if (f.bones) applyProportions(f.bones);
       }
       f.shown = true;
+      // A tool shows only in a hand animated this frame, at the figure's own work (render/held).
+      if (how === 'full') {
+        const hand = this.hands[f.index];
+        hand.fist = f.fist;
+        hand.pose = talking || pose.motion !== undefined ? null : pose;
+      }
       if (f.rankedAt !== this.frame) {
         f.rankedAt = this.frame;
         this.ranked[ranked++] = f;
@@ -462,6 +488,7 @@ export class PeopleView extends THREE.Group {
     this.list.length = 0;
     this.figures.clear();
     this.ranked.fill(null);
+    this.emptyHands();
     this.freeRetired();
     this.faces.mesh.removeFromParent();
     this.faces.dispose();
@@ -551,6 +578,7 @@ export class PeopleView extends THREE.Group {
     this.list.length = 0;
     this.figures.clear();
     this.ranked.fill(null);
+    this.emptyHands(); // their fists go with them
     this.retiredAt = this.frame;
     this.kit = null;
   }
@@ -574,5 +602,14 @@ export class PeopleView extends THREE.Group {
   private hide(f: LiveFigure): void {
     f.root.visible = false;
     f.shown = false;
+  }
+
+  /** Every hand empty (PersonHand), until update fills those of this frame's fully animated figures. It makes nothing. */
+  private emptyHands(): void {
+    for (let i = 0; i < this.hands.length; i++) {
+      const hand = this.hands[i];
+      hand.fist = null;
+      hand.pose = null;
+    }
   }
 }

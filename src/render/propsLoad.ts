@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Aware } from './gfx/aware';
 import type { GraphicsValues } from './gfx/settings';
 import { KIT_SLICE_MS, yieldToBrowser, type YieldNow } from './kitLoad';
-import { ATLAS_GRID, decodePropsSteps, type PropId, type Props } from './propsFile';
+import { ATLAS_GRID, ROPE_CELL, decodePropsSteps, type PropId, type Props } from './propsFile';
 
 // The hand tools reach the page after its first frame: the one props file (render/propsFile) fetched as it is (it is
 // mostly JPEG, so the build does not gzip it), decoded in short steps with a turn for the browser each time KIT_SLICE_MS of
@@ -45,6 +45,9 @@ const sizeFor = (textures: GraphicsValues['textures']): AtlasPx => (textures ===
 
 /** What a block shows until its image has decoded, or if it never does: a neutral wood, never black. */
 const BLANK = '#8a7a66';
+
+/** The bell rope's colour, a warm hemp brown: the whole of ROPE_CELL, which no object is given, at either size. */
+export const ROPE_COLOUR = '#9a7a50';
 
 /**
  * Every tool's colour image in one texture, and the one material that draws them. The material exists at once, with a map
@@ -111,7 +114,10 @@ export class PropsAtlas implements Aware {
     console.warn(`[shiftwall] ${why}; the colours stay plain: ${messageOf(e)}`);
   }
 
-  /** An empty texture at the current size: a canvas filled with a neutral wood, or 1 x 1 where there is no canvas to be had. */
+  /**
+   * An empty texture at the current size: a canvas filled with a neutral wood and the rope's cell with the rope's colour,
+   * or 1 x 1 where there is no canvas to be had.
+   */
   private build(): THREE.Texture {
     this.gen++;
     this.canvas = this.ctx = null;
@@ -122,6 +128,9 @@ export class PropsAtlas implements Aware {
       if (ctx) {
         ctx.fillStyle = BLANK;
         ctx.fillRect(0, 0, this.px, this.px);
+        const s = this.px / ATLAS_GRID;
+        ctx.fillStyle = ROPE_COLOUR;
+        ctx.fillRect(ROPE_CELL[0] * s, ROPE_CELL[1] * s, s, s);
         this.canvas = canvas;
         this.ctx = ctx;
       } else {
@@ -179,10 +188,21 @@ function call(cb: Listener, l: { props: Props; atlas: PropsAtlas }): void {
   }
 }
 
-/** `cb` is called once when the props are loaded and their atlas built, or at once if they already are. It costs nothing per frame. */
-export function onProps(cb: Listener): void {
-  if (loaded) call(cb, loaded);
-  else listeners.push(cb);
+/**
+ * `cb` is called once when the props are loaded and their atlas built, or at once if they already are. It costs nothing
+ * per frame. Returns what takes `cb` off the list before then (a run disposed while the file is still coming, or after
+ * it failed, is not kept alive by its listener); after the call it does nothing.
+ */
+export function onProps(cb: Listener): () => void {
+  if (loaded) {
+    call(cb, loaded);
+    return () => {};
+  }
+  listeners.push(cb);
+  return () => {
+    const i = listeners.indexOf(cb);
+    if (i >= 0) listeners.splice(i, 1);
+  };
 }
 
 /**

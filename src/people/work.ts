@@ -8,10 +8,11 @@ import { wayBetween } from './walkGraph';
 // at things that stand in the base already. A farmer weeds a stretch of the first row, moves along it and round the
 // plot's corner; the cook goes between her window sill and her stores; the builder fetches from the woodpile and fits
 // at the workshop's front; the lookout walks a beat between the tower and the east gate and rings the bell from the
-// tower's door. Hands are empty (nothing new stands in the base for this), so every step is one that reads bare-handed.
-// A round is fitted into the time the stop has, whole steps only, so it starts at the stop's slot and is back on it as
-// the stop ends; the routine (people/routine poseAt) asks where its person is at a second of it. All of it is a pure
-// function of the stop and the time, as the routine is.
+// tower's door. Hands hold the tool of the job while working, and are empty otherwise (people/held heldByPerson, by the
+// task and the place: a farmer's hoe, a builder's hammer), so every step reads with that tool or bare-handed. A round is
+// fitted into the time the stop has, whole steps only, so it starts at the stop's slot and is back on it as the stop
+// ends; the routine (people/routine poseAt) asks where its person is at a second of it. All of it is a pure function of
+// the stop and the time, as the routine is.
 
 /** What someone's hands are at, standing at work; the figures play the motion of the same name (render/people). */
 export type Task = 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart' | 'rest';

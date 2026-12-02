@@ -46,6 +46,12 @@ export function atlasUv(t: number, at: number, span: number): number {
 
 export type Cell = readonly [col: number, row: number, span: 1 | 2];
 
+/**
+ * The atlas cell no object is given (scripts/bakeProps assignCells keeps it free): one flat rope colour (render/propsLoad
+ * paints it), which every uv of the bell rope points at (render/held), so the rope is one more instance of the tools' draw.
+ */
+export const ROPE_CELL: Cell = Object.freeze([7, 7, 1] as const);
+
 export interface PropEntry {
   id: PropId;
   cell: Cell;

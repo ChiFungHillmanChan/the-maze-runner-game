@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { beforeAll, expect, test } from 'vitest';
 import { PROPS_PATH, assignCells, bakedProps, parseCleanGlb } from '../../scripts/bakeProps';
-import { PROP_IDS, decodeProps, type Props } from '../../src/render/propsFile';
+import { PROP_IDS, ROPE_CELL, decodeProps, type Props } from '../../src/render/propsFile';
 import prompts from '../../scripts/props/prompts.json';
 
 // The committed props file (src/render/baked/props.bin) against the cleaned models (assets/props/clean): it is what they
@@ -90,6 +90,28 @@ test('cells go to the 2-blocks first, then the 1-blocks, first free block, row b
   expect([...assignCells(all.filter((a) => a.id === 'hoe' || a.id === 'bowl')).values()]).toEqual([[0, 0, 1], [1, 0, 1]]);
   // a full atlas is a clear error
   expect(() => assignCells(Array.from({ length: 17 }, () => ({ id: 'hoe' as const, span: 2 as const })))).toThrow(/atlas/);
+});
+
+test("the packer never gives an object the rope's cell [7, 7]: 63 single cells fit, the 64th does not, and no 2-block covers it", () => {
+  expect(ROPE_CELL).toEqual([7, 7, 1]);
+  // The map is by id, so a long list repeats the ids; each item still takes a cell of its own as it is placed.
+  const singles = (n: number) => () => assignCells(Array.from({ length: n }, (_, i) => ({ id: PROP_IDS[i % PROP_IDS.length], span: 1 as const })));
+  expect(singles(63)).not.toThrow(); // every cell but [7, 7]
+  expect(singles(64)).toThrow(/atlas/);
+  // The last of 63 distinct placements, read one id at a time: the 63rd single cell is [6, 7], the one before the rope's.
+  const last = (n: number) => assignCells(Array.from({ length: n }, (_, i) => ({ id: i === n - 1 ? 'log' as const : 'hoe' as const, span: 1 as const }))).get('log');
+  expect(last(63)).toEqual([6, 7, 1]);
+  expect(last(56)).toEqual([7, 6, 1]);
+  // 2-blocks: 15 fit (rows 0-5, and the left six columns of rows 6-7), the 16th would cover [7, 7].
+  const twos = (n: number) => () => assignCells(Array.from({ length: n }, () => ({ id: 'log' as const, span: 2 as const })));
+  expect(twos(15)).not.toThrow();
+  expect(twos(16)).toThrow(/atlas/);
+  // And with the real objects, none is at [7, 7].
+  const all = assignCells(prompts.map((p) => ({ id: p.id as (typeof PROP_IDS)[number], span: p.cell as 1 | 2 })));
+  for (const [id, [col, row, span]] of all) {
+    const covers = col <= ROPE_CELL[0] && ROPE_CELL[0] < col + span && row <= ROPE_CELL[1] && ROPE_CELL[1] < row + span;
+    expect(covers, id).toBe(false);
+  }
 });
 
 // ——— The clean model reader on small synthetic models ———

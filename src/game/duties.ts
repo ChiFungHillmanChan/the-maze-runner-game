@@ -77,9 +77,10 @@ export const STEP_TOOLS: Readonly<Record<TaskId, readonly (Tool | null)[]>> = {
 
 /**
  * What your own body does at each task's steps, in step order (render/playerFigure PlayerWork): the motion the people
- * do the same work with, empty-handed. Bent to the soil for digging, sowing, watering and picking; the fist knocking
- * home for chopping, splitting and hammering; hands at a sill for the rest; and a carry's taking up and setting down
- * is gather, one go of it.
+ * do the same work with. Hands hold the tool of the job while working, and are empty otherwise (people/held
+ * heldByPlayer gives each step's tool, render/held puts it in your fist). Bent to the soil for digging, sowing, watering
+ * and picking; the fist knocking home for chopping, splitting and hammering; hands at a sill for the rest; and a carry's
+ * taking up and setting down is gather, one go of it.
  */
 export const STEP_WORK: Readonly<Record<TaskId, readonly PlayerWork[]>> = {
   'farm.till': ['tend'], 'farm.plant': ['gather', 'tend', 'gather'], 'farm.water': ['gather', 'tend'], 'farm.harvest': ['tend', 'gather'],
@@ -201,6 +202,9 @@ export class DutySystem implements RunSystem {
    * toward its count, 0 to 1.
    */
   private work: PlayerWork | null = null;
+  /** The task and step that work was last done at (workTask, workStep): what your hand holds for it (render/held). */
+  private taskWorked: TaskId | null = null;
+  private stepWorked = 0;
   private workHow: Gesture = 'tap';
   private workUntil = 0;
   private workFrom = 0;
@@ -345,6 +349,19 @@ export class DutySystem implements RunSystem {
   }
 
   /**
+   * The task whose step the work your body shows was done at (working), and that step's index in it: your hand holds
+   * that step's tool (people/held heldByPlayer, render/held), through the work's tail too, after the step has counted
+   * out and the task moved on. Null before any work, and with no work shown they are not read (heldByPlayer's work is null).
+   */
+  get workTask(): TaskId | null {
+    return this.taskWorked;
+  }
+
+  get workStep(): number {
+    return this.stepWorked;
+  }
+
+  /**
    * What your body shows of this frame's step result `r`, heard at step `index` of `run` at `station` (see working
    * and workTime). A spell of work goes on while the same motion is done by the same gesture and has not stopped;
    * anything else begins one. `felled` is the trees down before the frame counted.
@@ -365,6 +382,8 @@ export class DutySystem implements RunSystem {
       }
     }
     if (!acted) return;
+    this.taskWorked = run.def.id;
+    this.stepWorked = index;
     if (!going) {
       this.work = motion;
       this.workHow = how;

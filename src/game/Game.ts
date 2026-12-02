@@ -29,8 +29,10 @@ import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
+import { HeldThings } from '../render/held';
 import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
+import { onProps } from '../render/propsLoad';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
@@ -279,6 +281,13 @@ export class Game {
    * world's origin, and shown only while third person draws with the camera out of the head (ChaseRig.bodyShown).
    */
   readonly you: PlayerFigure;
+  /**
+   * The tools in hand (render/held): the people's and yours, one draw. In the scene only once the props file has come and
+   * the root hears its atlas; placed each frame after both figures' mixers, before the draw.
+   */
+  private readonly heldThings: HeldThings;
+  /** Takes the run's props listener off the list (render/propsLoad onProps): a run freed before the file comes. */
+  private dropProps: () => void = () => {};
   /** Whether the last step walked (a move asked for and let through), and the way: the player's yaw turned by the move's angle. */
   private walking = false;
   private walkYaw = 0;
@@ -508,6 +517,16 @@ export class Game {
       // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
       this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
       run.duties = this.duties; // the Today card reads the day's duty and the task running
+      // The tools in hand: the people's from their view's hands, yours from your figure and the duty's step. When the props
+      // file has come (at once, if a run before this one had it), arrive marks the root as hearing the atlas, and only then
+      // does the root join the scene: the scene hears an aware thing as it joins (gfx/aware), and tells it the graphics in
+      // force. Nothing shows until the compile it asks for has built the batch's programs.
+      this.heldThings = new HeldThings(this.peopleSystem.view, this.you, this.duties);
+      this.dropProps = onProps((props, atlas) => {
+        if (!this.heldThings.arrive(props, atlas)) return;
+        this.view.scene.add(this.heldThings.root);
+        this.heldThings.holdUntil(this.compileAll());
+      });
       const life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
@@ -565,6 +584,11 @@ export class Game {
           () => this.input?.dispose(),
           () => this.control?.dispose(),
           () => this.peopleSystem?.dispose(),
+          () => {
+            this.dropProps();
+            this.heldThings?.root.removeFromParent();
+            this.heldThings?.dispose(); // done: a props file landing later builds nothing
+          },
           () => this.ui?.dispose(),
           () => {
             this.trail?.root.removeFromParent();
@@ -658,6 +682,13 @@ export class Game {
         // Out of the scene first, as the people's figures: the scene's disposal would free the kit's shared buffers.
         this.you.removeFromParent();
         this.you.dispose();
+      },
+      () => {
+        // Out of the scene first too: the scene's disposal would free the props' geometries and the atlas, which the
+        // session keeps for the next run. A props file landing later builds nothing.
+        this.dropProps();
+        this.heldThings.root.removeFromParent();
+        this.heldThings.dispose();
       },
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
@@ -1249,6 +1280,9 @@ export class Game {
     // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
     this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex());
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
+    // The tools in hand, at the fists as this frame's mixers and proportions left them: yours above, the people's in
+    // their draw. None in first person (your body is not shown) nor in a hand that is not fully animated.
+    this.heldThings.update();
     this.view.draw();
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.

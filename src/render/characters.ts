@@ -10,10 +10,11 @@ import { codeClip, finish, type CodeClipName, type Steps } from './clips';
 // time (npm run bake:kit, scripts/bakeKit.ts); the page loads what that wrote (render/kitLoad).
 
 /**
- * What a figure can be doing. Every animation goes through CLIP_NAMES. The last seven are work, done with empty hands
- * at something that stands in the base: tend (hands at the ground, weeding a row or bent over someone lying), gather
- * (picking a thing up and holding it), bench (hands on a surface at the bottom of the chest), pound (the fist as a
- * mallet), scan (looking round), ring (pulling a bell rope that hangs in front) and chart (writing on a wall board).
+ * What a figure can be doing. Every animation goes through CLIP_NAMES. The last seven are work at something that stands
+ * in the base; hands hold the tool of the job while working, and are empty otherwise (render/held puts the tool in the
+ * right fist): tend (hands at the ground, weeding a row or bent over someone lying), gather (picking a thing up and
+ * holding it), bench (hands on a surface at the bottom of the chest), pound (the fist as a mallet), scan (looking round),
+ * ring (pulling a bell rope that hangs in front) and chart (writing on a wall board).
  */
 export type Motion =
   | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'carry' | 'sit' | 'lie' | 'hurt' | 'pickUp'
@@ -120,6 +121,13 @@ export interface ProportionBones {
 
 /** The Fist bones' names, as the option-4 mockup lists them: three's loader keeps the dot in some and drops it from others. */
 const FIST_BONES: readonly string[] = ['FistL', 'FistR', 'Fist.L', 'Fist.R'];
+/** The right one's, of those: the hand that holds a tool (render/held). */
+const RIGHT_FIST: readonly string[] = ['FistR', 'Fist.R'];
+
+/** The right Fist bone of a person's proportion bones (proportionBones), or null for none: found once, when the figure is made. */
+export function rightFist(b: ProportionBones | null): THREE.Bone | null {
+  return b?.fists.find((f) => RIGHT_FIST.includes(f.name)) ?? null;
+}
 
 /**
  * The bones of `person` the proportions scale: its Head bone and every Fist bone (FIST_BONES). Found once, when the

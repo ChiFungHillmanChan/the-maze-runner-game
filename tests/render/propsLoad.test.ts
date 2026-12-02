@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { decodeProps } from '../../src/render/propsFile';
+import { ROPE_CELL, decodeProps } from '../../src/render/propsFile';
 import { KIT_SLICE_MS } from '../../src/render/kitLoad';
-import { PropsAtlas, loadProps } from '../../src/render/propsLoad';
+import { PropsAtlas, ROPE_COLOUR, loadProps } from '../../src/render/propsLoad';
 import { codeOnly } from '../codeOnly';
 
 // The hand tools load after the first frame: one raw fetch (the file is mostly JPEG, so it is not gzipped), the decode in
@@ -102,6 +102,7 @@ test('main starts the props only after the first frame, from an animation-frame 
 function fakePage(opts: { fail?: (n: number) => boolean; hold?: boolean; noContext?: boolean; drawThrows?: boolean } = {}) {
   const canvases: { width: number; height: number }[] = [];
   const draws: { canvas: number; args: unknown[] }[] = [];
+  const fills: { canvas: number; style: string; args: number[] }[] = [];
   const bitmaps: { n: number; closed: number }[] = [];
   const pending: (() => void)[] = [];
   vi.stubGlobal('document', {
@@ -109,7 +110,7 @@ function fakePage(opts: { fail?: (n: number) => boolean; hold?: boolean; noConte
       const id = canvases.length;
       const ctx = {
         drawImage: (...args: unknown[]) => { if (opts.drawThrows) throw new Error('draw failed'); draws.push({ canvas: id, args }); },
-        fillRect: () => {},
+        fillRect: (...args: number[]) => void fills.push({ canvas: id, style: ctx.fillStyle, args }),
         fillStyle: '',
       };
       const canvas = { width: 0, height: 0, getContext: () => (opts.noContext ? null : ctx) };
@@ -130,7 +131,7 @@ function fakePage(opts: { fail?: (n: number) => boolean; hold?: boolean; noConte
       if (opts.hold) pending.push(settle); else settle();
     });
   });
-  return { canvases, draws, bitmaps, decodes: () => decodes, release: () => pending.splice(0).forEach((f) => f()) };
+  return { canvases, draws, fills, bitmaps, decodes: () => decodes, release: () => pending.splice(0).forEach((f) => f()) };
 }
 
 const props = () => decodeProps(new Uint8Array(committed()));
@@ -167,6 +168,30 @@ test('the atlas is 1024 on Low and 2048 above, rebuilt on a change, the old text
   expect(material.map).not.toBe(second);
   expect(material.map!.image).toBe(page.canvases[2]);
   expect(atlas.material).toBe(material);
+});
+
+test("the rope's cell [7, 7] is painted one flat rope colour at both sizes, over the blank, and no image is drawn there", async () => {
+  const page = fakePage();
+  const p = props();
+  const atlas = new PropsAtlas(p, 'high');
+  atlas.graphics(values('low'));
+  await flush();
+  for (const [canvas, px] of [[0, 2048], [1, 1024]] as const) {
+    const s = px / 8;
+    const fills = page.fills.filter((f) => f.canvas === canvas);
+    expect(fills.map((f) => f.args), `${px}`).toEqual([[0, 0, px, px], [ROPE_CELL[0] * s, ROPE_CELL[1] * s, s, s]]);
+    expect(fills[1].style).toBe(ROPE_COLOUR);
+    expect(fills[1].style).not.toBe(fills[0].style);
+  }
+  expect(ROPE_COLOUR).toMatch(/^#[0-9a-f]{6}$/);
+  // A warm hemp brown: red over green over blue, and mid-dark.
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(ROPE_COLOUR.slice(i, i + 2), 16));
+  expect(r).toBeGreaterThan(g);
+  expect(g).toBeGreaterThan(b);
+  expect((r + g + b) / 3).toBeGreaterThan(70);
+  expect((r + g + b) / 3).toBeLessThan(170);
+  // No object's block is the rope's: its image never lands there.
+  for (const e of p.entries) expect([e.cell[0], e.cell[1]], e.id).not.toEqual([ROPE_CELL[0], ROPE_CELL[1]]);
 });
 
 test('the atlas starts at the size it is asked for, and the texture follows glTF: flipY off, sRGB', () => {
@@ -324,6 +349,23 @@ test('importing the module fetches nothing; listeners are called once on load, a
   await m.startProps('/p.bin', () => 'high', async () => {}); // a second start is the same load
   expect(fetched).toEqual(['/p.bin']);
   expect(early).toHaveBeenCalledTimes(1);
+});
+
+test('a listener taken off before the load is not called (a run freed while the file comes); taking it off after does nothing', async () => {
+  vi.resetModules();
+  const m = await import('../../src/render/propsLoad');
+  const gone = vi.fn(), kept = vi.fn();
+  const drop = m.onProps(gone);
+  m.onProps(kept);
+  drop();
+  drop(); // twice is harmless
+  await m.startProps('/p.bin', () => 'high', async () => {});
+  expect(gone).not.toHaveBeenCalled();
+  expect(kept).toHaveBeenCalledTimes(1);
+  const late = vi.fn();
+  const dropLate = m.onProps(late);
+  expect(late).toHaveBeenCalledTimes(1);
+  expect(() => dropLate()).not.toThrow();
 });
 
 test('a listener that throws does not stop the others or the game', async () => {

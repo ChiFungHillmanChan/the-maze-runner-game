@@ -5,8 +5,9 @@ import * as THREE from 'three';
 // them (the pack's UpperArm.L is UpperArmL).
 
 /**
- * The work motions: empty hands at a job, at something that already stands in the base. tend and gather bend to the
- * ground as the pack's PickUp does; the rest stand, over Idle.
+ * The work motions: hands at a job, at something that already stands in the base. Hands hold the tool of the job while
+ * working, and are empty otherwise (render/held puts it in the right fist). tend and gather bend to the ground as the
+ * pack's PickUp does; the rest stand, over Idle.
  */
 export type WorkClipName = 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart';
 
