@@ -17,10 +17,14 @@ type Rgb = readonly [number, number, number];
 /** The block under a point of a course of stones: its distances to its four sides (metres), its ids, its row and its place. */
 export interface Block { dx0: number; dx1: number; dy0: number; dy1: number; ids: readonly number[]; r: number; j: number }
 
-/** Finds the block under (X, Y) metres, writing it into `c`; `ys` are the courses' bounds up the copy, from 0 to M. */
+/** One course: its blocks' bounds along the copy (from 0 to M), and the slide it is laid with. */
+export interface CourseRow { readonly xs: readonly number[]; readonly off: number }
+
+/** Finds the block under (X, Y) metres, writing it into `c`; `ys` are the courses' bounds up the copy, from 0 to M, `rows` the courses' own. */
 export interface Courses {
   (X: number, Y: number, c: Block): void;
   readonly ys: readonly number[];
+  readonly rows: readonly CourseRow[];
 }
 
 /**
@@ -66,7 +70,7 @@ export function courses(R: () => number, M: number, n: number, hMin: number, hVa
     c.r = r;
     c.j = j;
   };
-  return Object.assign(find, { ys });
+  return Object.assign(find, { ys, rows: rows.map(({ xs, off }) => ({ xs, off })) });
 }
 
 const block = (): Block => ({ dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0], r: 0, j: 0 });
@@ -275,6 +279,8 @@ export function detailPainter(seed: number): TexelPainter {
 
 /** The seed the wall is painted with (the mockup's). */
 const WALL_SEED = 2;
+/** The wall painter's own courses, rows and all: the stone's far tone (stone.ts) finds the painted block in these. */
+export const WALL_GRID: Courses = wallCourses(WALL_SEED);
 /** How far a bed joint reaches into the course either side of its line, at most (the wall's jw is 0.0055–0.0085 m). */
 const BED_JOINT = 0.01;
 
@@ -283,7 +289,7 @@ const BED_JOINT = 0.01;
  * courses. A cap's or a plinth's faces show this band of the wall set, so they wear one whole course and no joint (M2).
  */
 export const WALL_COURSE: { readonly lo: number; readonly hi: number } = (() => {
-  const { ys } = wallCourses(WALL_SEED);
+  const { ys } = WALL_GRID;
   let tallest = 0;
   for (let r = 1; r < ys.length - 1; r++) if (ys[r + 1] - ys[r] > ys[tallest + 1] - ys[tallest]) tallest = r;
   return Object.freeze({ lo: ys[tallest] + BED_JOINT, hi: ys[tallest + 1] - BED_JOINT });

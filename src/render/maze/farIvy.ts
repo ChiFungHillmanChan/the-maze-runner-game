@@ -60,11 +60,12 @@ const CURTAIN_CARD = 'mazeivycurtain';
 /**
  * How far the ivy on `face` (cell · 4 + its side, N, E, S, W) drops from under the coping (`hanging`, IVY_DROP) or climbs
  * from the foot (IVY_CLIMB), in metres, on the run of `seed`: a hash of the face and the seed, no stream (M10). It is the
- * layout's ivyReach, the reach the near leaves on that face hang to, so curtain and leaves agree.
+ * layout's ivyReach, which the near leaves hang to wherever they are drawn, so curtain and leaves agree. On a Yard face
+ * (`yard`) it reaches further (YARD_IVY_DROP, YARD_IVY_CLIMB); the near kit fills no Yard cell, so no leaf has to agree there.
  * Not to be confused with pure/layout.ts's `ivyReach(seed, cell, side, hanging)`, which this wraps: here the face comes first.
  */
-export function ivyReach(face: number, hanging: boolean, seed: number): number {
-  return layoutReach(seed, Math.floor(face / 4), DIRS[((face % 4) + 4) % 4], hanging);
+export function ivyReach(face: number, hanging: boolean, seed: number, yard = false): number {
+  return layoutReach(seed, Math.floor(face / 4), DIRS[((face % 4) + 4) % 4], hanging, yard);
 }
 
 /** The curtain's card: cardGeo(true), 1 m wide, hanging 1 m from its top edge (v 0 there, the texture's row 0). */
@@ -90,7 +91,7 @@ export function placeCurtain(f: IvyFace, seed: number, o: THREE.Object3D): void 
   const out = FACE - (f.hanging ? HANG_OFF : CLIMB_OFF);
   o.position.set(c.x + ux * out + (alongX ? f.slide : 0), f.hanging ? CONFIG.WALL_H - CAP_H : 0, c.z + uz * out + (alongX ? 0 : f.slide));
   o.rotation.set(0, Math.atan2(-ux, -uz), f.hanging ? 0 : Math.PI); // facing into the cell; a climbing one turned over
-  o.scale.set(IVY_W * f.scale, ivyReach(f.cell * 4 + DIRS.indexOf(f.side), f.hanging, seed), 1);
+  o.scale.set(IVY_W * f.scale, ivyReach(f.cell * 4 + DIRS.indexOf(f.side), f.hanging, seed, f.yard === true), 1);
 }
 
 /** `src` with its first `needle` replaced by `by`; throws, naming it, when the needle is not there. */

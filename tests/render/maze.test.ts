@@ -11,18 +11,18 @@ import { rngFor } from '../../src/core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
 import { edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../../src/core/wallBoxes';
-import { chunkOfPoint } from '../../src/render/chunks';
+import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
 import { MAZE_SETS } from '../../src/render/gfx/paint/mazeSets';
 import type { TexelSet } from '../../src/render/gfx/paint/pbr';
 import { DRAWN_SETS, MAZE_DRAWN_SETS } from '../../src/render/gfx/paint/sets';
 import { PAINT_FLAT } from '../../src/render/gfx/painters';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
-import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
+import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, ivyFacesOf, openExitWall, vaultGlyphGlow, wallShade, YARD_IVY } from '../../src/render/maze';
 import { MAZE_ADDED_CALLS_HIGH } from '../../src/render/maze/compose';
 import { IVY_W as FAR_IVY_W, ivyReach } from '../../src/render/maze/farIvy';
 import { NEAR_MESH } from '../../src/render/maze/nearDetail';
 import { KIT_KINDS, LEAF_BOX, OPEN_CLEAR, PLANT_REACH, PLANT_TOP, ROCK_REACH, TUFT_REACH, type KitKind } from '../../src/render/maze/pure/kit';
-import { mazeLayout, type IvyFace } from '../../src/render/maze/pure/layout';
+import { IVY_REACH, bareOn, mazeLayout, type IvyFace } from '../../src/render/maze/pure/layout';
 import { stoneTint, type Rgb } from '../../src/render/maze/pure/shade';
 import { CAP_H, PLINTH_H, PLINTH_OUT } from '../../src/render/maze/shapes';
 import { EXIT_DOOR } from '../../src/render/props';
@@ -777,8 +777,35 @@ function todaysIvy(world: World): (IvyFace & { readonly s: number })[] {
   });
 }
 
+/** The faces `ivyFacesOf` is given, as buildMazeMeshes builds them. */
+const fixedEdgesOf = (world: World): number[] => {
+  const out: number[] = [];
+  for (let e = 0; e < world.fixed.length; e++) if (world.fixed[e] === 1) out.push(e);
+  return out;
+};
+const boundarySidesOf = (): { cell: number; side: Dir }[] => {
+  const out: { cell: number; side: Dir }[] = [];
+  for (let c = 0; c < CELL_COUNT; c++) for (const d of DIRS) if (edgeOfSide(c, d) < 0) out.push({ cell: c, side: d });
+  return out;
+};
+/** Every face a curtain could stand on: each side of a wall that never moves, and the boundary's. */
+function candidateFaces(world: World): { cell: number; side: Dir }[] {
+  const faces: { cell: number; side: Dir }[] = [];
+  for (const e of fixedEdgesOf(world)) {
+    const [a, b] = edgeCells(e), v = edgeIsVertical(e);
+    faces.push({ cell: a, side: v ? 'E' : 'S' }, { cell: b, side: v ? 'W' : 'N' });
+  }
+  return faces.concat(boundarySidesOf());
+}
+
 describe('the far ivy (M10)', () => {
   const today = todaysIvy(w);
+  const faces = ivyFacesOf(w, fixedEdgesOf(w), boundarySidesOf());
+  const key = (f: { cell: number; side: Dir }): string => `${f.cell}${f.side}`;
+  const bare = mazeLayout(w, []);
+  const bareFace = (f: { cell: number; side: Dir }): boolean => { const [x, y] = cellXY(f.cell); return bareOn(bare, x, y, f.side); };
+  const yardFaces = candidateFaces(w).filter((f) => isYard(f.cell));
+  const reserved = new Set([...w.pages, ...w.hideSpots, w.exit].map(key));
 
   test('today\'s draws, as recorded from 9c503cd\'s buildIvy for this world', () => {
     // Recorded against that build's instances (each face's slide, width and hang matched to 1e-4) before the swap.
@@ -788,7 +815,7 @@ describe('the far ivy (M10)', () => {
   });
 
   test('ivy hangs where it hung: the same faces, slides and widths, as far as its face drops or climbs, as curtains', () => {
-    const want = new Map(today.map((f) => [`${f.cell}${f.side}`, f]));
+    const want = new Map(faces.map((f) => [`${f.cell}${f.side}`, f]));
     const mat = new THREE.Matrix4(), e = mat.elements, seen = new Set<string>();
     for (const mesh of m.ivy) {
       expect((mesh.material as THREE.Material).customProgramCacheKey(), mesh.name).toContain('curtain');
@@ -801,20 +828,60 @@ describe('the far ivy (M10)', () => {
         const f = want.get(`${cell}${side}`)!, key = `${cell}${side}`;
         expect(f, key).toBeDefined();
         seen.add(key);
-        expect(Math.hypot(e[0], e[1], e[2]), key).toBeCloseTo(IVY_W * f.s, 4);          // the width (F-21): IVY_W · s
+        expect(Math.hypot(e[0], e[1], e[2]), key).toBeCloseTo(IVY_W * f.scale, 4);          // the width (F-21): IVY_W · s
         expect(alongX ? x - c.x : z - c.z, key).toBeCloseTo(f.slide, 4);                 // the slide along the face
         expect(e[5] > 0, key).toBe(f.hanging);                                           // a climbing curtain is turned over
-        expect(Math.hypot(e[4], e[5], e[6]), key).toBeCloseTo(ivyReach(cell * 4 + DIRS.indexOf(side), f.hanging, w.seed), 4);
+        expect(Math.hypot(e[4], e[5], e[6]), key).toBeCloseTo(ivyReach(cell * 4 + DIRS.indexOf(side), f.hanging, w.seed, f.yard === true), 4);
         expect(y, key).toBeCloseTo(f.hanging ? CONFIG.WALL_H - CAP_H : 0, 5);            // from under the coping, or from the foot
         expect(Math.abs(across), key).toBeLessThan(FACE);                               // in front of the face it clothes
         expect(Math.abs(across), key).toBeGreaterThan(FACE - 0.15);
       }
     }
-    expect(seen.size).toBe(today.length);
+    expect(seen.size).toBe(faces.length);
+  });
+
+  test("every face outside the Yard wears today's ivy, draw for draw (M10)", () => {
+    const got = new Map(faces.map((f) => [key(f), f]));
+    const outside = today.filter((f) => !isYard(f.cell));
+    for (const t of outside) {
+      const f = got.get(key(t))!;
+      expect(f, key(t)).toBeDefined();
+      expect(f.hanging).toBe(t.hanging); expect(f.slide).toBe(t.slide); expect(f.scale).toBe(t.s);
+      expect(f.yard, key(t)).toBeUndefined();
+    }
+    expect(faces.filter((f) => !isYard(f.cell))).toHaveLength(outside.length);
+  });
+
+  test("the faces looking into the base wear more ivy, fuller and longer, by the seed's hash and not the stream", () => {
+    expect(yardFaces).toHaveLength(136);
+    const clothed = faces.filter((f) => isYard(f.cell));
+    expect(clothed.length / yardFaces.length).toBeGreaterThan(0.45);
+    expect(clothed.length / yardFaces.length).toBeLessThan(0.7);
+    expect(YARD_IVY).toEqual({ share: 0.55, scale: [1.1, 1.3] });
+    for (const f of clothed) {
+      expect(f.yard, key(f)).toBe(true);
+      expect(f.scale).toBeGreaterThanOrEqual(1.1); expect(f.scale).toBeLessThanOrEqual(1.3);
+      expect(Math.abs(f.slide) + (IVY_W * f.scale) / 2, key(f)).toBeLessThanOrEqual(IVY_REACH + 1e-9);
+      expect(reserved.has(key(f)), key(f)).toBe(false); // no page, hide spot or exit face is clothed
+    }
+    // Today's Yard faces are all still clothed, hanging as they did.
+    const got = new Map(faces.map((f) => [key(f), f]));
+    for (const t of today.filter((f) => isYard(f.cell))) expect(got.get(key(t))!.hanging, key(t)).toBe(t.hanging);
+    // A face the layout keeps bare (a landmark's, a lock's, a door's) gets no ADDED ivy: only today's stream picks may sit on one.
+    const todays = new Set(today.map(key));
+    for (const f of clothed) if (!todays.has(key(f))) expect(bareFace(f), `added ${key(f)}`).toBe(false);
+    expect(clothed.length).toBeGreaterThan(today.filter((f) => isYard(f.cell)).length); // more, not the same
+    expect(ivyFacesOf(w, fixedEdgesOf(w), boundarySidesOf())).toEqual(faces);
+  });
+
+  test('no new draw: every Yard curtain is in a chunk that held one already', () => {
+    const chunks = new Set(faces.map((f) => chunkOfCell(f.cell))), before = new Set(today.map((f) => chunkOfCell(f.cell)));
+    expect(chunks).toEqual(before);
+    expect(m.ivy.length).toBe(before.size);
   });
 
   test('the layout map holds the same ivy, a byte a side, so the near leaves hang on the curtains', () => {
-    const n = CONFIG.GRID, map = layoutMap(m), want = mazeLayout(w, today).ivy, got = (map.image.data as Uint8Array).subarray(n * n * 4);
+    const n = CONFIG.GRID, map = layoutMap(m), want = mazeLayout(w, faces).ivy, got = (map.image.data as Uint8Array).subarray(n * n * 4);
     expect(got.length).toBe(want.length);
     let differ = 0;
     for (let i = 0; i < want.length; i++) if (got[i] !== want[i]) differ++;

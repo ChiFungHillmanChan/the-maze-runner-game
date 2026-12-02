@@ -24,8 +24,13 @@ const DIST_CAP = 2;
 const FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
 const OUTER = (CONFIG.CELL + CONFIG.WALL_T) / 2;
 
-/** One face's ivy, as `buildIvy` draws it. `scale` is not written to the map: the curtain's width comes from the face's own draws. */
-export interface IvyFace { readonly cell: number; readonly side: Dir; readonly hanging: boolean; readonly slide: number; readonly scale: number }
+/**
+ * One face's ivy, as `buildIvy` draws it. `scale` is not written to the map: the curtain's width comes from the face's own draws.
+ * `yard` is true on a face whose cell is in the Yard: it looks into the base, and its curtain reaches further (YARD_IVY_DROP).
+ */
+export interface IvyFace {
+  readonly cell: number; readonly side: Dir; readonly hanging: boolean; readonly slide: number; readonly scale: number; readonly yard?: boolean;
+}
 
 export interface MazeLayout {
   /** Cells a side. */
@@ -58,23 +63,37 @@ const hash2 = (a: number, b: number): number => mix(mix(a ^ 0x9e3779b9) + (b | 0
 /** The face of a cell's side, as one number. */
 const faceOf = (cell: number, side: Dir): number => cell * 4 + DIRS.indexOf(side);
 
+/** The salts of a face's own draws: its hang reach and climb reach (today's), and the Yard's pick, scale, hang and slide. */
+export const FACE_SALT = { hang: 1, climb: 2, yardPick: 3, yardScale: 4, yardHang: 5, yardSlide: 6 } as const;
+
+/** A face's own draw, in [0, 1): a hash of the seed, the face (cell · 4 + side) and a salt. No stream: any order gives the same answer (M10). */
+export function faceDraw(seed: number, cell: number, side: Dir, salt: number): number {
+  return hash2(hash2(seed, faceOf(cell, side)), salt) / 4294967296;
+}
+
+/** The reach of ivy on a face that looks into the Yard: it drops (hanging) or climbs further than today's 14 to 29 m and 3 to 9 m. */
+export const YARD_IVY_DROP = [22, 29] as const, YARD_IVY_CLIMB = [6, 12] as const;
+
 /**
  * How far the ivy on a face drops from the wall's top (hanging, 14 to 29 m) or climbs from its foot (3 to 9 m): a hash of the
  * face (cell · 4 + side) and the seed. There is no stream, so asking for any face in any order gives the same answer (M10).
+ * On a face that looks into the Yard (`yard`) the same draw maps into YARD_IVY_DROP (22 to 29 m) or YARD_IVY_CLIMB (6 to 12 m).
  */
-export function ivyReach(seed: number, cell: number, side: Dir, hanging: boolean): number {
-  ivyReachInto(REACH_ONE, 0, seed, cell, side, hanging);
+export function ivyReach(seed: number, cell: number, side: Dir, hanging: boolean, yard = false): number {
+  ivyReachInto(REACH_ONE, 0, seed, cell, side, hanging, yard);
   return REACH_ONE[0];
 }
 const REACH_ONE = new Float64Array(1);
 
 /**
  * ivyReach, written into `out[i]`: a number handed back from a call V8 does not inline is boxed, made each time, and the
- * near detail's kit reads a reach for each face of each cell it fills (task alloc). This one hands back nothing.
+ * near detail's kit reads a reach for each face of each cell it fills (task alloc). This one hands back nothing, so it keeps
+ * the hash written out (faceDraw's, with the hang or climb salt) rather than call it. The kit never fills a Yard cell.
  */
-export function ivyReachInto(out: Float64Array, i: number, seed: number, cell: number, side: Dir, hanging: boolean): void {
-  const u = hash2(hash2(seed, faceOf(cell, side)), hanging ? 1 : 2) / 4294967296; // [0, 1)
-  out[i] = hanging ? 14 + u * 15 : 3 + u * 6;
+export function ivyReachInto(out: Float64Array, i: number, seed: number, cell: number, side: Dir, hanging: boolean, yard = false): void {
+  const u = hash2(hash2(seed, faceOf(cell, side)), hanging ? FACE_SALT.hang : FACE_SALT.climb) / 4294967296; // [0, 1)
+  if (yard) out[i] = hanging ? YARD_IVY_DROP[0] + u * (YARD_IVY_DROP[1] - YARD_IVY_DROP[0]) : YARD_IVY_CLIMB[0] + u * (YARD_IVY_CLIMB[1] - YARD_IVY_CLIMB[0]);
+  else out[i] = hanging ? 14 + u * 15 : 3 + u * 6;
 }
 
 // ---- building ------------------------------------------------------------------------------------------------------
