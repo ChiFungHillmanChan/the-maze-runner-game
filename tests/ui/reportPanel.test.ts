@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import {
-  LINK_CUT, LINK_MAX, REPORT_COPIED, REPORT_MAX, REPORT_NOT_COPIED, REPORT_URL, ReportPanel, factRows, reportLink, reportText, reportTitle, type ReportFacts,
+  LINK_CUT, LINK_MAX, REPORT_COPIED, REPORT_LINE, REPORT_MAX, REPORT_NOT_COPIED, REPORT_OPENS_LINK, REPORT_URL, ReportPanel, factRows, reportLink, reportText, reportTitle,
+  type ReportFacts,
 } from '../../src/ui/reportPanel';
 
 // Report a Problem's text and link, which are pure: what goes with a report, and how it reaches GitHub.
@@ -224,15 +225,22 @@ test('Escape closes the panel wherever the focus is, Back does too, and the focu
   expect(p.doc.activeElement).toBeNull();
 });
 
-test('Open on GitHub hands over the link for what is written, and the words stay for a second look', () => {
+test('with the repository private the panel offers Copy report alone, first, and says nothing of GitHub', () => {
+  // Its issue page answers a player with a 404 (the repository went private), so the panel has no link to open.
+  expect(REPORT_OPENS_LINK).toBe(false);
   const p = panel();
   p.open();
+  const buttons = p.root.all().filter((e) => e.tag === 'button');
+  expect(buttons.map((b) => b.textContent)).toEqual(['Copy report', 'Back']);
+  expect(p.button('Copy report').has('menu-primary')).toBe(true);
+  expect(REPORT_LINE).not.toMatch(/GitHub/);
+  expect(REPORT_LINE).toMatch(/copy the report/);
+  // The words stay for a second look.
   p.what.value = 'The gate stayed shut.';
-  p.button('Open on GitHub').click();
-  expect(p.opened).toEqual([reportLink('The gate stayed shut.', FACTS)]);
   p.report.hide();
   p.open();
   expect(p.what.value).toBe('The gate stayed shut.');
+  expect(p.opened).toEqual([]);
 });
 
 test('Copy report copies the whole report and says so; a refused copy shows it to select by hand', async () => {

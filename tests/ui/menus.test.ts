@@ -4,7 +4,7 @@ import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import { ENDINGS_KEY, EXPORT_KIND, LEGACY_SAVE_KEY, SETTINGS_KEY, slotKey, slotMarksKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TapAgain, TitleScreen, keyGroups,
+  ConfirmGate, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TITLE_TAG, TapAgain, TitleScreen, keyGroups,
   buildLine, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, sensitivityLabel,
   SETTINGS_TABS, slotLabel, titleEntries,
 } from '../../src/ui/menus';
@@ -318,6 +318,13 @@ test('a click on the title\'s picture, where nothing else is, pauses or plays th
   t.root.find((e) => e.has('menu-logo')).click();
   expect(toggle).toHaveBeenCalledTimes(1);
   toggle.mockRestore();
+});
+
+test("the line under the title's name is the beta's: the owner's line from the trailer, not the old story's six pages", () => {
+  expect(TITLE_TAG).toBe('Once it finds the way, the maze changes it.');
+  const t = title([null, null, null]);
+  const tags = t.root.all().filter((e) => e.has('menu-tag'));
+  expect(tags.map((e) => e.textContent)).toEqual([TITLE_TAG]);
 });
 
 test("the title's name is the game's, in two lines: THE MAZE OF over FORGOTTEN NAMES, and read aloud as written", () => {

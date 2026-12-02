@@ -20,6 +20,11 @@ export const GAME_NAME = 'The Maze of Forgotten Names';
 /** The name on the title, in two lines: a small first line over the large one. Together they are GAME_NAME in capitals. */
 export const LOGO_LEAD = 'THE MAZE OF';
 export const LOGO_NAME = 'FORGOTTEN NAMES';
+/**
+ * The line under the name. The owner's own words from the trailer's notes (2026-12-02), picked for the title that day:
+ * it keeps the maze in it and says what the beta is about, a test whose maze is patched whenever the bot finds a way.
+ */
+export const TITLE_TAG = 'Once it finds the way, the maze changes it.';
 
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
 /** New Game or Import on a slot that is not empty (a run, or one that can't be read) asks for a second tap, in the button itself. */
@@ -367,7 +372,7 @@ export class TitleScreen extends Layer {
     form.append(
       logo,
       this.marks.reinstalled,
-      el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
+      el(doc, 'p', 'menu-tag', TITLE_TAG),
       this.status,
       this.legacy,
       this.menu,
