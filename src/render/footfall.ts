@@ -7,21 +7,19 @@ import type * as THREE from 'three';
 // people near the eye that are fully animated (render/people); the game clears the ring once a frame and reads it.
 
 /** The motions whose feet come down as they go: the strides. */
-export type FootMotion = 'walk' | 'jog' | 'crouchWalk' | 'carry' | 'carryRun';
+export type FootMotion = 'walk' | 'jog' | 'crouchWalk';
 
 /**
  * Where in each stride's cycle (0–1 of its clip) each foot touches down: the left foot's, then the right's (feetOf's
  * order). Measured on the kit's skinned feet (tests/render/footfall: within 0.02 of where each body's foot meets the
  * ground on its way into its longest planted stretch, every body for the walk and the run, the player's two for the
- * rest). The carry gaits step as Walk and Run do; crouchWalk is Walk with the pelvis lowered. The Run's right foot meets
- * the ground at 0.19 and sinks through it to 0.32: it comes down at 0.19.
+ * crouch). crouchWalk is Walk with the pelvis lowered. The Run's right foot meets the ground at 0.19 and sinks through
+ * it to 0.32: it comes down at 0.19. Carrying, you walk and run as ever (R40): there is no carry stride.
  */
 export const FOOT_DOWN: Readonly<Record<FootMotion, readonly [number, number]>> = Object.freeze({
   walk: [0.567, 0.041],
   jog: [0.66, 0.19],
   crouchWalk: [0.57, 0.047],
-  carry: [0.567, 0.041],
-  carryRun: [0.66, 0.19],
 });
 
 /** One foot set down: where (the foot's place in the world, flat), at a run or not, and whose (−1: the player; else the person's place in CAST). */
@@ -91,18 +89,18 @@ export function phaseOf(a: THREE.AnimationAction): number {
 
 /** The stride `motion` is (FOOT_DOWN's), or null for a motion whose feet do not go over the ground. */
 export function paceOf(motion: string): FootMotion | null {
-  return motion === 'walk' || motion === 'jog' || motion === 'crouchWalk' || motion === 'carry' || motion === 'carryRun' ? motion : null;
+  return motion === 'walk' || motion === 'jog' || motion === 'crouchWalk' ? motion : null;
 }
 
 /**
  * Pushes into `ring` the feet of a figure whose stride `pace` went from phase `from` to `to` over this frame's mixer step:
- * each foot whose FOOT_DOWN it passed (crossed), at a run as `run` says (by default for the jog and carryRun: the
- * people's; yours is your sprint, R33), `who`'s, where that foot's bone is in the world (`feet`'s, or the figure's `root`
- * where the body has none), read into `at`. It makes nothing.
+ * each foot whose FOOT_DOWN it passed (crossed), at a run as `run` says (by default for the jog: the people's; yours
+ * is your sprint, R33), `who`'s, where that foot's bone is in the world (`feet`'s, or the figure's `root` where the
+ * body has none), read into `at`. It makes nothing.
  */
 export function putFeet(
   ring: FootRing, pace: FootMotion, from: number, to: number, feet: Feet, root: THREE.Object3D, who: number, at: THREE.Vector3,
-  run = pace === 'jog' || pace === 'carryRun',
+  run = pace === 'jog',
 ): void {
   const down = FOOT_DOWN[pace];
   for (let k = 0; k < 2; k++) {

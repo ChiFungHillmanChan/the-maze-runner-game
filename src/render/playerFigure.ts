@@ -41,8 +41,11 @@ export const PLAYER_IRIS = 0x3a2414;
 /** The body each pick at the start wears. */
 export const PLAYER_BODY: Readonly<Record<PlayerBody, BodyId>> = Object.freeze({ man: 'Casual_Male', woman: 'Casual_Female' });
 
-/** What the player's figure can be doing: carry and carryRun are the walk and the jog with something carried (R8). */
-export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'carry' | 'carryRun';
+/**
+ * What the player's figure can be doing. With a thing in hand it is the same (R40): you walk, jog and sprint as with none,
+ * and render/held hangs the thing in your fist through them.
+ */
+export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk';
 /**
  * A duty's work the figure can show (people/work's tasks of those names): bent to the ground, taking something up or
  * setting it down, hands at a sill, a headed tool struck down in both hands. Hands hold the tool of the job while working, and
@@ -57,12 +60,10 @@ export type Stride = Exclude<PlayerMotion, 'idle'>;
  * foot to stand still, measured on the kit with the people's proportions on (tests/render/gaitSpeed: the planted foot's
  * backward travel over its contact, the mean of the feet; the Run's right foot only dips through the ground and does
  * not count). The two bodies' speeds differ by under 5% (the woman's stride is 4 to 5% the longer), so these are their
- * mean. crouchWalk is Walk with the pelvis lowered (render/clips), so its feet go nearly as Walk's. The pack's
- * Walk_Carry and Run_Carry step as Walk and Run do (they move the arms, not the feet): measured, 1.006 and 1.052 m/s for
- * the man and the woman carrying at a walk, 2.470 and 2.583 running, the same to the millimetre a second as Walk and
- * Run, so the same switch parts them. tests/render/playerFigure measures the kit and pins these.
+ * mean. crouchWalk is Walk with the pelvis lowered (render/clips), so its feet go nearly as Walk's.
+ * tests/render/playerFigure measures the kit and pins these.
  */
-export const CLIP_SPEED: Readonly<Record<Stride, number>> = Object.freeze({ walk: 1.03, jog: 2.53, crouchWalk: 1.02, carry: 1.03, carryRun: 2.53 });
+export const CLIP_SPEED: Readonly<Record<Stride, number>> = Object.freeze({ walk: 1.03, jog: 2.53, crouchWalk: 1.02 });
 /** Under this flat ground speed (m/s) the body stands: idle, or a crouch held where it is. */
 export const STILL_SPEED = 0.3;
 /** The clips' playback rates are kept within these. */
@@ -100,10 +101,7 @@ const BLINK_SEED = hashKey('blink', 'you');
 /** The figure setKit built (buildFigure's), with the mixer and actions that move it. */
 interface Built extends DressedFigure {
   readonly mixer: THREE.AnimationMixer;
-  /**
-   * One action per motion, made once here, so a frame's change of motion makes none. A kit without the carry gaits'
-   * clips has the walk's and the jog's actions in their place: carrying, the body walks and jogs.
-   */
+  /** One action per motion, made once here, so a frame's change of motion makes none. */
   readonly actions: Readonly<Record<PlayerMotion, THREE.AnimationAction>>;
   /**
    * One action per work, made once here too: a round of the strokes of tend, bench and pound (people/work
@@ -119,8 +117,6 @@ interface Built extends DressedFigure {
   readonly fist: THREE.Bone | null;
   /** The Foot bones, where its steps fall (render/footfall feetOf). */
   readonly feet: Feet;
-  /** Each stride's feet by the clip that plays it (FOOT_DOWN's): carrying with no carry clips, the walk's and the jog's. */
-  readonly paces: Readonly<Record<Stride, FootMotion>>;
 }
 
 /**
@@ -206,11 +202,8 @@ export class PlayerFigure extends THREE.Group {
     // Its face is always fully in when shown (fade 1), so the model's own features stay folded away.
     setFaceHidden(dressed.material, dressed.face !== null);
     const mixer = new THREE.AnimationMixer(dressed.root);
-    const carry = kit.clips.get('carry'), carryRun = kit.clips.get('carryRun');
-    const walking = mixer.clipAction(walk), jogging = mixer.clipAction(jog);
     const actions = {
-      idle: mixer.clipAction(idle), walk: walking, jog: jogging, crouchWalk: mixer.clipAction(crouchWalk),
-      carry: carry ? mixer.clipAction(carry) : walking, carryRun: carryRun ? mixer.clipAction(carryRun) : jogging,
+      idle: mixer.clipAction(idle), walk: mixer.clipAction(walk), jog: mixer.clipAction(jog), crouchWalk: mixer.clipAction(crouchWalk),
     };
     const round = (task: StrokeTask): THREE.AnimationAction | null => {
       const clip = kit.clips.get(task), s = TASK_STROKES[task];
@@ -219,8 +212,7 @@ export class PlayerFigure extends THREE.Group {
     const gather = kit.clips.get('gather');
     const works = { tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound') };
     const all = [...new Set([...Object.values(actions), ...Object.values(works)])].filter((a): a is THREE.AnimationAction => a !== null);
-    const paces = { walk: 'walk', jog: 'jog', crouchWalk: 'crouchWalk', carry: carry ? 'carry' : 'walk', carryRun: carryRun ? 'carryRun' : 'jog' } as const;
-    this.built = { ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones), feet: feetOf(dressed.root), paces };
+    this.built = { ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones), feet: feetOf(dressed.root) };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
   }
 
@@ -242,15 +234,14 @@ export class PlayerFigure extends THREE.Group {
    * frame (M3). Its gait is still chosen every frame, so the frame the work is not named, or the body moves, the gait
    * playing takes over by its own rules: a whole-body work never slides over the ground, and a gap of a frame flashes
    * no step. A crouch waits for the work to end. A work the kit has no motion for plays the gait.
-   * `carrying` is something in your hand (game/duties DutySystem.carried, R8): the gait walks and runs with the carry
-   * gaits then (playerGait), by the same rules; standing, it is the idle.
+   * A thing in your hand changes nothing here (R40): render/held hangs it in the fist through whatever the body plays.
    * Shown at a stride and moving at STILL_SPEED or more, the stride's phase over the step is kept for feet.
    * Not shown, the body and its face are hidden and nothing is stepped. Not ready, it does nothing. It makes nothing:
    * it runs every frame.
    */
   update(
     x: number, y: number, z: number, yaw: number, crouched: boolean, shown: boolean, dt: number,
-    work: PlayerWork | null = null, workTime = 0, carrying = false,
+    work: PlayerWork | null = null, workTime = 0,
   ): void {
     this.seconds += dt;
     this.castingFor = tierCasts(this.toldTier) ? this.castingFor + dt : 0;
@@ -285,12 +276,12 @@ export class PlayerFigure extends THREE.Group {
     if (this.hidden) {
       // Shown again (or for the first time): the gait its speed says now, at once, with nothing of a stale clip faded out.
       this.hidden = false;
-      playerGait(this.speed, crouched, this.gait.motion, this.gait, carrying);
+      playerGait(this.speed, crouched, this.gait.motion, this.gait);
       this.pendingFrames = 0;
       if (doing !== null) this.cutTo(b, doing);
       else this.cutTo(b, b.actions[this.gait.motion]).timeScale = this.gait.rate;
     } else {
-      if (dt > 0 && !jumped) this.choose(crouched, carrying);
+      if (dt > 0 && !jumped) this.choose(crouched);
       if (doing !== null) this.fadeTo(b, doing);
       else this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
     }
@@ -298,7 +289,7 @@ export class PlayerFigure extends THREE.Group {
     if (doing !== null) this.putWork(doing, workTime - dt);
     // Its feet (feet): the phase of the stride it plays now, the one fading in, before and after the step. A new one's is
     // read from its own start, so a change of clip passes no foot of the last.
-    const pace = doing === null && this.gait.motion !== 'idle' && this.speed >= STILL_SPEED ? b.paces[this.gait.motion] : null;
+    const pace = doing === null && this.gait.motion !== 'idle' && this.speed >= STILL_SPEED ? this.gait.motion : null;
     if (pace !== null) this.paceFrom = phaseOf(b.action!);
     b.mixer.update(dt);
     if (pace !== null) {
@@ -318,8 +309,8 @@ export class PlayerFigure extends THREE.Group {
    * rate; another, it plays only once that one has been picked GAIT_HOLD frames running, and until then the gait playing
    * goes on as it was, at its own rate.
    */
-  private choose(crouched: boolean, carrying: boolean): void {
-    const pick = playerGait(this.speed, crouched, this.gait.motion, this.picked, carrying), kind = gaitKind(pick);
+  private choose(crouched: boolean): void {
+    const pick = playerGait(this.speed, crouched, this.gait.motion, this.picked), kind = gaitKind(pick);
     if (kind === gaitKind(this.gait)) {
       this.gait.rate = pick.rate;
       this.pendingFrames = 0;
@@ -447,12 +438,11 @@ export class PlayerFigure extends THREE.Group {
  * The gait for a body moving over the ground at `speed` m/s (flat), crouched or not, that played `last` (R18). Crouched:
  * crouchWalk, held (rate 0) under STILL_SPEED. Standing under STILL_SPEED: idle at its own rate. Else walk or jog,
  * whichever plays nearer its own rate: jog over GAIT_SWITCH, but from a walk only over GAIT_SWITCH·(1 + GAIT_HYSTERESIS),
- * and a jog keeps on down to GAIT_SWITCH·(1 − GAIT_HYSTERESIS), so a speed at the line does not flicker. `carrying`
- * (something in hand, R8) walks with carry and jogs with carryRun, by the same switch (a carry counts as the walk and a
- * carryRun as the jog for the band, so taking a thing up or setting it down keeps the stride). A stride plays at speed ÷
- * its natural speed (CLIP_SPEED), kept within RATE_MIN…RATE_MAX. It writes `out` and returns it: it makes nothing.
+ * and a jog keeps on down to GAIT_SWITCH·(1 − GAIT_HYSTERESIS), so a speed at the line does not flicker. A stride plays
+ * at speed ÷ its natural speed (CLIP_SPEED), kept within RATE_MIN…RATE_MAX. It writes `out` and returns it: it makes
+ * nothing.
  */
-export function playerGait(speed: number, crouched: boolean, last: PlayerMotion, out: Gait, carrying = false): Gait {
+export function playerGait(speed: number, crouched: boolean, last: PlayerMotion, out: Gait): Gait {
   if (crouched) {
     out.motion = 'crouchWalk';
     out.rate = speed < STILL_SPEED ? 0 : strideRate(speed, CLIP_SPEED.crouchWalk);
@@ -463,9 +453,9 @@ export function playerGait(speed: number, crouched: boolean, last: PlayerMotion,
     out.rate = 1;
     return out;
   }
-  const jog = last === 'jog' || last === 'carryRun' ? speed >= GAIT_SWITCH * (1 - GAIT_HYSTERESIS)
-    : last === 'walk' || last === 'carry' ? speed > GAIT_SWITCH * (1 + GAIT_HYSTERESIS) : speed > GAIT_SWITCH;
-  out.motion = carrying ? (jog ? 'carryRun' : 'carry') : jog ? 'jog' : 'walk';
+  const jog = last === 'jog' ? speed >= GAIT_SWITCH * (1 - GAIT_HYSTERESIS)
+    : last === 'walk' ? speed > GAIT_SWITCH * (1 + GAIT_HYSTERESIS) : speed > GAIT_SWITCH;
+  out.motion = jog ? 'jog' : 'walk';
   out.rate = strideRate(speed, CLIP_SPEED[out.motion]);
   return out;
 }
@@ -473,8 +463,6 @@ export function playerGait(speed: number, crouched: boolean, last: PlayerMotion,
 /** Which gait `g` is, for GAIT_HOLD: its motion, and for crouchWalk whether it is held (rate 0) or stepping. */
 function gaitKind(g: Gait): number {
   if (g.motion === 'crouchWalk') return g.rate === 0 ? 4 : 3;
-  if (g.motion === 'carry') return 5;
-  if (g.motion === 'carryRun') return 6;
   return g.motion === 'jog' ? 2 : g.motion === 'walk' ? 1 : 0;
 }
 

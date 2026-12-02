@@ -17,13 +17,13 @@ import { codeClip, finish, type CodeClipName, type Steps } from './clips';
  * scan (looking round), ring (pulling a bell rope that hangs in front) and chart (writing on a wall board).
  */
 export type Motion =
-  | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'carry' | 'carryRun' | 'sit' | 'lie' | 'hurt' | 'pickUp'
+  | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'sit' | 'lie' | 'hurt' | 'pickUp'
   | 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart';
 
 /**
  * The one clip-name map: each motion's clip in anims.glb, or `code:<name>` for one built in code (render/clips). The
- * pack has no lying, hurt or carrying clips as such: Death ends lying, RecieveHit (the pack's spelling) is a flinch,
- * Walk_Carry and Run_Carry carry, walking and running.
+ * pack has no lying or hurt clips as such: Death ends lying, RecieveHit (the pack's spelling) is a flinch. Its Walk_Carry
+ * and Run_Carry play for nothing: a thing carried hangs in the fist through the walk and the run (R40, render/held).
  */
 export const CLIP_NAMES: Record<Motion, string> = {
   idle: 'Idle',
@@ -33,8 +33,6 @@ export const CLIP_NAMES: Record<Motion, string> = {
   talk: 'code:talk',
   chop: 'code:chop',
   dig: 'code:dig',
-  carry: 'Walk_Carry',
-  carryRun: 'Run_Carry',
   sit: 'SitDown',
   lie: 'Death',
   hurt: 'RecieveHit',

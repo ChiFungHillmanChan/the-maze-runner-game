@@ -59,7 +59,7 @@ const riggedClip = (name: string, seconds = 1) =>
  */
 function kit(without: Motion[] = [], opts: { rig?: boolean } = {}): CharacterKit {
   const motions: Motion[] = [
-    'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'carry', 'sit', 'lie', 'hurt', 'pickUp', 'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
+    'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'sit', 'lie', 'hurt', 'pickUp', 'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
   ];
   const parts = opts.rig ? ['Skin', 'Shirt', 'Pants', 'Face'] : ['Skin', 'Shirt', 'Pants'];
   return {

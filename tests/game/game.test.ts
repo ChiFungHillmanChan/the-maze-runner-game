@@ -465,7 +465,7 @@ const night = (day: number, t: number): TimePoint => ({ day, phase: 'night', t }
 
 /** The synthetic people's kit (tests/render/scene's): every body rigged with a face, and a clip for every motion. */
 function peopleKit(): CharacterKit {
-  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'sit', 'lie', 'hurt', 'pickUp'];
   const clip = (name: string) => new THREE.AnimationClip(name, 1, [
     new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
     ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),
@@ -2446,31 +2446,24 @@ describe('third person', () => {
   test("at a duty's work your body does the work, turned to the thing worked at; walking, a talk and first person show none, and your own facing stays the camera's", async () => {
     const { r, g, settings, at } = await openRun();
     const update = vi.spyOn(g.you, 'update');
-    /** The work and its moment the figure was last given, whether it carries, and the facing. */
+    /** The work and its moment the figure was last given, how much it was told, and the facing. */
     const given = (): unknown[] => update.mock.calls.at(-1)!.slice(7, 9);
-    const carrying = (): unknown => update.mock.calls.at(-1)![9];
+    const told = (): number => update.mock.calls.at(-1)!.length;
     const faced = (): number => update.mock.calls.at(-1)![3];
     r.tick(0);
     r.tick();
     expect(given()).toEqual([null, 0]); // no task: nothing, as it ever was
     expect(faced()).toBe(0);
-    // Something in your hand (the duty's carried, R8), drawn there (R34): the figure is told, for its carry gaits; with
-    // no model of it in hand (the props not in, or none of it), not; put down, not.
-    expect(carrying()).toBe(false);
+    // Something in your hand (the duty's carried, R8), drawn there or not, is none of the figure's business (R40): you
+    // walk, jog and sprint with it as with none, so the figure is told the work and its moment, and nothing past them.
+    expect(told()).toBe(9);
     const carried = vi.spyOn(g.duties, 'carried', 'get').mockReturnValue('bowl');
+    vi.spyOn(g.heldThings, 'has').mockImplementation((id) => id === 'bowl');
     r.tick();
-    expect(g.heldThings.has('bowl')).toBe(false); // no props file in this run
-    expect(carrying()).toBe(false);
-    const has = vi.spyOn(g.heldThings, 'has').mockImplementation((id) => id === 'bowl');
-    r.tick();
-    expect(carrying()).toBe(true);
-    expect(has).toHaveBeenLastCalledWith('bowl');
-    carried.mockReturnValue('seedBag');
-    r.tick();
-    expect(carrying()).toBe(false);
+    expect(told()).toBe(9);
     carried.mockReturnValue(null);
     r.tick();
-    expect(carrying()).toBe(false);
+    expect(told()).toBe(9);
     // A task's work heard (the duty system's own reading, stood in for): the thing worked at is 3 m east of you.
     const working = vi.spyOn(g.duties, 'working', 'get').mockReturnValue('pound');
     vi.spyOn(g.duties, 'workTime', 'get').mockReturnValue(0.5);

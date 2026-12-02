@@ -76,16 +76,15 @@ export const GRIP: Readonly<Record<PropId, Grip>> = Object.freeze({
 });
 
 /**
- * What you carry (R8) is held otherwise: upright, turned with your figure, whatever the wrist does (the carry gaits hold
- * the hands up in front, Idle lets them hang), its point CARRY_AT of its height up, in its middle across, at HAND in
- * the right fist: a basket, a bucket or a can by its handle, a bowl or a pot by its rim, hanging from the hand.
+ * What you carry (R8) is held otherwise: upright, turned with your figure, whatever the wrist does (you walk, jog and
+ * sprint with it as with none, R40, the arm swinging), its point CARRY_AT of its height up, in its middle across, at
+ * HAND in the right fist: a basket, a bucket or a can by its handle, a bowl or a pot by its rim, hanging from the hand.
  */
 export const CARRY_AT = 0.9;
 /**
  * A log is carried on the right shoulder: its middle SHOULDER_TOP m over the shoulder's joint (the upper arm's root),
- * and half its thickness more, its length along your front. The joint and not the fist, as a fist's place against the
- * shoulder moves by 0.24 m between the carry gaits (measured on the kit): the log stays on the shoulder whatever the
- * arm does. Untuned: the props file has no log yet.
+ * and half its thickness more, its length along your front. The joint and not the fist, as the fist swings with the
+ * walk and the run (R40): the log stays on the shoulder whatever the arm does. Untuned: the props file has no log yet.
  */
 export const SHOULDER_TOP = 0.1;
 
@@ -251,6 +250,14 @@ export class HeldThings {
   }
 
   /**
+   * Whether a compile holds the tools back (holdUntil): nothing shows, and has() is false, until it settles. For the dev
+   * views, which ask has() whether the file holds a thing only once it has.
+   */
+  get holding(): boolean {
+    return this.held;
+  }
+
+  /**
    * The props have come: the batch is built on the atlas's material, sized to the geometries present and the rope, every
    * hand and the rope hidden, the warm instance in its list; the root is marked as hearing `atlas` and the batch as
    * hearing the graphics (for the tier), and the atlas is uploaded by the renderer given, before anything can show. True
@@ -329,8 +336,8 @@ export class HeldThings {
 
   /**
    * Whether `id` can be drawn in a hand: the props have arrived and the batch was built, no compile holds the tools back
-   * (holdUntil: nothing shows then), and the file holds a model of it. Your carry gaits play only then (R34, R39: Game),
-   * so a hand never walks carrying nothing. It makes nothing.
+   * (holdUntil: nothing shows then), and the file holds a model of it: update shows a thing in a hand only then (R34,
+   * R39). It makes nothing.
    */
   has(id: PropId): boolean {
     return this.batch !== null && !this.held && this.geometryOf[id] >= 0;

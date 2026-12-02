@@ -1288,17 +1288,15 @@ export class Game {
     // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
     // crouch with no step holds its clip where it is. In a scene with a third track, where the scene has you; in one
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
-    // Something in your hand (the duty's carried, R8) walks and runs with the carry gaits, once it is drawn there (R34:
-    // with the props file late, missing or without its model, the plain gaits).
-    const carried = this.duties.carried, carrying = carried !== null && this.heldThings.has(carried);
+    // Something in your hand (the duty's carried, R8) changes nothing of your gait (R40): render/held hangs it in the fist.
     const bodyShown = third && this.rig.bodyShown && this.bodyIn;
     if (filming) {
       const you = shot.you!;
-      this.you.update(you.x, you.y, you.z, you.yaw, false, bodyShown, realDt, null, 0, carrying);
+      this.you.update(you.x, you.y, you.z, you.yaw, false, bodyShown, realDt);
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
       const work = third && chase ? this.workShown : null;
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, this.duties.workTime, carrying);
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, this.duties.workTime);
     }
     // Your touch-downs, while your body is shown: the soundscape hears them. At a run only sprinting, as first person's
     // steps (R33): your walk plays the jog clip. A scene's film of you is no sprint of yours.

@@ -356,7 +356,7 @@ export type HeldView = (typeof HELD_VIEWS)[number];
  * the cook, at the box under her window on the cookhouse's front (her bench step, people/work cook), seen from her east
  * side with the front's west corner beyond her, where the serving spot is (people/duties `serve`): shot as the held
  * views are (heldView), in first person on any page. carry-you is you, in third person, walking west away from the
- * serving spot with a meal's bowl in your hand, the carry gait (CARRY_AT); dust-run is you sprinting south down the
+ * serving spot with a meal's bowl hanging in your hand (CARRY_AT); dust-run is you sprinting south down the
  * north-south cross path, the dust your feet kick up on its dirt trailing behind you (DUST_AT). Those two are
  * third-person views (thirdOnly: skipped without ?view=third), each with the orbit held ahead of you to your right
  * (holdOrbit), looking back at you, and your legs driven through the input the run reads (holdMove) only once all is
@@ -3213,7 +3213,7 @@ export const CARRY_AT: GoAt = { ...stationSpot('serve', 1, 0, 0), yaw: -Math.PI 
  */
 export const DUST_AT: GoAt = { x: 0, z: 8, yaw: Math.PI, pitch: CONFIG.CHASE.down * (Math.PI / 180), orbit: -2.1, sprint: true };
 
-/** How long you must have been going as a movement view's frame is read, in ms (the carry gait or the sprint well in, the dust behind you laid). */
+/** How long you must have been going as a movement view's frame is read, in ms (the walk or the sprint well in, the dust behind you laid). */
 export const GO_BEFORE_MS = 1000;
 
 /** Your instance in the tools in hand: after the people's, just before the rope's (HeldThings.showing). */
@@ -3266,7 +3266,7 @@ function going(game: Game, ms: number): void {
 /**
  * carry-you: a meal in your hands (people/state's hands, as the serving spot's Take a bowl leaves them, with nothing
  * taken from the stores), so you carry its bowl (people/held carriedByPlayer: the bowl whatever the task), and you walk
- * once it shows in your hand: the carry gait (R34: only with the thing drawn in your hand). The bowl is the one carried
+ * once it shows in your hand (R34: only with its model drawn there), with your own walk (R40). The bowl is the one carried
  * thing whose model the props file holds today; a meal in hand carries it on any day, with no duty running, so the view
  * goes on showing it as the other carried things' models come in. The undo empties your hands back as they were.
  */
@@ -3277,7 +3277,7 @@ const carryYou: View = (game) => goView(game, CARRY_AT, async () => {
   try {
     const held = game.heldThings, thing = game.duties.carried;
     if (thing === null) throw new Error('a meal in your hands, and nothing carried');
-    await until(() => held.mesh !== null, HELD_WAIT_MS, 'the props file never came in');
+    await until(() => held.mesh !== null && !held.holding, HELD_WAIT_MS, 'the props file never came in, or its compile never let the tools go');
     if (!held.has(thing)) throw new Error(`the props file holds no model of the ${thing}`);
     await until(() => held.showing(yourSlot(held)), HELD_WAIT_MS, `the ${thing} never showed in your hand`);
   } catch (e) {
@@ -3609,8 +3609,8 @@ const HELD_WAIT_MS = 20_000;
 
 /**
  * A held view (HELD_VIEWS, and held-cook): its moment (workMoment) on a held clock, the eye where heldEye puts it, then
- * frames until the props file is in (HeldThings.mesh) and the tool (the farmer's) or the rope (the ringer's) shows, and
- * PROGRAM_FRAMES more. A tool the file holds no model of (the cook's ladle until Tripo makes it) is drawn in no hand
+ * frames until the props file is in (HeldThings.mesh) and its compile has let the tools go (holding), then until the tool
+ * (the farmer's) or the rope (the ringer's) shows, and PROGRAM_FRAMES more. A tool the file holds no model of (the cook's ladle until Tripo makes it) is drawn in no hand
  * (R34): its view does not wait for it, and the hands work empty. A throw names what was missing.
  */
 const heldView = (name: WorkView): View => async (game) => {
@@ -3623,7 +3623,7 @@ const heldView = (name: WorkView): View => async (game) => {
     g.player.crouched = at.crouch;
     const rope = at.task === 'ring', held = g.heldThings, slot = rope ? held.ropeSlot : castIndex(at.who);
     const tool = rope ? null : heldByPerson({ task: at.task, place: at.place, activity: 'work', gait: 'still' });
-    await until(() => held.mesh !== null, HELD_WAIT_MS, 'the props file never came in');
+    await until(() => held.mesh !== null && !held.holding, HELD_WAIT_MS, 'the props file never came in, or its compile never let the tools go');
     if (rope || (tool !== null && held.has(tool))) {
       await until(() => held.showing(slot), HELD_WAIT_MS, `${rope ? 'the rope' : 'the tool'} never showed in ${at.who}'s hand`);
     }

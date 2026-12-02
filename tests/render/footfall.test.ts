@@ -23,7 +23,7 @@ const apart = (a: number, b: number): number => {
 
 /** Every motion a figure may play, each a clip of `seconds` turning the synthetic rig's Hips (no feet: events stand at the root). */
 const MOTIONS: readonly Motion[] = [
-  'idle', 'walk', 'jog', 'crouchWalk', 'carry', 'carryRun', 'talk', 'sit', 'lie', 'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
+  'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'sit', 'lie', 'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
 ];
 function rigKit(seconds = 1): CharacterKit {
   return {
@@ -56,12 +56,11 @@ test('FOOT_DOWN matches the skinned feet', () => {
     expect(root.getObjectByName('FootL')!.getWorldPosition(at).x, body).toBeGreaterThan(0.05);
     expect(root.getObjectByName('FootR')!.getWorldPosition(at).x, body).toBeLessThan(-0.05);
   }
-  // Everyone walks and runs; the player's two bodies alone crouch and carry.
+  // Everyone walks and runs; the player's two bodies alone crouch. Carrying, you walk and run as ever (R40): no carry stride.
   const players: readonly BodyId[] = Object.values(PLAYER_BODY);
-  const plays: readonly (readonly [FootMotion, readonly BodyId[]])[] = [
-    ['walk', BODY_IDS], ['jog', BODY_IDS], ['crouchWalk', players], ['carry', players], ['carryRun', players],
-  ];
+  const plays: readonly (readonly [FootMotion, readonly BodyId[]])[] = [['walk', BODY_IDS], ['jog', BODY_IDS], ['crouchWalk', players]];
   expect(Object.keys(FOOT_DOWN).sort()).toEqual(plays.map(([m]) => m).sort());
+  for (const m of ['carry', 'carryRun', 'idle', 'talk']) expect(footfall.paceOf(m), m).toBeNull();
   for (const [motion, bodies] of plays) {
     for (const body of bodies) {
       const feet = footContacts(kit, body, motion);
@@ -332,14 +331,14 @@ test('feet() allocates nothing', () => {
   const spies = [
     vi.spyOn(THREE.Matrix4.prototype, 'clone'), vi.spyOn(THREE.Vector3.prototype, 'clone'), vi.spyOn(THREE.Quaternion.prototype, 'clone'),
   ];
-  // Walking, running, carrying and crouching, the player and a person near, a frame hidden now and then.
+  // Walking, running and crouching, the player and a person near, a frame hidden now and then.
   const speeds = [1.2, 3, 1.2, 4, 1.5];
   let x = 0, made = 0;
   for (let k = 0; k < 600; k++) {
     const speed = speeds[Math.floor(k / 120)];
     x += speed * dt;
     ring.clear();
-    fig.update(x, 0, 0, Math.PI / 2, k >= 480, k % 11 !== 0, dt, null, 0, k >= 240 && k < 480);
+    fig.update(x, 0, 0, Math.PI / 2, k >= 480, k % 11 !== 0, dt);
     fig.feet(ring, speed > 3);
     v.update([walking('rook', -2 + x / 4, 8, speed)], cam, dt, 'high');
     v.feet(ring);

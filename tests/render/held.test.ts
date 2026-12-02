@@ -15,7 +15,7 @@ import { presetValues } from '../../src/render/gfx/settings';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
-import { PlayerFigure, playerGait, type PlayerWork } from '../../src/render/playerFigure';
+import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
 import { ATLAS_GRID, PROP_IDS, ROPE_CELL, decodeProps, type PropId, type Props } from '../../src/render/propsFile';
 import { PropsAtlas } from '../../src/render/propsLoad';
 import { createScene } from '../../src/render/scene';
@@ -240,10 +240,10 @@ test('first person shows no tool; a hidden figure shows none; a figure beyond th
   // shown in third person, and in first person nothing.
   duty.carried = 'bowl';
   expect(yours()).toBe(false);
-  fig.update(0.05, 0, 0, 0, false, true, 1 / 60, null, 0, true);
+  fig.update(0.05, 0, 0, 0, false, true, 1 / 60, null, 0);
   expect(fig.working).toBeNull();
   expect(yours()).toBe(true);
-  fig.update(0.05, 0, 0, 0, false, false, 1 / 60, null, 0, true);
+  fig.update(0.05, 0, 0, 0, false, false, 1 / 60, null, 0);
   expect(yours()).toBe(false);
 });
 
@@ -524,33 +524,18 @@ test('has(id) says whether a thing can be drawn in a hand: only once the props a
 
 test('has(id) is false while the arrival\'s compile holds the tools back, as nothing shows then; true once it settles (R39)', async () => {
   const { held } = built();
-  expect(held.has('bowl')).toBe(true);
+  expect([held.has('bowl'), held.holding]).toEqual([true, false]);
   let settle!: () => void;
   held.holdUntil(new Promise<void>((done) => (settle = done)));
-  expect(held.has('bowl')).toBe(false); // held: the carry gait waits with the tool
+  expect([held.has('bowl'), held.holding]).toEqual([false, true]); // held: nothing shows, and the dev views can tell why
   settle();
   await Promise.resolve();
   await Promise.resolve();
-  expect(held.has('bowl')).toBe(true);
-  // A compile that never settles (compileAll throwing before its promise): held for good, so never a carry gait.
+  expect([held.has('bowl'), held.holding]).toEqual([true, false]);
+  // A compile that never settles (compileAll throwing before its promise): held for good, so never shown.
   const { held: stuck } = built();
   stuck.holdUntil(new Promise<void>(() => {}));
-  expect(stuck.has('bowl')).toBe(false);
-});
-
-test('you walk with the carry gait only with the carried thing drawn in your hand (R34): no props, or none of it, the plain gait', () => {
-  const gaitWith = (held: HeldThings, carried: PropId | null) =>
-    playerGait(CONFIG.PLAYER.walk, false, 'idle', { motion: 'idle', rate: 1 }, carried !== null && held.has(carried)).motion;
-  const s = sources();
-  const none = new HeldThings(s.crowd, s.you, s.duty);
-  expect(gaitWith(none, 'bowl')).toBe('jog'); // no props yet: the plain gait while the duty carries
-  const { held } = built(); // the committed file: the hoe and the bowl
-  expect(gaitWith(held, 'bowl')).toBe('carryRun');
-  expect(gaitWith(held, 'seedBag')).toBe('jog'); // a thing the file has no model of
-  expect(gaitWith(held, null)).toBe('jog');
-  // The run reads it so (Game): carried, and the held things have it.
-  const game = codeOnly(readFileSync('src/game/Game.ts', 'utf8'), true);
-  expect(game).toMatch(/carrying = carried !== null && this\.heldThings\.has\(carried\)/);
+  expect([stuck.has('bowl'), stuck.holding]).toEqual([false, true]);
 });
 
 test('its room is sized from the geometries present when the props arrive, the rope with them', () => {

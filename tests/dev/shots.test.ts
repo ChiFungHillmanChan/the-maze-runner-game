@@ -2271,6 +2271,9 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     const text = source('dev/shots.ts');
     const held = text.slice(text.indexOf('const heldView = '), text.indexOf('const facing = '));
     expect(held).toContain('if (rope || (tool !== null && held.has(tool))) {');
+    // Asked only once the arrival's compile has let the tools go (R39: has() is false while it holds them).
+    expect(held).toContain('await until(() => held.mesh !== null && !held.holding, HELD_WAIT_MS,');
+    expect(held.indexOf('!held.holding')).toBeLessThan(held.indexOf('held.has(tool)'));
   });
 
   test("held-cook's eye: on open ground beside her and a little behind, at a standing eye, her hands in the middle of the frame, the serving spot in it beyond her", () => {
@@ -2424,5 +2427,8 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     const carry = text.slice(text.indexOf('const carryYou: View'), text.indexOf('\n});\n', text.indexOf('const carryYou: View')));
     expect(carry).toContain("people.hands = 'meal';");
     expect(carry).toContain('people.hands = was');
+    // Whether the file holds the thing is asked only once the arrival's compile has let the tools go (R39).
+    expect(carry).toContain('await until(() => held.mesh !== null && !held.holding, HELD_WAIT_MS,');
+    expect(carry.indexOf('!held.holding')).toBeLessThan(carry.indexOf('held.has(thing)'));
   });
 });
