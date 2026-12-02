@@ -35,7 +35,7 @@ export const REEL_SECONDS = 24.5;
 /** The scenes in the order the reel plays them. Each line says what the README says of the game, no more. */
 export const REEL_SCENES: readonly ReelScene[] = [
   { id: 'maze', name: 'The maze', line: 'Walls thirty metres high, and every night they move.', from: 0, seek: 0, still: mazeStill, tile: mazeTile },
-  { id: 'people', name: 'The people', line: 'Sixteen people live in the base, each with a job and a day of their own.', from: 8.25, seek: 8.5, still: peopleStill, tile: peopleTile },
+  { id: 'people', name: 'The people', line: 'Ten people live in the base, each with a job and a day of their own.', from: 8.25, seek: 8.5, still: peopleStill, tile: peopleTile },
   { id: 'night', name: 'The night', line: 'At dusk the gates close, and the Husks come out to hunt.', from: 17.25, seek: 17.5, still: nightStill, tile: nightTile },
 ];
 
