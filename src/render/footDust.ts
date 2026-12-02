@@ -35,8 +35,17 @@ const LIFE_SPAN = 0.4;
 /** The dirt's and the soil's tone: the average colour of each texture (render/gfx/paint/groundSets, their `flat`). */
 const DIRT_TONE = 0x75614b;
 const SOIL_TONE = 0x544636;
+/**
+ * Dry dust is paler than the ground it rises from (R41): each ground's tone is mixed DRY of the way toward this pale
+ * warm beige, once, before the fog's haze.
+ */
+export const DUST_PALE = 0xcdbb9c;
+export const DRY = 0.45;
+/** Each ground's dust: its tone dried toward DUST_PALE. */
+const DIRT_DUST = mixHex(DIRT_TONE, DUST_PALE, DRY);
+const SOIL_DUST = mixHex(SOIL_TONE, DUST_PALE, DRY);
 /** Share of the fog colour mixed into the (unlit) dust, so it darkens and cools with the light, as the walls' dust does. */
-const HAZE = 0.45;
+export const HAZE = 0.45;
 const KIND_DIRT = 0;
 const KIND_SOIL = 1;
 
@@ -55,7 +64,7 @@ export class FootDust {
   private readonly kind = new Uint8Array(DUST_FOOT_POOL);
   private readonly posAttr: THREE.BufferAttribute;
   private readonly rgbaAttr: THREE.BufferAttribute;
-  /** The two tones as this frame's haze leaves them (linear, as vertex colours are). */
+  /** The two dusts' tones as this frame's haze leaves them (linear, as vertex colours are). */
   private readonly dirtNow = new THREE.Color();
   private readonly soilNow = new THREE.Color();
   private next = 0;
@@ -85,8 +94,8 @@ export class FootDust {
 
   /** Puffs where this frame's touch-downs landed on dirt or soil, then ages the rest. Seconds of the game's clock. */
   update(dt: number, ring: FootRing, fogColor: number): void {
-    this.dirtNow.setHex(mixHex(DIRT_TONE, fogColor, HAZE));
-    this.soilNow.setHex(mixHex(SOIL_TONE, fogColor, HAZE));
+    this.dirtNow.setHex(mixHex(DIRT_DUST, fogColor, HAZE));
+    this.soilNow.setHex(mixHex(SOIL_DUST, fogColor, HAZE));
     for (let i = 0; i < ring.count; i++) {
       const e = ring.events[i];
       this.contact(e.x, e.z, e.run);

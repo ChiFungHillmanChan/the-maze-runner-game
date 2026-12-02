@@ -6,8 +6,10 @@ import { prepareBody, type Motion } from '../../src/render/characters';
 import { FootRing, RING_SLOTS } from '../../src/render/footfall';
 import { GAIT_HOLD, PLAYER_BODY, PlayerFigure, STILL_SPEED } from '../../src/render/playerFigure';
 import { synthBody } from './synthBody';
-import { DUST_FOOT_POOL, FootDust, StopWatch, STOP_DROP, STOP_WITHIN } from '../../src/render/footDust';
+import { DRY, DUST_FOOT_POOL, DUST_PALE, FootDust, HAZE, StopWatch, STOP_DROP, STOP_WITHIN } from '../../src/render/footDust';
 import { awareIn } from '../../src/render/gfx/aware';
+import { GROUND_SETS } from '../../src/render/gfx/paint/groundSets';
+import { mixHex } from '../../src/render/sky';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { HIGH, LOW, tell } from './drawCost';
 
@@ -202,6 +204,40 @@ describe('FootDust', () => {
     const dark = col.getX(0) + col.getY(0) + col.getZ(0);
     d.update(1 / 60, new FootRing(), 0xffffff);
     expect(col.getX(0) + col.getY(0) + col.getZ(0)).toBeGreaterThan(dark);
+  });
+
+  test('the dust reads as dry dust: each ground\'s tone mixed DRY toward a pale beige before the fog, paler than its ground (R41)', () => {
+    /** The ground's own tone: the average colour of its texture (render/gfx/paint/groundSets, its `flat`). */
+    const ground = (on: 'dirt' | 'soil'): number => {
+      const [r, g, b] = (GROUND_SETS[on] as unknown as { flat: readonly [number, number, number] }).flat;
+      return (r << 16) | (g << 8) | b;
+    };
+    const channels = (hex: number): number[] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+    expect(DRY).toBe(0.45);
+    // A warm beige (red over green over blue), paler than either ground in every channel.
+    const [r, g, b] = channels(DUST_PALE);
+    expect(r).toBeGreaterThan(g);
+    expect(g).toBeGreaterThan(b);
+    for (const on of ['dirt', 'soil'] as const) channels(ground(on)).forEach((c, k) => expect(channels(DUST_PALE)[k], on).toBeGreaterThan(c));
+    const lit = (hex: number): THREE.Color => new THREE.Color().setHex(hex);
+    for (const on of ['dirt', 'soil'] as const) {
+      for (const fog of [FOG, 0x000000, 0xffffff, 0x9fb0c0, 0x2a2e3a]) {
+        const d = new FootDust(), col = d.points.geometry.getAttribute('color');
+        d.update(1 / 60, ringOf(on, true), fog);
+        let i = 0;
+        while (col.getW(i) === 0) i++;
+        // The ground's tone dried toward the pale, then hazed toward the fog as before.
+        const want = lit(mixHex(mixHex(ground(on), DUST_PALE, DRY), fog, HAZE));
+        expect(col.getX(i), `${on} ${fog}`).toBeCloseTo(want.r, 5);
+        expect(col.getY(i), `${on} ${fog}`).toBeCloseTo(want.g, 5);
+        expect(col.getZ(i), `${on} ${fog}`).toBeCloseTo(want.b, 5);
+        // Paler than its ground under the same haze, in every channel.
+        const bare = lit(mixHex(ground(on), fog, HAZE));
+        expect(col.getX(i), `${on} ${fog}`).toBeGreaterThan(bare.r);
+        expect(col.getY(i), `${on} ${fog}`).toBeGreaterThan(bare.g);
+        expect(col.getZ(i), `${on} ${fog}`).toBeGreaterThan(bare.b);
+      }
+    }
   });
 
   test('stop() kicks up 6 particles (alpha 0.45) on dirt or soil, 3 at fx low, none on the rest', () => {
