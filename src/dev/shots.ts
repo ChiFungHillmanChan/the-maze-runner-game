@@ -13,8 +13,11 @@ import type { Game } from '../game/Game';
 import type { ChaseRig } from '../game/chase';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
 import { guidePath } from '../game/guidePath';
+import type { Input } from '../game/input';
+import type { MoveInput } from '../game/player';
 import { CAST, castIndex, type NpcId } from '../people/cast';
 import { stationSpot, type StationId } from '../people/duties';
+import { heldByPerson } from '../people/held';
 import { COURSE } from '../people/runnerPlaces';
 import { PeopleSim } from '../people/sim';
 import type { PeopleState } from '../people/state';
@@ -22,6 +25,8 @@ import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/task
 import type { PlaceId } from '../people/places';
 import { TASK_BEATS, TASK_SECONDS, workMotion, type Task } from '../people/work';
 import { EYE_LINE } from '../render/characters';
+import { surfaceAt } from '../render/base/pure/surface';
+import { STILL_SPEED } from '../render/playerFigure';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { GraphicsView } from '../render/gfx/controller';
 import type { Preset } from '../render/gfx/settings';
@@ -95,6 +100,7 @@ export type ShotName =
   | 'board-near' | 'board-far' | 'chart-map'
   | 'lift-close' | 'lift-load'
   | 'held-farmer' | 'held-ringer'
+  | 'held-cook' | 'carry-you' | 'dust-run'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number];
 
@@ -346,6 +352,22 @@ export const HELD_VIEWS = ['held-farmer', 'held-ringer'] as const satisfies read
 export type HeldView = (typeof HELD_VIEWS)[number];
 
 /**
+ * Part 4's movement in pictures (base detail part 4, Task 11's views), appended after HELD_VIEWS. held-cook is Tamsin,
+ * the cook, at the box under her window on the cookhouse's front (her bench step, people/work cook), seen from her east
+ * side with the front's west corner beyond her, where the serving spot is (people/duties `serve`): shot as the held
+ * views are (heldView), in first person on any page. carry-you is you, in third person, walking west away from the
+ * serving spot with a meal's bowl in your hand, the carry gait (CARRY_AT); dust-run is you sprinting south down the
+ * north-south cross path, the dust your feet kick up on its dirt trailing behind you (DUST_AT). Those two are
+ * third-person views (thirdOnly: skipped without ?view=third), each with the orbit held ahead of you to your right
+ * (holdOrbit), looking back at you, and your legs driven through the input the run reads (holdMove) only once all is
+ * in, so you go for the settle's own SETTLE_MS before the picture (goView). Shot before the ending's views, as every
+ * view is (shotOrder).
+ */
+export const MOVE_VIEWS = ['held-cook', 'carry-you', 'dust-run'] as const satisfies readonly ShotName[];
+/** A view of someone at a step of their work, by HELD_AT: the held views, and the cook's. */
+export type WorkView = HeldView | 'held-cook';
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -375,6 +397,7 @@ export const SHOTS: readonly ShotName[] = [
   ...BOARD_VIEWS,
   ...LIFT_VIEWS,
   ...HELD_VIEWS,
+  ...MOVE_VIEWS,
 ];
 
 /**
@@ -1781,7 +1804,7 @@ export const LIFT_TIMES = {
 /** The lift's close-ups stand in the clear north-west quarter, off both cross paths, 7 m from the hatch (the origin). */
 export const LIFT_AT = { x: -4.5, z: -5.5 };
 
-/** A held view's person at their work, and where its eye stands (HELD_VIEWS). */
+/** A held view's person at their work, and where its eye stands (HELD_VIEWS, and MOVE_VIEWS' held-cook). */
 export interface HeldAt {
   readonly who: NpcId;
   readonly task: Task;
@@ -1810,8 +1833,14 @@ export interface HeldAt {
  * held-ringer: Kit, the lookout, pulls the dusk bell's rope from dusk's first second (people/work ring), at the bottom
  * of a pull; the eye 3.2 m to her left along the tower's face (her front is the tower's door), its back to the low dusk
  * sun in the west, looking above her hands so the rope's first metres show.
+ * held-cook: Tamsin, the cook, at work at the cookhouse all day; from the afternoon's start (as the farmer's), at the box
+ * under her window, a stroke of her hands on the sill landing (bench's first beat). Her front is the cookhouse's wall, so
+ * the eye stands 2.2 m out on her east side, a little behind her (the first turn on open ground), at a standing eye,
+ * looking at her hands just over the sill: the front's west corner, the serving spot, beyond her. The cook's tools have
+ * no models in the props file yet (the bench's ladle, the task's knife: Tripo makes them in a later task), so her hands
+ * show empty for now; the view waits for the ladle only once the file holds it (heldView).
  */
-export const HELD_AT: Readonly<Record<HeldView, HeldAt>> = {
+export const HELD_AT: Readonly<Record<WorkView, HeldAt>> = {
   'held-farmer': {
     who: 'bram', task: 'tend', place: 'fields', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 60, beat: TASK_BEATS.pound[0],
     dist: 2, turns: [1.2, -1.2, 1.6, -1.6, 0.8, -0.8, 2, -2, 2.4, -2.4], crouch: true, reach: 0.6, hands: 0.55, look: 0.55,
@@ -1819,6 +1848,10 @@ export const HELD_AT: Readonly<Record<HeldView, HeldAt>> = {
   'held-ringer': {
     who: 'kit', task: 'ring', place: 'bellTower', from: { day: 1, phase: 'dusk', t: 0 }, span: 7, beat: TASK_BEATS.ring[0],
     dist: 3.2, turns: [-Math.PI / 2, Math.PI / 2, -1.9, 1.9, -2.3, 2.3], crouch: false, reach: 0.3, hands: 1.3, look: 2.1,
+  },
+  'held-cook': {
+    who: 'tamsin', task: 'bench', place: 'cookhouse', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 60, beat: TASK_BEATS.bench[0],
+    dist: 2.2, turns: [-1.9, -1.6, -2.2, 1.9, 1.6, 2.2], crouch: false, reach: 0.55, hands: 1.05, look: 1.15,
   },
 };
 
@@ -1846,7 +1879,7 @@ export function workMoment(seed: number, who: NpcId, task: Task, place: PlaceId,
  * turn from their front that is open ground, looking at their hands' spot at the view's look height, from a crouch's
  * eye or a standing one's. Throws when no turn is open. Pure.
  */
-export function heldEye(name: HeldView, who: { x: number; z: number; yaw: number }): Eye {
+export function heldEye(name: WorkView, who: { x: number; z: number; yaw: number }): Eye {
   const at = HELD_AT[name], eyeY = at.crouch ? CONFIG.CROUCH.eye : CONFIG.PLAYER.eye;
   const hx = who.x + Math.sin(who.yaw) * at.reach, hz = who.z - Math.cos(who.yaw) * at.reach;
   for (const turn of at.turns) {
@@ -3134,6 +3167,142 @@ const tpScene = (id: SceneId, view: TpScene): View => async (game) => {
   return filmScene(game, { id }, TP_AT[view], null, TP_LEAD);
 };
 
+// --- Part 4's movement (MOVE_VIEWS): you carrying, and the dust of your run --------------------------------------------
+
+/**
+ * Your legs driven for a picture, as a player holding keys drives them: each frame's input (Game.update polls `input`
+ * once a frame) as the page gives it, with `move` laid over it (W held; Shift held too for a sprint). stepPlayer moves
+ * you by it, so your speed, your stamina and your sprint's noise (p.noisy: what makes your steps and your dust a run's,
+ * R33) are the game's own, never set by hand. The undo hands the run its own poll back: you stop on the next frame.
+ */
+export function holdMove(input: Pick<Input, 'poll'>, move: Readonly<Partial<MoveInput>>): () => Promise<void> {
+  const poll = input.poll;
+  input.poll = () => ({ ...poll.call(input), ...move });
+  return async () => {
+    input.poll = poll;
+  };
+}
+
+/** A view that walks or runs you (carry-you, dust-run): where you set off and the way you go, your look, the orbit held, and your pace. */
+export interface GoAt {
+  readonly x: number;
+  readonly z: number;
+  /** The way you face and go: a player's yaw (0 faces north, −z). */
+  readonly yaw: number;
+  /** Your look's pitch (up is positive): the chase's down-angle follows it (chaseDown), so a pitch up lowers the camera. */
+  readonly pitch: number;
+  /** How far the orbit is held round from behind you (holdOrbit), radians: negative is to your right, past a quarter turn ahead of you. */
+  readonly orbit: number;
+  /** W and Shift held (a sprint), or W alone (a walk). */
+  readonly sprint: boolean;
+}
+
+/**
+ * carry-you: from the serving spot at the cookhouse's west front corner (people/duties `serve`: where a bowl is taken,
+ * people/state takeBowl), walking west on the grass in front of the cookhouse and the healer's; the camera ahead of you
+ * on your right, the side the bowl hangs at (render/held: a bowl by its rim from the right fist), looking back at you,
+ * the cookhouse's front behind you; a little up, so the camera stands a little lower than the chase's own.
+ */
+export const CARRY_AT: GoAt = { ...stationSpot('serve', 1, 0, 0), yaw: -Math.PI / 2, pitch: 0.2, orbit: -2.2, sprint: false };
+
+/**
+ * dust-run: on the north-south cross path south of the hatch, sprinting south down its middle; the camera ahead of you
+ * on your right (west: the afternoon sun behind it), looking back up the path at you and the dust behind your feet, and
+ * as low as level with the chase's pivot (pitch up by the chase's own down-angle, CHASE.down), so the puffs stand
+ * against the path, not under the lens.
+ */
+export const DUST_AT: GoAt = { x: 0, z: 8, yaw: Math.PI, pitch: CONFIG.CHASE.down * (Math.PI / 180), orbit: -2.1, sprint: true };
+
+/** How long you must have been going as a movement view's frame is read, in ms (the carry gait or the sprint well in, the dust behind you laid). */
+export const GO_BEFORE_MS = 1000;
+
+/** Your instance in the tools in hand: after the people's, just before the rope's (HeldThings.showing). */
+const yourSlot = (held: Game['heldThings']): number => held.ropeSlot - 1;
+
+/**
+ * A third-person view that walks or runs you (MOVE_VIEWS): by afternoon, you at `at` with a full bar (as after a rest),
+ * `ready` set up (what must show first; it undoes itself if it throws), ORBIT_FRAMES for the chase to start (a frame
+ * that switches into third person starts it as new, which would undo a turn) and its orbit then held at `at.orbit`,
+ * the textures asked for so far settled, and only then your legs driven (holdMove): so you go for the settle's own
+ * SETTLE_MS and the picture's time from there, well inside a full bar's sprint (PLAYER.sprintSeconds) and the path.
+ * `guard` checks each frame read (viewGuard), given how long you have been going in ms. The undo stops your legs, lets
+ * the orbit go, then runs `ready`'s own.
+ */
+async function goView(game: Game, at: GoAt, ready: () => Promise<(() => void) | void>, guard: (going: number) => void): Promise<() => Promise<void>> {
+  await jump(game, AFTERNOON_POINT);
+  stand(game, at.x, at.z, at.yaw, at.pitch);
+  game.player.stamina = 1;
+  const undos: (() => unknown)[] = [];
+  const undo = async (): Promise<void> => {
+    for (const u of [...undos].reverse()) await u();
+  };
+  const own = await ready();
+  if (own) undos.push(own);
+  try {
+    // The guide's prints off (Settings' Guide trail turns them off too; Game tells the trail only when its own setting
+    // changes), so the only marks by your feet are the view's own: your dust, your carry. Put back as they were after.
+    const trail = game.trail, shown = trail.root.visible;
+    trail.setEnabled(false);
+    undos.push(() => trail.setEnabled(shown));
+    await frames(ORBIT_FRAMES);
+    undos.push(holdOrbit(game.rig, at.orbit));
+    await sessionSurfaces().settled();
+    undos.push(holdMove(game.input, { forward: 1, sprint: at.sprint }));
+  } catch (e) {
+    await undo();
+    throw e;
+  }
+  const from = performance.now();
+  viewGuard = () => guard(performance.now() - from);
+  return undo;
+}
+
+/** The common checks of a movement view's frame: you have gone GO_BEFORE_MS at least, your body shown. */
+function going(game: Game, ms: number): void {
+  if (ms < GO_BEFORE_MS) throw new Error(`you had been going only ${Math.round(ms)} ms as the frame was read`);
+  if (game.you.figure === null) throw new Error('your body was not shown as the frame was read');
+}
+
+/**
+ * carry-you: a meal in your hands (people/state's hands, as the serving spot's Take a bowl leaves them, with nothing
+ * taken from the stores), so you carry its bowl (people/held carriedByPlayer: the bowl whatever the task), and you walk
+ * once it shows in your hand: the carry gait (R34: only with the thing drawn in your hand). The bowl is the one carried
+ * thing whose model the props file holds today; a meal in hand carries it on any day, with no duty running, so the view
+ * goes on showing it as the other carried things' models come in. The undo empties your hands back as they were.
+ */
+const carryYou: View = (game) => goView(game, CARRY_AT, async () => {
+  const people = game.people, was = people.hands;
+  people.hands = 'meal';
+  const back = (): void => void (people.hands = was);
+  try {
+    const held = game.heldThings, thing = game.duties.carried;
+    if (thing === null) throw new Error('a meal in your hands, and nothing carried');
+    await until(() => held.mesh !== null, HELD_WAIT_MS, 'the props file never came in');
+    if (!held.has(thing)) throw new Error(`the props file holds no model of the ${thing}`);
+    await until(() => held.showing(yourSlot(held)), HELD_WAIT_MS, `the ${thing} never showed in your hand`);
+  } catch (e) {
+    back();
+    throw e;
+  }
+  return back;
+}, (ms) => {
+  going(game, ms);
+  if (!game.heldThings.showing(yourSlot(game.heldThings))) throw new Error('nothing showed in your hand as the frame was read');
+  if (game.you.groundSpeed < STILL_SPEED) throw new Error('you were not walking as the frame was read');
+});
+
+/**
+ * dust-run: you sprinting (DUST_AT), your feet's touch-downs at a run (Game: `p.noisy`, R33) kicking up the run's puffs
+ * on the path's dirt (render/footDust; on Low every second one). Each frame read checks you are still sprinting on the
+ * dirt: a bar run out, or a run off the path, skips the view with its reason rather than show a walk's dust.
+ */
+const dustRun: View = (game) => goView(game, DUST_AT, async () => {}, (ms) => {
+  going(game, ms);
+  const p = game.player;
+  if (!p.noisy) throw new Error('you were not sprinting as the frame was read');
+  if (surfaceAt(p.x, p.z) !== 'dirt') throw new Error(`you were off the path's dirt as the frame was read, at (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`);
+});
+
 /**
  * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
  * keeps none of its reads of CONFIG.
@@ -3427,6 +3596,11 @@ function views(): Record<ShotName, View> {
     // The tools in hand (HELD_VIEWS): the farmer's hoe by day, the ringer's rope at the dusk bell.
     'held-farmer': heldView('held-farmer'),
     'held-ringer': heldView('held-ringer'),
+    // Part 4's movement (MOVE_VIEWS): the cook at her sill by the serving spot (first person, as the held views), then
+    // you carrying a bowl and you sprinting down the cross path, each skipped unless the page asked for third person.
+    'held-cook': heldView('held-cook'),
+    'carry-you': thirdOnly(asked, carryYou),
+    'dust-run': thirdOnly(asked, dustRun),
   };
 }
 
@@ -3434,10 +3608,12 @@ function views(): Record<ShotName, View> {
 const HELD_WAIT_MS = 20_000;
 
 /**
- * A held view (HELD_VIEWS): its moment (workMoment) on a held clock, the eye where heldEye puts it, then frames until
- * the tool (the farmer's) or the rope (the ringer's) shows, and PROGRAM_FRAMES more. A throw names what was missing.
+ * A held view (HELD_VIEWS, and held-cook): its moment (workMoment) on a held clock, the eye where heldEye puts it, then
+ * frames until the props file is in (HeldThings.mesh) and the tool (the farmer's) or the rope (the ringer's) shows, and
+ * PROGRAM_FRAMES more. A tool the file holds no model of (the cook's ladle until Tripo makes it) is drawn in no hand
+ * (R34): its view does not wait for it, and the hands work empty. A throw names what was missing.
  */
-const heldView = (name: HeldView): View => async (game) => {
+const heldView = (name: WorkView): View => async (game) => {
   const at = HELD_AT[name];
   const tp = workMoment(game.seed, at.who, at.task, at.place, at.from, at.span, at.beat);
   if (tp === null) throw new Error(`${at.who} is not at ${at.task} at the ${at.place} within ${at.span} s of ${JSON.stringify(at.from)}`);
@@ -3445,8 +3621,12 @@ const heldView = (name: HeldView): View => async (game) => {
     const eye = heldEye(name, onStage(g, at.who));
     stand(g, eye.x, eye.z, eye.yaw, eye.pitch);
     g.player.crouched = at.crouch;
-    const held = g.heldThings, slot = at.task === 'ring' ? held.ropeSlot : castIndex(at.who);
-    await until(() => held.showing(slot), HELD_WAIT_MS, `${at.task === 'ring' ? 'the rope' : 'the tool'} never showed in ${at.who}'s hand`);
+    const rope = at.task === 'ring', held = g.heldThings, slot = rope ? held.ropeSlot : castIndex(at.who);
+    const tool = rope ? null : heldByPerson({ task: at.task, place: at.place, activity: 'work', gait: 'still' });
+    await until(() => held.mesh !== null, HELD_WAIT_MS, 'the props file never came in');
+    if (rope || (tool !== null && held.has(tool))) {
+      await until(() => held.showing(slot), HELD_WAIT_MS, `${rope ? 'the rope' : 'the tool'} never showed in ${at.who}'s hand`);
+    }
     await frames(PROGRAM_FRAMES);
   }))(game);
 };
