@@ -17,7 +17,7 @@ import { filmScene, frames, jump, upAgain } from './shots';
 
 export const END_VIEWS = [
   'end-nowall', 'end-nowall-rise', 'end-sunset', 'end-crash', 'end-write', 'end-write-back', 'end-swap', 'end-double-board', 'end-double-room',
-  'end-double-bed', 'end-bin', 'end-out', 'end-stay', 'end-first', 'end-white',
+  'end-double-bed', 'end-double-caught', 'end-bin', 'end-out', 'end-stay', 'end-first', 'end-white',
 ] as const;
 export type EndView = (typeof END_VIEWS)[number];
 
@@ -74,6 +74,8 @@ export function endViews(): Record<EndView, View> {
     'end-double-board': film('double', 2, NIGHT, undefined, AT_BED),
     'end-double-room': film('double', 8.5, NIGHT, undefined, AT_BED),
     'end-double-bed': film('double', 12, NIGHT, undefined, AT_BED),
+    // As a normal run reaches it: caught above (your own Husk, NPC_10's touch), the cut down to NPC_10's bed (beta 15c).
+    'end-double-caught': film('double', 12, NIGHT),
     'end-bin': film('bin', 8, NIGHT, undefined, LANDING),
     'end-out': film('out', 10, NIGHT, greySite('out')),
     'end-stay': film('stay', 12, NIGHT, greySite('stay')),

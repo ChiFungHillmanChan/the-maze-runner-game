@@ -4,7 +4,7 @@ import { EDGE_COUNT, cellIdx, edgeBetween, edgeCells } from '../../src/core/grid
 import { ringDist } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { buildMazeMeshes } from '../../src/render/maze';
-import { CHECKER_SHARE, MISSING_RING, checkerTexture, hash01, polygonTexture, ringLookOf, ringMaterials } from '../../src/render/ringLooks';
+import { CHECKER_SHARE, MISSING_RING, WHITE_WARM, checkerTexture, hash01, polygonTexture, ringLookOf, ringMaterials } from '../../src/render/ringLooks';
 import { makeTextures } from '../../src/render/textures';
 import { WHITE_RING } from '../../src/story/tops';
 
@@ -45,6 +45,16 @@ describe('the ring looks (render/ringLooks)', () => {
     expect(q[(5 * 32 + 9) * 4]).toBeGreaterThan(230); // inside a polygon
     expect(ringMaterials()).toBe(ringMaterials());
     expect(ringMaterials().checker.map).not.toBeNull();
+  });
+
+  // Beta 15c: the white model read grey-blue in its shade (the day's sky light on a pure white); a hair warm, it reads clay-white.
+  test("the white model's tint is a hair warm: red over green over blue, all near full", () => {
+    const c = ringMaterials().white.color.getHex(THREE.SRGBColorSpace);
+    expect(c).toBe(WHITE_WARM);
+    const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    expect(r).toBeGreaterThan(g);
+    expect(g).toBeGreaterThan(b);
+    expect(b).toBeGreaterThan(0xd8);
   });
 
   test('the maze lays each wall in its look, and lists every instance by edge and outer side', () => {

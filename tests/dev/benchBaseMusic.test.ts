@@ -484,6 +484,8 @@ function benchRun(search: string, loading: Loading, sound: Partial<Sound> = {}) 
     clock: { jumpTo: () => undefined, timePoint: () => ({ day: 1, phase: 'day', t: NOON }) },
     view: { renderer: { info: { render: { frame: 0, calls: 1, triangles: 1 } }, domElement: { width: 100, height: 100 } }, scene: { getObjectByName: () => undefined } },
     systems: [], cutscene: { filming: () => false }, night: { husks: [] },
+    // Beta 15c: the bench begins the test and waits out the opening black after the start's measure (dev/bench pastOpening).
+    testStart: { step: () => undefined }, ui: { blackout: { active: false } },
   } as unknown as Game;
   const options = {
     preset: 'low', watch: { t0: 0, tasks: [], observer: null }, music: h.music,

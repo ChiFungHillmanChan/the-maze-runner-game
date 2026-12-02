@@ -40,12 +40,12 @@ import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
-import { applySky, skyAt } from '../render/sky';
+import { applySky, sceneSky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
 import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
-import { isBelow } from '../story/burrow';
+import { burrowBoxes, isBelow } from '../story/burrow';
 import { endingTitle } from '../story/endings';
 import { fromOpening, isGray } from '../story/grey';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
@@ -78,7 +78,9 @@ import { boardHeading } from '../ui/missionBoard';
 import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { lightPoint, stepBoxes } from './below';
+import { lanternShown, lightPoint, stepBoxes } from './below';
+import { Beacons } from '../render/beacons';
+import { withStacks } from './stackBoxes';
 import { BreakSystem } from './breaks';
 import { CastSystem } from './cast';
 import { ToolSystem } from './deleteTool';
@@ -409,6 +411,8 @@ export class Game {
   readonly rig = new ChaseRig(VIEW_FOV);
   /** Beta stage 05: the walk on the wall tops while the story holds you up there. */
   private readonly topWalk = new TopWalk();
+  /** Beta 15c: the grey worlds' glowing cubes, seen far off from a top (spec §9.4; render/beacons). */
+  private readonly beacons = new Beacons();
   /**
    * The player's own figure (render/playerFigure), in the body picked: in the scene from the build, untransformed at the
    * world's origin, and shown only while third person draws with the camera out of the head (ChaseRig.bodyShown).
@@ -605,7 +609,7 @@ export class Game {
       });
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
       this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
-      this.view.scene.add(this.trail.root);
+      this.view.scene.add(this.trail.root, this.beacons.group); // beta 15c: the grey's cubes seen from a top, hidden till then
       // Your figure, from the first compile too (its face layer's program with it), untransformed at the world's origin:
       // its face is put by the head's world matrix. Its kit is heard before the people's (below), so the compile their
       // kit's landing asks for finds your body in the scene as well.
@@ -920,7 +924,7 @@ export class Game {
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
       // one of them still stands (RN-6; NightFlow.standUp, under which no night rises either).
       this.systems.push(new GlowFlow({
-        seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, layer: glowLayer, ivy: this.maze.ivy,
+        seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, extra: () => this.story.husks.extra, layer: glowLayer, ivy: this.maze.ivy,
         eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
         filming: () => this.cutscene.filming() || this.night.standUp,
       }));
@@ -1256,7 +1260,7 @@ export class Game {
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
     // (stage 10) the walls are the burrow's own, which never move.
-    const boxes = grey ? this.grey.boxes : stepBoxes(below, this.lift.boxes(liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken || this.endFx?.flat === true))); // beta 07: the car's open door; 11: the flat day's shift walls
+    const boxes = grey ? this.grey.boxes : stepBoxes(below, this.lift.boxes(withStacks(liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken || this.endFx?.flat === true), this.story.climb.stacks))); // beta 07: the car's open door; 11: the flat day's shift walls; 15c: the stacks
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
@@ -1788,7 +1792,8 @@ export class Game {
     const eye = shot ? shot.cam : this.player;
     // Beta stage 09: out in the grey zone, its flat grey whatever the hour: no sky dome, the fog the Sky's own grey.
     const inGrey = isGray(eye.x, eye.z);
-    const sky = inGrey ? GREY_SKY : skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp)), look = inGrey ? GREY_VIEW : skyView(sky);
+    // Beta 15c: Sunset's scene holds the sun on the horizon, the haze lifted (render/sky sceneSky).
+    const sky = inGrey ? GREY_SKY : sceneSky(shot ? this.cutscene.playingId : null, skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp))), look = inGrey ? GREY_VIEW : skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     this.view.keepSkyFog(this.beyondShown || inGrey); // and the ending's fog the Sky's with its light, not the exit door's placed colour
@@ -1802,9 +1807,9 @@ export class Game {
     this.windSeconds += realDt;
     this.base.update(this.windSeconds);
     this.night.animate(dt, realDt); // the burn's Husk on the scene's real seconds
-    // The lantern is the camera's own light, so it is held off while a scene films (BG-3): left burning it would travel
-    // with the film's camera and light whatever it looks at. Its state is the player's still, so it is back with play.
-    this.view.setLantern(this.night.lanternOn && !shot && !inGrey); // no hands out in the grey (stage 09)
+    // The lantern is the camera's own light, so it is held off while a scene films (BG-3), but for a film's eye below,
+    // where the cave has no light of its own (game/below lanternShown). Its state is the player's still, back with play.
+    this.view.setLantern(lanternShown(this.night.lanternOn, shot?.cam ?? null, inGrey));
     // The trail: on or off as Settings has it now, and off while a scene films (its prints are the player's, not the
     // scene's); told only on a change, and that hides or shows its root alone, so nothing is added and nothing relinks.
     // Its glow runs on the view's real seconds, as the wind's.
@@ -1882,6 +1887,7 @@ export class Game {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()));
       this.view.followShadow(p.x, p.z);
     }
+    this.beacons.place(this.view.camera.position, look.far, !shot && !inGrey && this.storySystem.rules().top != null); // beta 15c: from a top
     // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
     // it), not round the camera 3 m behind you; round the camera itself in every other frame: first person, where it is
     // your eye, and a scene's own camera, which may be a cut-away far from you.
@@ -2055,6 +2061,7 @@ export class Game {
    */
   private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {
     if (isGray(x, z)) return this.grey.boxes(x, z); // beta stage 09: the grey zone's own
+    if (isBelow(x, z)) return burrowBoxes(x, z); // beta 15c: below, `_cut/`'s own, or the chase's arm runs on into the rock
     return liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits)(x, z);
   }
 

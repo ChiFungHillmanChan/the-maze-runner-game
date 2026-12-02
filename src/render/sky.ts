@@ -1,6 +1,7 @@
 import type { Scene } from 'three';
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
+import type { SceneId } from '../story/ids';
 import { skyHooks } from './gfx/skyHook';
 import type { SceneLights } from './scene';
 
@@ -24,10 +25,12 @@ export interface Sky {
   /** How much of a night sky this is: 0 a day sky, 1 a night sky (stars, the night dome). */
   night: number;
   isMoon: boolean;
+  /** Sunset's held sun (heldSunset): the sky dome draws it in clear air, its disc tight and little halo round it (gfx/skyLook). */
+  heldSun?: boolean;
 }
 
 /** The blendable part of a sky. */
-type Look = Omit<Sky, 'sunDir' | 'isMoon'>;
+type Look = Omit<Sky, 'sunDir' | 'isMoon' | 'heldSun'>;
 
 const MORNING: Look = { sunColor: 0xffd8ae, sunIntensity: 3.4, ambient: 0.35, fogColor: 0xc4c8ca, background: 0xb6cbe0, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.15, night: 0 };
 const NOON: Look = { sunColor: 0xfff1dc, sunIntensity: 4.2, ambient: 0.33, fogColor: 0xb4c2cc, background: 0xa8c4de, fogFar: CONFIG.FOG_DAY, exposure: 0.78, env: 0.15, night: 0 };
@@ -106,6 +109,28 @@ export function skyAt(tp: TimePoint): Sky {
   const up = Math.sin(angle);
   const sunDir = { x: Math.cos(angle), y: up * Math.cos(tilt), z: up * Math.sin(tilt) };
   return { ...lookAt(TRACKS[tp.phase], u), sunDir, isMoon };
+}
+
+/** Degrees up Sunset's held sun stands: on the horizon, just over the low band that is the fog's colour at any hour (gfx/skyLook LOW_BAND, 4°). */
+export const HELD_SUN_UP = 5;
+/** The held sun's light: dusk's colour, a little stronger than the last of dusk's, so the top you sit on takes its gold. */
+const HELD_SUN = { color: 0xff9050, intensity: 2.6, exposure: 0.16 } as const;
+
+/**
+ * Sunset's sky (beta spec §12.1: "The sun stops on the horizon and doesn't set"; beta 15c): `sky` with the sun held
+ * HELD_SUN_UP° up in the west, at the end of dusk's arc, where the sitter faces, and the haze lifted (the day's fog
+ * distance), so its disc and the low light are seen. At dusk proper the haze is full up to 45° (fogFar about 48 m), and
+ * the sun was behind it. No night in it, whatever the hour the scene holds.
+ */
+export function heldSunset(sky: Sky): Sky {
+  const up = HELD_SUN_UP * DEG, angle = Math.PI - Math.asin(Math.sin(up) / Math.cos(SUN_TILT)); // on the sun's own tilted arc
+  const sunDir = { x: Math.cos(angle), y: Math.sin(angle) * Math.cos(SUN_TILT), z: Math.sin(angle) * Math.sin(SUN_TILT) };
+  return { ...sky, sunDir, sunColor: HELD_SUN.color, sunIntensity: HELD_SUN.intensity, exposure: HELD_SUN.exposure, fogFar: CONFIG.FOG_DAY, night: 0, isMoon: false, heldSun: true };
+}
+
+/** The sky a frame is drawn by while scene `id` plays (null: none, or play): Sunset's is the held sunset; every other's, the hour's own. */
+export function sceneSky(id: SceneId | null, sky: Sky): Sky {
+  return id === 'end.sunset' ? heldSunset(sky) : sky;
 }
 
 /** Fog starts this share of the way to fogFar (22 m of 110 by day). */

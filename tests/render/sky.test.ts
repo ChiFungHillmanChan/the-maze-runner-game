@@ -6,7 +6,8 @@ import type { Phase } from '../../src/core/clock';
 import { skyHooks } from '../../src/render/gfx/skyHook';
 import { skyLight } from '../../src/render/gfx/skyLight';
 import type { SceneLights } from '../../src/render/scene';
-import { applySky, mixHex, skyAt, type Sky } from '../../src/render/sky';
+import { applySky, heldSunset, mixHex, sceneSky, skyAt, type Sky } from '../../src/render/sky';
+import { HELD_AIR, LOW_BAND, hazeMask, hazeOf, skyParams, type SkyParams } from '../../src/render/gfx/skyLook';
 
 const rgb = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 const at = (phase: Phase, t: number, day = 1): Sky => skyAt({ day, phase, t });
@@ -201,4 +202,44 @@ test('the night is the dimmest time and the moon is cool', () => {
   const night = skyAt({ day: 1, phase: 'night', t: CONFIG.NIGHT / 2 }), noon = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
   expect(night.sunIntensity * night.exposure).toBeLessThan(noon.sunIntensity * noon.exposure);
   expect(night.sunColor & 255).toBeGreaterThan((night.sunColor >> 16) & 255); // bluer than red
+});
+
+// Beta 15c: Sunset's scene (spec §12.1: "The sun stops on the horizon and doesn't set") showed no sun at Low or High:
+// at dusk the haze is full (fogFar about 48 m) up to 45°, and the sun is behind it. Its scene's sky holds the sun low in
+// the west with the haze lifted, so its disc is seen.
+describe("Sunset's held sun", () => {
+  const DUSKS = [0, 10, 20, 30, 45].map((t) => skyAt({ day: 7, phase: 'dusk', t }));
+  test('in every dusk, the sun is behind the haze: what the scene had', () => {
+    for (const sky of DUSKS.slice(1)) expect(hazeMask(sky.sunDir.y, hazeOf(sky.fogFar))).toBeGreaterThan(0.5);
+  });
+  test('held: low in the west, just over the low band, the haze lifted, its disc seen; no night in it', () => {
+    for (const dusk of DUSKS) {
+      const sky = sceneSky('end.sunset', dusk);
+      expect(sky).toEqual(heldSunset(dusk));
+      const { x, y, z } = sky.sunDir;
+      expect(Math.hypot(x, y, z)).toBeCloseTo(1, 9);
+      expect(x).toBeLessThan(-0.95); // west, where the sitter faces
+      expect(y).toBeGreaterThan(LOW_BAND); // over the band that is the fog's colour at every hour
+      expect(Math.asin(y) * 180 / Math.PI).toBeLessThan(8); // on the horizon
+      expect(hazeMask(y, hazeOf(sky.fogFar))).toBeLessThan(0.05);
+      expect(sky.fogFar).toBe(CONFIG.FOG_DAY);
+      expect(sky.night).toBe(0);
+      expect(sky.isMoon).toBe(false);
+    }
+  });
+  test("held in clear air: the dome's disc tight with little halo (the dusky air's halo filled the frame, and High's bloom the rest)", () => {
+    const out = {} as SkyParams;
+    for (const dusk of DUSKS) {
+      const p = skyParams(sceneSky('end.sunset', dusk), out);
+      expect({ turbidity: p.turbidity, rayleigh: p.rayleigh, mieCoefficient: p.mieCoefficient, mieDirectionalG: p.mieDirectionalG }).toEqual(HELD_AIR);
+      expect(p.stars).toBe(0);
+      expect(skyParams(dusk, {} as SkyParams).turbidity).not.toBe(HELD_AIR.turbidity); // the hour's own sky keeps its air
+    }
+    expect(HELD_AIR.mieCoefficient).toBeLessThan(0.004); // less than even a clear noon's
+  });
+  test('every other scene, and play, keep the sky as it is', () => {
+    const dusk = DUSKS[1]!;
+    expect(sceneSky(null, dusk)).toBe(dusk);
+    for (const id of ['end.nowall', 'end.crash', 'end.double', 'nameFlash'] as const) expect(sceneSky(id, dusk)).toBe(dusk);
+  });
 });

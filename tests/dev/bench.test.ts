@@ -19,7 +19,8 @@ import type { SceneId } from '../../src/story/ids';
 import { completeMission, missionStatus } from '../../src/story/missions';
 import type { SceneCall } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes';
-import { partCSite } from '../../src/dev/shots';
+import { AT_FIRST_FRAME, partCSite } from '../../src/dev/shots';
+import { TestStart } from '../../src/game/testStart';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, FILM_WAIT_MS, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
@@ -27,7 +28,7 @@ import {
   tallyFrame, yawToward, type BenchReport, type Course, type Phase, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 import {
-  CROWD_GAP, CROWD_SPEED, SUNK_MS, DOWN_FRAMES, GLOW_DAYS, GLOW_IN_MS, HEART_BACK, STAND_CROWD, STAND_LOOK, alongWay, burrowPhase, exitStandPhase, glowNight, goBelow, heartStand, mazeGlowPhase,
+  CROWD_GAP, CROWD_SPEED, SUNK_MS, DOWN_FRAMES, GLOW_DAYS, GLOW_IN_MS, OPENING_FRAMES, ROOM_BACK, STAND_CROWD, STAND_LOOK, alongWay, burrowPhase, exitStandPhase, glowNight, goBelow, heartStand, mazeGlowPhase, pastOpening, roomStand,
 } from '../../src/dev/bench';
 import { SINK_SECONDS } from '../../src/render/husk';
 import { socketSite } from '../../src/story/beats/fire';
@@ -36,10 +37,9 @@ import { boxSite } from '../../src/story/box';
 import { MEMORY_PEOPLE } from '../../src/story/ids';
 import { ACTOR_SPEED } from '../../src/story/scene';
 import { GLOW, glowLevel, glowStart } from '../../src/core/glow';
-import { ENDINGS_KEY } from '../../src/core/save';
 import { followStorage, sessionBook } from '../../src/game/endingsSession';
-import { burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots, stirRadius } from '../../src/story/burrow';
-import { DOWN_REACH } from '../../src/story/beats/burrow';
+import { BURROW_ORIGIN, burrowStart, heartSpot, isBelow } from '../../src/story/burrow';
+import { BOTTOM, bedStirRadius, bedsOf } from '../../src/story/cutBeds';
 import { STAND, standLayout, walkOutRoute } from '../../src/story/exitStand';
 // The old exit's stand numbers its own twenty figures (STAND_HUSKS), not the beta's Husk ids.
 import { STAND_HUSKS as ALL_HUSKS } from '../../src/story/exitStand';
@@ -1192,91 +1192,93 @@ test('maze-glow: a clock that does not run is not waited on for ever, and the ro
 });
 
 /**
- * A stand-in run for the way down: the story's flags, a player, and a step that hears the `goDown` use as the burrow's
- * beat does (at the mouth, with Pell's memory, the way down places the player at burrowStart). `seen` is what the step saw.
+ * A stand-in run for the way down: a player, and a story whose burrow beat draws the cave (the `burrow` prop) from the
+ * step after it sees the player below, as story/beats/burrow does after the lift's ride (beta stage 07). With `takes`
+ * false the cave never shows (a story with no burrow beat). `frames` counts the steps taken.
  */
-function aBurrowGame(takes = true): { game: Game; next: () => Promise<number>; flags: Record<string, number>; seen: { flags?: Record<string, number>; at?: { x: number; z: number }; book?: string | null; uses: unknown[] }; frames: () => number } {
+function aBurrowGame(takes = true): { game: Game; next: () => Promise<number>; frames: () => number; uses: unknown[] } {
   const world = createWorld(BENCH_SEED);
-  const flags: Record<string, number> = { 'm.trailer': 1, 'm.night1': 1 };
-  const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
-  const seen: { flags?: Record<string, number>; at?: { x: number; z: number }; book?: string | null; uses: unknown[] } = { uses: [] };
-  let pending = false, now = 0, frames = 0;
+  const player = { x: 0, z: 6, yaw: 1, pitch: 0.3 };
+  const uses: unknown[] = [];
+  let below = false, now = 0, frames = 0;
   let tp: TimePoint = { day: 3, phase: 'day', t: 10 };
   const game = {
-    world, player, people: { story: { flags } }, night: { lanternOn: false },
+    world, player, people: { story: { flags: {} } }, night: { lanternOn: false },
     clock: { jumpTo: vi.fn((to: TimePoint) => void (tp = to)), timePoint: () => tp },
-    storySystem: { use: (t: unknown) => (seen.uses.push(t), (pending = true)) },
+    storySystem: {
+      use: (t: unknown) => void uses.push(t),
+      props: () => (below ? [{ id: 'burrow', state: 'on', x: BURROW_ORIGIN.x, z: BURROW_ORIGIN.z, yaw: 0 }] : []),
+    },
   } as unknown as Game;
   const next = async (): Promise<number> => {
     frames++;
-    if (pending) {
-      pending = false;
-      seen.flags = { ...flags };
-      seen.at = { x: player.x, z: player.z };
-      seen.book = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage?.getItem(ENDINGS_KEY) ?? null;
-      const mouth = mouthAt(world);
-      if (takes && Object.hasOwn(flags, 'm.mempell') && Math.hypot(player.x - mouth.x, player.z - mouth.z) <= DOWN_REACH) Object.assign(player, burrowStart());
-    }
+    below = takes && isBelow(player.x, player.z); // the beat's step: below, its cave is drawn from now on
     return (now += 16);
   };
-  return { game, next, flags, seen, frames: () => frames };
+  return { game, next, frames: () => frames, uses };
 }
-/** A storage of one map, for the book the way down writes and puts back. */
-const aStore = (from: Record<string, string> = {}): { kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; all: Map<string, string> } => {
-  const all = new Map(Object.entries(from));
-  return { kv: { getItem: (k) => all.get(k) ?? null, setItem: (k, v) => void all.set(k, v), removeItem: (k) => void all.delete(k) }, all };
-};
 
-test("goBelow: stood at the mouth with what opens it (Pell's memory alone since beta stage 01), the beat's own use, and once below the flags are as they were, with no book written", async () => {
-  const store = aStore();
-  vi.stubGlobal('localStorage', store.kv);
-  const { game, next, flags, seen } = aBurrowGame();
+test("goBelow: stood in the lift's car at the bottom, facing north, as the ride down leaves you; the cave drawn on the next step, and no use made", async () => {
+  const { game, next, frames, uses } = aBurrowGame();
   await goBelow(game, next);
-  expect(seen.uses).toEqual([{ kind: 'story', use: 'goDown', prompt: '', verb: '' }]);
-  expect(seen.at).toEqual({ x: mouthAt(game.world).x, z: mouthAt(game.world).z }); // the use is made at the mouth
-  expect(seen.flags).toEqual({ 'm.trailer': 1, 'm.night1': 1, 'm.mempell': 3, 'pell.way': 3 }); // Pell remembers, her way already told (no toast)
-  expect(seen.book).toBeNull(); // the mouth needs no ending in the book now
+  expect(game.player).toMatchObject({ x: BOTTOM.x, z: BOTTOM.z, yaw: 0, pitch: 0 }); // the ride's place cue: { ...BOTTOM, yaw: 0 }
+  expect(BOTTOM).toEqual({ x: burrowStart().x, z: burrowStart().z }); // the landing by the sign, where the old way down left you
   expect(isBelow(game.player.x, game.player.z)).toBe(true);
-  expect({ x: game.player.x, z: game.player.z }).toEqual({ x: burrowStart().x, z: burrowStart().z });
-  expect(flags).toEqual({ 'm.trailer': 1, 'm.night1': 1 }); // put back
-  expect(store.all.has(ENDINGS_KEY)).toBe(false); // nor any after
+  expect(frames()).toBe(1); // one step: the beat sees you below and draws the cave
+  expect(uses).toEqual([]); // no `goDown`: no beat has heard it since the lift replaced the old ways down
 });
 
-test('goBelow: a book and flags already there are left as they were; with no storage it still makes the use', async () => {
-  const had = JSON.stringify({ 2: { firstDay: 4, times: 2 } });
-  const store = aStore({ [ENDINGS_KEY]: had });
-  vi.stubGlobal('localStorage', store.kv);
-  const a = aBurrowGame();
-  Object.assign(a.flags, { 'm.mempell': 2 });
-  await goBelow(a.game, a.next);
-  expect(a.seen.book).toBe(had); // never touched
-  expect(store.all.get(ENDINGS_KEY)).toBe(had);
-  expect(a.flags).toEqual({ 'm.trailer': 1, 'm.night1': 1, 'm.mempell': 2 }); // her memory's own day kept, the way's flag gone again
-  expect(a.seen.flags!['m.mempell']).toBe(2);
-  vi.stubGlobal('localStorage', undefined);
-  const b = aBurrowGame();
-  await goBelow(b.game, b.next);
-  expect(b.seen.uses).toHaveLength(1);
-  expect(isBelow(b.game.player.x, b.game.player.z)).toBe(true);
+test('goBelow: a cave never drawn throws after DOWN_FRAMES frames, the player left below', async () => {
+  const { game, next, frames } = aBurrowGame(false);
+  await expect(goBelow(game, next)).rejects.toThrow('the way down into _cut/ was not taken');
+  expect(frames()).toBe(DOWN_FRAMES);
+  expect(isBelow(game.player.x, game.player.z)).toBe(true);
 });
 
-test('goBelow: a way down not taken throws after DOWN_FRAMES frames, the flags and the stored book put back all the same', async () => {
-  const store = aStore();
-  vi.stubGlobal('localStorage', store.kv);
-  const { game, next, flags, frames } = aBurrowGame(false);
-  await expect(goBelow(game, next)).rejects.toThrow('the way down into the roots was not taken');
-  expect(frames()).toBe(1 + DOWN_FRAMES);
-  expect(flags).toEqual({ 'm.trailer': 1, 'm.night1': 1 });
-  expect(store.all.has(ENDINGS_KEY)).toBe(false);
-  expect(isBelow(game.player.x, game.player.z)).toBe(false);
+test("pastOpening: the test begun as a first input begins it, then the New Game's opening black waited out; a black that never lifts throws", async () => {
+  const fakeGame = (liftAfter: number) => {
+    const start = new TestStart(false);
+    let n = 0;
+    const blackout = { get active() { return n < liftAfter; } };
+    const next = async (): Promise<number> => ++n;
+    return { game: { testStart: start, ui: { blackout } } as unknown as Pick<Game, 'testStart' | 'ui'>, next, frames: () => n, start };
+  };
+  const a = fakeGame(5);
+  expect(a.start.begun).toBe(false); // a session's run waits for the first input (main.ts testStart: true)
+  await pastOpening(a.game, a.next);
+  expect(a.start.begun).toBe(true); // day 1's clock runs, and No Response never ends the run under the pictures
+  expect(a.start.step(1, 1, false)).toBe('run');
+  expect(a.frames()).toBe(5); // the black's frames, and no more
+  const none = fakeGame(0);
+  await pastOpening(none.game, none.next);
+  expect(none.frames()).toBe(0); // a run with no opening black waits for nothing
+  const stuck = fakeGame(Infinity);
+  await expect(pastOpening(stuck.game, stuck.next)).rejects.toThrow('the opening black did not lift');
+  expect(stuck.frames()).toBe(OPENING_FRAMES);
 });
 
-test("burrow: below at noon, the lantern lit, at the heart's stand out of every sleeper's reach, a full turn; a way down not taken is VOID", async () => {
-  const stand = heartStand(), heart = heartSpot();
-  expect(stand).toEqual({ x: heart.x, z: heart.z + HEART_BACK, yaw: 0 }); // before it on the way in: the heart faces north
+test('the bench and the shots pass the opening before what needs a story step: the bench after the start it measures, the shots before the first view not counted at the first frame', () => {
+  const bench = readFileSync('src/dev/bench.ts', 'utf8');
+  const measured = bench.indexOf('const start = await measureStart('), passed = bench.indexOf('await pastOpening(game);');
+  expect(measured).toBeGreaterThan(0);
+  expect(passed).toBeGreaterThan(measured);
+  const shots = readFileSync('src/dev/shots.ts', 'utf8');
+  expect(shots).toMatch(/if \(!opened && !AT_FIRST_FRAME\.has\(name\)\) \{\s+await pastOpening\(game\);/);
+  // every view counted at the run's first frame is in AT_FIRST_FRAME
+  const views = shots.slice(shots.indexOf('function views('));
+  const draws = [...views.matchAll(/await atFirstDraw\(/g)].map((m) => [...views.slice(0, m.index).matchAll(/\n {4}'([a-z0-9-]+)': /g)].at(-1)![1]);
+  expect(draws.sort()).toEqual([...AT_FIRST_FRAME].sort());
+});
+
+test("burrow: down in _cut/ at noon, the lantern lit, at the heart room's far end out of every bed's reach, a full turn; a way down not taken is VOID", async () => {
+  const stand = roomStand(), heart = heartSpot();
+  expect(stand).toEqual({ x: heart.x, z: heart.z - ROOM_BACK, yaw: Math.PI }); // behind the machines, facing the door (south)
   expect(isBelow(stand.x, stand.z)).toBe(true);
-  const reach = stirRadius({ x: stand.x, z: stand.z, crouched: false, sprinting: false, lantern: true });
-  for (const s of sleeperSpots()) expect(Math.hypot(s.x - stand.x, s.z - stand.z)).toBeGreaterThan(reach); // no sleeper wakes under the scene (ending 10)
+  const reach = bedStirRadius({ x: stand.x, z: stand.z, crouched: false, sprinting: false, lantern: true, still: false });
+  for (const b of bedsOf([])) expect(Math.hypot(b.spot.x - stand.x, b.spot.z - stand.z), b.owner).toBeGreaterThan(reach); // no sleeper wakes under the turn (a catch would roll back)
+  // heartStand, the old movies' eye, is not: NPC_10's bed lies just outside the room's door
+  const own = bedsOf([]).find((b) => b.owner === 'you')!.spot;
+  expect(Math.hypot(own.x - heartStand().x, own.z - heartStand().z)).toBeLessThan(reach);
   const { game, next } = aBurrowGame();
   const phase = burrowPhase(next);
   expect(phase.name).toBe('burrow');
@@ -1286,16 +1288,16 @@ test("burrow: below at noon, the lantern lit, at the heart's stand out of every 
   expect(game.player).toMatchObject({ ...stand, pitch: 0 });
   expect(game.night.lanternOn).toBe(true);
   expect(phase.note?.()).toBe('below=yes');
-  expect(phase.verdict?.()).toEqual({ line: 'below the roots at noon, the lantern lit, 3 m before the heart: a full turn', voided: null });
+  expect(phase.verdict?.()).toEqual({ line: "down in _cut/ at noon, the lantern lit, at the heart room's far end 2.5 m behind its machines: a full turn", voided: null });
   phase.each!(game, 0.5);
-  expect(game.player.yaw).toBeCloseTo(Math.PI, 9);
-  phase.each!(game, 1);
   expect(game.player.yaw).toBeCloseTo(2 * Math.PI, 9);
+  phase.each!(game, 1);
+  expect(game.player.yaw).toBeCloseTo(3 * Math.PI, 9);
   // not taken: the row is void, and says why
   const not = aBurrowGame(false), failed = burrowPhase(not.next);
   await failed.set(not.game);
   expect(not.game.night.lanternOn).toBe(false);
-  expect(failed.verdict?.().voided).toBe('not below the roots: the way down into the roots was not taken');
+  expect(failed.verdict?.().voided).toBe('not below the roots: the way down into _cut/ was not taken');
 });
 
 test("exit-stand: the night's Husks cleared, the twenty stood on their arcs beyond the door, the player in the doorway, the look swinging across them", async () => {

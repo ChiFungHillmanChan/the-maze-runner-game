@@ -39,7 +39,8 @@ import { EXIT_DOOR, type ExitProp } from '../render/props';
 import { VIEW_FOV } from '../render/scene';
 import type { Ending, SceneSite } from '../story/beat';
 import { BOX_STAND, boxSite } from '../story/box';
-import { SLEEPER_OFF, burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots } from '../story/burrow';
+import { burrowStart, heartSpot, isBelow, mouthAt } from '../story/burrow';
+import { BED_OFF, BOTTOM, bedsOf } from '../story/cutBeds';
 import { GARDEN_SPOT } from '../story/deep';
 import { FIVE, GREY_ORIGIN, greyWorld, type GreyWay, type GreyWorldId } from '../story/grey';
 import { copyGrey } from '../story/greySave';
@@ -55,6 +56,7 @@ import { rootWalls } from '../story/rootWalls';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { GATE_NAMES } from '../story/targets';
+import { WINDED } from '../story/beats/climb';
 import { cacheSpot } from '../story/beats/rescue';
 import { STAND_HUSKS, exitSites, standHuskOf, standLayout, standLook, walkOutRoute } from '../story/exitStand';
 import { partCell, type PartId } from '../story/truck';
@@ -66,7 +68,7 @@ import * as THREE from 'three';
 import type { MazeMeshes } from '../render/maze';
 import { NEAR_MESH } from '../render/maze/nearDetail';
 import { TUFT_REACH } from '../render/maze/pure/kit';
-import { CAMPFIRE, FIRESIDE, GLOW_DAYS, PRESETS, SETTLE_MS, corridorYaw, glowNight, goBelow, heartStand, yawToward } from './bench';
+import { CAMPFIRE, FIRESIDE, GLOW_DAYS, PRESETS, ROOM_BACK, SETTLE_MS, corridorYaw, glowNight, goBelow, heartStand, pastOpening, roomStand, yawToward } from './bench';
 import { MASK_LAYER, maskMeshes, onMaskLayer } from './lookMask';
 
 // The screenshot tool (dev server only: main.ts runs it for ?shots=1&preset=<p>, scripts/shots.mjs drives it): one New
@@ -370,9 +372,10 @@ export const GREY_VIEWS = [
  * - garden-climb, garden-top: ending 14's movie at the wall's top and over the garden.
  * - glow-night, glow-night-lantern: the first night the seed's roots glow, the clock held in the glow, the night's own
  *   Husks out and three more held near (one down the corridor, two a cell to either side of it, behind its walls).
- * - burrow-start, burrow-start-day, burrow-sleeper, burrow-heart: below the roots as the beat takes you down (goBelow),
- *   the lantern lit: the first passage by night and by day (the same picture, if below is dark at any hour), a sleeper
- *   from a crouch out of its reach, and the heart alive.
+ * - burrow-start, burrow-start-day, burrow-sleeper, burrow-heart: down in `_cut/` as the lift's ride leaves you (goBelow),
+ *   the lantern lit: the landing by the sign by night and by day (the same picture, if below is dark at any hour; by
+ *   day the beds down the passage are slept in), Juno's bed by day from a crouch along its passage, and the heart
+ *   room's two machines and its door from its far end by night (NPC_10's bed past the door empty, the shirt on it).
  * - end7-alive, end7-dead, end7-fire: ending 7's movie on the heart before and after the shot, gone down for as the
  *   run has you when it plays, and at the base's fire.
  * Appended after GUIDE_VIEWS; shot before the ending's views, as every view before them is (shotOrder). The views that
@@ -3090,6 +3093,13 @@ export function landingEye(): SightEye {
 export const ROUTE_HELD = { 'route-foot': 0, 'route-up': 4 } as const;
 /** The frames a reach, the route's start or a mark climbed down is waited for: four seconds of them at 60 a second. */
 export const REACH_FRAMES = 240;
+/**
+ * Frames climbTo asks for the route's start (beta 15c): Kit's line at its foot holds it while she talks ('kit.air' is
+ * long), and a fall's winded spell (story/beats/climb WINDED s of play) for longer: ladder-spikes' long hold for its
+ * picture runs the grip out, and the fall comes after it. Three spells' worth at 60 a second, for the frames the
+ * picture's capture holds play still.
+ */
+export const START_FRAMES = Math.ceil(WINDED * 3 * 60);
 /** What of a game the route's views drive: the story's uses and its rules, and the player's place and look. */
 export interface RouteGame {
   player: { x: number; z: number; yaw: number; pitch: number };
@@ -3118,8 +3128,12 @@ export async function climbTo(game: RouteGame, held: number, next: () => Promise
   const foot = route.foot;
   Object.assign(game.player, { x: foot.x, z: foot.z, yaw: foot.yaw, pitch: 0 });
   await next(); // a step with the player at the foot
-  game.storySystem.use(routeUse('climbWall'));
-  await routeWait(() => markHeld(game, route) === 0, next, "Kit's route was not started");
+  // Its start asked each frame until heard: a talk or a winded spell holds it a while (START_FRAMES).
+  for (let i = 0; i < START_FRAMES && markHeld(game, route) !== 0; i++) {
+    game.storySystem.use(routeUse('climbWall'));
+    await next();
+  }
+  if (markHeld(game, route) !== 0) throw new Error("Kit's route was not started");
   for (let at = 0; at < held; at++) {
     Object.assign(game.player, lookAt(at, at + 1, route));
     game.storySystem.use(routeUse('wallReach'));
@@ -3191,23 +3205,24 @@ export function sapEye(): { eye: SightEye; beside: { x: number; z: number } } {
   return { eye: eyeOn(eye.x, eye.z, root.x, root.z, 0.3), beside: offset(root, root.yaw, 0, SAP_SIDE) };
 }
 
-/** The sleeper burrow-sleeper looks at: one mid-way down a straight leg, so its passage runs on along its wall both ways. */
-export const SLEEPER_SHOWN = 1;
-/** How far along its passage from the sleeper's cell the view crouches: past a crouch's reach with the lantern lit (story/burrow's STIR, 4.5 m). */
+/** The bed burrow-sleeper looks at (story/cutBeds BED_CELLS, beta spec §8.5): Juno's, sitting up facing the lift, as if waiting to go up. */
+export const SLEEPER_SHOWN = 'juno';
+/** How far along its passage from the bed's cell the view crouches. */
 export const SLEEPER_BACK = 4.8;
 /**
- * The burrow's views' eyes, each with whether it crouches: where you land (burrowStart), a sleeper from along its
- * passage, and the heart from the way in (heartStand). Every one is out of every sleeper's reach as it stands, the
- * lantern lit, so no view wakes one (which would be ending 10).
+ * `_cut/`'s views' eyes (beta spec §8.4), each with whether it crouches: where the lift leaves you (BOTTOM, by the
+ * sign), Juno's bed from along its passage at a crouch, and the heart room's two machines and door from its far end
+ * (dev/bench roomStand). Every one is out of every bed's reach as it stands, the lantern lit (story/cutBeds
+ * bedStirRadius: crouched and still, none at all), so no view wakes a sleeper (a catch, which would roll back).
  */
 export function belowEyes(): Record<'start' | 'sleeper' | 'heart', SightEye & { crouched: boolean }> {
-  const start = burrowStart(), s = sleeperSpots()[SLEEPER_SHOWN], heart = heartSpot(), by = heartStand();
-  // A sleeper faces away from its wall: its cell's centre is SLEEPER_OFF m ahead of it, and its passage runs to its right.
-  const eye = offset(offset(s, s.yaw, SLEEPER_OFF), s.yaw, 0, SLEEPER_BACK);
+  const s = bedsOf([]).find((b) => b.owner === SLEEPER_SHOWN)!.spot, heart = heartSpot(), room = roomStand();
+  // A bed lies along its wall: its cell's centre is BED_OFF m ahead of it, and its passage runs to its right.
+  const eye = offset(offset(s, s.yaw, BED_OFF), s.yaw, 0, SLEEPER_BACK);
   return {
-    start: { x: start.x, z: start.z, yaw: start.yaw, pitch: 0, crouched: false },
+    start: { x: BOTTOM.x, z: BOTTOM.z, yaw: 0, pitch: 0, crouched: false },
     sleeper: { ...eyeOn(eye.x, eye.z, s.x, s.z, 0.3, CONFIG.CROUCH.eye), crouched: true },
-    heart: { ...eyeOn(by.x, by.z, heart.x, heart.z, 1.2), crouched: false },
+    heart: { ...eyeOn(room.x, room.z, heart.x, heart.z + 2 * ROOM_BACK, 0.9), crouched: false },
   };
 }
 
@@ -3385,7 +3400,7 @@ export const STACK_SHOWN = 12;
 export const STACK_BACK = 5;
 
 /** Off a wall's top for a view's undo: out of the save, which lets go of you (beats/climb), and back to the foot of Kit's route. */
-async function offTop(game: Game): Promise<void> {
+export async function offTop(game: Game): Promise<void> {
   game.story.climb.up = null;
   for (let i = 0; i < REACH_FRAMES && game.storySystem.rules().top != null; i++) await nextFrame();
   const foot = kitRoute().foot;
@@ -3479,7 +3494,7 @@ const glowView = (lantern: boolean): View => async (game) => {
   };
 };
 
-/** Below the roots at `tp` above, taken down as the burrow's beat takes you (dev/bench's goBelow), the lantern lit, at one of belowEyes; up again after. */
+/** Down in `_cut/` at `tp` above, as the lift's ride leaves you (dev/bench's goBelow), the lantern lit, at one of belowEyes; up again after. */
 const belowView = (tp: TimePoint, which: keyof ReturnType<typeof belowEyes>): View => sight(tp, async (game) => {
   await goBelow(game);
   const eye = belowEyes()[which];
@@ -4071,7 +4086,7 @@ function views(): Record<ShotName, View> {
     'glow-night-lantern': glowView(true),
     'burrow-start': belowView(NIGHT, 'start'),
     'burrow-start-day': belowView(AFTERNOON, 'start'),
-    'burrow-sleeper': belowView(NIGHT, 'sleeper'),
+    'burrow-sleeper': belowView(AFTERNOON, 'sleeper'), // by day: the beds are empty at night (beta spec §8.4)
     'burrow-heart': belowView(NIGHT, 'heart'),
     // Beta stage 09: out in the grey zone.
     'grey-out': greyView('hole', (game) => void (game.player.pitch = 0.04)),
@@ -4196,6 +4211,9 @@ function taken(name: string, luma: ShotReading): Promise<void> {
   });
 }
 
+/** The views counted at the run's first frame (atFirstDraw), each shot alone on a fresh page: no frame may pass before them. */
+export const AT_FIRST_FRAME: ReadonlySet<ShotName> = new Set<ShotName>(['maze-programs', 'story-programs']);
+
 /**
  * Readies a run that has just been started for pictures: the opening and the first night's scene are marked seen, so
  * no story scene films over the views; God mode is on, so no Husk ends the run; and the touch controls the page plays
@@ -4220,10 +4238,17 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
   try {
     prepare(game, canvas);
     const read = frameReader(game, canvas), all = views();
+    let opened = false;
     let last: ShotName | null = null;
     /** A view kept up for its follower and let go before another view, or at the end (Handover), whose undo threw. */
     const spoilt = (e: unknown): Error => new RunSpoilt(`the view kept up for its follower could not be undone: ${oneLine(e)}`);
     const shoot = async (name: ShotName): Promise<void> => {
+      // The test begun and the opening black lifted before the first view that is not counted at the run's first frame:
+      // under the black no step of play runs, so a view that waits on the story's step (the way down, a climb) never got one.
+      if (!opened && !AT_FIRST_FRAME.has(name)) {
+        await pastOpening(game);
+        opened = true;
+      }
       await handover.letGo(name, spoilt);
       viewCrops.clear();
       discCrops.clear();

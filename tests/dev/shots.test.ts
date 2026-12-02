@@ -43,7 +43,7 @@ import {
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { LANDING_POINTS, landingEye } from '../../src/dev/shots';
-import { LADDER_HELD, REACH_FRAMES, ROUTE_HELD, STACK_SHOWN, TOP_PITCH, climbOff, climbOver, climbTo, stageLadder, type RouteGame } from '../../src/dev/shots';
+import { LADDER_HELD, REACH_FRAMES, ROUTE_HELD, START_FRAMES, STACK_SHOWN, TOP_PITCH, climbOff, climbOver, climbTo, stageLadder, type RouteGame } from '../../src/dev/shots';
 import { newDev } from '../../src/story/devlog';
 import { ladderStep } from '../../src/story/ladder';
 import { STACK } from '../../src/story/stacks';
@@ -51,21 +51,22 @@ import { createWorld as routeWorldOf } from '../../src/core/world';
 
 /** The world the climb's rig steps in (beta stage 05: the tops are read off its walls). */
 const ROUTE_WORLD = routeWorldOf(4242);
-import { climbBeat } from '../../src/story/beats/climb';
+import { WINDED, climbBeat } from '../../src/story/beats/climb';
 import { ROUTE, TOP, aimAt, kitRoute, lookAt, perchOf, routeFoot, topOf } from '../../src/story/climbRoute';
 import type { StoryCtx, StoryCue, StoryInput, StoryRules } from '../../src/story/beat';
 import { F, mission } from '../../src/story/ids';
 import { setFlag } from '../../src/people/state';
 import { storesAt } from '../../src/game/baseLife';
 import { CageView } from '../../src/render/base';
-import { heartStand } from '../../src/dev/bench';
+import { heartStand, roomStand } from '../../src/dev/bench';
 import { PROGRAM_CLOSE_UPS, PROGRAM_FOLLOWS, PROGRAM_OWN, PROGRAM_SIGHTS, PROGRAM_STEPS, breakEye, type ProgramStep } from '../../src/dev/shots';
 import { breakable } from '../../src/people/breakables';
 import { ramHits } from '../../src/people/breakRules';
 import { HALF_L, HALF_W, TRUCK_HOME } from '../../src/core/truck';
 import { placeSpot } from '../../src/people/places';
 import { BOX_STAND, boxSite } from '../../src/story/box';
-import { BURROW_ORIGIN, SLEEPER_OFF, burrowBoxes, burrowCells, burrowStart, heartSpot, isBelow, linked, sleeperSpots, stirRadius } from '../../src/story/burrow';
+import { BURROW_ORIGIN, burrowBoxes, burrowCells, burrowStart, heartSpot, isBelow, linked, stirRadius } from '../../src/story/burrow';
+import { BED_OFF, BOTTOM, CONSOLE_SPOT, TERMINAL_SPOT, bedStirRadius, bedsOf } from '../../src/story/cutBeds';
 import { GARDEN_SPOT } from '../../src/story/deep';
 import { climbSite, sapSite } from '../../src/story/deepSites';
 import { standLayout } from '../../src/story/exitStand';
@@ -1948,7 +1949,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(ROUTE_HELD['route-up']).toBeLessThan(TOP - 2); // with marks still over it
     expect(REACH_FRAMES / 60).toBeGreaterThan(ROUTE.reach * 3); // a reach's time at 60 frames a second, three times over
     // The beat itself, stepped as the game steps it: the player held on the perch its rules gave at the last step.
-    const rig = (talking: StoryCtx['talking'] = null, dev = newDev()) => {
+    const rig = (talking: StoryCtx['talking'] | (() => StoryCtx['talking']) = null, dev = newDev()) => {
       const people = livePeople(newPeople()), story = newStory();
       setFlag(people, mission('memkit'), 1);
       setFlag(people, F.kitChalk, 1);
@@ -1957,7 +1958,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
       let queued: StoryInput[] = [], rules: Partial<StoryRules> = {}, steps = 0;
       const said: StoryCue[] = [];
       const ctx = (): StoryCtx => ({
-        tp: { day: 2, phase: 'day', t: 300 }, dt: 1 / 30, people, talking, story, dev, world: ROUTE_WORLD,
+        tp: { day: 2, phase: 'day', t: 300 }, dt: 1 / 30, people, talking: typeof talking === 'function' ? talking() : talking, story, dev, world: ROUTE_WORLD,
         player: { ...player, coarse: false, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
       }) as unknown as StoryCtx;
       const game: RouteGame = {
@@ -1996,7 +1997,14 @@ describe("the redesign's sights: the new things in the world, each from its own 
     // A route that does not open (in a talk: beta stage 05 opens it at every hour) throws, and is not waited on for ever.
     const shut = rig('kit');
     await expect(climbTo(shut.game, 0, shut.step)).rejects.toThrow("Kit's route was not started");
-    expect(shut.steps()).toBeLessThanOrEqual(REACH_FRAMES + 2);
+    expect(shut.steps()).toBeLessThanOrEqual(START_FRAMES + 2);
+    // Beta 15c: Kit's line at the foot ('kit.air' the longest) or a fall's winded spell holds the start past REACH_FRAMES:
+    // it is asked again each frame until heard, for longer than the spell (ladder-air was skipped after ladder-spikes).
+    expect(START_FRAMES / 60).toBeGreaterThan(WINDED);
+    const talked = rig(() => (talked.steps() < REACH_FRAMES * 2 ? 'kit' : null));
+    await climbTo(talked.game, 0, talked.step);
+    expect(talked.perch()).not.toBeNull();
+    expect(talked.steps()).toBeGreaterThan(REACH_FRAMES * 2);
     // Beta stage 05: over the rim onto the top, and off it again by the save (offTop's way).
     const over = rig();
     await climbOver(over.game, over.step);
@@ -2134,29 +2142,35 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(STAND_NEAR).toBeLessThan(10); // short of the front arc
   });
 
-  test("the burrow's eyes: where you land, a sleeper from along its own passage at a crouch, the heart from the way in; none within a sleeper's reach with the lantern lit", () => {
-    const eyes = belowEyes(), sleepers = sleeperSpots();
+  test("`_cut/`'s eyes: where the lift leaves you, Juno's bed from along its passage at a crouch, the heart room's machines from its far end; none within a bed's reach with the lantern lit", () => {
+    const eyes = belowEyes(), beds = bedsOf([]);
     const cellOf = (p: { x: number; z: number }): number =>
       burrowCells().findIndex((c) => c.cx === Math.round((p.x - BURROW_ORIGIN.x) / CONFIG.CELL) && c.cy === Math.round((p.z - BURROW_ORIGIN.z) / CONFIG.CELL));
     for (const [name, eye] of Object.entries(eyes)) {
       expect(isBelow(eye.x, eye.z), name).toBe(true);
       expect(cellOf(eye), name).toBeGreaterThanOrEqual(0); // in a cell of the cave
       for (const b of burrowBoxes(eye.x, eye.z)) expect(eye.x > b.minX && eye.x < b.maxX && eye.z > b.minZ && eye.z < b.maxZ, name).toBe(false); // and in none of its walls
-      const reach = stirRadius({ x: eye.x, z: eye.z, crouched: eye.crouched, sprinting: false, lantern: true });
-      for (const s of sleepers) expect(dist(eye, s), name).toBeGreaterThan(reach); // ending 10 never plays under a view
+      const reach = bedStirRadius({ x: eye.x, z: eye.z, crouched: eye.crouched, sprinting: false, lantern: true, still: true });
+      for (const b of beds) expect(dist(eye, b.spot), name).toBeGreaterThan(reach); // no view wakes a sleeper (a catch)
+      // and not even as the view lands (a step that moved you: not yet still), but at the bed the view is of, which a crouch stirs no faster than it settles
+      const landing = bedStirRadius({ x: eye.x, z: eye.z, crouched: eye.crouched, sprinting: false, lantern: true, still: false });
+      for (const b of beds) if (!(name === 'sleeper' && b.owner === SLEEPER_SHOWN)) expect(dist(eye, b.spot), `${name} ${b.owner}`).toBeGreaterThan(landing);
     }
-    expect(eyes.start).toEqual({ ...burrowStart(), pitch: 0, crouched: false });
-    // the sleeper's: in the cell joined to its own, along the passage, turned to it and looking down at it from a crouch
-    const s = sleepers[SLEEPER_SHOWN];
+    expect(eyes.start).toEqual({ ...BOTTOM, yaw: 0, pitch: 0, crouched: false }); // the lift's ride down: { ...BOTTOM, yaw: 0 }
+    // Juno's: in the cell joined to her bed's, along the passage, turned to it and looking down at it from a crouch
+    const s = beds.find((b) => b.owner === SLEEPER_SHOWN)!;
+    expect(s.cell).toBe(12);
     expect(eyes.sleeper.crouched).toBe(true);
-    expect(linked(cellOf(eyes.sleeper), cellOf(s))).toBe(true);
-    expect(dist(eyes.sleeper, s)).toBeCloseTo(Math.hypot(SLEEPER_BACK, SLEEPER_OFF), 9);
-    expect(eyes.sleeper.yaw).toBeCloseTo(yawToward(eyes.sleeper.x, eyes.sleeper.z, s.x, s.z), 9);
+    expect(linked(cellOf(eyes.sleeper), cellOf(s.spot))).toBe(true);
+    expect(dist(eyes.sleeper, s.spot)).toBeCloseTo(Math.hypot(SLEEPER_BACK, BED_OFF), 9);
+    expect(eyes.sleeper.yaw).toBeCloseTo(yawToward(eyes.sleeper.x, eyes.sleeper.z, s.spot.x, s.spot.z), 9);
     expect(eyes.sleeper.pitch).toBeLessThan(0);
-    expect(eyes.sleeper.pitch).toBeCloseTo(Math.atan2(0.3 - CONFIG.CROUCH.eye, dist(eyes.sleeper, s)), 9);
-    // the heart's: heartStand, facing it
-    expect({ x: eyes.heart.x, z: eyes.heart.z, yaw: eyes.heart.yaw }).toEqual(heartStand());
+    // the heart room's: roomStand, facing the door (south), past the two machines, whose screens face it
+    expect({ x: eyes.heart.x, z: eyes.heart.z }).toEqual({ x: roomStand().x, z: roomStand().z });
+    expect(apart(eyes.heart.yaw, roomStand().yaw)).toBeCloseTo(0, 9);
     expect(eyes.heart.crouched).toBe(false);
+    for (const m of [TERMINAL_SPOT, CONSOLE_SPOT]) expect(m.z).toBeGreaterThan(eyes.heart.z); // in front, between you and the door
+    expect(dist(eyes.heart, beds.find((b) => b.owner === 'you')!.spot)).toBeGreaterThan(stirRadius({ x: 0, z: 0, crouched: false, sprinting: false, lantern: true })); // NPC_10's bed by the door: out of reach by day
   });
 
   test('the root wall, the box, the truck, her parts and the sap root: each eye faces its own thing from clear ground', () => {
@@ -2408,6 +2422,16 @@ describe("the world's views (beta stage 08: dev/worldShots)", () => {
     expect(SHOTS.some((s) => (WORLD_VIEWS as readonly string[]).includes(s))).toBe(false);
     expect(shotsWanted('?shots=1&only=world-todo,exit-day,world-hole')).toEqual(['exit-day', 'world-hole', 'world-todo']);
     expect(shotsWanted('?shots=1&only=world-nope')).toBeNull();
+  });
+
+  // Beta 15c: past the opening black the jump's builds run, and build 1 starts tonight's set afresh (story/patches), so
+  // a hole put in tonight's set before the jump was gone by 03:00: the first person faced a whole wall.
+  test("world-hole puts its wall in tonight's set after the jump's builds, not before", () => {
+    const text = readFileSync('src/dev/worldShots.ts', 'utf8');
+    const hole = text.slice(text.indexOf("'world-hole': async"), text.indexOf("'world-pink': async"));
+    const jumped = hole.indexOf('await jump(game, THREE_AM);'), set = hole.indexOf('dev.tonight = {');
+    expect(jumped).toBeGreaterThan(-1);
+    expect(set).toBeGreaterThan(jumped);
   });
 });
 

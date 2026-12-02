@@ -13,7 +13,8 @@ import { SINK_SECONDS } from '../render/husk';
 import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import type { ExitProp } from '../render/props';
-import { heartSpot, isBelow, mouthAt } from '../story/burrow';
+import { heartSpot } from '../story/burrow';
+import { BOTTOM } from '../story/cutBeds';
 import { FIVE, GREY_ORIGIN } from '../story/grey';
 import type { Ending } from '../story/beat';
 import { socketSite } from '../story/beats/fire';
@@ -21,7 +22,7 @@ import { WATCHERS } from '../story/beats/opening';
 import { boxSite } from '../story/box';
 import type { StagePose } from '../story/director';
 import { STAND, STAND_HUSKS, exitSites, standLayout, standLook, walkOutRoute, type StandLayout } from '../story/exitStand';
-import { F, MEMORY_PEOPLE, mission, type BookId, type SceneId } from '../story/ids';
+import { MEMORY_PEOPLE, type BookId, type SceneId } from '../story/ids';
 import { movieSite } from '../story/oldMovies';
 import { completeMission } from '../story/missions';
 import { ACTOR_SPEED, type SceneCall } from '../story/scene';
@@ -715,52 +716,55 @@ export function mazeGlowPhase(next: () => Promise<number> = nextFrame): Phase {
   };
 }
 
-/** Frames the way down may take: the use is heard on the game's next step, and its place cue lands in that one. */
+/** Frames the way down may take: the burrow's beat sees you below on the game's next step, and its props are drawn from then. */
 export const DOWN_FRAMES = 30;
 
+/** Whether `_cut/` is drawn: the burrow's beat shows its cave (the `burrow` prop) only once it has seen you below. */
+const caveShown = (game: Game): boolean => game.storySystem.props().some((p) => p.id === 'burrow');
+
 /**
- * Takes the player below the roots as the burrow's beat does (story/beats/burrow): stood at the mouth by the sealed
- * zone with what opens it (Pell's memory, her way already told, so no toast comes), then the beat's own `goDown` use,
- * heard on the game's next step. So the cave, its sleepers and the heart are the beat's own props, its rules hold (the
- * lantern at any hour while its oil lasts, the night held), and the player lands at burrowStart. Whether it took or
- * not, the two flags are put back as they were: the beat asks for neither again until the player is up. Throws when
- * the way down is not taken within DOWN_FRAMES frames. dev/shots' burrow views go down by it too.
+ * Takes the player down into `_cut/` as the lift's ride down leaves them (beta stage 07, story/beats/lift's `ride`: its
+ * `place` cue): stood in the car at the bottom (story/cutBeds BOTTOM, the landing by the sign), facing north, the
+ * ride's shaft scene not played (no row or shot here is of the shaft). The way down before the lift (Pell's mouth and
+ * its `goDown` use) is gone since stage 07, and no beat hears that use now. On the game's next step the burrow's beat
+ * sees you below, as it does after a ride: the cave, its beds and sleepers, the sign and the two machines are its own
+ * props, and its rules hold (the lantern at any hour while its oil lasts, no sleep). Throws when the cave is not drawn
+ * within DOWN_FRAMES frames. dev/shots' `_cut/` views go down by it too.
  */
 export async function goBelow(game: Game, next: () => Promise<number> = nextFrame): Promise<void> {
-  const flags = game.people.story.flags, keys = [mission('mempell'), F.pellWay];
-  const had = keys.map((k) => (Object.hasOwn(flags, k) ? flags[k] : undefined));
-  for (const k of keys) flags[k] ??= game.clock.timePoint().day;
-  try {
-    const mouth = mouthAt(game.world);
-    at(game, mouth.x, mouth.z, mouth.yaw, 0);
-    await next(); // a step with the player at the mouth
-    game.storySystem.use({ kind: 'story', use: 'goDown', prompt: '', verb: '' });
-    for (let i = 0; i < DOWN_FRAMES && !isBelow(game.player.x, game.player.z); i++) await next();
-    if (!isBelow(game.player.x, game.player.z)) throw new Error('the way down into the roots was not taken');
-  } finally {
-    keys.forEach((k, i) => {
-      const was = had[i];
-      if (was === undefined) delete flags[k];
-      else flags[k] = was;
-    });
-  }
+  at(game, BOTTOM.x, BOTTOM.z, 0, 0);
+  for (let i = 0; i < DOWN_FRAMES && !caveShown(game); i++) await next();
+  if (!caveShown(game)) throw new Error('the way down into _cut/ was not taken');
 }
 
 /** How far before the heart, on the way in, the burrow scene stands: the movies' own eye on it (scenes/endingsOut's heart(-3)). */
 export const HEART_BACK = 3;
-/** Where the burrow scene (and dev/shots' burrow-heart) stands: HEART_BACK m before the heart, facing it. The heart faces north, so the way in is south of it. */
+/** Where the old movies on the heart (dev/shots' end7 and end20 sights) stand: HEART_BACK m before the heart, facing it. The heart faces north, so the way in is south of it. */
 export function heartStand(): Spot {
   const heart = heartSpot();
   return { x: heart.x - Math.sin(heart.yaw) * HEART_BACK, z: heart.z + Math.cos(heart.yaw) * HEART_BACK, yaw: heart.yaw };
 }
 
+/** How far behind the heart room's middle (story/burrow heartSpot, where its two machines stand either side) the `_cut/` row stands. */
+export const ROOM_BACK = 2.5;
 /**
- * burrow (spec 5.7): below the roots at noon, taken down as the burrow's beat takes the player (goBelow), the lantern
- * lit (it burns at any hour below, on 90 s of oil: the scene is over in 10), stood at heartStand: a full turn there,
- * across the heart and its light, the chamber's roots and the passage back to the last sleeper. Below, the frame is lit
- * as the held night whatever the hour (game/below), so its far plane is the night's; above, the day goes on (the people
- * at their work in the base), as it does for a player who goes down by day. A way down not taken times nothing of the
- * cave, and the row says VOID.
+ * Where the `_cut/` row (and dev/shots' burrow-heart) stands: the heart room's far end, ROOM_BACK m north of its middle,
+ * facing its door (south): the terminal and the console in front (their screens face north), the door and the passage
+ * beyond. Out of every bed's reach as you stand there by day with the lantern lit (story/cutBeds bedStirRadius): NPC_10's
+ * bed lies just outside the door, nearer heartStand than that reach.
+ */
+export function roomStand(): Spot {
+  const heart = heartSpot();
+  return { x: heart.x, z: heart.z - ROOM_BACK, yaw: Math.PI };
+}
+
+/**
+ * burrow (beta spec §8.4): down in `_cut/` at noon, taken down as the lift's ride leaves you (goBelow), the lantern lit
+ * (it burns at any hour below, on 90 s of oil: the scene is over in 10), stood at roomStand: a full turn there, across
+ * the two machines, the heart room's roots, its door and the passage back past NPC_10's bed, the ten sleeping in their
+ * beds by day. Below, the frame is lit as the held night whatever the hour (game/below), so its far plane is the
+ * night's; above, the day goes on (the people at their work in the base), as it does for a player who goes down by
+ * day. A way down not taken times nothing of `_cut/`, and the row says VOID.
  */
 export function burrowPhase(next: () => Promise<number> = nextFrame): Phase {
   let below = 'pending';
@@ -768,7 +772,7 @@ export function burrowPhase(next: () => Promise<number> = nextFrame): Phase {
     name: 'burrow',
     note: () => `below=${below}`,
     verdict: () => ({
-      line: `below the roots at noon, the lantern lit, ${HEART_BACK} m before the heart: a full turn`,
+      line: `down in _cut/ at noon, the lantern lit, at the heart room's far end ${ROOM_BACK} m behind its machines: a full turn`,
       voided: below === 'yes' ? null : `not below the roots: ${below}`,
     }),
     async set(game) {
@@ -776,7 +780,7 @@ export function burrowPhase(next: () => Promise<number> = nextFrame): Phase {
       game.clock.jumpTo({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
       try {
         await goBelow(game, next);
-        const stand = heartStand();
+        const stand = roomStand();
         at(game, stand.x, stand.z, stand.yaw, 0);
         game.night.lanternOn = true;
         below = 'yes';
@@ -784,7 +788,7 @@ export function burrowPhase(next: () => Promise<number> = nextFrame): Phase {
         below = e instanceof Error ? e.message : String(e);
       }
     },
-    each: (game, progress) => void (game.player.yaw = heartStand().yaw + progress * 2 * Math.PI), // a full turn
+    each: (game, progress) => void (game.player.yaw = roomStand().yaw + progress * 2 * Math.PI), // a full turn
   };
 }
 
@@ -1527,6 +1531,23 @@ export interface BenchOptions {
  * cues Found on the run's first frame, then Rook's talk after it, and the first night's scene at
  * its first night; a mission marked here is never cued. The run is the bench's alone, so there is no undoing it.
  */
+/** Frames a New Game's opening black may take to lift (its hold and fade are a few seconds): twelve seconds of them at 60 a second. */
+export const OPENING_FRAMES = 720;
+
+/**
+ * Readies a fresh run's beta opening for a dev page (beta stage 01, §2, §16): the test begun, as the player's first
+ * input begins it (game/testStart), so day 1's clock runs and two still minutes never reach No Response (an ending,
+ * whose black stops every step after it) under the rows or the pictures; then the New Game's opening black (S2
+ * open.black, `Test #n started.`) waited out, since no step of play runs under a blackout (Game's step returns). Before
+ * it, a view or row that needs the story's step (the way down, a climb) found none. Throws when the black has not
+ * lifted within OPENING_FRAMES frames.
+ */
+export async function pastOpening(game: Pick<Game, 'testStart' | 'ui'>, next: () => Promise<number> = nextFrame): Promise<void> {
+  game.testStart.step(1, 0, true);
+  for (let i = 0; i < OPENING_FRAMES && game.ui.blackout.active; i++) await next();
+  if (game.ui.blackout.active) throw new Error('the opening black did not lift');
+}
+
 export function prepareBench(game: Game): void {
   for (const id of ['trailer', 'night1'] as const) completeMission(game.people, id, 1); // trailer first: night1 waits on it
 }
@@ -1582,6 +1603,7 @@ export async function runBench(game: Game, options: BenchOptions): Promise<Phase
 async function runScenes(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
   prepareBench(game); // before the first frame, which is when the story cues Found
   const start = await measureStart(watch, performance.now());
+  await pastOpening(game); // the start measured first: the opening black is part of it, as a player's
   const phases: PhaseReport[] = [];
   const checks: PhaseCheck[] = [];
   const { renderer } = game.view;

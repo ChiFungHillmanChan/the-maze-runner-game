@@ -66,13 +66,19 @@ export function doorwayGeometry(): THREE.BufferGeometry {
   ]);
 }
 
-/** The opening's pink outline on both faces: its two sides and its top, standing a hair proud of each face. */
+/** How far the pink frame stands proud of each face, and into the opening (beta 15c: never in a plane of the doorway's). */
+const PROUD = 0.02;
+
+/**
+ * The opening's pink outline on both faces: its two sides and its top, standing a hair proud of each face and a hair
+ * into the opening, so none of its faces lies in a plane of the jambs' or the lintel's (they fought for the same pixels).
+ */
 export function frameGeometry(): THREE.BufferGeometry {
-  const d = T + 2 * 0.02, x = DOOR_W / 2 + FRAME / 2;
+  const d = T + 2 * PROUD, x = DOOR_W / 2 + FRAME / 2 - PROUD, top = DOOR_H - PROUD;
   return mergeGeometries([
-    box(FRAME, DOOR_H, d, -x, DOOR_H / 2),
-    box(FRAME, DOOR_H, d, x, DOOR_H / 2),
-    box(DOOR_W + 2 * FRAME, FRAME, d, 0, DOOR_H + FRAME / 2),
+    box(FRAME, top, d, -x, top / 2),
+    box(FRAME, top, d, x, top / 2),
+    box(DOOR_W + 2 * FRAME - 2 * PROUD, FRAME, d, 0, top + FRAME / 2),
   ]);
 }
 

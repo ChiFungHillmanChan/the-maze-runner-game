@@ -24,3 +24,15 @@ export function lightPoint(eye: Pt, fallback: TimePoint): TimePoint {
 export function stepBoxes(below: boolean, live: BoxSource): BoxSource {
   return below ? burrowBoxes : live;
 }
+
+/**
+ * Whether the hand lantern is lit in a frame (beta 15c). In play, as the player has it, and never out in the grey (stage
+ * 09: no hands there). While a scene films (`shot`, its camera's eye) it is held off (BG-3: it would travel with the
+ * film's camera and light whatever it looks at), but where that eye is below: the cave has no light of its own, so a
+ * scene filmed there (Stand-In's NPC_10's bed, Recycle Bin's beds) is lit by it at the film's eye, as the player's own
+ * lantern lights it in play, or the frame is black. The player's lantern is left as it was: only its light is shown.
+ */
+export function lanternShown(on: boolean, shot: Pt | null, inGrey: boolean): boolean {
+  if (inGrey) return false;
+  return shot === null ? on : isBelow(shot.x, shot.z);
+}

@@ -18,6 +18,11 @@ export const CHECKER_SHARE = 0.12;
 export const DEV_PINK = 0xff5cb4;
 /** The checker's squares, metres (the walls' UVs run in metres). */
 const CHECK_M = 0.5;
+/**
+ * The white model's tint over its face (beta 15c): a hair warm, so the day's blue sky light in its shade leaves a
+ * clay-white, not the grey-blue it read as.
+ */
+export const WHITE_WARM = 0xfff1e2;
 /** The white model's polygon grid, metres a square. */
 const POLY_M = 2;
 
@@ -92,7 +97,7 @@ export function ringMaterials(): RingMaterials {
   shared ??= {
     missing: Object.assign(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 }), { name: 'ringMissing' }),
     checker: Object.assign(new THREE.MeshBasicMaterial({ map: checkerTexture() }), { name: 'ringChecker' }),
-    white: Object.assign(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, map: polygonTexture() }), { name: 'ringWhite' }),
+    white: Object.assign(new THREE.MeshStandardMaterial({ color: WHITE_WARM, roughness: 0.9, metalness: 0, map: polygonTexture() }), { name: 'ringWhite' }),
   };
   return shared;
 }
