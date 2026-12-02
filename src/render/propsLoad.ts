@@ -136,7 +136,8 @@ export class PropsAtlas implements Aware {
     try {
       this.uploader.initTexture(this.tex);
     } catch (e) {
-      this.warnOnce('the hand tools\' atlas could not be uploaded', e);
+      // The texture stays marked (three records an upload only once it is done), so the first draw that binds it tries again.
+      this.warnOnce('the hand tools\' atlas could not be uploaded ahead; the first frame that draws a tool uploads it', e);
     }
   }
 
@@ -147,10 +148,11 @@ export class PropsAtlas implements Aware {
     this.upload();
   }
 
-  private warnOnce(why: string, e: unknown): void {
+  /** One warning for the atlas's life: `what` went wrong and what follows from it. */
+  private warnOnce(what: string, e: unknown): void {
     if (this.warned) return;
     this.warned = true;
-    console.warn(`[shiftwall] ${why}; the colours stay plain: ${messageOf(e)}`);
+    console.warn(`[shiftwall] ${what}: ${messageOf(e)}`);
   }
 
   /**
@@ -173,7 +175,7 @@ export class PropsAtlas implements Aware {
         this.canvas = canvas;
         this.ctx = ctx;
       } else {
-        this.warnOnce('the hand tools\' atlas has no 2d canvas', 'getContext returned null');
+        this.warnOnce('the hand tools\' atlas has no 2d canvas; everything in hand shows plain wood', 'getContext returned null');
       }
     }
     const tex = this.canvas ? new THREE.CanvasTexture(this.canvas) : new THREE.DataTexture(new Uint8Array([138, 122, 102, 255]), 1, 1);
@@ -191,7 +193,7 @@ export class PropsAtlas implements Aware {
     this.landing = 0;
     if (!this.ctx) return;
     const gen = this.gen;
-    const fail = (e: unknown): void => this.warnOnce('a hand tool\'s image could not be decoded', e);
+    const fail = (e: unknown): void => this.warnOnce('a hand tool\'s image could not be decoded or drawn; its block stays plain wood', e);
     if (typeof createImageBitmap !== 'function') return fail('no createImageBitmap');
     this.landing = this.images.size;
     for (const [id, bytes] of this.images) {

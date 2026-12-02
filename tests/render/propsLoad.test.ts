@@ -233,6 +233,32 @@ test('given a renderer, the atlas uploads its texture at once, at once after a r
   expect(upload).toHaveBeenCalledTimes(4);
 });
 
+test('each warning says what follows from it: an upload that fails is left to the first frame that draws a tool; a canvas missing or an image that will not decode stays plain wood (R37)', async () => {
+  const said = (): string => String(warn.mock.calls.at(-1)?.[0]);
+  // The renderer's upload throws: the texture is still marked, so three uploads it as a frame draws a tool.
+  fakePage({ hold: true });
+  const a = new PropsAtlas(props(), 'high');
+  a.uploadWith({ initTexture: () => { throw new Error('context lost'); } });
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(said()).toMatch(/could not be uploaded/);
+  expect(said()).toMatch(/first frame that draws a tool uploads it/);
+  expect(said()).not.toMatch(/colours stay plain/);
+  expect(a.material.map!.version).toBeGreaterThan(0); // marked for that draw's upload
+  // No 2d canvas: one plain wood texture for every tool.
+  warn.mockClear();
+  fakePage({ noContext: true });
+  new PropsAtlas(props(), 'high');
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(said()).toMatch(/no 2d canvas; everything in hand shows plain wood/);
+  // An image that will not decode: its block stays plain wood, the rest are drawn.
+  warn.mockClear();
+  fakePage({ fail: (n) => n === 0 });
+  new PropsAtlas(props(), 'high');
+  await flush();
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(said()).toMatch(/could not be decoded or drawn; its block stays plain wood/);
+});
+
 test('with no renderer given, the texture is marked once when its build\'s images are in, for the draw that shows it', async () => {
   const page = fakePage({ hold: true });
   const p = props();
