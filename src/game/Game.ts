@@ -65,6 +65,7 @@ import { CutPlate } from '../ui/cutPlate';
 import { DevConsole } from '../ui/devConsole';
 import { ScriptTerminal } from '../ui/scriptTerminal';
 import { makeBeats } from '../story/beats/index';
+import { sleepersInSight } from '../story/sleeperShots';
 import { AxeSwingSystem } from './axeSwing';
 import { LiftSystem } from './liftSystem';
 import { boardLines } from '../ui/chartBoard';
@@ -867,6 +868,7 @@ export class Game {
       this.tool = new ToolSystem({
         tool: this.story.tool, people: this.people, player: this.player, timePoint: () => this.clock.timePoint(), night: this.night,
         ownerOf: (id) => this.husks.ownerOf(id), poses: () => this.peopleSystem.poses, isUnnamed: (id) => this.cast.isUnnamed(id),
+        sleepers: () => sleepersInSight(this.player.x, this.player.z, this.story.husks.extra, this.people.story.flags, this.clock.timePoint()), // beta 15e
         log: (kind, subject) => this.betaLog.logEvent(kind, subject), rosterChanged: () => this.cast.refresh(),
         sound: (at) => this.audio.story('shot', at), reachEnding: (id) => this.reachEnding(id), uiRoot: this.ui.root, touch: () => this.control.touch,
         blocked: () => this.cutscene.filming() || this.systems.some((s) => s.holding?.() ?? false) || this.ui.journal.isOpen || this.ui.board.isOpen

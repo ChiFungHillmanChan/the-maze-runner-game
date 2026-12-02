@@ -35,6 +35,7 @@ import { SCENES, sceneFor } from '../../src/story/scenes/index';
 import { WATCHERS, foundDue, makeOpeningBeats } from '../../src/story/beats/opening';
 import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
+import { bedsOf, inBed } from '../../src/story/cutBeds';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
 import { S5 } from '../../src/story/script/s5';
@@ -50,7 +51,7 @@ import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
 import { newLiftRun } from '../../src/story/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
-import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
+import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, pathCentre, upSpot } from '../../src/story/burrow';
 import { GREY_ORIGIN, isGray } from '../../src/story/grey';
 import { GREY } from '../../src/render/grey/greySky';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
@@ -6609,5 +6610,24 @@ describe('beta 15e: the axe on a Husk wired in (§8.2)', () => {
     r.tick();
     expect(h.mode).toBe('reach');
     expect(g.betaLog.dev.log.some((e) => e.kind === 'hithusk')).toBe(false);
+  });
+});
+
+describe("beta 15e: the delete tool on `_cut/`'s sleepers", () => {
+  test('below by day, the tool raised at a sleeper in its bed: a shot deletes its name, and its bed is empty', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 60 });
+    r.tick();
+    g.story.tool.taken = true;
+    const bed = bedsOf([])[0], at = pathCentre(bed.cell);
+    Object.assign(g.player, { x: at.x, z: at.z, yaw: Math.atan2(bed.spot.x - at.x, -(bed.spot.z - at.z)), pitch: 0 });
+    r.input.next = { tool: true };
+    r.tick();
+    r.input.next = { fire: true };
+    r.tick();
+    expect(g.story.tool.deleted.map((d) => d.who)).toEqual(['ivo']);
+    expect(inBed(bed, g.people.story.flags, g.clock.timePoint())).toBe(false);
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'delete').map((e) => e.subject)).toEqual(['ivo']);
   });
 });

@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import { SIDE_UNIT, cellCenter, type Dir } from '../core/grid';
 import type { World } from '../core/world';
-import { boxAt, type WallBox } from '../core/wallBoxes';
+import { boxAt, segmentEntry, type WallBox } from '../core/wallBoxes';
 import type { Spot } from '../people/places';
 import type { Pt } from './beat';
 
@@ -123,6 +123,12 @@ export const burrowBoxes = (x: number, z: number): WallBox[] => {
   }
   return out;
 };
+
+/** Beta 15e: no burrow wall between (ax, az) and (bx, bz), world metres (a shot's line below: the delete tool on a sleeper). */
+export function burrowSight(ax: number, az: number, bx: number, bz: number): boolean {
+  for (let i = 0; i < BOXES.length; i++) if (segmentEntry(ax, az, bx, bz, BOXES[i], 0) !== Infinity) return false;
+  return true;
+}
 
 /** Inside the burrow's bounds (with a margin): the player, or the camera, is below. */
 export function isBelow(x: number, z: number): boolean {

@@ -157,3 +157,18 @@ describe('a hit', () => {
     expect(deletedNow()).toEqual([]);
   });
 });
+
+// Beta 15e: `_cut/`'s sleepers (the host's sleepers: story/sleeperShots) are targets too: a hit deletes the name for good.
+describe('a sleeper below', () => {
+  test("a sleeper in sight is hit: its name deleted, logged, counted toward Nobody Left; no night Husk sinks", () => {
+    const r = rig();
+    r.host.sleepers = () => [{ husk: 1, owner: 'cass', x: 3, z: -5 }];
+    r.step({ tool: true });
+    r.step({ fire: true });
+    expect(r.host.tool.deleted).toEqual([{ who: 'cass', day: 2 }]);
+    expect(hasFlag(r.host.people, deletedFlag('cass'))).toBe(true);
+    expect(r.logged).toEqual([['delete', 'cass']]);
+    r.step({ fire: true }); // gone from the targets: a deleted one is never hit again
+    expect(r.host.tool.deleted.length).toBe(1);
+  });
+});
