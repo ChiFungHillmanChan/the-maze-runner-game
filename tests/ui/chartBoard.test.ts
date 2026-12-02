@@ -281,7 +281,7 @@ test('the board is put away once the player is more than its reach and a metre o
 });
 
 test("the Schedule tab: locked with the map before the test, a line while there is no board, else the board's lines", () => {
-  expect(schedulePane(0, BOARD, tp(7), W)).toEqual({ kind: 'locked', line: 'No map yet. Only wayfinders carry one.' });
+  expect(schedulePane(0, BOARD, tp(7), W)).toEqual({ kind: 'locked', line: 'No map yet. Pell keeps the only one, at the Chart House.' });
   expect(schedulePane(0, null, tp(7), W).kind).toBe('locked');
   for (const stage of [1, 2, 3] as const) {
     expect(schedulePane(stage, null, tp(7), W)).toEqual({ kind: 'noBoard', line: 'Nothing from the Chart House board yet.' });
