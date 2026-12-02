@@ -10,6 +10,7 @@ import {
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
+import { feetOf, paceOf, phaseOf, putFeet, type Feet, type FootMotion, type FootRing } from './footfall';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
 import type { InTurn } from './gfx/shadowWarm';
@@ -191,6 +192,12 @@ interface LiveFigure extends Figure {
   readonly bones: ProportionBones | null;
   /** Of those, the right Fist bone, which holds a tool (PersonHand); null for none. */
   readonly fist: THREE.Bone | null;
+  /** Its Foot bones, where its steps fall (render/footfall feetOf). */
+  readonly feet: Feet;
+  /** The stride this update's full step played (null: none), and its clip's phase before and after that step (feet). */
+  pace: FootMotion | null;
+  paceFrom: number;
+  paceTo: number;
   /** Its face; null for a body with no Head bone or no Face part, which keeps the model's own features. */
   readonly face: FaceOf | null;
   /** Its blink seed (blinkSeed). */
@@ -278,6 +285,8 @@ export class PeopleView extends THREE.Group {
   private readonly frustum = new THREE.Frustum();
   private readonly viewProjection = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), FIGURE_BOUNDS.radius);
+  /** Where a foot set down stands, read into once a step (feet). */
+  private readonly footAt = new THREE.Vector3();
 
   /** `casters`: at most this many cast a shadow on High, the nearest first, ties by id (SHADOW_CASTERS, the lever). */
   constructor(private readonly casters = SHADOW_CASTERS) {
@@ -320,7 +329,7 @@ export class PeopleView extends THREE.Group {
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
         posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
-        stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0,
+        stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0, feet: feetOf(root), pace: null, paceFrom: 0, paceTo: 0,
       };
       this.figures.set(def.id, f);
       this.list.push(f);
@@ -408,6 +417,7 @@ export class PeopleView extends THREE.Group {
       const f = this.figures.get(pose.id);
       if (!f) continue;
       f.posedAt = this.frame;
+      f.pace = null;
       if (!pose.onStage) {
         this.hide(f);
         continue;
@@ -456,8 +466,16 @@ export class PeopleView extends THREE.Group {
           const loop = f.clip.duration;
           f.action.time = (((count - f.pending) % loop) + loop) % loop;
         }
+        // Its feet (feet): fully animated, drawn the frame before too, at a stride its own clip plays, that clip's phase
+        // before and after the step.
+        const pace = how === 'full' && f.shown && f.action !== null && f.clip === this.kit?.clips.get(motion) ? paceOf(motion) : null;
+        if (pace !== null) f.paceFrom = phaseOf(f.action!);
         f.mixer.update(f.pending);
         f.pending = 0;
+        if (pace !== null) {
+          f.pace = pace;
+          f.paceTo = phaseOf(f.action!);
+        }
         this.mixersStepped++;
         // A step may write the bones' scale: the proportions go on after every one (ruling F6).
         if (f.bones) applyProportions(f.bones);
@@ -477,6 +495,19 @@ export class PeopleView extends THREE.Group {
     for (let i = 0; i < this.list.length; i++) if (this.list[i].posedAt !== this.frame) this.hide(this.list[i]);
     this.rank(ranked);
     this.shadowsAndFaces(ranked, tier);
+  }
+
+  /**
+   * Pushes this frame's touch-downs into `ring`, each as the person's place in CAST (render/footfall putFeet): of those
+   * the last update stepped fully animated (animTier's 'full'; one stepped now and then makes none), drawn the frame
+   * before too, at a stride their own clip plays, within `near` m of the eye (flat), each foot whose FOOT_DOWN that step
+   * passed, where it is in the world. Once a frame, after update. It makes nothing.
+   */
+  feet(ring: FootRing, near = 20): void {
+    for (let i = 0; i < this.list.length; i++) {
+      const f = this.list[i];
+      if (f.pace !== null && f.dist <= near) putFeet(ring, f.pace, f.paceFrom, f.paceTo, f.feet, f.root, f.index, this.footAt);
+    }
   }
 
   /**
@@ -603,6 +634,7 @@ export class PeopleView extends THREE.Group {
   private hide(f: LiveFigure): void {
     f.root.visible = false;
     f.shown = false;
+    f.pace = null;
   }
 
   /** Every hand empty (PersonHand), until update fills those of this frame's fully animated figures. It makes nothing. */

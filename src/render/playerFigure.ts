@@ -10,6 +10,7 @@ import { roundClip } from './clips';
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type DressedFigure } from './figure/person';
+import { feetOf, phaseOf, putFeet, type Feet, type FootMotion, type FootRing } from './footfall';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
 import { sessionSurfaces } from './gfx/surfaces';
@@ -116,6 +117,10 @@ interface Built extends DressedFigure {
   readonly all: readonly THREE.AnimationAction[];
   /** The right Fist bone, which holds a tool (render/held); null for a body without one. */
   readonly fist: THREE.Bone | null;
+  /** The Foot bones, where its steps fall (render/footfall feetOf). */
+  readonly feet: Feet;
+  /** Each stride's feet by the clip that plays it (FOOT_DOWN's): carrying with no carry clips, the walk's and the jog's. */
+  readonly paces: Readonly<Record<Stride, FootMotion>>;
 }
 
 /**
@@ -151,6 +156,12 @@ export class PlayerFigure extends THREE.Group {
   /** What the last update showed, for the tool in hand (render/held): the body, and the work it played (null: none). */
   private shownNow = false;
   private workingNow: PlayerWork | null = null;
+  /** The stride the last update stepped, shown and moving (null: none), and its clip's phase before and after its step (feet). */
+  private pace: FootMotion | null = null;
+  private paceFrom = 0;
+  private paceTo = 0;
+  /** Where a foot set down stands, read into once a step (feet). */
+  private readonly footAt = new THREE.Vector3();
 
   constructor(private readonly body: PlayerBody) {
     super();
@@ -208,7 +219,8 @@ export class PlayerFigure extends THREE.Group {
     const gather = kit.clips.get('gather');
     const works = { tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound') };
     const all = [...new Set([...Object.values(actions), ...Object.values(works)])].filter((a): a is THREE.AnimationAction => a !== null);
-    this.built = { ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones) };
+    const paces = { walk: 'walk', jog: 'jog', crouchWalk: 'crouchWalk', carry: carry ? 'carry' : 'walk', carryRun: carryRun ? 'carryRun' : 'jog' } as const;
+    this.built = { ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones), feet: feetOf(dressed.root), paces };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
   }
 
@@ -232,6 +244,7 @@ export class PlayerFigure extends THREE.Group {
    * no step. A crouch waits for the work to end. A work the kit has no motion for plays the gait.
    * `carrying` is something in your hand (game/duties DutySystem.carried, R8): the gait walks and runs with the carry
    * gaits then (playerGait), by the same rules; standing, it is the idle.
+   * Shown at a stride and moving at STILL_SPEED or more, the stride's phase over the step is kept for feet.
    * Not shown, the body and its face are hidden and nothing is stepped. Not ready, it does nothing. It makes nothing:
    * it runs every frame.
    */
@@ -252,6 +265,7 @@ export class PlayerFigure extends THREE.Group {
     this.lastZ = z;
     this.shownNow = false;
     this.workingNow = null;
+    this.pace = null;
     const b = this.built;
     if (b === null) return;
     if (!shown) {
@@ -282,7 +296,15 @@ export class PlayerFigure extends THREE.Group {
     }
     // The work's moment is the game's: put a step before it, the mixer's step lands on it.
     if (doing !== null) this.putWork(doing, workTime - dt);
+    // Its feet (feet): the phase of the stride it plays now, the one fading in, before and after the step. A new one's is
+    // read from its own start, so a change of clip passes no foot of the last.
+    const pace = doing === null && this.gait.motion !== 'idle' && this.speed >= STILL_SPEED ? b.paces[this.gait.motion] : null;
+    if (pace !== null) this.paceFrom = phaseOf(b.action!);
     b.mixer.update(dt);
+    if (pace !== null) {
+      this.pace = pace;
+      this.paceTo = phaseOf(b.action!);
+    }
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
     this.faces.begin();
@@ -349,6 +371,17 @@ export class PlayerFigure extends THREE.Group {
     return next;
   }
 
+  /**
+   * Pushes this frame's touch-downs into `ring`, as the player's (who −1; render/footfall putFeet): each foot whose
+   * FOOT_DOWN the last update's mixer step passed, by the clip its stride played, while the body was shown and moving at
+   * STILL_SPEED or more (not standing, nor at work, nor in a crouch held), where that foot is in the world. Once a
+   * frame, after update.
+   */
+  feet(ring: FootRing): void {
+    const b = this.built;
+    if (b !== null && this.pace !== null) putFeet(ring, this.pace, this.paceFrom, this.paceTo, b.feet, b.root, -1, this.footAt);
+  }
+
   // ---- end of per call
 
   /** The flat ground speed (m/s) the last update read: how far the body moved since the one before, over its `dt`. */
@@ -395,6 +428,7 @@ export class PlayerFigure extends THREE.Group {
     const b = this.built;
     if (b === null) return;
     this.built = null;
+    this.pace = null;
     b.mixer.stopAllAction();
     b.mixer.uncacheRoot(b.root);
     b.root.removeFromParent();
