@@ -127,7 +127,7 @@ export class DevVoice implements RunSystem {
   private readonly queue: Saying[] = [];
   private current: Saying | null = null;
   private gap = 0;
-  private system: { plan: TypePlan; ms: number } | null = null;
+  private system: { plan: TypePlan; ms: number; done?: boolean } | null = null;
   private prev: number | null = null;
   private moved = false;
   private boardRead = false;
@@ -163,6 +163,11 @@ export class DevVoice implements RunSystem {
     const l = openLine(this.ctx(), 'open.black', { n: testLabel(this.host.test()) });
     this.system = { plan: planLine(l.text, l.fills), ms: 0 };
     this.logSaid(l);
+  }
+
+  /** The opening's line (opening()) is still typing: its black waits for it (ui/overlays BlackoutOpts.waitWhile). */
+  get typingOpening(): boolean {
+    return this.system !== null && this.system.done !== true;
   }
 
   /** The lines waiting and on show, for the tests and the gallery. */
@@ -290,6 +295,7 @@ export class DevVoice implements RunSystem {
     s.ms += realDt * 1000;
     if (!instant) this.click(s.plan, from, s.ms);
     const t = instant ? { text: s.plan.final, done: true } : typedAt(s.plan, s.ms);
+    s.done = t.done;
     this.host.caption.showSystem(t.text, t.done);
   }
 

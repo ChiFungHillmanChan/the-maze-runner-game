@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { S14 } from '../../src/story/script/s14';
-import { Blackout, PageOverlay } from '../../src/ui/overlays';
+import { Blackout, PageOverlay, WAIT_MAX, WAIT_SHOWN } from '../../src/ui/overlays';
 
 const veil = () => {
   const v = { level: 0, text: null as string | null, set(l: number) { v.level = l; }, caption(t: string | null) { v.text = t; } };
@@ -46,6 +46,28 @@ test("captioning: the caption's time, through the hold, even an empty caption's 
   const plain = new Blackout(veil(), 0.6, 1.2);
   plain.start(1, () => {});
   expect([plain.active, plain.captioning]).toEqual([true, false]);
+});
+
+test("waitWhile: the opening's black waits for its typed line, then shows it WAIT_SHOWN s, and never past WAIT_MAX", () => {
+  // The beta's play-test (2026-12-02): with frames slow the typing (drawn frames only) fell behind the black's own
+  // seconds, and the black lifted on "Test #001 started" a character short.
+  const b = new Blackout(veil(), 0.6, 1.2);
+  let typing = true;
+  b.start(0, () => {}, '', { then: { after: 2, work: () => {} }, waitWhile: () => typing });
+  b.step(2.7);
+  expect(b.captioning).toBe(true); // past the 2 s and the hold, still typing: still black, still captioned
+  b.step(0.5);
+  typing = false;
+  b.step(0.1); // done at 3.3 s: WAIT_SHOWN s more, then the hold
+  b.step(WAIT_SHOWN + 0.6 - 0.2);
+  expect(b.captioning).toBe(true);
+  b.step(0.2);
+  expect([b.active, b.captioning]).toEqual([true, false]); // the fade back has begun
+  // A line that never ends typing holds the black no longer than WAIT_MAX s and its hold.
+  const stuck = new Blackout(veil(), 0.6, 1.2);
+  stuck.start(0, () => {}, '', { then: { after: 2, work: () => {} }, waitWhile: () => true });
+  for (let t = 0; t < WAIT_MAX + WAIT_SHOWN + 0.6 + 1.2 + 0.2; t += 0.1) stuck.step(0.1);
+  expect(stuck.active).toBe(false);
 });
 
 test('one long step still runs the work once and lands on the right level', () => {

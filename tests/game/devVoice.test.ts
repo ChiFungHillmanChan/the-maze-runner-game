@@ -185,11 +185,15 @@ describe('the caption', () => {
 test("the opening's line is typed over the black while its caption lasts, and goes with it", () => {
   const r = rig();
   r.st.captioning = true;
+  expect(r.voice.typingOpening).toBe(false);
   r.voice.opening();
+  expect(r.voice.typingOpening).toBe(true); // its black waits for it (ui/overlays waitWhile)
   r.run(0.1);
   expect(r.st.system).toBe('Tes'); // typed, a key every 36 ms
+  expect(r.voice.typingOpening).toBe(true);
   r.run(1);
   expect(r.st.system).toBe('Test #003 started.');
+  expect(r.voice.typingOpening).toBe(false);
   expect(r.dev.log.at(-1)).toMatchObject({ kind: 'said', subject: 'open.black', place: 'b:003' });
   r.st.captioning = false;
   r.run(1 / 60);

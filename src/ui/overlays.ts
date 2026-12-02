@@ -97,7 +97,17 @@ export interface BlackoutOpts {
   stay?: boolean;
   /** A second piece of work, `after` seconds after the first; the hold and the fade back, when there is one, follow it. */
   then?: { after: number; work: () => void };
+  /**
+   * The hold waits while this answers true, and then gives what it waited for WAIT_SHOWN s more, at most WAIT_MAX s
+   * from the start (a New Game's opening line, typed over the black: the beta's play-test, 2026-12-02, found the black
+   * lifting one character short when frames were slow, since the typing counts only frames drawn).
+   */
+  waitWhile?: () => boolean;
 }
+
+/** Real seconds a blackout's waitWhile keeps it black once it answers false, and the longest it may wait. */
+export const WAIT_SHOWN = 1;
+export const WAIT_MAX = 8;
 
 /**
  * Fade to black over a given time with an optional caption, run some work once under the black, hold, then fade
@@ -119,6 +129,7 @@ export class Blackout {
   private next: (() => void) | null = null;
   /** Seconds from the start to the last piece of work: the hold counts from here. */
   private last = 0;
+  private waitWhile: (() => boolean) | null = null;
 
   constructor(private readonly veil: Veil, private readonly hold = BLACK_HOLD, private readonly fadeIn = FADE_BACK) {}
 
@@ -141,6 +152,7 @@ export class Blackout {
     this.stay = opts.stay ?? false;
     this.next = opts.then?.work ?? null;
     this.last = fadeOut + (opts.then?.after ?? 0);
+    this.waitWhile = opts.waitWhile ?? null;
     this.captioned = caption !== null;
     this.veil.caption(caption);
     // With no fade out, or a cut, it starts black: a reloaded run wakes under it, and the last bullet shows nothing.
@@ -156,7 +168,7 @@ export class Blackout {
   clear(): void {
     if (!this.active) return;
     this.t = -1;
-    this.work = this.next = null;
+    this.work = this.next = this.waitWhile = null;
     this.cut = this.stay = false;
     this.captioned = false;
     this.veil.caption(null);
@@ -185,6 +197,9 @@ export class Blackout {
       this.veil.set(rising); // it never lifts, and never ends
       return;
     }
+    if (this.waitWhile && t < WAIT_MAX) {
+      if (this.waitWhile()) this.last = Math.max(this.last, t + WAIT_SHOWN);
+    } else this.waitWhile = null;
     const back = t - this.last - this.hold;
     if (back > 0 && this.captioned) {
       this.captioned = false;

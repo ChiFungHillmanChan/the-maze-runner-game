@@ -1155,7 +1155,7 @@ function steps(S, G) {
         G.check((await S.text()).includes('Who are you?'), 'then the Who are you? card: a body and a view');
         await G.both('who-are-you');
       });
-      G.check(G.seen('Test #001 started.'), 'the run opens on black, typed: "Test #001 started."');
+      if (!G.check(G.seen('Test #001 started.'), 'the run opens on black, typed: "Test #001 started."')) G.note(`the texts seen with "Test" in them: ${q([...S.sawNow].filter((t) => /Test #|started|OK\. Bot/.test(t)).slice(0, 30))}`);
       const P = await G.spots();
       const wake = await S.eval(`(async () => { const h = await import('/src/core/hours.ts'), tp = game.clock.timePoint();
         return { day: tp.day, min: h.hourOf(tp), off: Math.hypot(game.player.x - ${P.wake.x}, game.player.z - ${P.wake.z}) }; })()`);

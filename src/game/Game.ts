@@ -990,7 +990,9 @@ export class Game {
       journal.setEndings(opts.hooks.book());
       journal.bookExtras = () => ({ names: loadNames(this.opts.kv).learned, deleted: this.story.tool.deleted.map((d) => d.who) }); // beta 13: the book's names page
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      else if (opts.opening && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} } })) this.voice.opening(); // typed over the black
+      else if (opts.opening && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} }, waitWhile: () => this.voice.typingOpening })) {
+        this.voice.opening(); // typed over the black, which waits for the line's last character
+      }
       // The ending's card over the black (beta spec §17.10; its keepsake the first time only); the run is held until it
       // goes, and its button takes the mouse back (the session asks for no lock under it: reloadCard).
       const card = reloadCard(opts.reload?.ending, reachedCount(opts.hooks.book()));
