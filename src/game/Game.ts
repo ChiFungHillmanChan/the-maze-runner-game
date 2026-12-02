@@ -65,6 +65,7 @@ import { CutPlate } from '../ui/cutPlate';
 import { DevConsole } from '../ui/devConsole';
 import { ScriptTerminal } from '../ui/scriptTerminal';
 import { makeBeats } from '../story/beats/index';
+import { AxeSwingSystem } from './axeSwing';
 import { LiftSystem } from './liftSystem';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
@@ -364,6 +365,8 @@ export class Game {
   readonly husks: HuskSystem;
   /** The lift (beta stage 07, game/liftSystem): its run shared with the beats, the terminal and console, the car's door. */
   readonly lift: LiftSystem;
+  /** Beta 15e: the axe swung at a Husk (game/axeSwing). */
+  readonly axe: AxeSwingSystem;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
@@ -794,6 +797,12 @@ export class Game {
         readingPages: () => this.ui.journal.isOpen && this.ui.journal.tab === 'pages', learn: (source) => void this.husks.learn(source),
       });
       this.systems.push(this.lift);
+      this.axe = new AxeSwingSystem({ // beta 15e: the axe swung at a Husk (§8.2), asked before the story
+        held: () => this.lift.axe() !== null, player: this.player, night: this.night, speak: (id, text) => this.husks.speak(id, text),
+        swing: (at) => this.audio.story('swing', at), hit: (at) => this.audio.tool('chop', at),
+        blocked: () => this.cutscene.filming() || this.ui.journal.isOpen || this.husks.ringOpen,
+      });
+      this.systems.push(this.axe);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
@@ -1879,7 +1888,7 @@ export class Game {
       this.view.followShadow(p.x, p.z);
     } else {
       // On Kit's route (ending 14) the eye is the perch's height up the wall.
-      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()));
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z) + this.axe.kick(), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()));
       this.view.followShadow(p.x, p.z);
     }
     // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
@@ -1905,8 +1914,9 @@ export class Game {
       // Sat on a wall top (beta stage 05), the body sits down and stays sat.
       const rules = this.storySystem.rules(), sat = rules.top?.sit === true;
       this.satFor = sat ? this.satFor + realDt : 0;
-      const work = sat ? 'sit' : third && chase ? this.workShown : null;
-      this.you.update(p.x, liftOf(rules), p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, sat ? this.satFor : this.duties.workTime);
+      const swung = third && chase && this.axe.swinging; // beta 15e: the axe's swing, shown as the pound's stroke
+      const work = sat ? 'sit' : swung ? 'pound' : third && chase ? this.workShown : null;
+      this.you.update(p.x, liftOf(rules), p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,

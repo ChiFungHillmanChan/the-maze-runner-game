@@ -653,6 +653,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | lift.terminal | `Use the terminal` · verb `Use` (added by lift) |
 | lift.console | `Use the console` · verb `Use` (added by lift) |
 | lift.print | `[ PRINT ]` (the terminal's button) (added by lift) |
+| axe.swing | `Swing the axe` · verb `Swing` (added by gaps-husks) |
 | hud.axe | `Bram's axe` · `Fire axe` (the axe held, on the HUD's items line; added by lift) |
 | exit.todo | `// TODO` |
 | climb.wall | `Climb the wall` · verb `Climb` (added by climb) |

@@ -108,7 +108,9 @@ export type StoryUseKind =
   | 'bedPost' | 'terminal' | 'console'
   // Beta stage 13: a keepsake on your room's shelf looked at closer, and a thing put down in your room or picked up again
   // (game/roomSystem answers them, before the story).
-  | 'keepsake' | 'roomPlace' | 'roomTake';
+  | 'keepsake' | 'roomPlace' | 'roomTake'
+  // Beta 15e: the axe swung at a Husk (game/axeSwing answers it), and a wall-top name note read.
+  | 'axeSwing' | 'wallNote';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }

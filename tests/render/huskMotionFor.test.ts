@@ -51,6 +51,7 @@ test('STATE_FOR: each mode its own state; the flush is its run to the spot on al
     patrol: 'patrol', investigate: 'investigate', chase: 'chase', search: 'search', sniff: 'sniff',
     flush: 'chase', stunned: 'flush', flee: 'flee',
     called: 'investigate', raid: 'investigate', // beta stage 06: following you, and the raid's walk to the fence
+    struck: 'stunned', reach: 'caught', // beta 15e: the axe's stagger, and NPC_05's arms out
   });
   // The tear chains on to the stagger by itself; the run is a loop.
   expect(STATES.flush.next).toBe('stunned');

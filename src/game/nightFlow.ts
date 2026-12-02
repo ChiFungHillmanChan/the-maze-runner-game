@@ -4,7 +4,7 @@ import type { Phase, TimePoint } from '../core/clock';
 import { SIDE_UNIT, anchorOf, cellCenter, worldToCell, type Dir, type Walls } from '../core/grid';
 import { hideMeter, newAir, stepAir, type AirEvent, type HideMeter } from '../core/hiding';
 import {
-  callHusk, isActiveNear, lungeHusk, lureHusk, newHusk, offLimits, openGates, raidHusk, repelHusk, shutGates, stepHusk, wakeHusk,
+  callHusk, isActiveNear, lungeHusk, lureHusk, newHusk, offLimits, openGates, raidHusk, reachHusk, repelHusk, shutGates, stepHusk, strikeHusk, wakeHusk,
   type Husk, type HuskEnv, type HuskEvent, type PlayerView,
 } from '../core/husk';
 import type { HideSpot } from '../core/placements';
@@ -39,7 +39,7 @@ const HIDE_PITCH = 0.4;
 /** A swing drives back Husks within `reach` metres of the player whose bearing is within this many radians of the look. */
 const REPEL_HALF_ARC = Math.PI / 3;
 /** Modes a lure leaves alone: a Husk already on the player, or driven back. */
-const LURE_DEAF: ReadonlySet<Husk['mode']> = new Set(['chase', 'flush', 'stunned', 'flee', 'called', 'raid']);
+const LURE_DEAF: ReadonlySet<Husk['mode']> = new Set(['chase', 'flush', 'stunned', 'flee', 'called', 'raid', 'struck', 'reach']);
 /** Husks that step wherever the player is (beta stage 06): one following you, and one raiding the base. */
 const KEEPS_STEPPING: ReadonlySet<Husk['mode']> = new Set(['called', 'raid']);
 /** A wrong name (beta §7.6): that Husk chases this much faster for the rest of the night. */
@@ -309,6 +309,26 @@ export class NightFlow {
       repelHusk(h, x, z, seconds);
       this.onHurt?.(h.id, 'hit');
     });
+  }
+
+  /**
+   * The axe on Husk `id` (beta 15e, §8.2), swung from (x, z): it is knocked back and staggers (core 'struck'), then
+   * chases; onHurt hears a 'hit' (P6 at the build). True when it was out, awake and not following you.
+   */
+  strike(id: number, x: number, z: number): boolean {
+    const i = this.husks.findIndex((h) => h.id === id);
+    if (i < 0 || !this.awake(i) || this.husks[i].mode === 'called') return false;
+    strikeHusk(this.husks[i], x, z);
+    this.onHurt?.(id, 'hit');
+    return true;
+  }
+
+  /** NPC_05 swung at from (x, z) (beta 15e, §8.2): it stops and reaches out (core 'reach'). Never a hurt. */
+  reach(id: number, x: number, z: number): boolean {
+    const i = this.husks.findIndex((h) => h.id === id);
+    if (i < 0 || !this.awake(i) || this.husks[i].mode === 'called') return false;
+    reachHusk(this.husks[i], x, z);
+    return true;
   }
 
   /**

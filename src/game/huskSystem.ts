@@ -214,6 +214,11 @@ export class HuskSystem implements RunSystem {
     return 'wrong';
   }
 
+  /** Husk `id`'s plate says `text` for LINE_SHOW s (beta 15e: NPC_05's "Wood…" as the axe is swung at him). */
+  speak(id: number, text: string): void {
+    this.said.set(id, { id, text, slow: false, until: this.now + LINE_SHOW });
+  }
+
   /** The Husks following you now (NightFlow.following): stage 07's lift reads them, and lets one go as it rises. */
   following(): number[] {
     return this.p.night.following();

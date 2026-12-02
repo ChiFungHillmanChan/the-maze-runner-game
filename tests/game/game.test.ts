@@ -989,8 +989,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
-    expect(own).toHaveLength(22);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the axe's swing (beta 15e), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
+    expect(own).toHaveLength(23);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6570,5 +6570,44 @@ describe('beta stage 11: the Up, Down and Out endings, from their cues to their 
     expect(g.cutscene.playingId).toBeNull();
     r.tick();
     expect(draw).toHaveBeenCalled(); // the effect went with the scene
+  });
+});
+
+describe('beta 15e: the axe on a Husk wired in (§8.2)', () => {
+  /** A night with the Husks out and awake, the axe in hand, you 1.5 m south of Husk `id` facing it. */
+  const atHusk = (id: number) => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 5));
+    r.tick();
+    (g.night as unknown as { rising: number[] }).rising.fill(0); // risen
+    g.story.lift.axes = ['bram'];
+    const h = g.night.husks.find((x) => x.id === id)!;
+    h.mode = 'patrol';
+    Object.assign(g.player, { x: h.x, z: h.z + 1.5, yaw: 0, pitch: 0 });
+    r.tick(); // it wakes with you beside it
+    h.mode = 'patrol';
+    Object.assign(h, { x: g.player.x, z: g.player.z - 1.5, path: [] });
+    return { r, g, h };
+  };
+
+  test('Use swings it: the Husk is knocked back staggering, and the log has hithusk (P6 at the build)', () => {
+    const { r, g, h } = atHusk(2);
+    const from = { x: g.player.x, z: g.player.z }, before = Math.hypot(h.x - from.x, h.z - from.z);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(h.mode).toBe('struck');
+    for (let i = 0; i < 10; i++) r.tick();
+    expect(Math.hypot(h.x - from.x, h.z - from.z)).toBeGreaterThan(before);
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'hithusk').map((e) => e.subject)).toEqual(['oren']);
+    expect(g.axe.swinging).toBe(true);
+  });
+
+  test("NPC_05: the swing stops Bram's Husk, reaching out; no hithusk", () => {
+    const { r, g, h } = atHusk(4);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(h.mode).toBe('reach');
+    expect(g.betaLog.dev.log.some((e) => e.kind === 'hithusk')).toBe(false);
   });
 });
