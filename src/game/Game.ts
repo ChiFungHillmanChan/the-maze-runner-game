@@ -26,6 +26,7 @@ import { buildBase, type BaseProps } from '../render/base';
 import { centreGrassOn } from '../render/base/grass';
 import { FOLIAGE_SEE } from '../render/base/trees';
 import type { CharacterKit } from '../render/characters';
+import { FootDust, StopWatch } from '../render/footDust';
 import { FootRing } from '../render/footfall';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
@@ -372,6 +373,9 @@ export class Game {
    * leaves undrawn hears none, so none is heard twice.
    */
   private readonly feet = new FootRing();
+  /** The dust the frame's touch-downs kick up on dirt and soil, and the watch on your speed for the puff of a stop. */
+  private readonly footDust = new FootDust();
+  private readonly stopWatch = new StopWatch();
   /** Indexed by page - 1. */
   private readonly pageProps: Object3D[];
   private readonly exitProp: ExitProp;
@@ -440,7 +444,7 @@ export class Game {
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       for (const t of Object.values(tex)) t.anisotropy = anisotropy;
       this.maze = buildMazeMeshes(this.world, tex);
-      this.view.scene.add(this.maze.group, this.dust.points);
+      this.view.scene.add(this.maze.group, this.dust.points, this.footDust.points);
       this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
       this.exitProp = buildExit(this.world.exit);
       this.base = buildBase(tex);
@@ -1286,21 +1290,26 @@ export class Game {
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
     // Something in your hand (the duty's carried, R8) walks and runs with the carry gaits.
     const carrying = this.duties.carried !== null;
+    const bodyShown = third && this.rig.bodyShown && this.bodyIn;
     if (filming) {
       const you = shot.you!;
-      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt, null, 0, carrying);
+      this.you.update(you.x, you.y, you.z, you.yaw, false, bodyShown, realDt, null, 0, carrying);
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
       const work = third && chase ? this.workShown : null;
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime, carrying);
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, this.duties.workTime, carrying);
     }
     this.you.feet(this.feet); // your touch-downs, while your body is shown: the soundscape hears them
+    // Your stop, kicking up dust where you stand on dirt or soil, while your body is shown (not in a scene's film of you).
+    if (!bodyShown || filming) this.stopWatch.reset();
+    else if (this.stopWatch.step(realDt, this.you.groundSpeed)) this.footDust.stop(p.x, p.z);
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
     // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
     this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex());
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
     this.peopleSystem.view.feet(this.feet); // theirs, as just drawn, near the eye: base life hears them
+    this.footDust.update(dt, this.feet, this.dustFog.getHex()); // the frame's touch-downs, yours and theirs, kick up dust (dustFog: the fog just placed)
     // The tools in hand, at the fists as this frame's mixers and proportions left them: yours above, the people's in
     // their draw. None in first person (your body is not shown) nor in a hand that is not fully animated.
     this.heldThings.update();

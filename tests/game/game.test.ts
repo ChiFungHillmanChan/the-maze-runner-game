@@ -35,6 +35,8 @@ import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/gri
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
+import { FootDust } from '../../src/render/footDust';
+import type { FootRing } from '../../src/render/footfall';
 import { WallDust } from '../../src/render/maze';
 import type { RunSummary } from '../../src/ui/menus';
 import { HUSK_POOL } from '../../src/game/nightFlow';
@@ -1494,6 +1496,25 @@ describe('the story wired in (Task 12)', () => {
     r.tick();
     expect(r.ui.mapHeld).toBe(false); // the first frame after: the mini map back on its next step
     expect(r.ui.holds).toEqual([true, true, false]); // the start, the test's reset under it, the end
+  });
+
+  test('the foot dust reads the frame\'s one ring after your feet and the people\'s are in it, and takes the dust\'s fog colour', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const order: string[] = [], fogs: number[] = [];
+    const ring = (g as unknown as { feet: FootRing }).feet;
+    vi.spyOn(g.you, 'feet').mockImplementation(() => void order.push('you'));
+    vi.spyOn(g.peopleSystem.view, 'feet').mockImplementation(() => void order.push('people'));
+    vi.spyOn(WallDust.prototype, 'update').mockImplementation((_dt, _moving, fog) => void fogs.push(fog));
+    vi.spyOn(FootDust.prototype, 'update').mockImplementation((_dt, fed, fog) => {
+      order.push(fed === ring ? 'dust' : 'other ring');
+      fogs.push(fog);
+    });
+    r.tick();
+    expect(order).toEqual(['you', 'people', 'dust']);
+    expect(fogs).toHaveLength(2);
+    expect(fogs[1]).toBe(fogs[0]);
   });
 
   describe('the wall dust takes the fog colour as it is drawn', () => {
