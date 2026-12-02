@@ -55,6 +55,13 @@ const nameOf = (id: NpcId | null): string => (id ? npcDef(id).name : 'them');
  */
 export const REFUSAL_HINT: Readonly<Record<string, string>> = { 'Not enough logs.': 'Not enough logs. Fell a tree at the woods first.' };
 
+/**
+ * Where the Today card leads for the duty board: its face, the point E reads it at (DUTY_BOARD_FACE, within DUTIES.reach),
+ * not the spot out in front where people stand to read it, 1.2 m off (the play-test, 2026-12-02: come from the far side,
+ * "duty board · here" showed 2.4 m from the face, past its reach, and E did nothing).
+ */
+const BOARD_TARGET: Readonly<{ x: number; z: number }> = Object.freeze({ x: DUTY_BOARD_FACE.x, z: DUTY_BOARD_FACE.z });
+
 /** Where a tree is felled for logs: the Today card's way there when the day's work is short of them (guideView). */
 const FELL_AT: StationId = TASKS['wood.fell'].start as StationId;
 
@@ -531,7 +538,7 @@ export class DutySystem implements RunSystem {
       carrying: run.carrying, spot: (at) => this.spot(this.resolve(at), tp), repair: this.repair.label,
     };
     return {
-      duty, label: duty && dutyLabel(duty, this.here), known, done, runDay: on && this.runsToday(day), task, start, board: this.spot('board', tp),
+      duty, label: duty && dutyLabel(duty, this.here), known, done, runDay: on && this.runsToday(day), task, start, board: BOARD_TARGET,
       free: this.freeView(tp),
     };
   }

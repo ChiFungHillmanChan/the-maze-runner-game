@@ -88,7 +88,7 @@ export interface DutyGuideView {
   task: GuideTask | null;
   /** The station with work for today's duty nearest the player, and what E there begins (`Fell the tree`); null for none. */
   start: { x: number; z: number; station: StationId; prompt: string } | null;
-  /** Where the duty board is read. */
+  /** Where the duty board is read: its face, where E reads it. */
   board: Pt;
   /** What free time can offer now, for the card when nothing else does (freeTime); none, the card's plain line. */
   free?: FreeView;

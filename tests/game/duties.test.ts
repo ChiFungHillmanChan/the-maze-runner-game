@@ -9,7 +9,7 @@ import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import { FELL_ORDER, boardDuty, repairToday, stationSpot, stationWork, type StationId } from '../../src/people/duties';
-import { RUNNER_BOARD, dutyBoardWords, type DutyBoardWords } from '../../src/people/dutyBoard';
+import { DUTY_BOARD_FACE, RUNNER_BOARD, dutyBoardWords, type DutyBoardWords } from '../../src/people/dutyBoard';
 import { ROSTER_START, UNNAMED_ACTORS, arrive, dropFromRoster, fillUnnamed, rosterOf } from '../../src/people/roster';
 import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
@@ -319,6 +319,20 @@ describe('DutySystem (game/duties)', () => {
     plain.frame({ interact: true }, 'board');
     expect(plain.boards).toEqual(['Today: Farming with Sol.']);
     expect(plain.crowd.dutyNpc).toBe('sol');
+  });
+
+  test("the Today card's way to the board ends at its face, so wherever it says \"here\" close by, E reads it", () => {
+    // The beta's play-test (2026-12-02): the card led to where people stand to read, 1.2 m out from the face; come at it
+    // from the far side, \"duty board · here\" showed 2.4 m from the face, past the board's reach, and E did nothing.
+    const r = rig(1);
+    r.frame({}, null);
+    const { board } = r.sys.guideView(r.tp(), r.player);
+    expect(board).toEqual({ x: DUTY_BOARD_FACE.x, z: DUTY_BOARD_FACE.z });
+    // Stood anywhere within a step of the card's target, facing it, the board is in reach.
+    for (let a = 0; a < 8; a++) {
+      const x = board.x + 1.3 * Math.sin((a * Math.PI) / 4), z = board.z - Math.abs(1.3 * Math.cos((a * Math.PI) / 4)) - 0.2;
+      expect(Math.hypot(x - DUTY_BOARD_FACE.x, z - DUTY_BOARD_FACE.z)).toBeLessThanOrEqual(CONFIG.DUTIES.reach);
+    }
   });
 
   test("Use on the duty board opens the mission board on today's line (stage 2, Task 9): the duty is known, and nothing is toasted", () => {
