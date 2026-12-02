@@ -35,6 +35,8 @@ import { loadPlan, warmWhenIdle, type WarmStep } from './render/gfx/startup';
 import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
+import { PROPS_URL } from './render/baked/propsUrl';
+import { startProps } from './render/propsLoad';
 import { createRenderer, setChosenSource } from './render/scene';
 import { BUILD } from './ui/build';
 import { debugRequested } from './ui/controls';
@@ -583,6 +585,9 @@ requestAnimationFrame(() =>
     import.meta.env.DEV ? (i, ms) => console.debug('[shiftwall] warm step', i, ms) : undefined,
   ),
 );
+// The hand tools (render/propsLoad) load only after the title has painted, at the first idle moment after it (the kit's
+// load starts with the page; this one is not needed for the first frame and never holds it). Nothing here waits on it.
+requestAnimationFrame(() => onIdle(() => void startProps(PROPS_URL, () => graphics.effective().textures), 2000));
 
 /**
  * ?bench=1&preset=<p> (dev server only): once the people are in view and the page idle, a New Game in slot 3 on the

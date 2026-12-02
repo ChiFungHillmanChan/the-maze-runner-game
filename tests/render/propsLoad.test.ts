@@ -1,0 +1,257 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { decodeProps } from '../../src/render/propsFile';
+import { KIT_SLICE_MS } from '../../src/render/kitLoad';
+import { PropsAtlas, loadProps } from '../../src/render/propsLoad';
+import { codeOnly } from '../codeOnly';
+
+// The hand tools load after the first frame: one raw fetch (the file is mostly JPEG, so it is not gzipped), the decode in
+// slices, then one atlas and one material for every tool. A file that fails gives null and one warning, and the game plays on.
+
+const file = readFileSync('src/render/baked/props.bin');
+const committed = (): ArrayBuffer => file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
+
+let fetched: string[] = [];
+let answer: () => Response | Promise<Response>;
+let warn: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  fetched = [];
+  answer = () => new Response(committed());
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    fetched.push(String(input));
+    return answer();
+  });
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** A clock that reads `ms(i)` later at the end of step i than at its start (the loop reads it twice per step). */
+function stepClock(ms: (i: number) => number): () => number {
+  let reads = 0, t = 0;
+  return () => (reads++ % 2 === 0 ? t : (t += ms(Math.floor(reads / 2) - 1)));
+}
+
+test('the page fetches the props file raw, once, and gets the tools the file holds', async () => {
+  const props = await loadProps('/p.bin', async () => {});
+  expect(fetched).toEqual(['/p.bin']);
+  expect(props).not.toBeNull();
+  expect([...props!.geometry.keys()]).toEqual(['hoe', 'bowl']);
+  expect(props!.entries).toEqual(decodeProps(new Uint8Array(committed())).entries);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test('a load that fails, or a file that is not SWPR, gives null and one warning, and throws nothing', async () => {
+  const cases: [string, () => Response | Promise<Response>][] = [
+    ['the fetch rejects', () => Promise.reject(new Error('offline'))],
+    ['the host answers 404', () => new Response('nope', { status: 404 })],
+    ['the body is not a props file', () => new Response(new TextEncoder().encode('<!doctype html><html>').buffer as ArrayBuffer)],
+    ['the file is cut short', () => new Response(committed().slice(0, 300))],
+    ['the file is empty', () => new Response(new ArrayBuffer(0))],
+  ];
+  for (const [name, a] of cases) {
+    warn.mockClear();
+    answer = a;
+    expect(await loadProps('/p.bin', async () => {}), name).toBeNull();
+    expect(warn, name).toHaveBeenCalledTimes(1);
+  }
+});
+
+test('a yield that throws is a failed load, not a throw', async () => {
+  const props = await loadProps('/p.bin', async () => { throw new Error('no frames'); }, stepClock(() => KIT_SLICE_MS));
+  expect(props).toBeNull();
+  expect(warn).toHaveBeenCalledTimes(1);
+});
+
+test('it yields whenever the steps since the last yield add up to KIT_SLICE_MS, and never after the last', async () => {
+  // The file has an index step, one step per tool (two), then the finishing call: 3 yielding steps and the last.
+  let yields = 0;
+  await loadProps('/p.bin', async () => { yields++; }, stepClock(() => KIT_SLICE_MS));
+  expect(yields).toBe(3);
+
+  yields = 0;
+  await loadProps('/p.bin', async () => { yields++; }, stepClock(() => KIT_SLICE_MS / 2));
+  expect(yields).toBe(1); // after the 2nd step; the 3rd and the last add 3 ms each, which reaches 6 only on the last
+
+  yields = 0;
+  await loadProps('/p.bin', async () => { yields++; }, stepClock(() => 0.1));
+  expect(yields).toBe(0);
+});
+
+test('main starts the props only after the first frame, from an animation-frame callback, never at the top of the module', () => {
+  const main = codeOnly(readFileSync('src/main.ts', 'utf8'), true);
+  const call = main.indexOf('startProps(');
+  expect(call).toBeGreaterThan(0);
+  expect(main.indexOf('startProps(', call + 1)).toBe(-1);
+  const toTitle = main.indexOf('\ntoTitle();');
+  expect(toTitle).toBeGreaterThan(0);
+  expect(call).toBeGreaterThan(toTitle); // after the title is on screen
+  const raf = main.lastIndexOf('requestAnimationFrame(', call);
+  expect(raf).toBeGreaterThan(toTitle);
+  expect(main.slice(raf, call)).toMatch(/^requestAnimationFrame\(\(\) =>\s*onIdle\(\(\) => void $/); // the call is inside the frame's callback, at its first idle moment
+});
+
+// ---- the atlas
+
+/** A fake page: a canvas that records what is drawn on it, and an image decoder that answers per image or fails. */
+function fakePage(fail: (n: number) => boolean = () => false) {
+  const canvases: { width: number; height: number }[] = [];
+  const draws: { canvas: number; args: unknown[] }[] = [];
+  let decodes = 0;
+  vi.stubGlobal('document', {
+    createElement: () => {
+      const id = canvases.length;
+      const canvas = { width: 0, height: 0, getContext: () => ({ drawImage: (...args: unknown[]) => draws.push({ canvas: id, args }), fillRect: () => {}, fillStyle: '' }) };
+      canvases.push(canvas);
+      return canvas;
+    },
+  });
+  vi.stubGlobal('createImageBitmap', async () => {
+    const n = decodes++;
+    if (fail(n)) throw new Error('bad image');
+    return { n, close: () => {} };
+  });
+  return { canvases, draws, decodes: () => decodes };
+}
+
+const props = () => decodeProps(new Uint8Array(committed()));
+const flush = async (): Promise<void> => { for (let i = 0; i < 6; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); };
+const values = (textures: 'low' | 'high') => ({ textures }) as never;
+
+test('the atlas is 1024 on Low and 2048 above, rebuilt on a change, the old texture disposed, the material and its program the same', async () => {
+  const page = fakePage();
+  const atlas = new PropsAtlas(props(), 'high');
+  await flush();
+  expect(atlas.size).toBe(2048);
+  expect(page.canvases[0]).toMatchObject({ width: 2048, height: 2048 });
+  const material = atlas.material;
+  const first = material.map!;
+  const version = material.version;
+  const dispose = vi.spyOn(first, 'dispose');
+
+  atlas.graphics(values('high')); // the same size: nothing rebuilt
+  expect(material.map).toBe(first);
+  expect(dispose).not.toHaveBeenCalled();
+  expect(page.canvases).toHaveLength(1);
+
+  atlas.graphics(values('low'));
+  expect(atlas.size).toBe(1024);
+  expect(page.canvases[1]).toMatchObject({ width: 1024, height: 1024 });
+  expect(atlas.material).toBe(material);
+  expect(material.map).not.toBe(first);
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(material.version).toBe(version); // no needsUpdate: three keeps the same program for a swapped map of the same type
+
+  const second = material.map!;
+  atlas.graphics(values('high'));
+  expect(atlas.size).toBe(2048);
+  expect(material.map).not.toBe(second);
+  expect(material.map!.image).toBe(page.canvases[2]);
+  expect(atlas.material).toBe(material);
+});
+
+test('the atlas starts at the size it is asked for, and the texture follows glTF: flipY off, sRGB', () => {
+  fakePage();
+  const low = new PropsAtlas(props(), 'low');
+  expect(low.size).toBe(1024);
+  expect(low.material.map!.flipY).toBe(false);
+  expect(low.material.map!.colorSpace).toBe('srgb');
+  expect(low.material.roughness).toBe(0.85);
+  expect(low.material.metalness).toBe(0);
+});
+
+test('each image is drawn to fill its whole block, scaled with the atlas, and a rebuild draws them again', async () => {
+  const page = fakePage();
+  const p = props();
+  const atlas = new PropsAtlas(p, 'high');
+  await flush();
+  const rects = (canvas: number) => page.draws.filter((d) => d.canvas === canvas).map((d) => d.args.slice(1));
+  const expected = (px: number) => p.entries.map((e) => [e.cell[0] * (px / 8), e.cell[1] * (px / 8), e.cell[2] * (px / 8), e.cell[2] * (px / 8)]);
+  expect(rects(0)).toHaveLength(p.entries.length);
+  expect(rects(0).sort()).toEqual(expected(2048).map((r) => [r[0], r[1], r[2], r[3]]).sort());
+  expect(page.decodes()).toBe(p.entries.length);
+
+  atlas.graphics(values('low'));
+  expect(rects(1).sort()).toEqual(expected(1024).sort());
+  expect(page.decodes()).toBe(p.entries.length); // decoded once, not again
+});
+
+test('the material is there at once, and an image that decodes after a size change lands on the current atlas', async () => {
+  const page = fakePage();
+  const atlas = new PropsAtlas(props(), 'high');
+  expect(atlas.material.map).toBeTruthy(); // before any image has decoded
+  atlas.graphics(values('low')); // changed before the decodes land
+  await flush();
+  expect(page.draws.filter((d) => d.canvas === 1)).toHaveLength(2);
+});
+
+test('an image that will not decode warns once, leaves its block blank, and the rest is drawn', async () => {
+  const page = fakePage((n) => n === 0);
+  const atlas = new PropsAtlas(props(), 'high');
+  await flush();
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(page.draws).toHaveLength(1);
+  atlas.graphics(values('low'));
+  expect(warn).toHaveBeenCalledTimes(1);
+});
+
+test('with no document the atlas is a 1 x 1 texture, and still follows the size', () => {
+  expect(typeof document).toBe('undefined');
+  const atlas = new PropsAtlas(props(), 'high');
+  const first = atlas.material.map!;
+  expect(first.image).toMatchObject({ width: 1, height: 1 });
+  expect(atlas.size).toBe(2048);
+  atlas.graphics(values('low'));
+  expect(atlas.size).toBe(1024);
+  expect(atlas.material.map).not.toBe(first);
+  expect(atlas.material.map!.image).toMatchObject({ width: 1, height: 1 });
+});
+
+// ---- who hears
+
+test('importing the module fetches nothing; listeners are called once on load, and at once when added after it', async () => {
+  vi.resetModules();
+  const m = await import('../../src/render/propsLoad');
+  expect(fetched).toEqual([]);
+  const early = vi.fn();
+  m.onProps(early);
+  expect(early).not.toHaveBeenCalled();
+  await m.startProps('/p.bin', () => 'high', async () => {});
+  expect(early).toHaveBeenCalledTimes(1);
+  const [p, atlas] = early.mock.calls[0];
+  expect([...p.geometry.keys()]).toEqual(['hoe', 'bowl']);
+  expect(atlas).toBeInstanceOf(m.PropsAtlas);
+  const late = vi.fn();
+  m.onProps(late);
+  expect(late).toHaveBeenCalledTimes(1);
+  expect(late.mock.calls[0][1]).toBe(atlas);
+  await m.startProps('/p.bin', () => 'high', async () => {}); // a second start is the same load
+  expect(fetched).toEqual(['/p.bin']);
+  expect(early).toHaveBeenCalledTimes(1);
+});
+
+test('a listener that throws does not stop the others or the game', async () => {
+  vi.resetModules();
+  const m = await import('../../src/render/propsLoad');
+  const bad = vi.fn(() => { throw new Error('boom'); });
+  const good = vi.fn();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  m.onProps(bad);
+  m.onProps(good);
+  await m.startProps('/p.bin', () => 'low', async () => {});
+  expect(good).toHaveBeenCalledTimes(1);
+  expect(() => m.onProps(bad)).not.toThrow();
+});
+
+test('a failed start warns once, calls nobody, and the listeners stay waiting', async () => {
+  vi.resetModules();
+  const m = await import('../../src/render/propsLoad');
+  answer = () => new Response('x', { status: 500 });
+  const cb = vi.fn();
+  m.onProps(cb);
+  await m.startProps('/p.bin', () => 'high', async () => {});
+  expect(cb).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledTimes(1);
+});
