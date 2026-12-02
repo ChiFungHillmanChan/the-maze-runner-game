@@ -131,7 +131,8 @@ const WALL_LINE = BASE_WALL_FACE - WALL_FOOT;
 function standing(x: number, z: number): number {
   if (!(Math.abs(x) <= YARD_HALF && Math.abs(z) <= YARD_HALF)) return 0; // NaN too
   let rag = 0, asked = false;
-  for (const r of BASE_PATHS) {
+  for (let i = 0; i < BASE_PATHS.length; i++) {
+    const r = BASE_PATHS[i];
     if (within(r, x, z, -PATH_RAGGED)) return 0;
     if (!within(r, x, z, PATH_RAGGED)) continue;
     if (!asked) { rag = raggedAt(x, z); asked = true; }
@@ -143,7 +144,7 @@ function standing(x: number, z: number): number {
     if (!asked) rag = raggedAt(x, z);
     if (wall > WALL_LINE - rag) return 0;
   }
-  for (const b of BARE) if (within(b, x, z, 0)) return 0;
+  for (let i = 0; i < BARE.length; i++) if (within(BARE[i], x, z, 0)) return 0;
   if (texelReaches(x, z, FIRE.x, FIRE.z, FIRE_CLEAR)) return 0;
   if (texelReachesBox(x, z, START_LINE, START_LINE_CLEAR)) return 0;
   if (within(FOREST, x, z, 0)) {

@@ -65,17 +65,15 @@ describe('surface at known points', () => {
       const after = text.slice(text.indexOf('=>') + 2).trim();
       return after.startsWith('{') ? after : `return ${after}`; // an expression body returns what it makes
     };
-    // noise3 (noise.ts), which raggedAt and grassShare call, builds one closure `h` per call: it is not scanned, pending
-    // the coordinator's ruling (task 6 fix round 1, R20).
     const callees: [string, string, string][] = [
       ['surface.ts', 'inBox', surface], ['surface.ts', 'onRibbon', surface], ['surface.ts', 'onPlot', surface], ['surface.ts', 'surfaceAt', surface],
       ['sectors.ts', 'isYard', sectors],
       ['grid.ts', 'cellIdx', grid], ['grid.ts', 'inBounds', grid], ['grid.ts', 'gridIndex', grid], ['grid.ts', 'worldToCell', grid],
       ['baseMask.ts', 'within', mask], ['baseMask.ts', 'texelFrom', mask], ['baseMask.ts', 'texelReaches', mask], ['baseMask.ts', 'texelReachesBox', mask],
       ['baseMask.ts', 'raggedAt', mask], ['baseMask.ts', 'standing', mask], ['baseMask.ts', 'grassShare', mask],
-      ['noise.ts', 'clamp01', noise], ['noise.ts', 'smooth', noise],
+      ['noise.ts', 'clamp01', noise], ['noise.ts', 'smooth', noise], ['noise.ts', 'mix', noise], ['noise.ts', 'hash2', noise], ['noise.ts', 'corner', noise], ['noise.ts', 'noise3', noise],
     ];
-    const makes = /\bnew\b|=>|\bfunction\b|\.\.\.|`|Array\.from|\bhypot\b|\bcellXY\(|\bcellCenter\(|\.(map|filter|slice|concat|push|some|find|forEach|reduce)\(|[=(,:?]\s*\[|\breturn\s*[[{]|[=(,:?]\s*\{/;
+    const makes = /\bnew\b|=>|\bfunction\b|\.\.\.|`|Array\.from|\bfor\s*\(\s*(const|let|var)\s+[^;)]*\sof\b|\bhypot\b|\bcellXY\(|\bcellCenter\(|\.(map|filter|slice|concat|push|some|find|forEach|reduce)\(|[=(,:?]\s*\[|\breturn\s*[[{]|[=(,:?]\s*\{/;
     for (const [file, name, src] of callees) {
       const body = bodyOf(src, name);
       expect(body.length, `${file} ${name}`).toBeGreaterThan(5);
@@ -84,7 +82,7 @@ describe('surface at known points', () => {
     // The scan has teeth: it flags the tuple cellXY returns (which isYard used to build), and each kind of make it names.
     expect(makes.test(bodyOf(grid, 'cellXY'))).toBe(true);
     for (const bad of ['{ return { x: 1 }; }', '{ return [1, 2]; }', '{ g([1]); }', '{ return `a${1}`; }', '{ return Math.max(...a); }',
-      '{ return new A(); }', '{ const h = () => 1; }', '{ return Array.from(a); }', '{ const [x, y] = cellXY(c); }']) expect(makes.test(bad), bad).toBe(true);
+      '{ return new A(); }', '{ const h = () => 1; }', '{ return Array.from(a); }', '{ const [x, y] = cellXY(c); }', '{ for (const r of RS) g(r); }']) expect(makes.test(bad), bad).toBe(true);
     expect(surface).not.toMatch(/from 'three'/);
     expect(surface).not.toMatch(/\b(document|window|performance)\b/);
   });
