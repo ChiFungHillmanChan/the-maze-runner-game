@@ -198,14 +198,15 @@ function readIndex(file: Uint8Array): { index: PropsIndex; dataAt: number; dataL
 
 /** One object read: its parts copied out of the file (nothing keeps the file alive), its checksum checked. */
 function readEntry(file: Uint8Array, e: IndexEntry, dataAt: number, dataLength: number, expectAt: number): { geometry: THREE.BufferGeometry; jpeg: Uint8Array; size: number } {
-  const whole = [e.verts, e.tris, e.jpeg, e.at].every((n) => Number.isSafeInteger(n) && n >= 0);
+  if (typeof e !== 'object' || e === null || !Array.isArray(e.cell) || e.cell.length !== 3) throw new PropsError('an entry is malformed');
+  const whole = [e.verts, e.tris, e.jpeg, e.at, e.sum].every((n) => Number.isSafeInteger(n) && n >= 0);
   if (!isPropId(e.id) || !whole || e.verts === 0 || e.tris === 0) throw new PropsError(`entry ${String(e.id)} is malformed`);
   checkCell(e.id, e.cell);
   const l = layout(e.verts, e.tris, e.jpeg);
   if (e.at !== expectAt || e.at + l.size > dataLength) throw new PropsError(`${e.id} is not where the index says`);
   const start = dataAt + e.at;
   if (sumBytes(file.subarray(start, start + l.size)) !== e.sum) throw new PropsError(`${e.id} fails its checksum`);
-  const copy = (offset: number, bytes: number): ArrayBuffer => file.slice(start + offset, start + offset + bytes).buffer;
+  const copy = (offset: number, bytes: number): ArrayBuffer => new Uint8Array(file.subarray(start + offset, start + offset + bytes)).buffer;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(copy(l.pos, e.verts * 12)), 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(copy(l.nor, e.verts * 12)), 3));

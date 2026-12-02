@@ -140,3 +140,88 @@ test('the ids are the 14 hand tools', () => {
   expect(PROP_IDS.length).toBe(14);
   expect(new Set(PROP_IDS).size).toBe(14);
 });
+
+// ——— A file with a good header and index checksum but a bad entry ———
+
+/** `bytes` with its index edited by `edit` (and the header's index checksum recomputed), and its data length moved by `dataDelta` (zeros are added). */
+function patched(bytes: Uint8Array, edit: (index: { entries: Record<string, unknown>[] }) => void, dataDelta = 0): Uint8Array {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const indexLength = view.getUint32(8, true), dataLength = view.getUint32(12, true);
+  const index = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + indexLength))) as { entries: Record<string, unknown>[] };
+  edit(index);
+  const text = new TextEncoder().encode(JSON.stringify(index));
+  const newLength = Math.ceil(text.length / 8) * 8;
+  const data = bytes.subarray(20 + indexLength, 20 + indexLength + dataLength);
+  const out = new Uint8Array(20 + newLength + data.length + Math.max(0, dataDelta));
+  out.set(bytes.subarray(0, 20));
+  out.set(text, 20);
+  out.fill(0x20, 20 + text.length, 20 + newLength);
+  out.set(data, 20 + newLength);
+  const v = new DataView(out.buffer);
+  v.setUint32(8, newLength, true);
+  v.setUint32(12, dataLength + dataDelta, true);
+  let h = 0x811c9dc5; // FNV-1a 32 of the index, written here again so the test does not lean on the code it checks
+  for (const b of out.subarray(20, 20 + newLength)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  v.setUint32(16, h, true);
+  return out;
+}
+
+test('a bad entry behind a good checksum is a PropsError, never a RangeError', () => {
+  const good = encodeProps(sample());
+  expect(() => decodeProps(patched(good, () => {}))).not.toThrow(); // the helper alone keeps a good file good
+  const cases: [string, (i: { entries: Record<string, unknown>[] }) => void, number?][] = [
+    ['a huge vertex count', (i) => { i.entries[0].verts = 2 ** 40; }],
+    ['a vertex count past the data', (i) => { i.entries[1].verts = 1e6; }],
+    ['a huge image length', (i) => { i.entries[0].jpeg = 2 ** 31; }],
+    ['a huge triangle count', (i) => { i.entries[1].tris = 2 ** 40; }],
+    ['one triangle too many', (i) => { i.entries[1].tris = 3; }],
+    ['one vertex too few', (i) => { i.entries[0].verts = 3; }],
+    ['an offset out of step', (i) => { i.entries[0].at = 8; }],
+    ['an offset out of alignment', (i) => { i.entries[1].at = (i.entries[1].at as number) + 4; }],
+    ['entries in the wrong order', (i) => { i.entries.reverse(); }],
+    ['a duplicate id', (i) => { i.entries[1].id = 'hoe'; }],
+    ['an unknown id', (i) => { i.entries[0].id = 'sword'; }],
+    ['a negative count', (i) => { i.entries[0].verts = -4; }],
+    ['a fractional count', (i) => { i.entries[0].tris = 1.5; }],
+    ['a count that is text', (i) => { i.entries[0].verts = '4'; }],
+    ['a zero count', (i) => { i.entries[0].tris = 0; }],
+    ['a missing checksum', (i) => { delete i.entries[0].sum; }],
+    ['a wrong checksum', (i) => { i.entries[0].sum = 1; }],
+    ['a cell off the atlas', (i) => { i.entries[1].cell = [7, 7, 2]; }],
+    ['a cell of a span of 3', (i) => { i.entries[1].cell = [0, 0, 3]; }],
+    ['a cell that is text', (i) => { i.entries[0].cell = 'a1'; }],
+    ['a cell of two numbers', (i) => { i.entries[0].cell = [0, 0]; }],
+    ['a missing cell', (i) => { delete i.entries[0].cell; }],
+    ['an entry that is null', (i) => { i.entries[0] = null as unknown as Record<string, unknown>; }],
+    ['an entry that is a number', (i) => { i.entries[0] = 7 as unknown as Record<string, unknown>; }],
+    ['entries that are not a list', (i) => { (i as { entries: unknown }).entries = {}; }],
+    ['a data length bigger than the objects take', () => {}, 8],
+  ];
+  for (const [name, edit, delta] of cases) {
+    let thrown: unknown;
+    try { decodeProps(patched(good, edit, delta)); } catch (e) { thrown = e; }
+    expect(thrown, name).toBeInstanceOf(PropsError);
+  }
+  expect(() => decodeProps(patched(good, () => {}, 8))).toThrow(/the data is \d+ bytes and the objects take \d+/);
+  expect(() => decodeProps(patched(good, (i) => { i.entries[0].at = 8; }))).toThrow(/is not where the index says/);
+});
+
+test('an index that is not JSON, or has no entries, is a PropsError', () => {
+  const good = encodeProps(sample());
+  const view = new DataView(good.buffer);
+  const indexLength = view.getUint32(8, true);
+  const junk = good.slice();
+  junk.fill(0x7b, 20, 20 + indexLength); // "{{{{": the checksum is fixed up below
+  let h = 0x811c9dc5;
+  for (const b of junk.subarray(20, 20 + indexLength)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  new DataView(junk.buffer).setUint32(16, h, true);
+  expect(() => decodeProps(junk)).toThrow(/not JSON/);
+  expect(() => decodeProps(patched(good, (i) => { (i as Record<string, unknown>).entries = undefined; }))).toThrow(PropsError);
+});
+
+test('a Node Buffer is read the same as a Uint8Array', () => {
+  const bytes = encodeProps(sample());
+  const back = decodeProps(Buffer.from(bytes));
+  expect(Array.from(back.images.get('hoe')!)).toEqual(Array.from(sample()[0].jpeg));
+  expect(back.geometry.get('hoe')!.getAttribute('position').array.length).toBe(12);
+});
