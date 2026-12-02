@@ -59,7 +59,7 @@ type Pt = { x: number; z: number };
 /** The duty task running, as the guide reads it (game/duties DutySystem.guideView). */
 export interface GuideTask {
   def: TaskDef;
-  /** The task's duty as the HUD names it: `Woodcutting with Bram` (game/duties dutyLabel). */
+  /** The task's duty as the HUD names it: `Farming with Sol`, or `Woodcutting` for work nobody does (game/duties dutyLabel). */
   title: string;
   stepIndex: number;
   /** Counts done in the step now, of `target`. */
@@ -77,7 +77,7 @@ export interface GuideTask {
 export interface DutyGuideView {
   /** Today's board duty: null by night and dawn, on a run day, and on a day with none. */
   duty: DutyId | null;
-  /** That duty as the HUD names it (`Woodcutting with Bram`), null with none. */
+  /** That duty as the HUD names it (`Farming with Sol`), null with none. */
   label: string | null;
   /** The player has read the board today, or begun the duty's work. */
   known: boolean;

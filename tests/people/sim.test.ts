@@ -309,7 +309,7 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     const sim = new PeopleSim(SEED);
     const noon = at(DAY, 300);
     const runners = CAST.filter((d) => d.gate !== undefined);
-    expect(runners).toHaveLength(4);
+    expect(runners.map((d) => d.id)).toEqual(['ivo', 'cass', 'oren']);
     sim.step(noon, 0, AWAY);
     for (const d of runners) expect(poseOf(sim, d.id).onStage).toBe(false);
     sim.everyoneHome = true;

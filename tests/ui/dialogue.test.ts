@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { CAST } from '../../src/people/cast';
 import type { TalkView } from '../../src/people/talk';
+import { unnamedTalk } from '../../src/story/castLines';
 import { DialoguePanel, namePlate, replyKey, replyLabel } from '../../src/ui/dialogue';
 
 // The talk panel's labels and keys: which key picks which reply on screen, and which keys it leaves alone. Then the
@@ -134,7 +135,7 @@ test('in touch mode a close control, "Leave", walks away as Esc does: the panel 
 test("namePlate gives the cast's name and job (the People tab's duty), and no job for a newcomer with none", () => {
   const mara = CAST.find((d) => d.id === 'mara')!;
   expect(namePlate('mara')).toEqual({ name: 'Mara', job: mara.dutyLabel });
-  expect(namePlate('mara').job).toBe('Lead wayfinder');
+  expect(namePlate('mara').job).toBe('Healer');
   // Everyone's job is the duty their People-tab card shows, so the two can never disagree.
   for (const d of CAST) expect(namePlate(d.id)).toEqual({ name: d.name, job: d.dutyLabel });
   // A newcomer the cast has given no duty label yet: a name, and no job.
@@ -152,13 +153,23 @@ test('the plate, the name and then the job, shows once, above the first line, at
     expect(lines.kids.map((k) => (k as El).className)).toEqual(['dialogue-plate', 'dialogue-line', 'dialogue-line']);
     expect(find('dialogue-plate')).toHaveLength(1);
     const plate = lines.kids[0] as El;
-    expect(plate.kids.map((k) => [(k as El).className, (k as El).text])).toEqual([['dialogue-name', 'Mara'], ['dialogue-job', 'Lead wayfinder']]);
+    expect(plate.kids.map((k) => [(k as El).className, (k as El).text])).toEqual([['dialogue-name', 'Mara'], ['dialogue-job', 'Healer']]);
     // The lines carry only what is said: the name is on the plate, not in a line.
     expect(find('dialogue-line').map((e) => e.text)).toEqual(['Twenty-five seconds.', 'Tomorrow you take zone C.']);
   }
   // A node with no line still has its plate.
   p.open('Mara', { ...two, lines: [] }, false);
   expect(find('dialogue-lines')[0].kids.map((k) => (k as El).className)).toEqual(['dialogue-plate', 'dialogue-line']);
+});
+
+test("the unnamed character's plate has no job: their actor's old one would give away who plays them", () => {
+  const { p, find } = panel();
+  p.open('Unnamed', unnamedTalk('bram'), false);
+  const plate = find('dialogue-lines')[0].kids[0] as El;
+  expect(plate.kids.map((k) => [(k as El).className, (k as El).text])).toEqual([['dialogue-name', 'Unnamed']]);
+  // Their actor's own talk, by their own name, keeps it.
+  p.open('Bram', { ...unnamedTalk('bram'), node: 'intro' }, false);
+  expect((find('dialogue-lines')[0].kids[0] as El).kids.map((k) => (k as El).text)).toEqual(['Bram', 'Woodcutter']);
 });
 
 test('Walk away is always shown: "Esc Walk away" on a desktop, the × close control in touch mode', () => {

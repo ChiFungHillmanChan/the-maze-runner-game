@@ -43,7 +43,7 @@ export interface HudState {
   crouched: boolean;
   /** A fed day (a meal yesterday): the sprint lasts longer, and the stamina bar is ringed in gold. */
   fed: boolean;
-  /** Today's duty under the day (`Duty: Farming with Bram`, then `Duty done`), or null for none. */
+  /** Today's duty under the day (`Duty: Farming with Sol`, then `Duty done`), or null for none. */
   duty: string | null;
   /** The story's lines: its meter, and the items beside the stamina (its objective is the Today card's). Null for none. */
   story: StoryHud | null;

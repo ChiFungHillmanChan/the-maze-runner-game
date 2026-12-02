@@ -1,5 +1,6 @@
 import { CAST, type NpcDef, type NpcId } from '../people/cast';
 import type { TalkView } from '../people/talk';
+import { UNNAMED_NODE } from '../story/castLines';
 import { scrub } from './scrub';
 
 // A conversation on screen (spec §6.4, §12): the partner's lines and the replies on offer, over the bottom of the view.
@@ -102,7 +103,8 @@ export class DialoguePanel {
     this.leave.hidden = !touch;
     this.foot.hidden = touch;
     const plate = div(doc, 'dialogue-plate');
-    const job = namePlate(view.npc).job;
+    // The beta's unnamed character (a cut person playing them) has no job: their actor's old one would give them away.
+    const job = view.node === UNNAMED_NODE ? null : namePlate(view.npc).job;
     plate.append(span(doc, 'dialogue-name', scrub(name))); // beta stage 10: a deleted name is blank squares
     if (job !== null) plate.append(span(doc, 'dialogue-job', job));
     const lines = view.lines.length > 0 ? view.lines : [''];

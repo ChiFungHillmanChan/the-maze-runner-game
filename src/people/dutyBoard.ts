@@ -10,22 +10,32 @@ import { DUTY_WITH, type DutyId } from './duties';
 // standing notices state only what the game already states (the dusk bell, "At dusk the gates close", "Eat at breakfast
 // or supper, once a day"), are signed by people of the cast and give away no story. Pure.
 
-/** What each duty is, in a word, for `Today: Farming with Bram.` */
+/** What each duty is, in a word, for `Today: Farming with Sol.` */
 export const DUTY_WORK: Readonly<Record<DutyId, string>> = {
   farmer: 'Farming', woodcutter: 'Woodcutting', cook: 'Cooking', healer: 'Healing', builder: 'Building', herder: 'Herding',
 };
 
-/** A duty as the board and the HUD name it: the work and who it is done with. */
-export const dutyLabel = (d: DutyId): string => `${DUTY_WORK[d]} with ${npcDef(DUTY_WITH[d]).name}`;
+/** Whether someone is in the base now: a duty names its person only then (a cut one is a Husk, out in the maze). */
+export type InBase = (id: NpcId) => boolean;
+const always: InBase = () => true;
+
+/**
+ * A duty as the board and the HUD name it: the work and who it is done with (people/duties DUTY_WITH), or the work
+ * alone for work nobody does, or while its person is not in the base (`here`; cut from the roster, say).
+ */
+export const dutyLabel = (d: DutyId, here: InBase = always): string => {
+  const who = DUTY_WITH[d];
+  return who !== null && here(who) ? `${DUTY_WORK[d]} with ${npcDef(who).name}` : DUTY_WORK[d];
+};
 
 /** What the duty board says on a day with duty `d`, or with none. */
-export const boardText = (d: DutyId | null): string => (d ? `Today: ${dutyLabel(d)}.` : 'No duty today.');
+export const boardText = (d: DutyId | null, here: InBase = always): string => (d ? `Today: ${dutyLabel(d, here)}.` : 'No duty today.');
 
 /** What the duty board says on a day the player runs: the day's work is the run (the beta's word for the job: wayfinders). */
 export const RUNNER_BOARD = 'Wayfinders run. Your zone is on the Chart House board.';
 
 /** The toast when E is pressed at the board: today's line, as the board says it. */
-export const noticeLine = (duty: DutyId | null, runner: boolean): string => (runner ? RUNNER_BOARD : boardText(duty));
+export const noticeLine = (duty: DutyId | null, runner: boolean, here: InBase = always): string => (runner ? RUNNER_BOARD : boardText(duty, here));
 
 /** A notice pinned to the board that stays up every day: its lines, and who signed it. */
 export interface StandingNotice {

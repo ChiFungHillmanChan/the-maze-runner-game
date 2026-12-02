@@ -66,13 +66,19 @@ describe('the jobs', () => {
   test('everyone with a duty in the base has a job at their work, and nobody else is given one', () => {
     const has = (id: string, place: PlaceId) => JOBS.some((j) => j.def.id === id && j.stop.place === place && j.stop.activity === 'work');
     for (const [id, place] of [
-      ['bram', 'fields'], ['bram', 'forestEdge'], ['wren', 'fields'], ['dace', 'forestEdge'], ['ewan', 'workshop'], ['lio', 'workshop'],
-      ['tamsin', 'cookhouse'], ['tove', 'cookhouse'], ['juno', 'healer'], ['fen', 'pen'], ['arlo', 'pen'], ['pell', 'chartHouse'],
+      ['sol', 'fields'], ['bram', 'forestEdge'], ['wren', 'fields'], ['dace', 'forestEdge'], ['ewan', 'workshop'], ['lio', 'workshop'],
+      ['tamsin', 'cookhouse'], ['tove', 'cookhouse'], ['mara', 'healer'], ['fen', 'pen'], ['arlo', 'pen'], ['pell', 'chartHouse'],
       ['kit', 'bellTower'], ['rook', 'chartHouse'], ['rook', 'fields'], ['rook', 'workshop'], ['rook', 'cage'], ['ewan', 'cage'],
     ] as const) expect(has(id, place), `${id} at ${place}`).toBe(true);
-    // The lookout's watch and her bell are jobs too; the runners and Sol have none.
+    // The lookout's watch and her bell are jobs too; the runners and Juno, who gave the clinic up to Mara, have none.
     expect(JOBS.filter((j) => j.stop.activity !== 'work').map(name).sort()).toEqual(['kit at bellTower (ring)', 'kit at bellTower (watch)']);
-    for (const def of CAST.filter((d) => d.gate !== undefined || d.duty === 'none')) expect(JOBS.some((j) => j.def === def), def.id).toBe(false);
+    for (const def of CAST.filter((d) => d.gate !== undefined || d.duty === 'none' || d.work === 'campfire')) {
+      expect(JOBS.some((j) => j.def === def), def.id).toBe(false);
+    }
+    expect(CAST.filter((d) => d.work === 'campfire').map((d) => d.id)).toEqual(['juno']);
+    // Bram, whose fields are Sol's, works only the forest now; Sol never sits out the day at the fire.
+    expect(has('bram', 'fields')).toBe(false);
+    expect(has('sol', 'campfire')).toBe(false);
     // The same job each time it is asked for: nothing is built on a frame.
     for (const h of JOBS) expect(jobFor(h.def, h.stop)).toBe(h.job);
   });
@@ -122,7 +128,7 @@ describe('the jobs', () => {
     const f1 = footprint(BASE_PROPS.find((q) => q.id === 'field1')!);
     // Inside the plot by more than the working edge's 0.6 m is among the rows.
     const among = (p: Pt) => p.x > f1.minX + 0.61 && p.x < f1.maxX - 0.61 && p.z > f1.minZ + 0.61 && p.z < f1.maxZ - 0.61;
-    for (const id of ['bram', 'wren']) {
+    for (const id of ['sol', 'wren']) {
       const job = jobOf(id, 'fields');
       for (const round of job.rounds) {
         for (const s of round.stations) expect(among(s), `${id}'s step`).toBe(false);
@@ -328,7 +334,7 @@ describe('the working day', () => {
 
   test('people at work move about their place: over a day each stands at several steps and walks between them', () => {
     // Days nobody is hurt on (routine hurtToday: every third day from day 2).
-    for (const [id, dayNo] of [['bram', 1], ['bram', 4], ['tamsin', 1], ['juno', 1], ['ewan', 1], ['fen', 1], ['pell', 1], ['kit', 1], ['dace', 1], ['wren', 1], ['lio', 1]] as const) {
+    for (const [id, dayNo] of [['sol', 1], ['bram', 4], ['tamsin', 1], ['mara', 1], ['ewan', 1], ['fen', 1], ['pell', 1], ['kit', 1], ['dace', 1], ['wren', 1], ['lio', 1]] as const) {
       const spots = new Set<string>(), tasks = new Set<string>();
       let walked = 0;
       for (const { poses } of day(dayNo, 3, 1)) {

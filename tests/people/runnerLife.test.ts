@@ -135,23 +135,23 @@ describe("a runner's life, day by day", () => {
     expect(morning(PASS_DAY + 1).board.forecast).toEqual([]); // stage 1: the coming night only
   });
 
-  test('day 3 is the first run: the player and Mara, together on zone A', () => {
+  test('day 3 is the first run: the player on zone A, alone (Mara is the healer now and runs no more)', () => {
     const m = morning(PASS_DAY + 1);
     expect(m.status).toBe('first');
     expect(zoneOf(m.rota, 'player')).toBe(ZONE_A);
-    expect(zoneOf(m.rota, 'mara')).toBe(ZONE_A);
-    expect(m.rota.entries.filter((e) => e.zone === ZONE_A).map((e) => e.who)).toEqual(['player', 'mara']);
+    expect(zoneOf(m.rota, 'mara')).toBeNull();
+    expect(m.rota.entries.filter((e) => e.zone === ZONE_A).map((e) => e.who)).toEqual(['player']);
   });
 
-  test("from day 4 the player runs, one zone goes unrun each day until Ivo is lost, and the player's zone moved last night when any did", () => {
+  test("from day 4 the player runs, two zones go unrun each day until Ivo is lost, and the player's zone moved last night when any did", () => {
     for (const day of days(PASS_DAY + 2, LAST)) {
       const m = morning(day);
       expect(m.status).toBe('runs');
       const mine = zoneOf(m.rota, 'player');
       expect(mine).not.toBeNull();
       if (m.moved.length > 0) expect(m.moved).toContain(mine);
-      // Five runners on six zones: one unrun. Without Ivo (his last run is the day he dies), two.
-      expect(m.rota.unrun).toHaveLength(day <= IVO_DIES ? 1 : 2);
+      // Four runners on six zones: two unrun. Without Ivo (his last run is the day he dies), three.
+      expect(m.rota.unrun).toHaveLength(day <= IVO_DIES ? 2 : 3);
     }
   });
 
@@ -172,11 +172,11 @@ describe("a runner's life, day by day", () => {
     }
   });
 
-  test('Ivo dies on day 15: from day 16 two zones go unrun, and he charts nothing from day 15', () => {
+  test('Ivo dies on day 15: from day 16 three zones go unrun, and he charts nothing from day 15', () => {
     expect(ivoZoneOnDeathDay).toBeGreaterThanOrEqual(0); // he ran on the day he died
     for (const day of days(IVO_DIES + 1, LAST)) {
       expect(zoneOf(morning(day).rota, 'ivo')).toBeNull();
-      expect(morning(day).rota.unrun).toHaveLength(2);
+      expect(morning(day).rota.unrun).toHaveLength(3);
     }
     // He did not come home that dusk: the zone he ran is not on the board's charting.
     const dusk = morning(IVO_DIES + 1).board.charted;

@@ -5,6 +5,7 @@ import type { PlayerRun } from '../../src/people/runnerTypes';
 
 // Every save's chart is built from past rotas (rota.chartIndexes), so a change to rotaFor's draw order, or to the tie rule
 // in matchToGates (strict "<"), would silently re-chart every old save's map. This pins rotaFor's whole output.
+// Re-pinned once on purpose (beta jobs, §7.8): Mara left the wayfinders for the clinic, so three NPC runners chart.
 
 const PLAYER_RUNS: readonly PlayerRun[] = ['none', 'first', 'runs'];
 
@@ -31,5 +32,5 @@ test('rotaFor is pinned: seeds 1-3, days 1-30, each PlayerRun, every NPC runner 
     }
   }
   expect(lines).toHaveLength(3 * 30 * PLAYER_RUNS.length);
-  expect(fnv(lines.join('\n'))).toBe(4199996105);
+  expect(fnv(lines.join('\n'))).toBe(1733504093);
 });

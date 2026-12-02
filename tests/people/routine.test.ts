@@ -279,7 +279,7 @@ describe('routines (spec §6.3)', () => {
   });
 
   test('runners leave at dawn and are home before dusk', () => {
-    expect(RUNNERS).toHaveLength(4);
+    expect(RUNNERS.map((d) => d.id)).toEqual(['ivo', 'cass', 'oren']); // Mara is the healer now (beta spec §7.8)
     const { leave, back: backAt } = CONFIG.RUNNERS;
     for (const seed of SEEDS) for (const day of DAYS) for (const def of RUNNERS) {
       expect(poseAt(def, at(day, 300), seed).onStage).toBe(false);
@@ -399,14 +399,18 @@ describe('routines (spec §6.3)', () => {
     expect(stopsFor(npcDef('tove'), 5, 1)).not.toEqual([]);
   });
 
-  test('the work places: Rook goes round three, Bram farms on odd days and cuts wood on even, the hatch on wreck days', () => {
-    const rook = npcDef('rook'), ewan = npcDef('ewan'), bram = npcDef('bram');
+  test('the work places: Rook goes round three, Sol farms and Bram cuts wood every day, Mara is at the clinic, the hatch on wreck days', () => {
+    const rook = npcDef('rook'), ewan = npcDef('ewan'), bram = npcDef('bram'), sol = npcDef('sol'), mara = npcDef('mara');
     for (const seed of SEEDS) {
       // As planned: on a day someone is hurt, their work is a sickbed instead (the hurt tests below).
       const places = (def: NpcDef, day: number) => plannedStops(def, day, seed).filter((s) => s.activity === 'work').map((s) => `${s.place}:${s.slot}`);
       expect(places(rook, 1)).toEqual(['chartHouse:1', 'fields:2', 'workshop:2']);
-      expect(places(bram, 1)).toEqual(['fields:0']);
-      expect(places(bram, 2)).toEqual(['forestEdge:0']);
+      // The fields are Sol's every day (beta spec §7.8); Bram, cut before the test, has only the forest left.
+      for (const day of [1, 2, 3, 4]) {
+        expect(places(sol, day)).toEqual(['fields:0']);
+        expect(places(bram, day)).toEqual(['forestEdge:0']);
+        expect(places(mara, day)).toEqual(['healer:0']);
+      }
       // Day 7: Rook and Ewan carry in a wreck's stores to the crates by the hatch, from 100 to 180, then go to their own work.
       expect(places(rook, 7)).toEqual(['cage:1', 'chartHouse:1', 'fields:2', 'workshop:2']);
       expect(places(ewan, 7)).toEqual(['cage:2', 'workshop:0']);

@@ -315,7 +315,7 @@ const farmBed = ({ st, def, day, bed }: Ended): void => {
 /**
  * Each task's own mark on the base at its end: a farm task leaves its bed tilled, sown, watered or bare; a felled
  * tree is one more down (render/base draws its stump); a bandage gets the patient up (the game cuts their sickbed),
- * which earns duty trust with Juno and with them.
+ * which earns duty trust with the healer (DUTY_WITH: Mara) and with them.
  */
 const AFTER: { readonly [K in TaskId]?: (e: Ended) => void } = {
   'farm.till': farmBed, 'farm.plant': farmBed, 'farm.water': farmBed, 'farm.harvest': farmBed,
@@ -365,13 +365,14 @@ export class DutyRunner {
   /**
    * One frame. `near` lists the people on stage within DUTIES.near m of the player this frame. On `done` it takes the
    * needs and adds the gives, once, leaves the task's mark (AFTER), sets `task.<id>` to the day, and gives `duty`
-   * trust to the duty's person (setting `duty.<npc>`) if they were near at any step of the task; the run is then over,
+   * trust to the duty's person (setting `duty.<npc>`) if it has one and they were near at any step of the task; the run is then over,
    * and `trust` holds what trust its end changed.
    */
   step(f: Frame, st: PeopleState, day: number, near: readonly NpcId[]): StepResult {
     const run = this.run;
     if (!run) return 'none';
-    if (near.includes(DUTY_WITH[run.def.duty])) this.withNpc = true;
+    const partner = DUTY_WITH[run.def.duty];
+    if (partner !== null && near.includes(partner)) this.withNpc = true;
     const r = run.step(f);
     if (r !== 'done') return r;
     this.run = null;
@@ -383,8 +384,8 @@ export class DutyRunner {
     const trust: TrustChange[] = [];
     AFTER[def.id]?.({ st, def, day, bed: this.bed, patient: this.patient, trust });
     setFlag(st, doneFlag(def.id), day);
-    if (this.withNpc) {
-      const npc = DUTY_WITH[def.duty];
+    const npc = DUTY_WITH[def.duty];
+    if (this.withNpc && npc !== null) {
       const c = applyTrust(st, npc, 'duty', day);
       if (c) trust.push(c);
       setFlag(st, `duty.${npc}`, day);

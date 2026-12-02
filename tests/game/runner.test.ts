@@ -671,22 +671,16 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
       expect(r.line(), phase).toBeNull();
     }
 
-    // The first run, with Mara in zone A: one of its landmarks is the run.
+    // The first run, zone A, alone: Mara, who once took it with the player, is the beta's healer. One landmark is the run.
     const first = rig({ day: FIRST, runner: passed() });
     first.frame();
-    expect(zoneOf(first.sys.rotaOn(FIRST), 'player')).toBe(zoneOf(first.sys.rotaOn(FIRST), 'mara'));
+    expect(zoneOf(first.sys.rotaOn(FIRST), 'mara')).toBeNull();
     const a = zoneOf(first.sys.rotaOn(FIRST), 'player')!;
-    expect(first.line()).toBe(`Run: zone ${zoneLetter(a)} with Mara · landmarks 0/1`);
+    expect(first.line()).toBe(`Run: zone ${zoneLetter(a)} · landmarks 0/1`);
     expect(zoneLetter(a)).toBe('A');
     first.memory.markSeen([landmarksOf(a)[2]], (FIRST - 1) * WAVES);
     first.frame();
     expect(first.line()).toBe('Run done');
-    // With Mara lost, the player runs it alone.
-    const people = livePeople(newPeople());
-    killNpc(people, 'mara', PASSED);
-    const alone = rig({ day: FIRST, runner: passed(), people });
-    alone.frame();
-    expect(alone.line()).toBe('Run: zone A · landmarks 0/1');
 
     // One rig over the days: none on the pass day, the first run the next, then the player's own zone.
     const days = rig({ day: PASSED, runner: passed() });
@@ -694,7 +688,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(days.line()).toBeNull();
     days.jumpTo(byDay(FIRST, 10));
     days.frame();
-    expect(days.line()).toBe('Run: zone A with Mara · landmarks 0/1');
+    expect(days.line()).toBe('Run: zone A · landmarks 0/1');
     days.jumpTo(byDay(RUNS, 10));
     days.frame();
     expect(days.line()).toBe(`${head} 0/3`);
@@ -731,11 +725,15 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(atDusk(3, 'maze')).toMatchObject({ gained: 0, told: 0 });
     // The first run: one landmark of zone A.
     expect(atDusk(1, 'yard', FIRST)).toMatchObject({ gained: CONFIG.TRUST.duty, told: 1 });
-    // The chart is not the player's sight (P3-PF13): at dusk Mara's zone A is charted today, and still no run of theirs.
+    // The chart is not the player's sight (P3-PF13), nor the player's sight the chart: at dusk the wayfinders' zones are
+    // charted today and still no run of theirs, and zone A, which only the player ran, is not.
     const unseen = atDusk(0, 'yard', FIRST);
     expect(unseen).toMatchObject({ gained: 0, told: 0 });
-    const chart = unseen.r.sys.knowledge(unseen.r.tp()).memory;
-    expect(landmarksOf(zoneOf(unseen.r.sys.rotaOn(FIRST), 'player')!).every((c) => chart.seen[c] >= (FIRST - 1) * WAVES)).toBe(true);
+    const chart = unseen.r.sys.knowledge(unseen.r.tp()).memory, today = (FIRST - 1) * WAVES, firstRota = unseen.r.sys.rotaOn(FIRST);
+    const theirs = firstRota.entries.filter((e) => e.who !== 'player');
+    expect(theirs.length).toBeGreaterThan(0);
+    for (const e of theirs) expect(landmarksOf(e.zone).every((c) => chart.seen[c] >= today), e.who).toBe(true);
+    expect(landmarksOf(zoneOf(firstRota, 'player')!).some((c) => chart.seen[c] >= today)).toBe(false);
     // No runner day, no run to mark.
     expect(atDusk(3, 'yard', RUNS, newRunner())).toMatchObject({ gained: 0, told: 0 });
   });
@@ -821,7 +819,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     killNpc(r.people, 'ivo', RUNS);
     r.jumpTo(byDay(RUNS + 1, 5));
     r.frame();
-    expect(r.sys.rotaOn(RUNS + 1).entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(r.sys.rotaOn(RUNS + 1).entries.map((e) => e.who)).toEqual(['player', 'cass', 'oren']);
     expect(r.sys.knowledge(r.tp()).board.rota.entries.some((e) => e.who === 'ivo')).toBe(false);
     // The others run the new rota's zones, on routes made for it.
     const walls = wallsAt(WORLD, { day: RUNS + 1, phase: 'day', t: 300 }, newRun());
@@ -858,7 +856,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(chart[lostZone!]).toBeLessThan(lastRun);
     for (const z of npcZones(next, RUNS, ['ivo'])) expect(chart[z], `zone ${z}`).toBe(lastRun);
     expect(k.board.charted).toEqual({ day: RUNS, zones: npcZones(next, RUNS, ['ivo']) });
-    expect(k.board.rota.entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(k.board.rota.entries.map((e) => e.who)).toEqual(['player', 'cass', 'oren']);
   });
 
   /** A rig on RUNS with Ivo kept out at the dusk before it (the night out the rescue is, P3-X4). */
@@ -873,7 +871,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
   test("a runner kept out last night is not on today's board", () => {
     const r = keptOutRig();
     const board = r.sys.knowledge(r.tp()).board;
-    expect(board.rota.entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(board.rota.entries.map((e) => e.who)).toEqual(['player', 'cass', 'oren']);
     expect(zoneOf(r.sys.rotaOn(RUNS), 'ivo')).toBeNull();
     // Not home at the last dusk, his zone of that day is not charted from it.
     const kept = zoneOf(r.sys.rotaOn(RUNS - 1), 'ivo');
@@ -886,12 +884,12 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
 
   test('a runner kept out last night charts nothing today', () => {
     const r = keptOutRig();
-    // At today's dusk only the three who ran today are charted today; had he run while resting, there would be four.
+    // At today's dusk only the two who ran today are charted today; had he run while resting, there would be three.
     const dusk: TimePoint = { day: RUNS, phase: 'dusk', t: 1 }, today = (RUNS - 1) * WAVES;
-    expect(chartOf(r.sys.knowledge(dusk).memory).filter((k) => k === today)).toHaveLength(3);
+    expect(chartOf(r.sys.knowledge(dusk).memory).filter((k) => k === today)).toHaveLength(2);
     expect(r.sys.knowledge(dusk).board.charted).toEqual({ day: RUNS, zones: npcZones(r, RUNS) });
     const restless = chartIndexes(WORLD, dusk, { ...historyOf(r.runner, r.people), aliveOn: (id, d) => aliveOn(r.people, id, d) });
-    expect([...restless].filter((k) => k === today)).toHaveLength(4);
+    expect([...restless].filter((k) => k === today)).toHaveLength(3);
   });
 
   test('a runner resting after a night out is out of the base until RUNNERS.back, then comes in with the others', () => {
@@ -902,7 +900,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
       r.sim.step(byDay(RUNS, cs), cs - last, FAR);
       last = cs;
       expect(r.sim.poses.some((p) => p.id === 'ivo'), `${cs}`).toBe(false);
-      expect(r.sim.poses.filter((p) => p.id !== 'ivo' && NPC_RUNNERS.includes(p.id as never)), `${cs}`).toHaveLength(3);
+      expect(r.sim.poses.filter((p) => p.id !== 'ivo' && NPC_RUNNERS.includes(p.id as never)), `${cs}`).toHaveLength(NPC_RUNNERS.length - 1);
     }
     // From RUNNERS.back he is there, out past his gate as they are, and comes in through it when they do.
     r.sim.step(byDay(RUNS, R.back), R.back - last, FAR);

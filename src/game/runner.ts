@@ -41,7 +41,8 @@ const WAVES = CONFIG.WAVE_TIMES.length;
 
 /**
  * The landmarks of the player's zone, seen with their own eyes that day, that make the day's run (ruling P3-X6): one on
- * the first run, the short tour with Mara, and all three of the zone's after it.
+ * the first run, the short tour (once with Mara; in the beta, where she is the healer, alone), and all three of the
+ * zone's after it.
  */
 const LANDMARKS_NEEDED: Readonly<Record<Exclude<PlayerRun, 'none'>, number>> = { first: 1, runs: 3 };
 /** The second of the day phase whose walls the NPC runners' routes are made on: the day's walls, the gates open. */
@@ -524,7 +525,8 @@ export class RunnerSystem implements RunSystem {
 
   /**
    * The run line with no test running, by day and at dusk (as the duty line it stands in for): on a runner day
-   * `Run: zone C · landmarks 1/3` (`Run: zone A with Mara · landmarks 0/1` on the first), then `Run done`. It is made
+   * `Run: zone C · landmarks 1/3` (`Run: zone A · landmarks 0/1` on the first; `… with Mara …` when she ran it with
+ * the player, which in the beta she never does), then `Run done`. It is made
    * again only when the plan or the landmarks seen change.
    */
   private dayLine(tp: TimePoint): string | null {

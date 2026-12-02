@@ -16,7 +16,7 @@ test('lists only the people met, present, in cast order, with their trust word a
   st.trust.bram = 52;
   const rows = peopleRows(st, 5);
   expect(rows.map((r) => r.id)).toEqual(['bram', 'fen']);
-  expect(rows[0]).toEqual({ id: 'bram', name: 'Bram', duty: 'Farmer and woodcutter', trust: 'Trusts you', bar: 3, special: null, remembered: null });
+  expect(rows[0]).toEqual({ id: 'bram', name: 'Bram', duty: 'Woodcutter', trust: 'Trusts you', bar: 3, special: null, remembered: null });
   expect(rows[1]).toEqual({ id: 'fen', name: 'Fen', duty: 'Herder', trust: TRUST_WORDS[0], bar: 0, special: null, remembered: null });
 
   // A newcomer is listed only from the day she came (came.<id>), even with her met flag set (a hand-edited save).
@@ -35,6 +35,15 @@ test('lists only the people met, present, in cast order, with their trust word a
   expect(peopleRows(st, 5).find((r) => r.id === 'ewan')!.special).toBe(SPECIALS.ewan!.label);
   expect(peopleRows(st, 5).find((r) => r.id === 'sol')!.special).toBeNull();
   expect(peopleRows(st, 5).map((r) => r.id)).toEqual(['bram', 'ewan', 'fen', 'sol']);
+
+  // The ten's cards say the jobs the beta gives them (beta spec §7.8), and none names anyone.
+  for (const id of ['mara', 'sol', 'lio', 'dace', 'hollis', 'tove'] as const) setFlag(st, `met.${id}`, 4);
+  setFlag(st, cameFlag('tove'), 2);
+  const jobs = Object.fromEntries(peopleRows(st, 5).map((r) => [r.id, r.duty]));
+  expect(jobs).toMatchObject({
+    mara: 'Healer', sol: 'Farmer', lio: 'Driver', dace: 'Listener', hollis: 'Builder and mender', tove: 'Undecided',
+  });
+  for (const r of peopleRows(st, 5)) for (const d of CAST) expect(r.duty, r.id).not.toContain(d.name);
 
   // The bar is trust in fifths, 0 to 5; each level reads as its word.
   st.trust.bram = 100;

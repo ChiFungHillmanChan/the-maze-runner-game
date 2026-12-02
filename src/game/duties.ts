@@ -6,9 +6,9 @@ import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, stationWork, type DutyId, type Repair, type StationId } from '../people/duties';
-import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords } from '../people/dutyBoard';
+import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords, type InBase } from '../people/dutyBoard';
 import { perkScale } from '../people/perks';
-import { rosterOf, type RosterSave, type SlotWho } from '../people/roster';
+import { presence, rosterOf, type RosterSave, type SlotWho } from '../people/roster';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
@@ -314,7 +314,7 @@ export class DutySystem implements RunSystem {
     if (t.kind === 'board') {
       const duty = this.dutyOn(day);
       if (duty) this.knownOn = day;
-      this.host.openBoard(noticeLine(duty, this.runsToday(day)));
+      this.host.openBoard(noticeLine(duty, this.runsToday(day), this.here));
       return true;
     }
     if (t.kind === 'task') return true;
@@ -511,11 +511,11 @@ export class DutySystem implements RunSystem {
       }
     }
     const task: GuideTask | null = run && {
-      def: run.def, title: dutyLabel(run.def.duty), stepIndex: run.stepIndex, progress: run.progress, target: run.target,
+      def: run.def, title: dutyLabel(run.def.duty, this.here), stepIndex: run.stepIndex, progress: run.progress, target: run.target,
       carrying: run.carrying, spot: (at) => this.spot(this.resolve(at), tp), repair: this.repair.label,
     };
     return {
-      duty, label: duty && dutyLabel(duty), known, done, runDay: on && this.runsToday(day), task, start, board: this.spot('board', tp),
+      duty, label: duty && dutyLabel(duty, this.here), known, done, runDay: on && this.runsToday(day), task, start, board: this.spot('board', tp),
       free: this.freeView(tp),
     };
   }
@@ -585,8 +585,14 @@ export class DutySystem implements RunSystem {
     const tp = this.last;
     if (!tp || !working(tp) || !this.duty || this.day !== tp.day) return null;
     if (this.doneOn === tp.day) return 'Duty done';
-    return this.knownOn === tp.day ? `Duty: ${dutyLabel(this.duty)}` : null;
+    return this.knownOn === tp.day ? `Duty: ${dutyLabel(this.duty, this.here)}` : null;
   }
+
+  /**
+   * Whether `id` is in the base on the day worked out last (people/roster presence): a duty names its person only
+   * then, so a person cut from the roster (a Husk now) is never named by the board, the HUD or the guide.
+   */
+  private readonly here: InBase = (id) => presence(rosterOf(this.host.people), id, Math.max(1, this.day)) !== 'out';
 
   /** Whether the player is more than DUTIES.leave m from every station of the task and every carry's way between two. */
   private away(run: TaskRun, f: StepFrame): boolean {

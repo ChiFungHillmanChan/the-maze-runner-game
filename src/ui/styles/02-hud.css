@@ -304,7 +304,7 @@
   display: none;
 }
 
-/* Today's duty or run, under the objective: `Duty: Farming with Bram`, then `Duty done`. One line, cut short if long. */
+/* Today's duty or run, under the objective: `Duty: Farming with Sol`, then `Duty done`. One line, cut short if long. */
 .hud-duty {
   box-sizing: border-box;
   max-width: 100%;

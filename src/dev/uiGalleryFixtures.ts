@@ -410,7 +410,7 @@ function dutyBoardScreen(id: string, tab: BoardTab, day: number, o: { asking?: b
 }
 
 /** The day's duty line and objective, as the duty and story systems give them. */
-const DAY_DUTY = 'Duty: Farming with Bram';
+const DAY_DUTY = 'Duty: Farming with Sol';
 const dayStory: StoryHud = { objective: null, meter: null, items: null }; // a beta day: no story objective, the card is the TODO (15b)
 
 /**

@@ -40,7 +40,7 @@ describe('the pieces', () => {
     expect(breakable('door.workshop').owners).toEqual(['ewan', 'lio', 'hollis']);
     expect(breakable('door.charthouse').owners).toEqual(['rook', 'pell']);
     expect(breakable('door.belltower').owners).toEqual(['kit']);
-    expect(breakable('door.healer').owners).toEqual(['juno']);
+    expect(breakable('door.healer').owners).toEqual(['mara']); // the clinic is Mara's in the beta (§7.8)
     expect(breakable('door.cookhouse').owners).toEqual(['tamsin', 'tove']);
   });
 

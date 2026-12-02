@@ -222,12 +222,16 @@ test('a forecast adds one line per night after the coming one', () => {
 test("two unrun zones read 'Zones C and E go unrun.'", () => {
   const two = { ...BOARD, rota: rota(7, [['player', 'B'], ['mara', 'A'], ['cass', 'D'], ['oren', 'F']], 'CE') };
   expect(boardLines(two, tp(7), W)).toContain('Wayfinders today: you in zone B, Mara in A, Cass in D, Oren in F. Zones C and E go unrun.');
-  // A runner lost: the day's rota leaves two zones unrun, and the line names both.
-  const r = rotaOn(9, (id) => id !== 'ivo');
+  // A day's rota: you and the three wayfinders (Mara is the healer now) run four zones, and the line names the two left.
+  const r = rotaOn(9);
   expect(r.unrun).toHaveLength(2);
   const line = boardLines(boardView(W, tp(9), r, 0, null), tp(9), W).find((l) => l.startsWith('Wayfinders today: '))!;
-  expect(line).not.toMatch(/Ivo/);
+  expect(line).not.toMatch(/Mara/);
   expect(line.endsWith(` Zones ${SECTORS[r.unrun[0]].letter} and ${SECTORS[r.unrun[1]].letter} go unrun.`)).toBe(true);
+  // A runner lost: the day's rota leaves three unrun, and the lost one is not named.
+  const lost = rotaOn(9, (id) => id !== 'ivo');
+  expect(lost.unrun).toHaveLength(3);
+  expect(boardLines(boardView(W, tp(9), lost, 0, null), tp(9), W).find((l) => l.startsWith('Wayfinders today: '))).not.toMatch(/Ivo/);
 });
 
 test('the People tab leaves out the dead', () => {

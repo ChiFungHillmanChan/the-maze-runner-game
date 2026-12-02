@@ -1789,13 +1789,13 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
 
   test("a runner day has no board duty from its first frame: the HUD's line is the run line, and the board sends the player to the Chart House", () => {
     const r = rig(), g = r.game;
-    becomeRunner(g.runner, 1, CONFIG.RUNNER_TEST.limit); // a pass on day 1: day 2 is the first run, with Mara
+    becomeRunner(g.runner, 1, CONFIG.RUNNER_TEST.limit); // a pass on day 1: day 2 is the first run, alone (Mara heals now)
     r.tick(0);
     r.tick();
     expect(readDutyBoard(r)).not.toBe(RUNNER_BOARD); // the pass day itself has its duty
     g.clock.jumpTo({ day: 2, phase: 'day', t: 1 });
     r.tick(); // day 2's first frame
-    expect(r.ui.runLine ?? r.ui.duty).toBe('Run: zone A with Mara · landmarks 0/1'); // what GameUi.updateHud shows
+    expect(r.ui.runLine ?? r.ui.duty).toBe('Run: zone A · landmarks 0/1'); // what GameUi.updateHud shows
     expect(r.ui.duty).toBeNull();
     expect(g.peopleSystem.dutyNpc).toBeNull(); // nobody's duty is worked with the player
     expect(readDutyBoard(r)).toBe(RUNNER_BOARD);

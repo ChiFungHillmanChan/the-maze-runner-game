@@ -174,7 +174,7 @@ test('motionFor', () => {
   expect(motionFor(poseAt(kit, { day, phase: 'dusk', t: 5.5 }, seed))).toBe('ring');
   expect(motionFor(poseAt(kit, { day, phase: 'dusk', t: 12 }, seed))).toBe('scan');
   // A runner stopped at a landmark out in the maze looks about them (people/sim gives the task).
-  expect(motionFor(standing('mara', 0, 0, { activity: 'away', task: 'scan' }))).toBe('scan');
+  expect(motionFor(standing('cass', 0, 0, { activity: 'away', task: 'scan' }))).toBe('scan');
   expect(motionFor(standing('juno', 0, 0, { activity: 'hurt' }))).toBe('lie');
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire' }))).toBe('sit');
   // A meeting is people talking: the talk clip, not the idle one.
@@ -182,8 +182,8 @@ test('motionFor', () => {
   expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire', gait: 'walk' }))).toBe('walk');
   // On the way, the gait wins: walking to the fire is a walk, a runner coming in through their gate a run.
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire', gait: 'walk' }))).toBe('walk');
-  const mara = npcDef('mara');
-  const jog = poseAt(mara, at(day, CONFIG.RUNNERS.back + 0.3), seed);
+  const cass = npcDef('cass'); // a wayfinder (Mara, who led them, is the beta's healer)
+  const jog = poseAt(cass, at(day, CONFIG.RUNNERS.back + 0.3), seed);
   expect(jog.gait).toBe('jog');
   expect(motionFor(jog)).toBe('jog');
 });

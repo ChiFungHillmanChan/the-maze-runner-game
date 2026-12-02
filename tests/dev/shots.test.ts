@@ -1830,7 +1830,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     expect(people.story.flags['task.wood.fell']).toBeUndefined();
   });
 
-  test("guide-day's card is the task's: Woodcutting with Bram, the chop done, the carry now at 1 / 2, the split to do, the woodpile its place", () => {
+  test("guide-day's card is the task's: Woodcutting (nobody's work since Bram was cut), the chop done, the carry now at 1 / 2, the split to do, the woodpile its place", () => {
     const people = livePeople(newPeople()), run = woodAtCarry(new DutyRunner(), people, 1), tp = GUIDE_AT['guide-day'];
     const spot = (at: StepAt) => stationSpot(at === 'bed' ? 'bed1' : at, tp.day, BENCH_SEED, people.felled);
     const { eye } = woodEye(tp.day, BENCH_SEED, people.felled);
@@ -1845,7 +1845,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
       },
     });
     expect(g.source).toBe('task');
-    expect(g.title).toBe('Woodcutting with Bram');
+    expect(g.title).toBe('Woodcutting');
     expect(g.steps.map((s) => [s.state, s.count ?? null])).toEqual([['done', null], ['now', '1 / 2'], ['todo', null]]);
     expect(g.target).toEqual({ ...stationSpot('woodpile', tp.day, BENCH_SEED, 0), label: 'woodpile' });
   });

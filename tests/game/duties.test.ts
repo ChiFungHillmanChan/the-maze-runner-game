@@ -7,7 +7,7 @@ import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
-import type { NpcId } from '../../src/people/cast';
+import { npcDef, type NpcId } from '../../src/people/cast';
 import { FELL_ORDER, repairToday, stationSpot, stationWork, type StationId } from '../../src/people/duties';
 import { RUNNER_BOARD, dutyBoardWords, type DutyBoardWords } from '../../src/people/dutyBoard';
 import { ROSTER_START, UNNAMED_ACTORS, arrive, dropFromRoster, fillUnnamed, rosterOf } from '../../src/people/roster';
@@ -187,10 +187,36 @@ describe('DutySystem (game/duties)', () => {
     r.frame({}, null);
     const told = r.painted.length;
     r.frame({ interact: true }, { kind: 'board' });
-    expect(r.boards).toEqual(['Today: Farming with Bram.']);
+    expect(r.boards).toEqual(['Today: Farming with Sol.']);
     expect(r.toasts).toEqual([]);
     r.frame({}, null);
     expect(r.painted).toHaveLength(told); // knowing the duty changes nothing painted
+  });
+
+  test('a duty names only someone in the base: its person cut from the roster, the board, the HUD and the guide name the work alone', () => {
+    const r = rig(1);
+    dropFromRoster(r.people, 'sol', 1, 'rule'); // Sol, cut at a build: a Husk now
+    r.stand('board');
+    r.frame({ interact: true }, 'board');
+    expect(r.boards).toEqual(['Today: Farming.']);
+    expect(r.line()).toBe('Duty: Farming');
+    expect(r.sys.guideView(r.tp(), r.player).label).toBe('Farming');
+    // The person who has the duty is still the one told (they are not in the base to hear it).
+    expect(r.crowd.dutyNpc).toBe('sol');
+  });
+
+  test('over the days the board, the HUD and the guide name only the ten, and never give woodcutting or herding', () => {
+    const ten = new Set(ROSTER_START.map((id) => npcDef(id).name));
+    const named = (text: string) => / with (\w+)\.?$/.exec(text)?.[1];
+    for (let day = 1; day <= 30; day++) {
+      const r = rig(day);
+      r.stand('board');
+      r.frame({ interact: true }, 'board');
+      const [board] = r.boards, line = r.line()!, label = r.sys.guideView(r.tp(), r.player).label!;
+      expect(board, `day ${day}`).toMatch(/^Today: (Farming with Sol|Cooking with Tamsin|Healing with Mara|Building with Hollis)\.$/);
+      for (const text of [board, line, label]) expect(ten.has(named(text) ?? ''), `day ${day}: ${text}`).toBe(true);
+      expect(ROSTER_START).toContain(r.crowd.dutyNpc);
+    }
   });
 
   test("a runner day's mission board says to run; the painted board is the beta's all the same", () => {
@@ -230,36 +256,36 @@ describe('DutySystem (game/duties)', () => {
     expect(r.people.beds[3].stage).toBe('tilled');
   });
 
-  test("the board says today's duty; the HUD reads Duty: …, then Duty done; Bram near earns his trust", () => {
-    const bram = (x: number, z: number): NpcPose => ({ id: 'bram', x, z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'fields', onStage: true });
+  test("the board says today's duty; the HUD reads Duty: …, then Duty done; Sol near earns his trust", () => {
+    const sol = (x: number, z: number): NpcPose => ({ id: 'sol', x, z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'fields', onStage: true });
     const bed4 = spot('bed4');
-    const r = rig(1, [bram(bed4.x + 6, bed4.z)]);
+    const r = rig(1, [sol(bed4.x + 6, bed4.z)]);
     r.stand('board');
     r.frame({}, null);
-    expect(r.crowd.dutyNpc).toBe('bram'); // the people hear who today's duty is with (TalkCtx.dutyToday)
+    expect(r.crowd.dutyNpc).toBe('sol'); // the people hear who today's duty is with (TalkCtx.dutyToday)
     expect(r.line()).toBeNull(); // nothing on the HUD until the board is read
     r.frame({ interact: true }, 'board');
-    expect(r.boards).toEqual(['Today: Farming with Bram.']);
-    expect(r.line()).toBe('Duty: Farming with Bram');
+    expect(r.boards).toEqual(['Today: Farming with Sol.']);
+    expect(r.line()).toBe('Duty: Farming with Sol');
     // Field 4 is bare: till it, a press on every beat.
     r.stand('bed4');
     r.frame({ interact: true }, 'duty', 'bed4');
     const run = r.sys.runner.run!;
     expect(run.def.id).toBe('farm.till');
-    const trust = r.people.trust.bram;
+    const trust = r.people.trust.sol;
     for (let i = 0; i < run.target; i++) r.beat();
     expect(r.sys.runner.run).toBeNull();
     expect(r.people.beds[3].stage).toBe('tilled');
     expect(r.toasts.at(-1)).toBe('The field is dug.');
     expect(r.line()).toBe('Duty done');
-    expect(r.people.trust.bram).toBe(trust + CONFIG.TRUST.duty);
-    expect(hasFlag(r.people, 'duty.bram')).toBe(true);
-    // Day 2 has no farmer (Bram fells on even days): another of the six, never nothing.
+    expect(r.people.trust.sol).toBe(trust + CONFIG.TRUST.duty);
+    expect(hasFlag(r.people, 'duty.sol')).toBe(true);
+    // Day 2: another of the four (never the day before's farming), never nothing.
     const two = rig(2);
     two.stand('board');
     two.frame({ interact: true }, 'board');
     expect(two.boards).toHaveLength(1);
-    expect(two.boards[0]).toMatch(/^Today: (Woodcutting with Bram|Cooking with Tamsin|Healing with Juno|Building with Ewan|Herding with Fen)\.$/);
+    expect(two.boards[0]).toMatch(/^Today: (Cooking with Tamsin|Healing with Mara|Building with Hollis)\.$/);
     expect(two.crowd.dutyNpc).not.toBeNull();
   });
 
@@ -291,17 +317,17 @@ describe('DutySystem (game/duties)', () => {
     const plain = rig(1);
     plain.stand('board');
     plain.frame({ interact: true }, 'board');
-    expect(plain.boards).toEqual(['Today: Farming with Bram.']);
-    expect(plain.crowd.dutyNpc).toBe('bram');
+    expect(plain.boards).toEqual(['Today: Farming with Sol.']);
+    expect(plain.crowd.dutyNpc).toBe('sol');
   });
 
   test("Use on the duty board opens the mission board on today's line (stage 2, Task 9): the duty is known, and nothing is toasted", () => {
     const r = rig(1);
     r.stand('board');
     r.frame({ interact: true }, 'board');
-    expect(r.boards).toEqual(['Today: Farming with Bram.']);
+    expect(r.boards).toEqual(['Today: Farming with Sol.']);
     expect(r.sys.guideView(r.tp(), r.player).known).toBe(true);
-    expect(r.line()).toBe('Duty: Farming with Bram');
+    expect(r.line()).toBe('Duty: Farming with Sol');
     expect(r.toasts).toEqual([]);
     // On a day the player runs: the runner board line, and still no toast.
     const run = rig(1);
@@ -514,9 +540,9 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(FELL_ORDER.length).toBeGreaterThan(1);
   });
 
-  test('bandaging gets the hurt one up (a cut, now) with duty trust for Juno and for them; a patient who leaves ends it', () => {
+  test('bandaging gets the hurt one up (a cut, now) with duty trust for Mara and for them; a patient who leaves ends it', () => {
     const r = rig(2, [lying('bram')]);
-    const juno = r.people.trust.juno, bram = r.people.trust.bram;
+    const mara = r.people.trust.mara, bram = r.people.trust.bram, juno = r.people.trust.juno;
     r.stand('healerDoor');
     r.frame({ interact: true }, 'duty', 'healerDoor');
     expect(r.sys.runner.run!.def.id).toBe('heal.bandage');
@@ -524,8 +550,9 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(r.sys.runner.run).toBeNull();
     expect(r.toasts.at(-1)).toBe('Bram is bandaged.');
     expect(r.cuts).toEqual([['bram', 2, cycleSeconds(r.tp())]]);
-    expect(r.people.trust.juno).toBe(juno + CONFIG.TRUST.duty);
+    expect(r.people.trust.mara).toBe(mara + CONFIG.TRUST.duty); // the clinic is Mara's (beta spec §7.8)
     expect(r.people.trust.bram).toBe(bram + CONFIG.TRUST.duty);
+    expect(r.people.trust.juno).toBe(juno); // the old healer, cut before the test
     // Started, and then they get up and go (supper): the bandage stops, consuming nothing.
     const poses = [lying('fen')];
     const s = rig(2, poses);
@@ -560,15 +587,23 @@ describe('the other five duties in the base (Task 11)', () => {
     r.frame({ interact: true }, 'duty', 'hearth');
     r.work();
     expect(r.toasts.at(-1)).toBe('The meal is cooked.');
-    // Bandaging Ewan unlocks Juno's remedy, a hook, and Ewan's sharp tools, which are live: only his is told.
+    // Bandaging Kit unlocks her late list, a hook: not a word of it.
+    const k = rig(2, [lying('kit')]);
+    k.people.trust.kit = CONFIG.TRUST.levels[SPECIALS.kit!.level - 1];
+    k.stand('healerDoor');
+    k.frame({ interact: true }, 'duty', 'healerDoor');
+    k.work();
+    expect(k.sys.runner.run).toBeNull();
+    expect(hasFlag(k.people, 'special.kit')).toBe(true);
+    expect(k.toasts.at(-1)).toBe('Kit is bandaged.');
+    // Bandaging Ewan unlocks his sharp tools, which are live: told.
     const b = rig(2, [lying('ewan')]);
-    b.people.trust.juno = CONFIG.TRUST.levels[SPECIALS.juno!.level - 1];
     b.people.trust.ewan = CONFIG.TRUST.levels[SPECIALS.ewan!.level - 1];
     b.stand('healerDoor');
     b.frame({ interact: true }, 'duty', 'healerDoor');
     b.work();
     expect(b.sys.runner.run).toBeNull();
-    expect(hasFlag(b.people, 'special.juno') && hasFlag(b.people, 'special.ewan')).toBe(true);
+    expect(hasFlag(b.people, 'special.ewan')).toBe(true);
     expect(b.toasts.at(-1)).toBe(`Ewan is bandaged. ${SPECIALS.ewan!.label}`);
   });
 
@@ -619,7 +654,7 @@ describe('the other five duties in the base (Task 11)', () => {
     r.sys.draw();
     expect(r.crowd.dutyNpc).toBeNull();
     r.frame({}, null);
-    expect(r.crowd.dutyNpc).toBe('bram');
+    expect(r.crowd.dutyNpc).toBe('sol');
     r.crowd.dutyNpc = null;
     r.sys.draw();
     expect(r.crowd.dutyNpc).toBeNull();

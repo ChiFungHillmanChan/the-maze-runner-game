@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest';
 import { BASE_PROPS, toWorld } from '../../src/core/baseLayout';
-import { npcDef } from '../../src/people/cast';
-import { DUTY_BOARD_FACE, RUNNER_BOARD, STANDING_NOTICES, dutyBoardWords, noticeLine, type DutyBoardWords } from '../../src/people/dutyBoard';
+import { CAST, npcDef, type NpcId } from '../../src/people/cast';
+import type { DutyId } from '../../src/people/duties';
+import {
+  DUTY_BOARD_FACE, RUNNER_BOARD, STANDING_NOTICES, boardText, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords,
+} from '../../src/people/dutyBoard';
 import { ROSTER_START, UNNAMED_ACTORS, arrive, deleteFromRoster, dropFromRoster, fillUnnamed, rosterOf, waitReserve } from '../../src/people/roster';
 import { newPeople } from '../../src/people/state';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
@@ -99,9 +102,37 @@ test('the standing notices: short, signed by people of the cast', () => {
   });
 });
 
-test("the mission board's Today line (E at the board) reads as it did", () => {
-  expect(noticeLine('farmer', false)).toBe('Today: Farming with Bram.');
+test("the mission board's Today line (E at the board) names the duty and its person in the base", () => {
+  expect(noticeLine('farmer', false)).toBe('Today: Farming with Sol.');
+  expect(noticeLine('cook', false)).toBe('Today: Cooking with Tamsin.');
+  expect(noticeLine('healer', false)).toBe('Today: Healing with Mara.');
+  expect(noticeLine('builder', false)).toBe('Today: Building with Hollis.');
+  expect(noticeLine(null, false)).toBe('No duty today.');
   expect(noticeLine('cook', true)).toBe(RUNNER_BOARD);
+});
+
+test('no duty line names anyone outside the ten the base starts with', () => {
+  const ten = new Set(ROSTER_START.map((id) => npcDef(id).name));
+  const others = CAST.filter((d) => !ROSTER_START.includes(d.id)).map((d) => d.name);
+  const ALL: readonly DutyId[] = ['farmer', 'woodcutter', 'cook', 'healer', 'builder', 'herder'];
+  for (const d of ALL) {
+    for (const line of [dutyLabel(d), boardText(d), noticeLine(d, false), `Duty: ${dutyLabel(d)}`]) {
+      for (const name of others) expect(line, `${d}: ${line}`).not.toMatch(new RegExp(`\\b${name}\\b`));
+      const named = / with (\w+)/.exec(line)?.[1];
+      if (named !== undefined) expect(ten.has(named), `${d}: ${line}`).toBe(true);
+    }
+  }
+  // Woodcutting and herding have nobody (Bram and Fen were cut): the work alone.
+  expect(dutyLabel('woodcutter')).toBe('Woodcutting');
+  expect(dutyLabel('herder')).toBe('Herding');
+});
+
+test("a duty whose person is not in the base (cut from the roster) names the work alone", () => {
+  const solOut = (id: NpcId): boolean => id !== 'sol';
+  expect(dutyLabel('farmer', solOut)).toBe('Farming');
+  expect(boardText('farmer', solOut)).toBe('Today: Farming.');
+  expect(noticeLine('farmer', false, solOut)).toBe('Today: Farming.');
+  expect(dutyLabel('cook', solOut)).toBe('Cooking with Tamsin');
 });
 
 test("E answers at the board's face", () => {

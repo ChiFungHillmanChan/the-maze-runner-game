@@ -97,8 +97,6 @@ type Round = readonly (readonly [from: number, place: PlaceId, slot: number])[];
 const ROUNDS: Partial<Record<NpcId, Round>> = {
   rook: [[AT.work, 'chartHouse', 1], [AT.round2, 'fields', 2], [AT.round3, 'workshop', 2]],
 };
-/** On even days Bram is the woodcutter, at his work slot there; on odd days the farmer. */
-const EVEN_DAY_WORK: Partial<Record<NpcId, PlaceId>> = { bram: 'forestEdge' };
 /** On a wreck day these two carry in the stores and stack the crates by the hatch, at these slots of its rim (place `cage`). */
 const WRECK_HANDS: Partial<Record<NpcId, number>> = { rook: 1, ewan: 2 };
 /** The whisperers, in CAST order: each one's slot at the meeting place is their place here. */
@@ -123,8 +121,7 @@ function drafts(def: NpcDef, day: number, seed: number, home: boolean): Draft[] 
     stop(AT.home, `gate${def.gate}`, def.workSlot, 'idle', true);
   } else {
     stop(AT.breakfast, 'cookhouse', me, 'eat', true);
-    const round: Round = ROUNDS[def.id]
-      ?? [[AT.work, day % 2 === 0 ? (EVEN_DAY_WORK[def.id] ?? def.work) : def.work, def.workSlot]];
+    const round: Round = ROUNDS[def.id] ?? [[AT.work, def.work, def.workSlot]];
     const hand = WRECK_HANDS[def.id];
     const wreck = hand !== undefined && wreckDay(day);
     if (wreck) stop(AT.work, 'cage', hand, 'work');
@@ -223,7 +220,7 @@ export function plannedStops(def: NpcDef, day: number, seed: number, home = fals
   }));
 }
 
-/** Where the hurt lie at the healer's: its second slot, Juno at work at its first. */
+/** Where the hurt lie at the healer's: its second slot, Mara at work at its first. */
 const HURT_SLOT = 1;
 
 /**
