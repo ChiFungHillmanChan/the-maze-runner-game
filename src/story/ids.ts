@@ -52,7 +52,10 @@ export type SceneId = (typeof SCENE_IDS)[number];
 /** Sounds a scene or a beat can ask for: the story's own, then the engine's. */
 export const STORY_SOUNDS = [
   'chains', 'breath', 'hatch', 'flash', 'cry', 'slab', 'fire', 'blaze', 'burn', 'coreHum', 'timber', 'crowd', 'swing', 'glow',
-  'shot', 'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur',
+  'shot',
+  // Beta 15d: night 2's ten things waking under the base centre.
+  'stir',
+  'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur',
 ] as const;
 export type StorySound = (typeof STORY_SOUNDS)[number];
 

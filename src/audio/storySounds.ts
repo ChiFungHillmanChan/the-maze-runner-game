@@ -18,7 +18,7 @@ export const STORY_ENGINE = {
 export const STORY_SOUND_LENGTH: Record<StorySound, number> = {
   // The story's own.
   chains: 10, breath: 10, hatch: 3.5, flash: 1.6, cry: 3.1, slab: 3.2, fire: 3, blaze: 6, burn: 3.5, coreHum: 8, timber: 1.5,
-  crowd: 6, swing: 1, glow: 45, shot: 0.5,
+  crowd: 6, swing: 1, glow: 45, shot: 0.5, stir: 7,
   // The engine's own, at the options above.
   scream: STORY_ENGINE.scream.length, bell: 7.3, horn: 8.5, cageLift: STORY_ENGINE.cageLiftSeconds + 1, doorOpen: 3, murmur: 2,
 };
@@ -446,4 +446,29 @@ const shot: Voice = (r) => {
   air.gain.linearRampToValueAtTime(0, r.at + r.len);
 };
 
-const SOUNDS: Record<OwnSound, Voice> = { chains, breath, hatch, flash, cry, slab, fire, blaze, burn, coreHum, timber, crowd, swing, glow, shot };
+/** When each of the ten wakes, in seconds from the start: one every 0.6 s or so, not quite even. */
+const STIR_AT = [0.2, 0.75, 1.2, 1.9, 2.4, 3.1, 3.6, 4.3, 4.9, 5.6] as const;
+
+/**
+ * Ten things waking under the floor (7 s; night 2's 21:00 at the base centre, beta 15d): ten muffled low sounds in
+ * turn, a knock and then a breath, each a little fainter than the one before, all through a 300 Hz low-pass, as if
+ * heard through earth.
+ */
+const stir: Voice = (r) => {
+  const floor = band(r.ctx, 'lowpass', 300);
+  floor.connect(r.bus);
+  STIR_AT.forEach((t, i) => {
+    const near = 1 - i * 0.05;
+    if (i % 2 === 0) {
+      const knock = mix(r.ctx, 0, floor);
+      const o = tone(r, 'sine', 80 - i * 3, knock, t, t + 0.6);
+      o.frequency.setValueAtTime(80 - i * 3, r.at + t);
+      o.frequency.exponentialRampToValueAtTime(38, r.at + t + 0.3);
+      blip(knock.gain, r.at + t, 0.7 * near, 0.006, 0.08);
+    } else {
+      noise(r, r.brown, link(band(r.ctx, 'bandpass', 180 + i * 10, 1.1), swell(r, 0.45 * near, 0.35, 0.5, t, t + 1.2, floor)), t, t + 1.2);
+    }
+  });
+};
+
+const SOUNDS: Record<OwnSound, Voice> = { chains, breath, hatch, flash, cry, slab, fire, blaze, burn, coreHum, timber, crowd, swing, glow, shot, stir };

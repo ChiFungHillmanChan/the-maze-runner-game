@@ -312,3 +312,12 @@ test('silence() ends the story sounds too', () => {
   a.silence();
   for (const { stops } of started(from)) expect(stops.at(-1)).toBeCloseTo(5 + CUT, 9);
 });
+
+test("beta 15d: night 2's ten things waking, ten muffled sounds in turn under a low-pass, done by its 7 s", () => {
+  expect(OWN_SOUNDS).toContain('stir');
+  const r = play('stir');
+  expect(r.length).toBe(7);
+  expect(r.starts).toBeGreaterThanOrEqual(10);
+  expect(r.unstopped).toBe(0);
+  expect(r.peak).toBeLessThanOrEqual(1);
+});
