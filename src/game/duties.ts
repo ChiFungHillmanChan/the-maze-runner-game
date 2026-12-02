@@ -55,6 +55,9 @@ const nameOf = (id: NpcId | null): string => (id ? npcDef(id).name : 'them');
  */
 export const REFUSAL_HINT: Readonly<Record<string, string>> = { 'Not enough logs.': 'Not enough logs. Fell a tree at the woods first.' };
 
+/** Where a tree is felled for logs: the Today card's way there when the day's work is short of them (guideView). */
+const FELL_AT: StationId = TASKS['wood.fell'].start as StationId;
+
 /** What E at a task's start begins. */
 const BEGIN: Readonly<Record<TaskId, (n: Named) => string>> = {
   'farm.till': () => 'Work the field', 'farm.plant': () => 'Work the field', 'farm.water': () => 'Work the field',
@@ -515,6 +518,12 @@ export class DutySystem implements RunSystem {
         if (d >= best) continue;
         best = d;
         start = { x: at.x, z: at.z, station: id, prompt: BEGIN[task]({ patient, repair: this.repair }) };
+      }
+      // Short of the logs the work needs, the card goes to the tree first (REFUSAL_HINT's way), while one stands.
+      const need = start && TASKS[taskAt(start.station, st, day, patient !== null)!].needs.logs;
+      if (need && st.stores.logs < need && taskAt(FELL_AT, st, day, false) === 'wood.fell') {
+        const at = this.spot(FELL_AT, tp);
+        start = { x: at.x, z: at.z, station: FELL_AT, prompt: `${BEGIN['wood.fell']({ patient, repair: this.repair })} (the repair needs ${need} logs)` };
       }
     }
     const task: GuideTask | null = run && {

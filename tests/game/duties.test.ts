@@ -8,7 +8,7 @@ import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import { npcDef, type NpcId } from '../../src/people/cast';
-import { FELL_ORDER, repairToday, stationSpot, stationWork, type StationId } from '../../src/people/duties';
+import { FELL_ORDER, boardDuty, repairToday, stationSpot, stationWork, type StationId } from '../../src/people/duties';
 import { RUNNER_BOARD, dutyBoardWords, type DutyBoardWords } from '../../src/people/dutyBoard';
 import { ROSTER_START, UNNAMED_ACTORS, arrive, dropFromRoster, fillUnnamed, rosterOf } from '../../src/people/roster';
 import { placeSpot } from '../../src/people/places';
@@ -616,6 +616,23 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(r.sys.runner.run).toBeNull();
     expect(r.toasts.at(-1)).toBe('Not enough logs. Fell a tree at the woods first.');
     expect(startAt(r, 'fellTree')).toBeDefined();
+  });
+
+  test("on a builder's day short of logs the Today card sends you to fell a tree, and back to the workbench once there are logs", () => {
+    // The beta's play-test (2026-12-02): the card kept pointing at a workbench that refused to start.
+    const day = Array.from({ length: 40 }, (_, i) => i + 1).find((d) => boardDuty(1, d) === 'builder')!;
+    expect(day, 'a builder day for seed 1').toBeDefined();
+    const r = rig(day);
+    r.stand('board');
+    r.frame({ interact: true }, 'board');
+    r.people.stores.logs = 1;
+    r.stand('workbench');
+    r.frame({}, null);
+    const short = r.sys.guideView(r.tp(), r.player).start;
+    expect(short).toMatchObject({ station: 'fellTree', prompt: 'Fell the tree (the repair needs 2 logs)' });
+    r.people.stores.logs = 2;
+    r.frame({}, null);
+    expect(r.sys.guideView(r.tp(), r.player).start).toMatchObject({ station: 'workbench', prompt: `Mend ${repairToday(1, day).label}` });
   });
 
   test("the repair is the day's: the panel names where it goes, and once mended it is not offered again that day", () => {
