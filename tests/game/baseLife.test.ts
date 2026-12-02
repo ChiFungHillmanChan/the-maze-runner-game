@@ -6,7 +6,7 @@ import { CONFIG } from '../../src/config';
 import { PHASE_LENGTH, clockJumped, type TimePoint } from '../../src/core/clock';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
-import { BaseLife, HOOF_NEAR, HOOF_VOICES, STEP_NEAR, STEP_VOICES, bellSwing, cageAt, toolOf, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
+import { BaseLife, HOOF_NEAR, HOOF_VOICES, STEP_NEAR, STEP_RECENT, STEP_VOICES, bellSwing, cageAt, toolOf, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
@@ -29,6 +29,8 @@ import { FootRing } from '../../src/render/footfall';
 
 const { riseAt, hatch, liftSeconds, supplies } = CONFIG.CAGE;
 const DT = 0.1;
+/** A drawn frame's real seconds, for the step voices. */
+const STEP_DT = 1 / 60;
 const SEED = 3;
 const ORDER: readonly TimePoint['phase'][] = ['day', 'dusk', 'night', 'dawn'];
 const at = (day: number, phase: TimePoint['phase'], t: number): TimePoint => ({ day, phase, t });
@@ -378,13 +380,10 @@ describe('the dusk bell and the base', () => {
   });
 
   test('the three nearest people within 15 m are heard stepping, on their surfaces', () => {
-    expect([STEP_NEAR, STEP_VOICES]).toEqual([15, 3]);
-    const poses: NpcPose[] = [];
-    const r = rig(at(2, 'day', 150), livePeople(newPeople()), poses);
+    expect([STEP_NEAR, STEP_VOICES, STEP_RECENT]).toEqual([15, 3, 0.8]);
+    const r = rig(at(2, 'day', 150));
     const you = { x: 6, z: 5 };
-    // Five people walking, each where their foot falls: four within 15 m (the fourth farthest), one past it.
-    poses.push(walker(3, -6, 10), walker(4, 6, 21), walker(0, 0, 0), walker(1, 15, 12, 'jog'), walker(2, 4, 8));
-    // This frame's touch-downs, in no order: theirs, and yours.
+    // This frame's touch-downs, in no order: four people within 15 m (the fourth farthest), one past it, and yours.
     const feet = new FootRing();
     feet.push(-6, 10, false, 3); // 13 m
     feet.push(6, 21, false, 4); // 16 m: too far
@@ -392,7 +391,7 @@ describe('the dusk bell and the base', () => {
     feet.push(0, 0, false, 0); // the cage's planks, 7.8 m
     feet.push(15, 12, true, 1); // the campfire ring's dirt, 11.4 m, at a run
     feet.push(4, 8, false, 2); // 3.6 m
-    r.sys.footsteps(feet, you);
+    r.sys.footsteps(feet, you, STEP_DT);
     const heard = r.sounds.step;
     expect(heard).toHaveLength(3);
     const want = [[4, 8, false], [0, 0, false], [15, 12, true]] as const;
@@ -404,42 +403,75 @@ describe('the dusk bell and the base', () => {
     expect(new Set(heard.map((h) => h.surface)).size).toBeGreaterThanOrEqual(2);
     expect(heard.find((h) => h.at!.x === 0)!.surface).toBe('plank');
     expect(heard.find((h) => h.at!.x === 15)!.surface).toBe('dirt');
-    // Fewer than three within 15 m: each is heard; none, none.
-    poses.length = 0;
-    poses.push(walker(5, 8, 5), walker(6, 30, 5));
+    // A second on, those have stopped stepping; fewer than three within 15 m: each is heard; none, none.
     const few = new FootRing();
     few.push(8, 5, false, 5);
     few.push(30, 5, false, 6);
-    r.sys.footsteps(few, you);
+    r.sys.footsteps(few, you, 1);
     expect(r.sounds.step.slice(3).map((h) => h.at)).toEqual([{ x: 8, z: 5 }]);
-    r.sys.footsteps(new FootRing(), you);
+    r.sys.footsteps(new FootRing(), you, STEP_DT);
     expect(r.sounds.step).toHaveLength(4);
   });
 
-  test('over a second of eight people walking within 15 m, only the three nearest are ever heard stepping (R35)', () => {
-    // Spec §4.1: at most STEP_VOICES voices at once, the nearest, as TOOL_VOICES picks people (not a frame's nearest
-    // touch-downs, which over a second would be everyone's).
-    const poses: NpcPose[] = [];
-    const r = rig(at(2, 'day', 150), livePeople(newPeople()), poses);
-    const you = { x: 6, z: 5 };
-    // Eight walkers 2 to 12.5 m east of you, each stepping 4 times a second on frames of their own; nearer than all of
-    // them, one standing at work and one off stage, whose feet (were any put down) are no walker's.
-    for (let k = 0; k < 8; k++) poses.push(walker(k, you.x + 2 + 1.5 * k, you.z, k % 2 === 0 ? 'walk' : 'jog'));
-    poses.push(walker(8, you.x + 1, you.z, 'still'), { ...walker(9, you.x + 0.5, you.z), onStage: false });
-    const feet = new FootRing();
-    const heard = new Map<number, number>();
-    for (let frame = 0; frame < 60; frame++) {
+  /**
+   * `seconds` of frames of STEP_DT in which each of `walkers` (their CAST index, where they step, and the first frame of
+   * their four steps a second) puts a foot down every 15th frame from its own, and base life hears the ring: how many of
+   * each one's steps were heard.
+   */
+  function stepping(r: ReturnType<typeof rig>, you: SoundPos, walkers: readonly (readonly [number, number, number, number])[], seconds = 1) {
+    const feet = new FootRing(), heard = new Map<number, number>();
+    for (let frame = 0; frame < Math.round(seconds / STEP_DT); frame++) {
       feet.clear();
-      for (let k = 0; k < 10; k++) if ((frame + 3 * k) % 15 === 0) feet.push(poses[k].x, poses[k].z, poses[k].gait === 'jog', k);
+      for (const [who, x, z, from] of walkers) if (frame >= from && (frame - from) % 15 === 0) feet.push(x, z, false, who);
       const before = r.sounds.step.length;
-      r.sys.footsteps(feet, you);
+      r.sys.footsteps(feet, you, STEP_DT);
       for (const h of r.sounds.step.slice(before)) {
-        const who = poses.findIndex((p) => p.x === h.at!.x && p.z === h.at!.z);
+        const who = walkers.find(([, x, z]) => x === h.at!.x && z === h.at!.z)![0];
         heard.set(who, (heard.get(who) ?? 0) + 1);
       }
     }
+    return heard;
+  }
+
+  test('over a second of eight people stepping within 15 m, only the three nearest are ever heard (R35, R39)', () => {
+    // Spec §4.1: at most STEP_VOICES voices at once, the nearest people stepping (not a frame's nearest touch-downs, which
+    // over a second would be everyone's): a voice is held between a person's steps.
+    const r = rig(at(2, 'day', 150));
+    const you = { x: 6, z: 5 };
+    const walkers = Array.from({ length: 8 }, (_, k) => [k, you.x + 2 + 1.5 * k, you.z, k] as const);
+    const heard = stepping(r, you, walkers);
     expect([...heard.keys()].sort()).toEqual([0, 1, 2]);
     for (const k of [0, 1, 2]) expect(heard.get(k), `walker ${k}`).toBe(4); // every step of theirs
+  });
+
+  test('a staged walker drawn stepping near you is heard wherever the sim has them; one the sim has walking near, making no touch-downs, takes no slot (R39)', () => {
+    // The story stages people walking (a guide, a scene's crowd) where the sim, a pure function of seed and time, does
+    // not have them; and someone the sim has walking may be drawn standing elsewhere, or culled.
+    const poses: NpcPose[] = [];
+    const r = rig(at(2, 'day', 150), livePeople(newPeople()), poses);
+    const you = { x: 6, z: 5 };
+    // The sim: Rook (0) standing at work 40 m off; three others walking within 2 m of you, none of them drawn stepping.
+    poses.push(
+      walker(0, you.x + 40, you.z, 'still'), walker(5, you.x + 1, you.z), walker(6, you.x - 1.5, you.z), walker(7, you.x, you.z + 2),
+    );
+    // Drawn and stepping: Rook 2 m ahead, as a guide; two more at 5 and 9 m; and a fourth at 12 m.
+    const heard = stepping(r, you, [[0, you.x, you.z - 2, 0], [1, you.x + 5, you.z, 4], [2, you.x - 9, you.z, 8], [3, you.x + 12, you.z, 11]]);
+    expect([...heard.keys()].sort()).toEqual([0, 1, 2]);
+    for (const k of [0, 1, 2]) expect(heard.get(k), `walker ${k}`).toBe(4);
+  });
+
+  test('a person who stops stepping keeps their voice STEP_RECENT s, then it passes to the next nearest stepping (R39)', () => {
+    const r = rig(at(2, 'day', 150));
+    const you = { x: 6, z: 5 };
+    // Three near people step for a second, the fourth, farther, throughout; then the three stop.
+    const near = [[0, you.x + 2, you.z, 0], [1, you.x + 3, you.z, 5], [2, you.x + 4, you.z, 10]] as const;
+    const far = [3, you.x + 10, you.z, 12] as const;
+    expect(stepping(r, you, [...near, far]).get(3)).toBeUndefined();
+    // The three stopped: their last steps hold the voices for STEP_RECENT s, so the fourth's steps in that time are not
+    // heard; after it, every one is.
+    const quiet = stepping(r, you, [far], STEP_RECENT - 0.15);
+    expect(quiet.get(3)).toBeUndefined();
+    expect(stepping(r, you, [far], 1).get(3)).toBe(4);
   });
 
   test('one goat within 10 m is heard, softly', () => {

@@ -328,11 +328,12 @@ export class HeldThings {
   // ---- per call
 
   /**
-   * Whether `id` can be drawn in a hand: the props have arrived and the batch was built, and the file holds a model of
-   * it. Your carry gaits play only then (R34: Game), so a hand never walks carrying nothing. It makes nothing.
+   * Whether `id` can be drawn in a hand: the props have arrived and the batch was built, no compile holds the tools back
+   * (holdUntil: nothing shows then), and the file holds a model of it. Your carry gaits play only then (R34, R39: Game),
+   * so a hand never walks carrying nothing. It makes nothing.
    */
   has(id: PropId): boolean {
-    return this.batch !== null && this.geometryOf[id] >= 0;
+    return this.batch !== null && !this.held && this.geometryOf[id] >= 0;
   }
 
   /**

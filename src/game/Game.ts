@@ -752,7 +752,7 @@ export class Game {
       sound.silentSteps = this.ui.blackout.active || this.doors.escaping;
       sound.view = this.you.figure !== null ? 'third' : 'first'; // your body shown at the last frame drawn: your steps are its feet's
       this.soundscape.update(sound);
-      this.life.footsteps(this.feet, this.player);
+      this.life.footsteps(this.feet, this.player, realDt); // on the real seconds the people are stepped by
       this.updateMusic(tp);
     }
     this.armMusicLater(now);

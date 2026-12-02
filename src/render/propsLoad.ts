@@ -194,7 +194,9 @@ export class PropsAtlas implements Aware {
     if (!this.ctx) return;
     const gen = this.gen;
     const fail = (e: unknown): void => this.warnOnce('a hand tool\'s image could not be decoded or drawn; its block stays plain wood', e);
-    if (typeof createImageBitmap !== 'function') return fail('no createImageBitmap');
+    if (typeof createImageBitmap !== 'function') {
+      return this.warnOnce('the hand tools\' images cannot be decoded here; every block stays plain wood', 'no createImageBitmap');
+    }
     this.landing = this.images.size;
     for (const [id, bytes] of this.images) {
       createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }))

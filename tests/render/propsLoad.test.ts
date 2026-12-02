@@ -257,6 +257,14 @@ test('each warning says what follows from it: an upload that fails is left to th
   await flush();
   expect(warn).toHaveBeenCalledTimes(1);
   expect(said()).toMatch(/could not be decoded or drawn; its block stays plain wood/);
+  // No image decoder at all: every block, not one, stays plain wood (R39).
+  warn.mockClear();
+  fakePage();
+  vi.stubGlobal('createImageBitmap', undefined);
+  new PropsAtlas(props(), 'high');
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(said()).toMatch(/every block stays plain wood/);
+  expect(said()).not.toMatch(/its block/);
 });
 
 test('with no renderer given, the texture is marked once when its build\'s images are in, for the draw that shows it', async () => {

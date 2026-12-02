@@ -522,6 +522,22 @@ test('has(id) says whether a thing can be drawn in a hand: only once the props a
   expect(failed.has('hoe')).toBe(false);
 });
 
+test('has(id) is false while the arrival\'s compile holds the tools back, as nothing shows then; true once it settles (R39)', async () => {
+  const { held } = built();
+  expect(held.has('bowl')).toBe(true);
+  let settle!: () => void;
+  held.holdUntil(new Promise<void>((done) => (settle = done)));
+  expect(held.has('bowl')).toBe(false); // held: the carry gait waits with the tool
+  settle();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(held.has('bowl')).toBe(true);
+  // A compile that never settles (compileAll throwing before its promise): held for good, so never a carry gait.
+  const { held: stuck } = built();
+  stuck.holdUntil(new Promise<void>(() => {}));
+  expect(stuck.has('bowl')).toBe(false);
+});
+
 test('you walk with the carry gait only with the carried thing drawn in your hand (R34): no props, or none of it, the plain gait', () => {
   const gaitWith = (held: HeldThings, carried: PropId | null) =>
     playerGait(CONFIG.PLAYER.walk, false, 'idle', { motion: 'idle', rate: 1 }, carried !== null && held.has(carried)).motion;
