@@ -114,6 +114,8 @@ class PosesAt {
   constructor(private readonly layout: Layout, private readonly tp: TimePoint, readonly corePose: number, private readonly held: boolean) {}
   shiftPose(id: number): number { return (this.shift ??= shiftPoseAt(this.layout, this.tp))[id]; }
   gatePose(): number { return (this.gate ??= gatePoseAt(this.tp, this.held)); }
+  /** Gate `d`'s: the north one may be shut by hand by day (beta 15d, core/timeline gatePoseOf). */
+  gatePoseOf(d: Dir): number { return d === 'N' ? Math.max(this.gatePose(), this.layout.base.northHand ?? 0) : this.gatePose(); }
   doorPose(vault: number): number { return vaultDoorPoseAt(this.layout.vaults[vault], this.tp); }
   /** The lock on `edge`: 0 while it is down in the floor. */
   lockPose(edge: number): number {
@@ -164,7 +166,7 @@ function buildMovers(world: Layout): Mover[] {
   for (const d of DIRS) {
     const e = world.base.gateEdges[d];
     for (const side of [-1, 1] as const) {
-      out.push(mover([leafBox(e, side, 0), leafBox(e, side, 1)], (p) => leafBox(e, side, p.gatePose())));
+      out.push(mover([leafBox(e, side, 0), leafBox(e, side, 1)], (p) => leafBox(e, side, p.gatePoseOf(d))));
     }
   }
   world.vaults.forEach((v, i) => {

@@ -49,10 +49,12 @@ describe('the deep props', () => {
       'bed made', 'bed shirt', 'bed square', 'sign *', 'terminal *', 'console *', 'follower *',
       // Beta stage 11 (render/endingLooks): Recycle Bin's grey squares (above) and Keep Them Company's second sitter.
       'sitter *',
+      // Beta 15d (render/loopProps): the north gate's wheel.
+      'wheel *',
     ]);
     expect(DEEP_TRIS).toEqual({
       burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
-      axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160, sitter: 200,
+      axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160, sitter: 200, wheel: 240,
     });
   });
 

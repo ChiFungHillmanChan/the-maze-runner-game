@@ -17,6 +17,12 @@ export interface BaseMaze {
   sealed: Sealed;
   /** Non-Yard cells with exactly one open side, after braiding. */
   deadEnds: number;
+  /**
+   * The north gate as the wheel beside it has turned it by day (beta 15d, TODO 2a; story/northGate): 0 open, 1 shut.
+   * The run's own, set by the loop's beat; absent (0) on a new world. The timeline's gatePoseOf takes the further shut
+   * of it and the clock's pose.
+   */
+  northHand?: number;
 }
 
 export { isYard };

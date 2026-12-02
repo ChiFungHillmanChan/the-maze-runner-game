@@ -5,7 +5,7 @@ import { EDGE_COUNT } from '../../src/core/grid';
 import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
-  DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, lockChanges, lockPoseAt, locksAt, locksOfNight, openVaultsAt,
+  DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, gatePoseOf, lockChanges, lockPoseAt, locksAt, locksOfNight, openVaultsAt,
   shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
@@ -376,4 +376,22 @@ test('day 1 has no locks', () => {
     const gatesClosed = gatePoseAt(tp) >= 0.5;
     expect(wallsAt(L, tp, SHUT)).toEqual(wallsForState(L, L.states[0], { gatesClosed, openVaults: [], coreDoorOpen: false, locks: [] }));
   }
+});
+
+test('beta 15d: the north gate by hand (TODO 2a): its pose is the hand\'s where that is further shut, its walls and key with it', () => {
+  const w = createWorld(5);
+  const day: TimePoint = { day: 2, phase: 'day', t: 100 };
+  const run = SHUT;
+  const n = w.base.gateEdges.N, e = w.base.gateEdges.E;
+  expect([gatePoseOf(w, 'N', day), wallsAt(w, day, run)[n]]).toEqual([0, 0]);
+  const open = blockingKey(w, day);
+  w.base.northHand = 0.7;
+  expect([gatePoseOf(w, 'N', day), gatePoseOf(w, 'E', day)]).toEqual([0.7, 0]);
+  expect([wallsAt(w, day, run)[n], wallsAt(w, day, run)[e]]).toEqual([1, 0]);
+  expect(blockingKey(w, day)).not.toBe(open);
+  w.base.northHand = 0.3;
+  expect(wallsAt(w, day, run)[n]).toBe(0);
+  expect(blockingKey(w, day)).toBe(open);
+  expect(gatePoseOf(w, 'N', { day: 2, phase: 'night', t: 10 })).toBe(1); // the clock's shut wins
+  delete w.base.northHand;
 });

@@ -1,4 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { GATE_PAIRS, wheelSpot } from '../../src/story/northGate';
+import { northGateBeat } from '../../src/story/beats/loop';
+import { doneOn } from '../../src/story/todos';
+import { wallsAt } from '../../src/core/timeline';
 import { LEAD_FAR } from '../../src/story/lead';
 import { humanityOf } from '../../src/story/humanity';
 import * as THREE from 'three';
@@ -6312,6 +6316,26 @@ describe('beta 15d: the patches that change the world', () => {
     const own = g as unknown as { breaks: { host: { strikesScale(kind: string): number } }; truck: { host: { topSpeed(): number } } };
     expect([own.breaks.host.strikesScale('house'), own.breaks.host.strikesScale('fence')]).toEqual([1.5, 1]);
     expect(own.truck.host.topSpeed()).toBeCloseTo(0.8);
+  });
+
+  test("TODO 2a by hand: the wheel by the north gate, five times shut and opened on day 2; the gate's walls with it", () => {
+    fakes.story.make = () => [northGateBeat()]; // the loop's own beat alone: no opening scene
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    const s = wheelSpot(g.world), n = g.world.base.gateEdges.N;
+    Object.assign(g.player, { x: s.x, z: s.z + 1, yaw: 0 });
+    r.tick();
+    r.tick();
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'gateWheel', prompt: 'Turn the gate wheel' });
+    for (let i = 0; i < 2 * GATE_PAIRS; i++) {
+      r.input.next = { interact: true };
+      r.tick();
+      for (let k = 0; k < 30; k++) r.tick(100);
+      expect(wallsAt(g.world, g.clock.timePoint(), g.run)[n], `turn ${i + 1}`).toBe(i % 2 === 0 ? 1 : 0);
+    }
+    expect(doneOn(g.betaLog.dev, 'todo.2.a', 2)).toBe(true);
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'todo' && e.subject === 'todo.2.a')).toHaveLength(1);
   });
 
   test('§6 lead: a chasing Husk on a person, kept chasing you till it is far from them, is a lead and +2 Humanity', () => {
