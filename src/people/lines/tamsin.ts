@@ -11,6 +11,10 @@ import { metLate, type Cond, type Effect, type Reply, type Script } from '../tal
 // greeting by name, a line or two for every act, and a second kind of gossip for Act 3 on a day you cook beside her:
 // who meets whom. It names nobody who may be gone by then (Ivo), and nobody of the three the story keeps back; it
 // says what people do, never where they are.
+//
+// In the beta (beta spec §7.6, §8.5) the nine cut before the test are gaps at her table, never names: a ladle nobody tips,
+// a spoon nobody uses, room kept for one more who never comes, and the stew's name, whose joker nobody remembers. Fen is learned from her
+// only by the name option the beta adds (S9 tamsin.fen).
 
 const met: Effect[] = [{ flag: 'met.tamsin' }, { trust: 'intro' }];
 const introReplies: Reply[] = [
@@ -72,7 +76,7 @@ export const TAMSIN: Script = {
       ],
     },
     supper: {
-      lines: ["Whatever came out of the ground today, and whatever Bram didn't eat on the way over."],
+      lines: ["Whatever came out of the ground today, and whatever Sol didn't eat on the way over."],
       replies: [
         { text: 'Sounds good.', next: 'end' },
         { text: 'Does he do that a lot?', next: 'end' },
@@ -188,17 +192,17 @@ export const TAMSIN: Script = {
         { text: 'Does it taste of anything?', next: 'end', effects: greeted },
       ],
     },
-    // Step 2: the stew's name, which was Bram's joke.
+    // Step 2: the stew's name, somebody's joke: whose, nobody remembers (it was a cut one's, beta §7.6).
     dishName: {
       lines: [
         "You never asked what the stew is called. Nobody does. I've never said.",
         "For weeks it had no name. I'd say 'that pot' and people knew.",
-        "Then Bram called it the Long One. It takes the whole afternoon, you see. He meant it as a joke.",
-        "It stuck. Now there's a dish here with a name, and I didn't have to remember it from anywhere. That's a strange kind of comfort.",
+        "Then somebody called it the Long One. It takes the whole afternoon, you see. A joke. I can't remember whose.",
+        "It stuck. Now there's a dish here with a name, and nobody remembers giving it one. That's a strange kind of comfort.",
       ],
       replies: [
         { text: 'The Long One. I like it.', next: 'end', effects: step(2) },
-        { text: 'Bram named something. Remarkable.', next: 'end', effects: step(2) },
+        { text: 'Nobody remembers who said it?', next: 'end', effects: step(2) },
       ],
     },
     // Step 3: the voice at the table she cooks for.
@@ -234,9 +238,9 @@ export const TAMSIN: Script = {
     { text: "Kit comes down from the bell and talks to Rook with the door pulled to. Rook comes out looking like a man handed something heavy.", when: meetings },
     { text: "Fen and Bram talk about the goats and the fields as if they were one job. Neither has noticed. Ewan has, and says nothing, which is how I know he is enjoying it.", when: meetings },
     // Kitchen gossip, earned: who eats with whom.
-    { text: 'Rook takes the smallest bowl and says he is full. Juno tips a ladle into it when he turns his head. He has never noticed.', when: gossip },
-    { text: "Oren won't lift his spoon until Mara has lifted hers. Then he has to finish first. Every meal. She has no idea it's a race.", when: gossip },
-    { text: "Dace, Lio and Wren keep to themselves at every meal. Not a word for anyone else, and only a low one for each other. Don't ask me why.", when: gossip },
+    { text: "Rook takes the smallest bowl and says he is full. Somebody used to tip a ladle into it when he turned his head. Nobody does now. I can't think who did.", when: gossip },
+    { text: "There's a spoon by Mara's bowl that nobody uses. I set it every meal. I couldn't tell you who for, and neither can she.", when: gossip },
+    { text: "Dace and Lio keep to themselves at every meal. Not a word for anyone else, and they always leave room for one more who never comes. Don't ask me why.", when: gossip },
     { text: "Sol eats without a word, and nobody tries to get one out of him any more. Nobody was ever told not to. They just stopped.", when: gossip },
     // A cook's day with her, before her gossip is earned.
     { text: "You're mine today. Wash your hands, then chop. Small pieces. Smaller than that.", when: { dutyToday: true } },
@@ -250,7 +254,7 @@ export const TAMSIN: Script = {
     { text: "You eat like you've never seen food. Slow down. It isn't going anywhere.", when: { days: [1, 3] } },
     { text: 'Everyone here has an opinion on my cooking. Have one too. Keep it to yourself.', when: { days: [1, 3] } },
     { text: 'You eat like one of us now. Elbows out, head down. Good.', when: { days: [4, 8] } },
-    { text: 'Bram brought me a root that looked like a face. I cooked it anyway.', when: { days: [4, 8] } },
+    { text: 'Sol brought me a root that looked like a face. I cooked it anyway.', when: { days: [4, 8] } },
     { text: "I can tell who's sleeping badly from what they leave in the bowl. I won't say. Yet.", when: { days: [9, Infinity] } },
     { text: "Some days I think this kitchen's the only thing holding the place together.", when: { days: [9, Infinity] } },
   ],

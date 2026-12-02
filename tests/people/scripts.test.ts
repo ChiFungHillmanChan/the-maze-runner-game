@@ -785,8 +785,10 @@ describe('the eight of the duties and the watch', () => {
     expect(tamsinLead(17, true)).toBe(group(tamsin, { dutyToday: true })[0]); // the duty line, at level 0
     // Nothing in her gossip goes stale if Ivo dies (a group cannot be gated line by line): he is not named in it.
     for (const l of gossip) expect(l, l).not.toMatch(/\bIvo\b/);
-    // Who eats with whom: three always eat apart, and she never says why.
-    expect(gossip.some((l) => /Dace/.test(l) && /Lio/.test(l) && /Wren/.test(l))).toBe(true);
+    // Who eats with whom: Dace and Lio always eat apart, and she never says why. Wren is cut in the beta (beta §7.6), so
+    // she is a gap at the table, never a name.
+    expect(gossip.some((l) => /Dace/.test(l) && /Lio/.test(l))).toBe(true);
+    for (const l of gossip) expect(l, l).not.toMatch(/\bWren\b/);
     for (const l of gossip) expect(l, l).not.toMatch(/\bbecause\b/i);
 
     // Juno helps those who help her first: until a duty with her she asks for it, and after one she is warmer.
@@ -900,10 +902,11 @@ describe('the eight of the duties and the watch', () => {
 
   test('Kit tells who cut it close at dusk, and nobody uses the films\' places', () => {
     const kit = SCRIPTS.kit!;
-    // Before the rescue she tells of Ivo early at his gate; once he is hurt (spec 7.1), past his days at Juno's, the dusk
-    // talk is the one that names nobody.
+    // Before the rescue she tells of someone early at the east gate, whom she cannot name (beta §7.6); once Ivo is hurt
+    // (spec 7.1), past his days at Juno's, the dusk talk is the evening one. Neither names him.
     const dusk = (more: Record<string, number> = {}) => view(kit, { phase: 'dusk', flags: met('kit', 1, { ...more }) }).lines;
-    expect(dusk().join(' ')).toMatch(/\bIvo\b/);
+    expect(dusk().join(' ')).toMatch(/east gate/);
+    expect(dusk().join(' ')).not.toMatch(/\bIvo\b/);
     expect(dusk({ 'ivo.hurt': 1 })).toEqual(kit.nodes[kit.openers[at(kit, { phase: ['dusk'] })].node].lines);
     expect(dusk({ 'ivo.hurt': 1 }).join(' ')).not.toMatch(/\bIvo\b/);
     for (const id of EIGHT) {

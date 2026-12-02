@@ -457,8 +457,10 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
   const IVO_IN = /Ivo again|Back at the east gate|every one of you where you ought to be/i;
 
   test("Kit's dusk never counts Ivo in at his gate on an evening he is out there, and counts him at Juno's once he is found hurt", () => {
-    // Before anyone is missing, Ivo is early at his gate.
-    expect(dusk()).toMatch(/Ivo again/);
+    // Before anyone is missing, she looks first at the east gate for the one who came in early, and cannot say who
+    // (beta §7.6: the cut are a gap, never a name).
+    expect(dusk()).toMatch(/east gate looks wrong without them/);
+    expect(dusk()).not.toMatch(/\bIvo\b/);
     // Found, and the rescue not over (pinned, in the cache, or waiting there free): he is out at dusk, and she counts one short.
     for (const day of [16, 17, 18]) {
       const said = dusk({ day, flags: { [F.found]: 16 } });
@@ -483,7 +485,11 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
     // Home: on the evening he came in hurt she names nobody; from the next, he is early at his gate again.
     const home = { [F.found]: 16, [F.help]: 16, [F.helped]: 17, [F.home]: 17, [mission('rescue')]: 17 };
     expect(dusk({ day: 17, rescue: 'home', flags: home })).not.toMatch(/\bIvo\b/);
-    for (const day of [18, 25]) expect(dusk({ day, rescue: 'home', flags: home }), `day ${day}`).toMatch(/Ivo again/);
+    // From the next (the 20-person line's; no beta run gets here), the dusk is the beta's again, which names nobody.
+    for (const day of [18, 25]) {
+      expect(dusk({ day, rescue: 'home', flags: home }), `day ${day}`).toMatch(/east gate/);
+      expect(dusk({ day, rescue: 'home', flags: home }), `day ${day}`).not.toMatch(/\bIvo\b/);
+    }
     // Her step 3 is true before the rescue and after it: the breath at dusk is not said never to have caught.
     expect(SCRIPTS.kit.nodes.storyWatch.lines.join(' ')).not.toMatch(/never caught/i);
   });

@@ -10,6 +10,10 @@ import type { Cond, Effect, Reply, Script } from '../talk';
 // passed: what frightens her instead (how quickly she got used to it), the night the small hours woke her at last, and
 // settling in, afraid like everyone and all right. Never the scream. Her lines for the acts and the rescue lead in her
 // everyday, from the day she comes.
+//
+// In the beta (beta spec §7.8, §8.1) she comes up in the lift on day 2, and her first talk opens on the beta's lead line
+// (S9 tove.arrive: "Hi. I'm Tove. I think. Is that right?"), so her own first words follow it and do not say her name
+// again.
 
 const met: Effect[] = [{ flag: 'met.tove' }, { trust: 'intro' }];
 /** The flag of the day she comes: found at a gate at dawn (people/lives cameFlag). */
@@ -48,10 +52,11 @@ export const TOVE: Script = {
     { when: { trust: [3, 3] }, node: 'close', everyday: true },
   ],
   nodes: {
+    // After the lead line that says her name (S9 tove.arrive): she does not say it twice.
     intro: {
       lines: [
-        "Somebody found you in the maze too, didn't they? Not long ago. You've still got the look, like you're listening for something.",
-        "I'm Tove. Everything's so bright after the dark. I keep wanting to sit down.",
+        "Sorry. Everything's so bright after the dark down there. I keep wanting to sit down.",
+        "You were new here not long ago too, weren't you? You've still got the look, like you're listening for something.",
       ],
       replies: [
         { text: "Sit down, then. You're safe here.", next: 'end', effects: met },

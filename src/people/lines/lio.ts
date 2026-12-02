@@ -10,6 +10,9 @@ import type { Effect, Reply, Script } from '../talk';
 // He holds no page, so there is nothing to hand over and nothing to confront him for: his Act 3 steps (2 to 4, one a day,
 // trust level 1 and then 2) tell what was in your coat, why he holds nothing, and what he wants. He greets you by
 // name, once, in the days after you are named. He names nobody but himself.
+//
+// In the beta (beta spec §7.8) he drives the truck, and what he did before it is a blank to him: his hands reach for
+// something to hold, and he cannot say whose things they were. Hollis mends.
 
 const met: Effect[] = [{ flag: 'met.lio' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.lio.1' }, { trust: 'storyStep' }];
@@ -37,14 +40,14 @@ export const LIO: Script = {
   nodes: {
     intro: {
       lines: [
-        "Oh! Hello. Sorry, you made me jump. I'm Lio. I help Ewan in the workshop.",
-        "Mostly I hold things while he hits them. I'm very good at holding things.",
-        "If you need anything mended, ask him, not me. I'd only make it worse.",
+        "Oh! Hello. Sorry, you made me jump. I'm Lio. I drive the truck.",
+        "Well. Mostly I sit in it and it goes. I'm very good at sitting.",
+        "If you need anything mended, ask Hollis, not me. I'd only make it worse.",
       ],
       replies: [
         { text: 'Good to meet you, Lio.', next: 'end', effects: met },
         { text: 'You look tired.', next: 'tired', effects: met },
-        { text: 'What does Ewan make?', next: 'ewan', effects: met },
+        { text: 'What did you do before the truck?', next: 'ewan', effects: met },
       ],
     },
     tired: {
@@ -54,11 +57,15 @@ export const LIO: Script = {
         { text: "I'm sorry.", next: 'end' },
       ],
     },
+    // Before the truck (the node keeps its old id): a blank, where the one he worked for was cut (beta §7.6).
     ewan: {
-      lines: ["Everything. Hinges, handles, the odd bucket. He doesn't talk while he works. I talk enough for both of us."],
+      lines: [
+        "Before the truck? I don't know. There's just a blank where it ought to be.",
+        "Sometimes my hands reach for something to hold, and there's nothing there. I've stopped telling people. They look at me funny.",
+      ],
       replies: [
-        { text: 'I noticed.', next: 'end' },
-        { text: 'Someone has to.', next: 'end' },
+        { text: "That's strange.", next: 'end' },
+        { text: "Maybe it'll come back to you.", next: 'end' },
       ],
     },
     cold: {
@@ -129,7 +136,7 @@ export const LIO: Script = {
       ],
     },
     particular: {
-      lines: ["That's kind. No. Better not. Ewan likes things where he left them."],
+      lines: ["That's kind. No. Better not. The truck's fussy about who touches it. So am I, it turns out."],
       replies: [
         { text: 'Another time.', next: 'end' },
         { text: 'Fair enough.', next: 'end' },
@@ -242,9 +249,9 @@ export const LIO: Script = {
     { text: "Everyone keeps looking at Rook as if he's about to say something. I keep looking at him too. He's noticed.", when: { act: [4] } },
     { text: 'Ewan gave me a firebrand to hold. I held it as though it was asleep.', when: { act: [4] } },
     { text: "You'll get used to the noise at night, they tell me. I'm still waiting.", when: { days: [1, 3] } },
-    { text: "If Ewan scowls at you, it isn't you. That's just his face. I asked.", when: { days: [1, 3] } },
-    { text: "You're doing well. Better than I did. I hid in the workshop for a week.", when: { days: [4, 8] } },
-    { text: 'I mended a hinge on my own today. Ewan nodded at it. I nearly fell over.', when: { days: [4, 8] } },
+    { text: "Somebody used to scowl at me every morning. I miss it. I can't think who it was.", when: { days: [1, 3] } },
+    { text: "You're doing well. Better than I did. I hid in the truck for a week.", when: { days: [4, 8] } },
+    { text: 'I took the truck to the gate on my own today. Rook nodded at it. I nearly fell over.', when: { days: [4, 8] } },
     { text: 'I sat in the workshop last night, just to hear it go quiet. Please do not ask why.', when: { days: [9, Infinity] } },
     { text: 'Someone said I look tired. I said I always look like this. Which is true, sadly.', when: { days: [9, Infinity] } },
   ],

@@ -10,6 +10,9 @@ import type { Effect, Reply, Script } from '../talk';
 // the branch each level's second reply leads to), and `page.dace` marks it handed over either way. His steps 2 to 4 come
 // to him, one a day, in Act 3. He names nobody but himself. With eight of the walk's nine flags taken, he has no room
 // for the name and a greet-once, so he greets you by name in his lines (`{name}`), with no opener of its own.
+//
+// In the beta (beta spec §7.8) he listens: he sits at the forest's edge and hears the walls before they move. Nobody
+// fells trees now; the one he worked beside was cut, and the woodpile is a gap nobody remembers stacking.
 
 const met: Effect[] = [{ flag: 'met.dace' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.dace.1' }, { trust: 'storyStep' }];
@@ -43,14 +46,14 @@ export const DACE: Script = {
   nodes: {
     intro: {
       lines: [
-        'Dace. I work the trees with Bram.',
+        "Dace. I sit at the forest's edge and listen.",
         "You'll want to know everyone. That's fine. Just don't follow me about.",
         "I like my own company. That's all it is.",
       ],
       replies: [
         { text: 'Good to meet you, Dace.', next: 'end', effects: met },
         { text: 'Why would I follow you?', next: 'follow', effects: met },
-        { text: 'Can I help with the trees?', next: 'trees', effects: met },
+        { text: 'Listen to what?', next: 'trees', effects: met },
       ],
     },
     follow: {
@@ -60,8 +63,9 @@ export const DACE: Script = {
         { text: "I wasn't going to.", next: 'end' },
       ],
     },
+    // What he listens to (the node keeps its old id): the walls, which he names at dusk (S9 dace.build).
     trees: {
-      lines: ['Ask the board. It decides who swings an axe.'],
+      lines: ['The walls. They make a sound before they move. Ask me at dusk.'],
       replies: [
         { text: 'I will.', next: 'end' },
         { text: 'Fair enough.', next: 'end' },
@@ -94,7 +98,7 @@ export const DACE: Script = {
       lines: ["You're still about, then, {name}."],
       replies: [
         { text: 'Still about.', next: 'end' },
-        { text: 'How are the trees?', next: 'minds' },
+        { text: 'What do you hear out there?', next: 'minds' },
         story,
         meal,
       ],
@@ -109,10 +113,10 @@ export const DACE: Script = {
       ],
     },
     close: {
-      lines: ["I don't trust easily. You know that. But I'd trust you with an axe. That's something, from me."],
+      lines: ["I don't trust easily. You know that. But I'd let you sit at the edge with me and listen. That's something, from me."],
       replies: [
         { text: 'That means a lot.', next: 'end' },
-        { text: 'Only an axe?', next: 'forNow' },
+        { text: 'Only to listen?', next: 'forNow' },
         story,
         meal,
       ],
@@ -127,10 +131,10 @@ export const DACE: Script = {
       ],
     },
     minds: {
-      lines: ["Standing. Bram minds every one we fell, you know. Not where you'd see it."],
+      lines: ["The walls, mostly. And some nights, something under the base. Like breathing. I don't tell people."],
       replies: [
         { text: "I didn't know that.", next: 'end' },
-        { text: 'And you?', next: 'end' },
+        { text: 'Breathing?', next: 'end' },
         withSol,
         withEars,
       ],
@@ -256,10 +260,10 @@ export const DACE: Script = {
     { text: "Sleeping badly? Everyone is, lately. Don't take it as a sign.", when: { act: [3] } },
     { text: "When it's time, {name}, I'll walk it. Don't ask me to like it.", when: { act: [4] } },
     { text: 'Axe is sharp. Timber is cut. I can do no more than that.', when: { act: [4] } },
-    { text: 'Stay out from under the trees when Bram is felling. He shouts once. Once.', when: { days: [1, 3] } },
-    { text: "You'll find your feet, or you won't. Either way, mind the axe.", when: { days: [1, 3] } },
+    { text: "Somebody stacked the woodpile. Nobody remembers doing it. I've asked.", when: { days: [1, 3] } },
+    { text: "You'll find your feet, or you won't. Either way, keep your voice down at the edge.", when: { days: [1, 3] } },
     { text: "You've stopped gawping at everything. Good.", when: { days: [4, 8] } },
-    { text: 'Bram says you work hard. Bram says that about everyone.', when: { days: [4, 8] } },
+    { text: 'Rook says you work hard. Rook says that about everyone.', when: { days: [4, 8] } },
     { text: "Long day. They're all long days.", when: { days: [9, Infinity] } },
     { text: 'Fewer trees every week. One day we run out, and then what?', when: { days: [9, Infinity] } },
   ],

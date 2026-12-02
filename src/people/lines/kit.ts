@@ -42,7 +42,8 @@ export const KIT: Script = {
       when: { trust: [2, 3], rescue: ['home', 'lost', 'left'], flag: 'story.kit.3', notFlag: 'story.kit.4', since: { flag: 'story.kit.3', days: 2 } },
       node: 'storyNight',
     },
-    // Dusk: Ivo early at his gate, before anyone is missing, and again from the day after he is home.
+    // Dusk: the one who came in early at the east gate (a gap since the beta cut them), before anyone is missing, and again
+    // from the day after Ivo is home.
     { when: { phase: ['dusk'], noFlags: [F.found, F.hurt] }, node: 'late' },
     { when: { phase: ['dusk'], flag: F.home, notFlag: F.hurt, since: { flag: mission('rescue'), days: 1 } }, node: 'late' },
     // One short: while he is out there, and on the evening he is left.
@@ -60,7 +61,7 @@ export const KIT: Script = {
     intro: {
       lines: [
         'I saw them bring you in through the south gate. You looked up at the sky first. Most people look at the walls.',
-        "I'm Kit. I keep watch from the tower: the gates, the wayfinders, the light. I ring the bell at dusk.",
+        "I'm Kit. I keep watch from the tower: the gates, the walls, the light. I ring the bell at dusk.",
       ],
       replies: [
         { text: 'What do you watch for?', next: 'watch', effects: met },
@@ -126,16 +127,16 @@ export const KIT: Script = {
         { text: 'You looked at me first. I noticed.', next: 'end', effects: greeted },
       ],
     },
-    // The wayfinders home (her special, ruling C11: a hook for now): all of them are back through their gates together, well
-    // before the bell, and Ivo is the one who grins at it. Said while he lives.
+    // Dusk while nobody is out there (every dusk of the beta): somebody used to come in early at the east gate and grin at
+    // the bell. They were cut (beta §7.6), so she cannot say who: a gap at the gate, never a name (§8.5).
     late: {
       lines: [
-        'Ivo again. Back at the east gate hours before the bell, grinning, like he had beaten the walls at their own game.',
-        "He's early until the day he isn't. I shout it down to him every time. He just waves up at the tower.",
+        "Somebody used to come in at the east gate hours before the bell, grinning, as if they'd beaten the walls at their own game.",
+        "I still look there first. I couldn't tell you who it was. I only know the east gate looks wrong without them.",
       ],
       replies: [
-        { text: "He's lucky you're watching.", next: 'end' },
-        { text: 'Does he ever listen?', next: 'end' },
+        { text: "Maybe they'll come back.", next: 'end' },
+        { text: "You'll remember.", next: 'end' },
         meal,
       ],
     },

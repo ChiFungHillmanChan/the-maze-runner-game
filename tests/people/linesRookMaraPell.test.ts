@@ -304,16 +304,17 @@ describe('Mara', () => {
     expect(view(MARA, passed(9, pass)).lines.join(' ')).not.toMatch(/how fast are you/i);
   });
 
-  test("her 'no' and her word on your mouth are for those who are not yet runners (runner status, not act)", () => {
+  test("her clinic's word and her 'no' are for those who are not yet runners (runner status, not act)", () => {
     const old = (flags: Record<string, number>, trust: number, act = 1) => textsOf(MARA, ctx('mara', { trust, act, day: 12, flags: { ...met('mara'), 'mara.asked': 1, ...flags } })).join(' ');
-    // Before the test: both are there.
-    expect(old({}, 0)).toMatch(/the answer is no/i);
-    expect(old({}, 0)).toMatch(/run your mouth|run so far is your mouth|run is your mouth/i);
-    // A runner, in any act, trust 0 as can be: neither.
+    // Before the test: both are there, and both are the clinic's (beta §7.8), never the 20-person runner's "your mouth".
+    expect(old({}, 0)).toMatch(/if it's a cut/i);
+    expect(old({}, 0)).toMatch(/the clinic is never empty/i);
+    expect(old({}, 0)).not.toMatch(/the answer is no|mouth/i);
+    // A runner (never in the beta), in any act, trust 0 as can be: neither.
     for (const act of [1, 2, 3, 4]) {
       const runner = old({ ...done('test') }, 0, act);
-      expect(runner, `act ${act}`).not.toMatch(/the answer is no/i);
-      expect(runner, `act ${act}`).not.toMatch(/mouth/i);
+      expect(runner, `act ${act}`).not.toMatch(/if it's a cut/i);
+      expect(runner, `act ${act}`).not.toMatch(/the clinic is never empty/i);
     }
   });
 
@@ -362,8 +363,9 @@ describe('Pell', () => {
     expect(extra).toHaveLength(1);
     expect(pell.everyday[0]).toBe(extra[0]); // ahead of the bands
     expect(extra[0].when?.act).toEqual([1]);
-    expect(extra[0].text).toMatch(/map/i);
-    expect(extra[0].text).toMatch(/wayfinder/i);
+    // Her chart, never finished; the beta has no wayfinders to wait for (beta §7.8).
+    expect(extra[0].text).toMatch(/chart/i);
+    expect(extra[0].text).not.toMatch(/wayfinder/i);
     // Met on day 1 and talked to every day after: the word comes, never on the day she is met, and every band is heard.
     const leads = Array.from({ length: 12 }, (_, i) => view(pell, { day: i + 1, flags: met('pell') }).lines[0]);
     expect(leads[0]).not.toBe(extra[0].text);
@@ -407,10 +409,11 @@ describe('Pell', () => {
     }
   });
 
-  test('"when you\'re a wayfinder" is not said to a wayfinder, and the board does not shut out her ordinary talk', () => {
+  test('"when you\'re out there" is not said to a runner back from a run, and the board does not shut out her ordinary talk', () => {
     const texts = (flags: Record<string, number>, trust: number) => textsOf(PELL, ctx('pell', { trust, day: 12, act: 2, flags: { ...met('pell'), ...flags } })).join(' ');
-    expect(texts({}, 90)).toMatch(/when you're a wayfinder/i);
-    expect(texts({ ...done('firstrun') }, 90)).not.toMatch(/when you're a wayfinder|until you're a wayfinder/i);
+    expect(texts({}, 90)).toMatch(/when you're out there/i);
+    expect(texts({}, 90)).not.toMatch(/wayfinder/i);
+    expect(texts({ ...done('firstrun') }, 90)).not.toMatch(/when you're out there|when you're a wayfinder|until you're a wayfinder/i);
     // After the first run her ordinary talk is still reached: the board's node leads on to her words at every trust.
     for (const trust of [0, 25, 50, 75]) {
       const c = ctx('pell', { trust, day: 12, act: 2, flags: { ...met('pell'), ...done('firstrun') } });
@@ -590,7 +593,7 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
 });
 
 describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
-  test("a wayfinder met late who asks to see the chart is not told no: only the wayfinders see it, and they are one", () => {
+  test("anyone met late who asks to see the chart is not told no: it is never finished, and nobody is a wayfinder", () => {
     for (const [who, flags, runner] of [['a runner', done('firstrun'), true], ['a newcomer', {}, false]] as const) {
       const c = ctx('pell', { day: LATE_MEETING_DAY + 6, act: runner ? 2 : 1, trust: 30, flags });
       const v = view(PELL, c);
@@ -598,7 +601,8 @@ describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
       const ask = PELL.nodes[v.node].replies.find((r) => r.text === 'Can I see the chart?')!;
       const answer = PELL.nodes[ask.next];
       const said = answer.lines.join(' ');
-      expect(said, who).toMatch(/wayfinders/);
+      expect(said, who).toMatch(/never finished/);
+      expect(said, who).not.toMatch(/wayfinder/i);
       expect(said, who).not.toMatch(/\bNo\b|Not yet/);
       const after = { ...c, flags: { ...flags, 'met.pell': c.day } };
       const board = answer.replies.filter((r) => holds(r.when, after) && (r.effects ?? []).some((e) => 'signal' in e && e.signal === 'board'));

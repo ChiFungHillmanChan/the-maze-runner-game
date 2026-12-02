@@ -7,6 +7,9 @@ import { metLate, type Cond, type Effect, type Reply, type Script } from '../tal
 // map waits. Her story starts with the chart she draws again from a clean sheet every evening. Then the story's own: her
 // greeting by name, the board she shows a wayfinder after the first run (a reply that sends the `board` signal; the forecast
 // is Phase 3's grant, so she has no reply of her own for it), how she speaks of the rescue, and the rest of her story.
+//
+// In the beta (beta spec §7.8) she walks the corridors herself and draws the chart every morning; nobody brings her turns
+// now. The ones who used to are a gap she cannot name: a neat hand in the chart's corners that is not hers.
 
 const met: Effect[] = [{ flag: 'met.pell' }, { trust: 'intro' }];
 const introReplies: Reply[] = [
@@ -69,31 +72,36 @@ export const PELL: Script = {
     intro: {
       lines: [
         "Oh. You're the new one. Sorry, I wasn't expecting anyone. I'm Pell. I keep the chart.",
-        "The wayfinders tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
+        "I walk the corridors and put down what I see, so nobody gets lost. That's all. It isn't very interesting.",
       ],
       replies: introReplies,
     },
     lateIntro: {
       lines: [
         "Oh. Hello. Sorry, I've been meaning to come and say so for days, and then there's always the chart. I'm Pell. I keep it.",
-        "The wayfinders tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
+        "I walk the corridors and put down what I see, so nobody gets lost. That's all. It isn't very interesting.",
       ],
       replies: introReplies,
     },
-    // Asked for the chart at the intro, by anyone: a newcomer is not a runner yet, and a runner met late is one already, so
-    // she says only who sees it, and a runner back from a first run can be shown the board.
+    // Asked for the chart at the intro, by anyone: she does not say no, only that it is never finished (the node keeps its
+    // old id); a runner back from a first run (the 20-person line's) can be shown the board.
     notYet: {
-      lines: ["Only the wayfinders see it. It isn't me being difficult, it's just how it's done. If you run, come and find me by day."],
+      lines: ["It isn't finished. It's never finished, really. Every morning the walls have moved, and I start again."],
       replies: [
         { text: 'All right. I understand.', next: 'end' },
-        { text: "Who decides who's a wayfinder?", next: 'mara' },
+        { text: 'Does anyone help you with it?', next: 'mara' },
         askBoard,
       ],
     },
+    // Who else drew on the chart (the node keeps its old id): a hand she cannot name, a gap where the cut used to bring
+    // her turns (beta §7.6, §8.5: never a name).
     mara: {
-      lines: ["Mara. Not me. Please don't tell her I sent you. She'll think I'm complaining, and I'm not. I'm really not."],
+      lines: [
+        "Nobody now. Some corners are drawn in a hand that isn't mine, small and neat. I don't know whose.",
+        "I've stopped asking. Nobody knows, and they look at me as though I'm the one who's forgotten.",
+      ],
       replies: [
-        { text: "I won't tell her.", next: 'end' },
+        { text: 'Maybe it was you, on a tired day.', next: 'end' },
         { text: 'You worry a lot, Pell.', next: 'end' },
       ],
     },
@@ -139,10 +147,10 @@ export const PELL: Script = {
       ],
     },
     close: {
-      lines: ["When you're a wayfinder, bring me everything. Every turn. Even the ones you think don't matter. Those most of all."],
+      lines: ["When you're out there, bring me everything. Every turn. Even the ones you think don't matter. Those most of all."],
       replies: [
         { text: 'Every turn. I promise.', next: 'end' },
-        { text: "Don't you trust the others?", next: 'others' },
+        { text: "Don't you trust your own walks?", next: 'others' },
         story,
         meal,
       ],
@@ -176,7 +184,7 @@ export const PELL: Script = {
       ],
     },
     others: {
-      lines: ["I trust them. I check them anyway. I'll check yours too, so please don't take it personally."],
+      lines: ["I trust my feet. I check them anyway. I'll check yours too, so please don't take it personally."],
       replies: [
         { text: 'I never would.', next: 'end' },
         { text: 'Check all you like.', next: 'end' },
@@ -222,7 +230,7 @@ export const PELL: Script = {
       lines: ["Every turn you bring me goes on the chart. Even the ones you think don't matter. Those most of all. I don't have to ask now."],
       replies: [
         { text: 'Every turn.', next: 'end' },
-        { text: "Don't you trust the others?", next: 'others' },
+        { text: "Don't you trust your own walks?", next: 'others' },
         story,
         meal,
       ],
@@ -321,12 +329,12 @@ export const PELL: Script = {
     // timed (ruling P2-R11), so it is never the day she is met and every day band below still gets its turn. Held for
     // all of Act 1 it would stand ahead of the bands for good.
     {
-      text: "You keep looking at the chart when you think I'm not watching. The map waits until you're a wayfinder. I'm sorry. It has to.",
+      text: "You keep looking at the chart when you think I'm not watching. It isn't finished. I'm sorry. It never is.",
       // Until the test is passed: a runner has the map, whatever act the story has reached.
       when: { act: [1], since: { flag: 'met.pell', days: 2 }, within: { flag: 'met.pell', days: 3 }, notFlag: 'm.test' },
     },
     { text: "Sorry. I'm not ignoring you. I'm just keeping count of something.", when: { days: [1, 3] } },
-    { text: 'If you see the wayfinders come in, could you tell me which gate each one used? It helps.', when: { days: [1, 3] } },
+    { text: 'If you go out through a gate, could you tell me which one, and what had moved? It helps.', when: { days: [1, 3] } },
     { text: 'I counted the bowls at supper. Everyone ate. I count that too.', when: { days: [4, 8] } },
     { text: "You've been here long enough that I've stopped saying sorry every time. Nearly.", when: { days: [4, 8] } },
     { text: 'Some nights the chart and the walls agree perfectly. Those are good nights.', when: { days: [9, Infinity] } },

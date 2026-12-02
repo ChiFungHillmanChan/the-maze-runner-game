@@ -290,7 +290,7 @@ export const ROOK: Script = {
         "So: if you could change one thing about how this place is run, what would it be? Say it straight. I'd rather be told than obeyed.",
       ],
       replies: [
-        { text: 'Let the wayfinders say what they see before you decide.', next: 'changeHeard', effects: step(3) },
+        { text: 'Let whoever saw a thing say so before you decide.', next: 'changeHeard', effects: step(3) },
         { text: 'Let people say out loud what they are afraid of.', next: 'changeHeard', effects: step(3) },
       ],
     },
