@@ -1526,7 +1526,7 @@ function steps(S, G) {
       await sleep(200);
       await S.press('button', 'Start', true);
       await S.wait(`__smoke.locked && !!__smoke.find('.hud-day')`, 240, 'play');
-      G.check(G.seen('Test #001 started.'), 'the run opens on black: "Test #001 started."');
+      if (!G.check(G.seen('Test #001 started.'), 'the run opens on black: "Test #001 started."')) G.note(`the texts seen with "Test" in them: ${q([...S.sawNow].filter((t) => /Test #|started|OK\. Bot/.test(t)).slice(0, 30))}`);
       const day0 = await hudDay();
       G.check(/DAY 1/i.test(day0) && /12:00/.test(day0), `you wake at 12:00 on day 1 (${day0})`);
       G.check((await stored(KEYS.slot)) !== null, 'the run is saved in slot 3');
