@@ -607,6 +607,17 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(b.toasts.at(-1)).toBe(`Ewan is bandaged. ${SPECIALS.ewan!.label}`);
   });
 
+  test("a repair refused for want of logs says where logs come from, and starts nothing", () => {
+    // The beta's play-test (2026-12-02): stacking had taken the base's logs, and the builder's day was a bare refusal.
+    const r = rig(2);
+    r.people.stores.logs = 1;
+    r.stand('workbench');
+    r.frame({ interact: true }, 'duty', 'workbench');
+    expect(r.sys.runner.run).toBeNull();
+    expect(r.toasts.at(-1)).toBe('Not enough logs. Fell a tree at the woods first.');
+    expect(startAt(r, 'fellTree')).toBeDefined();
+  });
+
   test("the repair is the day's: the panel names where it goes, and once mended it is not offered again that day", () => {
     const r = rig(2);
     const { label } = repairToday(1, 2);

@@ -36,7 +36,7 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
   expect(action('E')).toBe(
-    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the wayfinder trial at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold');
+    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
 });
@@ -232,12 +232,12 @@ test('C crouches, and the touch list has its Crouch button and the talk panel\'s
   expect(keys.indexOf('× (Leave)')).toBe(keys.indexOf('Tap a reply') + 1);
 });
 
-test('Settings lists the Chart House board, the runner test, the mini map and Esc closing the board', () => {
+test('Settings lists the Chart House board, the mini map and Esc closing the board, and no wayfinder trial', () => {
   const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys)!.action;
   for (const list of [GAME_CONTROLS, TOUCH_CONTROLS]) {
     const use = row(list, list === GAME_CONTROLS ? 'E' : 'Use');
     expect(use).toMatch(/Chart House board/);
-    expect(use).toMatch(/wayfinder trial/);
+    expect(use).not.toMatch(/wayfinder/); // the beta has no wayfinders (play-test 2026-12-02)
   }
   // The mini map's tap is a touch row, between the Journal row and the map's pinch.
   const keys = TOUCH_CONTROLS.map((c) => c.keys);

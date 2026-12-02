@@ -48,6 +48,13 @@ interface Named {
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const nameOf = (id: NpcId | null): string => (id ? npcDef(id).name : 'them');
 
+/**
+ * A start refused for want of logs says where logs come from (the beta's play-test, 2026-12-02: stacking took the base's
+ * logs, and the builder's day was a bare "Not enough logs." at the workbench). The tree station offers a tree any day
+ * while one stands, four logs each (TASKS 'wood.fell'); the other stores come from the day's own duties.
+ */
+export const REFUSAL_HINT: Readonly<Record<string, string>> = { 'Not enough logs.': 'Not enough logs. Fell a tree at the woods first.' };
+
 /** What E at a task's start begins. */
 const BEGIN: Readonly<Record<TaskId, (n: Named) => string>> = {
   'farm.till': () => 'Work the field', 'farm.plant': () => 'Work the field', 'farm.water': () => 'Work the field',
@@ -331,7 +338,7 @@ export class DutySystem implements RunSystem {
     const scale = (hasFlag(st, 'special.ewan') ? D.sharpTools : 1) * perkScale(id, st.story.flags);
     const refusal = this.runner.start(def, st, now, scale, bed, id === 'heal.bandage' ? patient : null);
     if (refusal) {
-      this.host.notify(refusal);
+      this.host.notify(REFUSAL_HINT[refusal] ?? refusal);
       return true;
     }
     this.startedAt = now;
