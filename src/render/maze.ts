@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { CELL_COUNT, DIRS, cellCenter, cellIdx, edgeCells, edgeCenter, edgeIsVertical, edgeOfSide, type Dir } from '../core/grid';
+import { CELL_COUNT, DIRS, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, edgeIsVertical, edgeOfSide, type Dir } from '../core/grid';
 import type { Layout } from '../core/layout';
 import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
@@ -10,14 +10,14 @@ import { gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } fro
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
 import { yardGround } from './base/ground';
-import { chunkedInstances, type Chunked } from './chunks';
+import { chunkOfCell, chunkedInstances, type Chunked } from './chunks';
 import { makeAware } from './gfx/aware';
 import { sessionSurfaces } from './gfx/surfaces';
 import { LockSlabs, SLAB_LEN, SLAB_T, lockGeometry } from './locks';
 import { mazeLook, type MazeLook } from './maze/compose';
 import { IVY_W, placeCurtain } from './maze/farIvy';
 import type { NearDetail } from './maze/nearDetail';
-import { mazeLayout, type IvyFace } from './maze/pure/layout';
+import { FACE_SALT, bareOn, faceDraw, mazeLayout, type IvyFace } from './maze/pure/layout';
 import { CAP_H, CAP_W, pieceGeo, wallGeo } from './maze/shapes';
 import { EXIT_DOOR } from './props';
 import { mixHex } from './sky';
@@ -161,6 +161,11 @@ const LOCK_COLOR = 0x8e8c88;
 const IVY_SHARE = 0.3;
 /** Ivy stays clear of the corner squares, where other walls meet this one. */
 const IVY_REACH = (CELL - T) / 2;
+/**
+ * The faces that look into the base (a Yard cell's own walls): a share of them wear ivy, and each curtain is fuller (scale) and
+ * longer (layout's YARD_IVY_DROP and YARD_IVY_CLIMB). The extra faces are chosen by a hash of the seed and the face.
+ */
+export const YARD_IVY = { share: 0.55, scale: [1.1, 1.3] } as const;
 
 export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   const group = new THREE.Group();
@@ -638,8 +643,15 @@ const OPPOSITE: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
  * The faces that wear ivy, and how (M10): one per chosen wall face, hanging from the top or climbing from the foot, its
  * scale and its slide along the face, by the same seeded draws in the same order as before look C. Faces that hold a page, a
  * hide spot or the exit stay bare so nothing covers them.
+ *
+ * The faces of the Yard's own cells look into the base, and wear more. Those the stream chose are as before, but fuller and
+ * longer (`yard`, scale in YARD_IVY.scale, its slide kept inside the face). Then more Yard faces are added by a hash of the
+ * seed and the face (not the stream, so every other face keeps its draws), up to YARD_IVY.share of them, but only in chunks
+ * that already hold a curtain, so the ivy's chunk meshes stay as many as before. An added face keeps clear of what the layout
+ * keeps bare (a page, hide spot, the exit, a landmark's, lock's or door's face). A near leaf agrees with a curtain's reach
+ * wherever it is drawn; the near kit fills no Yard cell, so a Yard curtain has none.
  */
-function ivyFacesOf(world: World, fixedEdges: readonly number[], boundarySides: readonly { cell: number; side: Dir }[]): IvyFace[] {
+export function ivyFacesOf(world: World, fixedEdges: readonly number[], boundarySides: readonly { cell: number; side: Dir }[]): IvyFace[] {
   const reserved = new Set([...world.pages, ...world.hideSpots, world.exit].map((f) => `${f.cell}${f.side}`));
   // A face is the side of a wall seen from one cell.
   const faces: { cell: number; side: Dir }[] = [];
@@ -653,12 +665,31 @@ function ivyFacesOf(world: World, fixedEdges: readonly number[], boundarySides: 
   const rng = rngFor(world.seed, 'ivy');
   const chosen = faces.filter((f) => !reserved.has(`${f.cell}${f.side}`) && rng.next() < IVY_SHARE);
   // The seeded draws stay in face order: three a face, in this order, as each instance was once placed.
-  return chosen.map((f) => {
+  const stream = chosen.map((f) => {
     const s = 0.7 + rng.next() * 0.6;
     const hanging = rng.next() < 0.7;
     const slide = (rng.next() * 2 - 1) * Math.max(0, IVY_REACH - (IVY_W * s) / 2);
     return { cell: f.cell, side: f.side, hanging, slide, scale: s };
   });
+
+  const seed = world.seed;
+  /** A Yard face's curtain: its scale from the face's own draw, and a slide of 0..1 across the room left at that scale. */
+  const yardFace = (f: { cell: number; side: Dir }, hanging: boolean, slideOf: (room: number) => number): IvyFace => {
+    const scale = YARD_IVY.scale[0] + faceDraw(seed, f.cell, f.side, FACE_SALT.yardScale) * (YARD_IVY.scale[1] - YARD_IVY.scale[0]);
+    return { cell: f.cell, side: f.side, hanging, slide: slideOf(Math.max(0, IVY_REACH - (IVY_W * scale) / 2)), scale, yard: true };
+  };
+  const out: IvyFace[] = stream.map((f) => (isYard(f.cell) ? yardFace(f, f.hanging, (room) => Math.min(room, Math.max(-room, f.slide))) : f));
+
+  const held = new Set(stream.map((f) => chunkOfCell(f.cell))), taken = new Set(stream.map((f) => `${f.cell}${f.side}`));
+  const bare = mazeLayout(world, []);
+  const pick = (YARD_IVY.share - IVY_SHARE) / (1 - IVY_SHARE);
+  for (const f of faces) {
+    if (!isYard(f.cell) || taken.has(`${f.cell}${f.side}`) || reserved.has(`${f.cell}${f.side}`)) continue;
+    const [x, z] = cellXY(f.cell);
+    if (bareOn(bare, x, z, f.side) || !held.has(chunkOfCell(f.cell)) || faceDraw(seed, f.cell, f.side, FACE_SALT.yardPick) >= pick) continue;
+    out.push(yardFace(f, faceDraw(seed, f.cell, f.side, FACE_SALT.yardHang) < 0.7, (room) => (2 * faceDraw(seed, f.cell, f.side, FACE_SALT.yardSlide) - 1) * room));
+  }
+  return out;
 }
 
 /** The ivy's curtains (render/maze/farIvy), one on each of `faces`, in the look's curtain card, across the chunks. */
