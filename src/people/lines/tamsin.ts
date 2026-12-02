@@ -62,7 +62,7 @@ export const TAMSIN: Script = {
     },
     lateIntro: {
       lines: [
-        "Don't touch the pot. Who are you? Oh, the one they found by the south gate. You've eaten my cooking for days and never once said hello.",
+        "Don't touch the pot. Who are you? Oh. You. You've eaten my cooking for days and never once said hello.",
         "I'm Tamsin. I cook. Everyone eats what I make, and everyone talks while they eat, so I hear everything.",
         'Everything. Remember that.',
       ],

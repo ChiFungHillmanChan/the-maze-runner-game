@@ -60,7 +60,7 @@ export const KIT: Script = {
   nodes: {
     intro: {
       lines: [
-        'I saw them bring you in through the south gate. You looked up at the sky first. Most people look at the walls.',
+        'I saw you come out of your door the first day. You looked up at the sky first. Most people look at the walls.',
         "I'm Kit. I keep watch from the tower: the gates, the walls, the light. I ring the bell at dusk.",
       ],
       replies: [
