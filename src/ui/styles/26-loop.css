@@ -5,9 +5,10 @@
   inset: 0;
   z-index: calc(var(--z-hud) - 1);
   display: flex;
-  align-items: flex-end;
+  /* The line sits in the middle: low down it ran under the "Get up" prompt (the Use button's label by touch), which
+     stays at its own place at the foot. */
+  align-items: center;
   justify-content: center;
-  padding-bottom: 22vh;
   background: var(--c-sleep-veil);
   pointer-events: auto;
 }

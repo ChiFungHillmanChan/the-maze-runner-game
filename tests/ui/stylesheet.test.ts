@@ -81,3 +81,10 @@ test('while a scene films the whole HUD is put away, in either view, so nothing 
   // No other rule takes a HUD part away on `filming`: this one says it all.
   expect([...STYLES.matchAll(/\.cutscene\.filming/g)]).toHaveLength(1);
 });
+
+test("the day-sleep veil's line sits in the middle, clear of the Get up prompt at the foot (it ran under it)", () => {
+  const at = STYLES.indexOf('.day-sleep {');
+  const rule = STYLES.slice(at, STYLES.indexOf('}', at));
+  expect(rule).toContain('align-items: center;');
+  expect(rule).not.toMatch(/padding-bottom/);
+});
