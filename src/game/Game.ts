@@ -1271,13 +1271,15 @@ export class Game {
     // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
     // crouch with no step holds its clip where it is. In a scene with a third track, where the scene has you; in one
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
+    // Something in your hand (the duty's carried, R8) walks and runs with the carry gaits.
+    const carrying = this.duties.carried !== null;
     if (filming) {
       const you = shot.you!;
-      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
+      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt, null, 0, carrying);
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
       const work = third && chase ? this.workShown : null;
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime);
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime, carrying);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,

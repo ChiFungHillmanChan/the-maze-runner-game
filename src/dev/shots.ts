@@ -20,7 +20,7 @@ import { PeopleSim } from '../people/sim';
 import type { PeopleState } from '../people/state';
 import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/tasks';
 import type { PlaceId } from '../people/places';
-import { TASK_BEATS, TASK_SECONDS, type Task } from '../people/work';
+import { TASK_BEATS, TASK_SECONDS, workMotion, type Task } from '../people/work';
 import { EYE_LINE } from '../render/characters';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { GraphicsView } from '../render/gfx/controller';
@@ -336,10 +336,11 @@ export const LIFT_VIEWS = ['lift-close', 'lift-load'] as const satisfies readonl
 /**
  * The tools in hand in pictures (base detail part 4, R12), to check render/held's grip table by: each shot in first
  * person on any page, on a held clock (heldAt) at a moment its person stands at that work (workMoment, HELD_AT).
- * held-farmer is by day, a crouch's eye (chest height) 2 m from Bram tending the fields' row with the hoe, looking at
- * his hands; held-ringer is Kit at the dusk bell, from beside her, her hands low in the frame and the rope running up
- * the tower's face above them. Each waits for the tool, or the rope, to show in a frame (HeldThings.showing), and is
- * skipped with its reason when nobody is at that work then or it never shows. Appended after LIFT_VIEWS.
+ * held-farmer is by day, a crouch's eye (chest height) 2 m from Bram hoeing the fields' row, looking at the haft
+ * between his hands and the blade; held-ringer is Kit at the dusk bell, from beside her, her hands low in the frame and
+ * the rope running up the tower's face above them. Each waits for the tool, or the rope, to show in a frame
+ * (HeldThings.showing), and is skipped with its reason when nobody is at that work then or it never shows. Appended
+ * after LIFT_VIEWS.
  */
 export const HELD_VIEWS = ['held-farmer', 'held-ringer'] as const satisfies readonly ShotName[];
 export type HeldView = (typeof HELD_VIEWS)[number];
@@ -1804,15 +1805,16 @@ export interface HeldAt {
 
 /**
  * held-farmer: Bram, the farmer on odd days, tends the fields' row on day 1's afternoon (from AFTERNOON_POINT), the
- * hoe at the ground (tend's first beat); the eye 2 m off, from his side (his front is the bed). held-ringer: Kit, the
- * lookout, pulls the dusk bell's rope from dusk's first second (people/work ring), at the bottom of a pull; the eye 3.2 m
- * to her left along the tower's face (her front is the tower's door), its back to the low dusk sun in the west, looking
- * above her hands so the rope's first metres show.
+ * hoe's blade in the ground at the first beat of the stroke it is swung with (pound's, people/work workMotion), the eye
+ * 2 m off, from his side (his front is the bed), on the middle of the haft between his hands and the blade.
+ * held-ringer: Kit, the lookout, pulls the dusk bell's rope from dusk's first second (people/work ring), at the bottom
+ * of a pull; the eye 3.2 m to her left along the tower's face (her front is the tower's door), its back to the low dusk
+ * sun in the west, looking above her hands so the rope's first metres show.
  */
 export const HELD_AT: Readonly<Record<HeldView, HeldAt>> = {
   'held-farmer': {
-    who: 'bram', task: 'tend', place: 'fields', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 60, beat: TASK_BEATS.tend[0],
-    dist: 2, turns: [1.2, -1.2, 1.6, -1.6, 0.8, -0.8, 2, -2, 2.4, -2.4], crouch: true, reach: 0.45, hands: 0.5, look: 0.5,
+    who: 'bram', task: 'tend', place: 'fields', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 60, beat: TASK_BEATS.pound[0],
+    dist: 2, turns: [1.2, -1.2, 1.6, -1.6, 0.8, -0.8, 2, -2, 2.4, -2.4], crouch: true, reach: 0.6, hands: 0.55, look: 0.55,
   },
   'held-ringer': {
     who: 'kit', task: 'ring', place: 'bellTower', from: { day: 1, phase: 'dusk', t: 0 }, span: 7, beat: TASK_BEATS.ring[0],
@@ -1822,11 +1824,12 @@ export const HELD_AT: Readonly<Record<HeldView, HeldAt>> = {
 
 /**
  * The first moment from `from`, a TRACK_STEP at a time for `span` s, at which `who` stands still on stage at `task` at
- * `place` with its loop `beat` s in (within half a step), on a new sim of `seed`: where a view's jump to it puts them,
+ * `place` with the loop of the motion it is done with there (people/work workMotion) `beat` s in (within half a step),
+ * on a new sim of `seed`: where a view's jump to it puts them,
  * whom its held clock keeps there (heldAt). Null when there is none. Pure.
  */
 export function workMoment(seed: number, who: NpcId, task: Task, place: PlaceId, from: TimePoint, span: number, beat: number): TimePoint | null {
-  const sim = new PeopleSim(seed), loop = TASK_SECONDS[task];
+  const sim = new PeopleSim(seed), loop = TASK_SECONDS[workMotion(task, place)];
   for (let k = 0; k * TRACK_STEP <= span; k++) {
     const tp: TimePoint = { ...from, t: from.t + k * TRACK_STEP };
     sim.step(tp, k === 0 ? 0 : TRACK_STEP, { x: 1e6, z: 1e6 });

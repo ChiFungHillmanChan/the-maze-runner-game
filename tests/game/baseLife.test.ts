@@ -17,7 +17,7 @@ import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, stationSpot } from '../../src/people/duties';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
-import { TASK_BEATS, TASK_SECONDS } from '../../src/people/work';
+import { TASK_BEATS, TASK_SECONDS, workMotion } from '../../src/people/work';
 import { newRunner } from '../../src/people/runner';
 import { MEAL_TIMES, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
 import { GOAT_COUNT } from '../../src/render/animals';
@@ -333,7 +333,8 @@ describe('the dusk bell and the base', () => {
     expect(near.map((p) => p.id)).toEqual(ranked.slice(0, 2).map((p) => p.id));
     expect(workingNear(crowd, { x: fields.x + 30, z: fields.z })).toEqual([]); // nobody within 20 m
     // In the game: over six seconds both of them are heard at their places, and nobody else; each once at every beat
-    // of their task they pass (people/work TASK_BEATS), which is when their figure's hands land.
+    // of the motion their task is done with there (people/work workMotion, TASK_BEATS), which is when their figure's
+    // hands land: the hoe at the fields is swung standing, as pound is (R14).
     const r = rig(at(2, 'day', 150), livePeople(newPeople()), crowd);
     r.player.x = player.x;
     r.player.z = player.z;
@@ -350,8 +351,10 @@ describe('the dusk bell and the base', () => {
     expect(new Set(r.sounds.tool.map(([k]) => k))).toEqual(new Set(['till']));
     for (const p of near) {
       // The frames in which a beat fell: frame i takes their count from (from + i DT) to (from + (i + 1) DT); the first frame only begins the count.
-      const start = from.get(p.id)!, loop = TASK_SECONDS.tend, want: number[] = [];
-      for (let go = 0; go < 3; go++) for (const b of TASK_BEATS.tend) {
+      const motion = workMotion('tend', 'fields');
+      expect(motion).toBe('pound');
+      const start = from.get(p.id)!, loop = TASK_SECONDS[motion], want: number[] = [];
+      for (let go = 0; go < 4; go++) for (const b of TASK_BEATS[motion]) {
         const i = Math.ceil((go * loop + b - start) / DT - 1e-9) - 1;
         if (i >= 1 && i < 60) want.push(i);
       }

@@ -250,6 +250,14 @@ test('the beats of a task (people/work TASK_BEATS) are when its motion lands: th
   for (const task of ['gather', 'scan', 'chart', 'rest'] as const) expect(TASK_BEATS[task]).toEqual([]);
 });
 
+test('pound grips the haft with both hands: at each of its beats the fists are 0.3 m apart or less', () => {
+  // The left hand comes back onto the haft for every stroke (R16), the right near the haft's top (render/held GRIP). Only
+  // pound: tend stays the crouched hands' work at the soil, sowing, watering and picking (R14).
+  onEveryBody('pound', (s, at) => {
+    for (const b of TASK_BEATS.pound) expect(near(s, b).fistR.distanceTo(near(s, b).fistL), `${at} at ${b}`).toBeLessThanOrEqual(0.3);
+  });
+});
+
 test('where people stand to work (people/work REACH) is what the motions reach: hands meet the thing, and no head goes into it', () => {
   // The fists' foremost point in the motions done at a wall, a rail or a post, and at something standing out from a
   // wall; and the head's in the two that bend to the ground. Lengths forward of the figure's own middle.

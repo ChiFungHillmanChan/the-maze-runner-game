@@ -3,7 +3,7 @@ import { CONFIG } from '../config';
 import { CAST, paletteFor, type NpcId } from '../people/cast';
 import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces';
 import type { NpcPose } from '../people/routine';
-import type { Task } from '../people/work';
+import { workMotion, type Task } from '../people/work';
 import {
   FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
@@ -114,10 +114,11 @@ export function animTier(dist: number, inView: boolean, tier: Tier): AnimTier {
 }
 
 /**
- * The motion of each task of work (people/work): its own, of the same name, each made at something that stands in the
- * base (render/clips); hands hold the tool of the job while working, and are empty otherwise (render/held, people/held);
- * standing easy is the idle. One go of a task is one loop of its motion (work TASK_SECONDS; tests/render/people pins the
- * two), so a step of whole goes ends as the figure straightens.
+ * The motion of each task of work (people/work), by the task it is done with there (workMotion: the hoe and the axe are
+ * swung as pound is): its own, of the same name, each made at something that stands in the base (render/clips); hands
+ * hold the tool of the job while working, and are empty otherwise (render/held, people/held); standing easy is the idle.
+ * One go of a task is one loop of its motion (work TASK_SECONDS; tests/render/people pins the two), so a step of whole
+ * goes ends as the figure straightens.
  */
 const TASK_MOTION: Readonly<Record<Task, Motion>> = {
   tend: 'tend', gather: 'gather', bench: 'bench', pound: 'pound', scan: 'scan', ring: 'ring', chart: 'chart', rest: 'idle',
@@ -125,15 +126,15 @@ const TASK_MOTION: Readonly<Record<Task, Motion>> = {
 
 /**
  * What a person's figure plays: their gait on the way, otherwise what they do where they are: at a step of their work
- * the motion of the task their hands are at (the lookout's bell and a runner's look round a landmark are tasks too), a
- * meeting talks, and standing anywhere else is the idle. Only the fire sits, on its log seats (render/base); the
- * cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view itself goes by the speed on the
- * way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
+ * the motion their hands' task is done with there (people/work workMotion; the lookout's bell and a runner's look round a
+ * landmark are tasks too), a meeting talks, and standing anywhere else is the idle. Only the fire sits, on its log seats
+ * (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view itself goes by
+ * the speed on the way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
  */
 export function motionFor(pose: NpcPose): Motion {
   if (pose.gait === 'walk') return 'walk';
   if (pose.gait === 'jog') return 'jog';
-  if (pose.task !== undefined) return TASK_MOTION[pose.task];
+  if (pose.task !== undefined) return TASK_MOTION[workMotion(pose.task, pose.place)];
   switch (pose.activity) {
     case 'fire':
       return 'sit';

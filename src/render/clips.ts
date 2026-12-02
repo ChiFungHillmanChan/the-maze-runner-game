@@ -207,11 +207,52 @@ const BENCH: Work = {
 };
 
 /**
- * pound: the right arm with its fist down on the surface, and raised: the elbow forward and out at shoulder height, the
- * fist beside the ear, out to the side of the head.
+ * A hand's turns over the source's own, in degrees: the forearm rolled about its own length (elbow to wrist), then the
+ * fist about its own axes in this order: x (the back of the hand: the knuckles tip toward the thumb), y (wrist to
+ * knuckles: the hand rolls on) and z (toward the thumb: the knuckles tip toward the palm).
  */
-const POUND_DOWN: Arm = [39, -2, 14, 97];
+type Hand = readonly [forearm: number, tip: number, roll: number, bend: number];
+
+/** `share` of the hand's turns `h`. */
+const turned = (h: Hand, share: number): Hand => [h[0] * share, h[1] * share, h[2] * share, h[3] * share];
+
+/** The gestures that hold one hand in the turns `at` gives at each phase. Put after the arm's, so the roll is the bent forearm's. */
+function hand(side: 'l' | 'r', at: (phase: number) => Hand): Gesture[] {
+  return [
+    { part: 'lowerarm', side, axis: [0, 1, 0], degrees: (p) => at(p)[0] },
+    { part: 'fist', side, axis: [1, 0, 0], degrees: (p) => at(p)[1] },
+    { part: 'fist', side, axis: [0, 1, 0], degrees: (p) => at(p)[2] },
+    { part: 'fist', side, axis: [0, 0, 1], degrees: (p) => at(p)[3] },
+  ];
+}
+
+/**
+ * pound: the right arm at the strike, the elbow at the hip and the fist low in front of the belly; and raised: the elbow
+ * forward and out at shoulder height, the fist beside the ear, out to the side of the head.
+ */
+const POUND_DOWN: Arm = [18, 4, 38, 130];
 const POUND_UP: Arm = [81, 20, -29, 112];
+/**
+ * The right hand at the strike, rolled so the fist's thumb side, where a headed tool's head comes out (render/held),
+ * points forward and down to the work: 40 degrees below level at the first beat and 49 at the second, on every body.
+ * Found by searching the arm's, the forearm's and the wrist's turns (with POUND_DOWN, POUND_HOLD and the torso's) for
+ * the thumb side nearest 60 degrees down, straight ahead, with the left fist on the haft, while the fist stays 0.95 to
+ * 1.05 m up on Chef_Male (the bulkiest), the elbow at least 0.2 m out at the body's side, and no arm deeper in the
+ * trunk than Idle's. The roll is shared between the forearm and the wrist so neither twists its skin far; together
+ * they are past where a real forearm turns (123 degrees, with the upper arm rolled in 38): the price of the head on the
+ * thumb side of a hand held at the belly.
+ */
+const POUND_HAND: Hand = [74, 30, 49, 2];
+/**
+ * The left arm and hand at the strike: forward and a little across, the fist on the haft about 0.13 m on from the right
+ * toward the tool's head (0.14 to 0.16 m between the two fists' middles at the beats, on every body), its thumb side
+ * along the haft. On the raise it lets go, back to bench's place in front of the chest.
+ */
+const POUND_HOLD: Arm = [74, -36, 45, 18];
+const POUND_HOLD_HAND: Hand = [22, 30, 9, -4];
+/** The torso at the strike: bowed over the work and turned a little to the left, the right shoulder brought forward. */
+const POUND_BOW = 15;
+const POUND_TURN = 25;
 /**
  * Between the two the forearm is rolled further out, by these turns at the middle of the way: the fist goes up and
  * comes down round the outside of the widest head's hair, not straight past the face.
@@ -219,35 +260,47 @@ const POUND_UP: Arm = [81, 20, -29, 112];
 const POUND_ROUND: Arm = [0, 0, -18, 0];
 
 /**
+ * How far the hands are lifted, ready, at the end of pound's rest (a share of the raise): Idle's sway under the bowed
+ * body sinks the resting fist 2 cm over the rest, and without it the loop's start, not a strike, would be the fist's
+ * lowest point.
+ */
+const POUND_READY = 0.04;
+
+/**
  * pound's lift, 0 (the fist on the surface) to 1 (raised beside the head), twice: a raise, a moment at the top, a
- * strike that speeds up until it lands, a beat on the surface; and after the second, a rest.
+ * strike that speeds up until it lands, a beat on the surface; and after the second, a rest, the hands lifting a touch
+ * (POUND_READY) toward its end, ready for the next.
  */
 function poundLift(p: number): number {
   for (const start of [0.03, 0.38]) {
     const q = p - start;
     if (q < 0 || q >= 0.3) continue;
-    if (q < 0.19) return smooth(q / 0.19);
+    if (q < 0.19) return start === 0.03 ? POUND_READY + (1 - POUND_READY) * smooth(q / 0.19) : smooth(q / 0.19);
     if (q < 0.23) return 1;
     return 1 - ((q - 0.23) / 0.07) ** 2;
   }
-  return 0;
+  if (p < 0.03) return POUND_READY;
+  return p > 0.72 ? POUND_READY * smooth((p - 0.72) / 0.28) : 0;
 }
 
 /**
- * pound: knocking something home with the fist as a mallet, on a surface in front at chest height. The left hand
- * steadies the work, forward as in bench. The right fist is raised beside the right ear, well out to the side of the
- * head (never in front of it), and struck down to the surface: twice, then a rest with the fist on the work. The body
- * leans into each strike and back on the raise, the right shoulder drawn back with it.
+ * pound: a headed tool (a hammer, a hoe, an axe) in both hands, struck down to the work in front. The right fist is
+ * raised beside the right ear, well out to the side of the head (never in front of it), the left letting go and
+ * waiting in front of the chest; then struck down low in front, the left hand back on the haft below the right: twice,
+ * then a rest with both hands on the tool at the work. The body bows and turns into each strike and straightens on the
+ * raise, the right shoulder drawn back with it.
  */
 const POUND: Work = {
   seconds: 2.4,
   over: 'idle',
   gestures: [
-    { part: 'torso', axis: BOW, degrees: (p) => 10 - 8 * poundLift(p) },
-    { part: 'torso', axis: YAW, degrees: (p) => -6 * poundLift(p) },
+    { part: 'torso', axis: BOW, degrees: (p) => POUND_BOW - (POUND_BOW - 2) * poundLift(p) },
+    { part: 'torso', axis: YAW, degrees: (p) => POUND_TURN - (POUND_TURN + 6) * poundLift(p) },
     { part: 'head', axis: BOW, degrees: (p) => 9 - 4 * poundLift(p) },
-    ...arm('l', () => BENCH_ARM.l),
+    ...arm('l', (p) => between(POUND_HOLD, BENCH_ARM.l, poundLift(p))),
+    ...hand('l', (p) => turned(POUND_HOLD_HAND, 1 - poundLift(p))),
     ...arm('r', (p) => plus(between(POUND_DOWN, POUND_UP, poundLift(p)), POUND_ROUND, 4 * poundLift(p) * (1 - poundLift(p)))),
+    ...hand('r', (p) => turned(POUND_HAND, 1 - poundLift(p))),
   ],
 };
 

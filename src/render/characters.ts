@@ -13,17 +13,17 @@ import { codeClip, finish, type CodeClipName, type Steps } from './clips';
  * What a figure can be doing. Every animation goes through CLIP_NAMES. The last seven are work at something that stands
  * in the base; hands hold the tool of the job while working, and are empty otherwise (render/held puts the tool in the
  * right fist): tend (hands at the ground, weeding a row or bent over someone lying), gather (picking a thing up and
- * holding it), bench (hands on a surface at the bottom of the chest), pound (the fist as a mallet), scan (looking round),
- * ring (pulling a bell rope that hangs in front) and chart (writing on a wall board).
+ * holding it), bench (hands on a surface at the bottom of the chest), pound (a headed tool struck down in both hands),
+ * scan (looking round), ring (pulling a bell rope that hangs in front) and chart (writing on a wall board).
  */
 export type Motion =
-  | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'carry' | 'sit' | 'lie' | 'hurt' | 'pickUp'
+  | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'carry' | 'carryRun' | 'sit' | 'lie' | 'hurt' | 'pickUp'
   | 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart';
 
 /**
  * The one clip-name map: each motion's clip in anims.glb, or `code:<name>` for one built in code (render/clips). The
  * pack has no lying, hurt or carrying clips as such: Death ends lying, RecieveHit (the pack's spelling) is a flinch,
- * Walk_Carry carries.
+ * Walk_Carry and Run_Carry carry, walking and running.
  */
 export const CLIP_NAMES: Record<Motion, string> = {
   idle: 'Idle',
@@ -34,6 +34,7 @@ export const CLIP_NAMES: Record<Motion, string> = {
   chop: 'code:chop',
   dig: 'code:dig',
   carry: 'Walk_Carry',
+  carryRun: 'Run_Carry',
   sit: 'SitDown',
   lie: 'Death',
   hurt: 'RecieveHit',

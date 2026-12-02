@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { BodyId } from '../../src/people/bodies';
 import { TASK_SECONDS, TASK_STROKES } from '../../src/people/work';
 import { CAST, paletteFor } from '../../src/people/cast';
-import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
+import { CLIP_NAMES, PROPORTIONS, figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
 import { BODY_PROGRAM } from '../../src/render/figure/bodyMaterial';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, FADE, PeopleView } from '../../src/render/people';
@@ -14,13 +14,15 @@ import {
 } from '../../src/render/playerFigure';
 import { CONFIG } from '../../src/config';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
-import { clipGroundSpeed } from './gaitSpeed';
+import { clipGroundSpeed, footContacts } from './gaitSpeed';
 import { loadKit } from './playerHead';
 import { RIG_BONES, skinnedMeshes, synthBody } from './synthBody';
 
 afterEach(() => vi.restoreAllMocks());
 
-const MOTIONS: readonly PlayerMotion[] = ['idle', 'walk', 'jog', 'crouchWalk'];
+const MOTIONS: readonly PlayerMotion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'carry', 'carryRun'];
+/** The motions a figure cannot be built without: the carry gaits fall back to walk and jog. */
+const NEEDED: readonly PlayerMotion[] = ['idle', 'walk', 'jog', 'crouchWalk'];
 
 /** A clip of `seconds` that turns the synthetic rig's Hips about y, so a mixer's progress through it can be read. */
 const clip = (name: string, seconds = 1) =>
@@ -119,7 +121,8 @@ function walker(fig: PlayerFigure, x = 0): (speed: number, dt?: number, crouched
 /** The player's speeds (m/s): walking, sprinting, crouched, and a slow step (the arrival's). */
 const SPEEDS = { walk: CONFIG.PLAYER.walk, sprint: CONFIG.PLAYER.sprint, crouch: CONFIG.CROUCH.walk, slow: 1.2 } as const;
 /** playerGait into a fresh Gait. */
-const at = (speed: number, crouched = false, last: PlayerMotion = 'idle'): Gait => playerGait(speed, crouched, last, { motion: 'idle', rate: 1 });
+const at = (speed: number, crouched = false, last: PlayerMotion = 'idle', carrying = false): Gait =>
+  playerGait(speed, crouched, last, { motion: 'idle', rate: 1 }, carrying);
 /**
  * How fast the ground slides under the planted foot (m/s) for a body whose clips' natural speeds are `natural`: the
  * body's speed less what the clip at its rate keeps up with.
@@ -134,17 +137,26 @@ test('the player\'s palette and bodies are the spec\'s, and nobody in the cast w
   expect(CAST.some((d) => JSON.stringify(paletteFor(d.id)) === JSON.stringify(PLAYER_PALETTE))).toBe(false);
 });
 
-test('the clips\' natural ground speeds are the kit\'s: walk, jog and crouchWalk, measured on both bodies with the people\'s proportions on, and the ground slides under a planted foot by at most 0.3 m/s short of the clamp', () => {
-  const kit = loadKit(), strides = ['walk', 'jog', 'crouchWalk'] as const;
+test('the clips\' natural ground speeds are the kit\'s: walk, jog, crouchWalk and the carry gaits, measured on both bodies with the people\'s proportions on, and the ground slides under a planted foot by at most 0.3 m/s short of the clamp', () => {
+  const kit = loadKit(), strides = ['walk', 'jog', 'crouchWalk', 'carry', 'carryRun'] as const;
   const measured = {} as Record<'man' | 'woman', Record<Stride, number>>;
   for (const body of ['man', 'woman'] as const) {
-    measured[body] = { walk: 0, jog: 0, crouchWalk: 0 };
+    measured[body] = { walk: 0, jog: 0, crouchWalk: 0, carry: 0, carryRun: 0 };
     for (const m of strides) measured[body][m] = clipGroundSpeed(kit, PLAYER_BODY[body], m);
   }
   for (const m of strides) {
     // The bodies within 5% of each other, so one number, their mean, serves both.
     expect(Math.abs(measured.woman[m] / measured.man[m] - 1), m).toBeLessThan(0.05);
     expect((measured.man[m] + measured.woman[m]) / 2, m).toBeCloseTo(CLIP_SPEED[m], 2);
+  }
+  // The carry gaits step as Walk and Run do (the pack's Walk_Carry and Run_Carry move the arms, not the feet), measured
+  // through the feet's contacts as the rest: the same speeds, so the same switch serves them.
+  for (const body of ['man', 'woman'] as const) {
+    for (const [carry, plain] of [['carry', 'walk'], ['carryRun', 'jog']] as const) {
+      const feet = footContacts(kit, PLAYER_BODY[body], carry);
+      expect(feet.length, `${body} ${carry}`).toBeGreaterThanOrEqual(2);
+      expect(measured[body][carry] / measured[body][plain], `${body} ${carry}`).toBeCloseTo(1, 2);
+    }
   }
   // Walking (4 m/s), a slow step (the arrival's, 1.2 m/s) and a crouch (1.8 m/s) clear the clamp: each body's foot slides
   // under 0.3 m/s. A sprint (7 m/s) hits it: the jog at RATE_MAX keeps up with all but about 1.3 to 1.6 m/s of it.
@@ -208,6 +220,46 @@ test('playerGait: the motion and its rate by ground speed: walk or jog, whicheve
   expect(out).toEqual({ motion: 'jog', rate: SPEEDS.walk / CLIP_SPEED.jog });
 });
 
+test('carrying, you walk with Walk_Carry and run with Run_Carry', () => {
+  expect([CLIP_NAMES.carry, CLIP_NAMES.carryRun]).toEqual(['Walk_Carry', 'Run_Carry']);
+  // playerGait: the same switch and hysteresis, the carry gaits in place of walk and jog, each at its own rate; standing,
+  // idle; crouched, the crouch.
+  expect(at(SPEEDS.slow, false, 'idle', true)).toEqual({ motion: 'carry', rate: SPEEDS.slow / CLIP_SPEED.carry });
+  expect(at(SPEEDS.walk, false, 'idle', true)).toEqual({ motion: 'carryRun', rate: SPEEDS.walk / CLIP_SPEED.carryRun });
+  expect(at(SPEEDS.sprint, false, 'idle', true)).toEqual({ motion: 'carryRun', rate: RATE_MAX });
+  expect(at(0, false, 'carry', true)).toEqual({ motion: 'idle', rate: 1 });
+  expect(at(SPEEDS.crouch, true, 'carry', true).motion).toBe('crouchWalk');
+  expect(at(GAIT_SWITCH, false, 'carry', true).motion).toBe('carry');
+  expect(at(GAIT_SWITCH, false, 'carryRun', true).motion).toBe('carryRun');
+  expect(at(GAIT_SWITCH, false, 'walk', true).motion).toBe('carry'); // taking something up mid-stride keeps the stride
+  expect(at(GAIT_SWITCH, false, 'jog', true).motion).toBe('carryRun');
+  expect(at(GAIT_SWITCH, false, 'carryRun', false).motion).toBe('jog'); // and setting it down
+  // The figure: carrying plays the carry gaits once picked GAIT_HOLD frames running, and setting the thing down the
+  // plain ones again.
+  const { fig, kit } = built();
+  let x = 0;
+  const go = (speed: number, carrying: boolean, frames = GAIT_HOLD + 1): void => {
+    for (let k = 0; k < frames; k++) fig.update((x += speed / 60), 0, 0, 0, false, true, 1 / 60, null, 0, carrying);
+  };
+  const playing = (m: PlayerMotion): boolean => actionOf(fig, kit, m).isRunning() && actionOf(fig, kit, m).getEffectiveWeight() > 0;
+  go(SPEEDS.slow, true);
+  expect(playing('carry')).toBe(true);
+  expect(actionOf(fig, kit, 'carry').timeScale).toBeCloseTo(SPEEDS.slow / CLIP_SPEED.carry, 9);
+  go(SPEEDS.walk, true, 60);
+  expect(playing('carryRun')).toBe(true);
+  expect(playing('carry')).toBe(false);
+  go(SPEEDS.walk, false, 60);
+  expect(playing('jog')).toBe(true);
+  expect(playing('carryRun')).toBe(false);
+  // A kit without the carry clips builds the same body, which walks and jogs while carrying.
+  const plain = new PlayerFigure('man'), bare = kitWith([PLAYER_BODY.man], ['carry', 'carryRun']);
+  plain.setKit(bare);
+  expect(plain.ready).toBe(true);
+  for (let k = 0; k < GAIT_HOLD + 1; k++) plain.update((x += SPEEDS.slow / 60), 0, 0, 0, false, true, 1 / 60, null, 0, true);
+  const mixer = (plain as unknown as { built: { mixer: THREE.AnimationMixer } }).built.mixer;
+  expect(mixer.existingAction(bare.clips.get('walk')!)!.isRunning()).toBe(true);
+});
+
 test('setKit builds one dressed figure, hidden until shown, sharing the people\'s body program', () => {
   const fig = new PlayerFigure('woman');
   expect(fig.name).toBe('you');
@@ -239,8 +291,8 @@ test('a kit without the body leaves it not ready, and setKit after dispose build
   expect([lacking.ready, meshCount(lacking)]).toEqual([false, 0]);
   const gone = new PlayerFigure('man'); gone.dispose(); gone.setKit(kitWith(['Casual_Male']));
   expect([gone.ready, meshCount(gone)]).toEqual([false, 0]);
-  // Nor without one of its clips.
-  for (const m of MOTIONS) {
+  // Nor without one of its clips (the carry gaits aside: carrying, it walks and jogs then).
+  for (const m of NEEDED) {
     const clipless = new PlayerFigure('man'); clipless.setKit(kitWith(['Casual_Male'], [m]));
     expect([clipless.ready, meshCount(clipless)], m).toEqual([false, 0]);
   }
@@ -824,10 +876,16 @@ test('update allocates nothing', () => {
     fig.update(x, 0, 0, k * 0.1, k >= 80, k % 7 !== 0, 1 / 60);
     gaits.add((fig as unknown as { gait: Gait }).gait.motion);
   }
+  // Carrying, walking and jogging.
+  for (let k = 0; k < 40; k++) {
+    x += (k < 20 ? 1 : 3) / 60;
+    fig.update(x, 0, 0, k * 0.1, false, k % 7 !== 0, 1 / 60, null, 0, true);
+    gaits.add((fig as unknown as { gait: Gait }).gait.motion);
+  }
   // And at a duty's work, each of the four, with a frame hidden now and then.
   for (let k = 0; k < 80; k++) hand.update(0, 0, 0, k * 0.1, false, k % 7 !== 0, 1 / 60, WORKS[Math.floor(k / 20)], k / 30);
   for (const spy of spies) expect(spy).not.toHaveBeenCalled();
-  expect([...gaits].sort()).toEqual(['crouchWalk', 'idle', 'jog', 'walk']);
+  expect([...gaits].sort()).toEqual(['carry', 'carryRun', 'crouchWalk', 'idle', 'jog', 'walk']);
   expect(fig.faces.mesh.instanceMatrix.array).toBe(held[0]);
   expect(fig.faces.mesh.geometry.getAttribute('aBlinkFade').array).toBe(held[1]);
 

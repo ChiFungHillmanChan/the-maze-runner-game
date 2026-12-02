@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { BASE_PROPS, doorStep, toWorld } from '../../src/core/baseLayout';
-import { heldByPerson, heldByPlayer } from '../../src/people/held';
+import { carriedByPlayer, heldByPerson, heldByPlayer } from '../../src/people/held';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CAST, type NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
@@ -13,7 +13,7 @@ import { awareIn, makeAware, type Aware } from '../../src/render/gfx/aware';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { presetValues } from '../../src/render/gfx/settings';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
-import { BELL_ROPE, GRIP, HAND, HeldThings, gripMatrix, ropeGeometry } from '../../src/render/held';
+import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
 import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
 import { ATLAS_GRID, PROP_IDS, ROPE_CELL, decodeProps, type PropId, type Props } from '../../src/render/propsFile';
@@ -48,11 +48,14 @@ const work = (task: NpcPose['task'], place: NpcPose['place'], over: Partial<Pose
   ({ task, place, activity: 'work', gait: 'still', ...over });
 const RING: Pose = { task: 'ring', place: 'bellTower', activity: 'ring', gait: 'still' };
 
-/** The people's hands as the view leaves them, one per person in CAST order; the player's hand; the duty's task and step. */
+/**
+ * The people's hands as the view leaves them, one per person in CAST order; the player's hand (and the figure it is on);
+ * the duty's task and step, and what you carry.
+ */
 function sources() {
   const crowd = { hands: CAST.map((): PersonHand => ({ fist: null, pose: null })) };
-  const you = { fist: null as THREE.Object3D | null, working: null as PlayerWork | null };
-  const duty = { workTask: null as TaskId | null, workStep: 0 };
+  const you = { fist: null as THREE.Object3D | null, figure: null as THREE.Object3D | null, working: null as PlayerWork | null };
+  const duty = { workTask: null as TaskId | null, workStep: 0, carried: null as PropId | null };
   return { crowd, you, duty };
 }
 
@@ -168,7 +171,7 @@ test('first person shows no tool; a hidden figure shows none; a figure beyond th
   view.setKit(k);
   const fig = new PlayerFigure('man');
   fig.setKit(k);
-  const duty = { workTask: 'farm.till' as TaskId | null, workStep: 0 };
+  const duty = { workTask: 'farm.till' as TaskId | null, workStep: 0, carried: null as PropId | null };
   const held = new HeldThings(view, fig, duty);
   held.arrive(props(), new PropsAtlas(props(), 'high'));
   const mesh = held.mesh!, cam = camera();
@@ -229,10 +232,15 @@ test('first person shows no tool; a hidden figure shows none; a figure beyond th
   fig.update(0.05, 0, 0, 0, false, true, 1 / 60, 'tend', 0);
   duty.workTask = null;
   expect(yours()).toBe(false);
-  duty.workTask = 'farm.plant'; // step 0 is a carry: nothing in hand (task 5 carries)
+  duty.workTask = 'farm.plant'; // step 0 is a carry: no tool in hand, and nothing carried till it is taken up
   expect(yours()).toBe(false);
   duty.workStep = 1;
   expect(yours()).toBe(false); // the seed bag is not in the props file yet: skipped
+  // Carrying a meal: the bowl, shown in third person, and in first person nothing.
+  duty.carried = 'bowl';
+  expect(yours()).toBe(true);
+  fig.update(0.05, 0, 0, 0, false, false, 1 / 60, null, 0, true);
+  expect(yours()).toBe(false);
 });
 
 test("the people's fists are the same bone objects every frame, and the view's hands are written in place", () => {
@@ -298,24 +306,142 @@ test('a tool follows the fist: its matrix is the fist\'s world matrix times 1 / 
   expect(gripAt.distanceTo(hand)).toBeLessThan(1e-6);
 });
 
-test('a haft runs through the fist along its +Z, held 30% up from its foot; a small thing is held at its middle', () => {
+test('a headed tool is held near the top of its haft, its head out of the thumb\'s side; the other long tools 30% up; a small thing at its middle', () => {
   const p = props();
   const hoe = p.entries.find((e) => e.id === 'hoe')!, bowl = p.entries.find((e) => e.id === 'bowl')!;
-  for (const id of ['hoe', 'axe', 'hammer', 'ladle', 'knife', 'sickle'] as const) expect(GRIP[id].at, id).toBe(0.3);
+  // R13: the hoe, the axe and the hammer stand on their heads in the file (scripts/props), so the hand near the top of
+  // the haft holds them far from the foot, and the foot's way (their own −Y) goes out of the thumb's side (the fist's +Z).
+  for (const id of ['hoe', 'axe', 'hammer'] as const) {
+    expect(GRIP[id].at, id).toBeGreaterThanOrEqual(0.8);
+    expect(GRIP[id].at, id).toBeLessThanOrEqual(0.95);
+    expect(GRIP[id].turn, id).toEqual([-Math.PI / 2, 0, 0]);
+  }
+  for (const id of ['ladle', 'knife', 'sickle'] as const) {
+    expect(GRIP[id].at, id).toBe(0.3);
+    expect(GRIP[id].turn, id).toEqual([Math.PI / 2, 0, 0]);
+  }
   for (const id of ['seedBag', 'wateringCan', 'bucket', 'mortar', 'bowl', 'basket', 'resinPot'] as const) expect(GRIP[id].at, id).toBe(0.5);
   for (const id of PROP_IDS) expect(GRIP[id], id).toBeDefined();
-  // The hoe's own +Y (its haft) is the fist's +Z, and its point 30% up is at HAND.
+  // The hoe's own −Y (from its haft to its blade) is the fist's +Z, and its point GRIP.hoe.at up is at HAND.
   const g = gripMatrix(hoe, m4());
-  const up = new THREE.Vector3(0, 1, 0).transformDirection(g);
-  expect(up.z).toBeCloseTo(1, 9);
+  const down = new THREE.Vector3(0, -1, 0).transformDirection(g);
+  expect(down.z).toBeCloseTo(1, 9);
   const h = hoe.bounds.max[1] - hoe.bounds.min[1];
-  const at = new THREE.Vector3(0, hoe.bounds.min[1] + 0.3 * h, 0).applyMatrix4(g);
+  const at = new THREE.Vector3(0, hoe.bounds.min[1] + GRIP.hoe.at * h, 0).applyMatrix4(g);
   expect(at.distanceTo(new THREE.Vector3(HAND.x, HAND.y, HAND.z))).toBeLessThan(1e-9);
   // The bowl's middle is at HAND.
   const mid = new THREE.Vector3(
     (bowl.bounds.min[0] + bowl.bounds.max[0]) / 2, (bowl.bounds.min[1] + bowl.bounds.max[1]) / 2, (bowl.bounds.min[2] + bowl.bounds.max[2]) / 2,
   ).applyMatrix4(gripMatrix(bowl, m4()));
   expect(mid.distanceTo(new THREE.Vector3(HAND.x, HAND.y, HAND.z))).toBeLessThan(1e-9);
+});
+
+// ---- what you carry
+
+/** A figure turned to `yaw` at `at`, with a right arm (ShoulderR, UpperArmR, LowerArmR, FistR) bent anyhow under it. */
+function figureWithArm(yaw: number, at: [number, number, number]): { figure: THREE.Group; fist: THREE.Bone; upper: THREE.Bone } {
+  const figure = new THREE.Group();
+  figure.position.set(...at);
+  figure.rotation.y = yaw;
+  figure.scale.setScalar(1.05);
+  const bone = (name: string, parent: THREE.Object3D, pos: [number, number, number], rot: [number, number, number]): THREE.Bone => {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.set(...pos);
+    b.rotation.set(...rot);
+    parent.add(b);
+    return b;
+  };
+  const hips = bone('Hips', figure, [0, 0.9, 0], [0.05, 0.1, 0]);
+  const shoulder = bone('ShoulderR', hips, [-0.08, 0.45, 0], [0, 0, -0.3]);
+  const upper = bone('UpperArmR', shoulder, [-0.12, 0.05, 0], [0.2, 0, 0.1]);
+  const lower = bone('LowerArmR', upper, [0, -0.28, 0], [-0.9, 0, 0]);
+  const fist = bone('FistR', lower, [0, -0.25, 0], [0.3, 0.4, 0]);
+  fist.scale.setScalar(PROPORTIONS.fist);
+  return { figure, fist, upper };
+}
+
+/** The committed props with a log of `length` m (a box standing along +Y, 0.2 m thick) added. */
+function withLog(length = 1.2): Props {
+  const p = props();
+  const log: Props['entries'][number] = { id: 'log', cell: [6, 7, 1], tris: 12, bounds: { min: [-0.1, 0, -0.1], max: [0.1, length, 0.1] } };
+  return { entries: [...p.entries, log], geometry: new Map([...p.geometry, ['log', new THREE.BoxGeometry(0.2, length, 0.2).translate(0, length / 2, 0)]]), images: p.images };
+}
+
+test('what you carry is in your right fist in place of the tool, upright, turned with you; nothing else is held', () => {
+  const { held, mesh, you, duty } = built();
+  const { figure, fist: f } = figureWithArm(0.7, [4, 0, -3]);
+  you.fist = f;
+  you.figure = figure;
+  you.working = 'tend';
+  Object.assign(duty, { workTask: 'farm.till', workStep: 0 });
+  held.update();
+  const hoe = mesh.getMatrixAt(PLAYER, m4()).clone();
+  // The meal in hand: the bowl takes the hoe's place, in the one instance of yours.
+  duty.carried = 'bowl';
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
+  expect(drawCost(held.root).draws).toBe(1);
+  const bowl = mesh.getMatrixAt(PLAYER, m4());
+  expect(bowl.equals(hoe)).toBe(false);
+  // Upright and turned with your figure: its own +Y is the world's up, its +Z your figure's front.
+  const up = new THREE.Vector3(0, 1, 0).transformDirection(bowl), front = new THREE.Vector3(0, 0, 1).transformDirection(bowl);
+  expect(up.y).toBeCloseTo(1, 6);
+  const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(figure.quaternion);
+  expect(front.distanceTo(facing)).toBeLessThan(1e-6);
+  // In metres (your figure's scale taken out), its point CARRY_AT of its height up, in its middle across, at HAND in the fist.
+  const s = new THREE.Vector3();
+  bowl.decompose(new THREE.Vector3(), new THREE.Quaternion(), s);
+  expect(s.toArray().map((x) => +x.toFixed(6))).toEqual([1, 1, 1]);
+  const e = props().entries.find((x) => x.id === 'bowl')!, { min, max } = e.bounds;
+  const point = new THREE.Vector3((min[0] + max[0]) / 2, min[1] + CARRY_AT * (max[1] - min[1]), (min[2] + max[2]) / 2).applyMatrix4(bowl);
+  f.updateWorldMatrix(true, false);
+  const k = 1 / new THREE.Vector3().setFromMatrixColumn(f.matrixWorld, 0).length();
+  const hand = new THREE.Vector3(HAND.x, HAND.y, HAND.z).applyMatrix4(f.matrixWorld.clone().multiply(m4().makeScale(k, k, k)));
+  expect(point.distanceTo(hand)).toBeLessThan(1e-5);
+  // Put down: the tool again. A thing the file lacks (the seed bag, for now): nothing, not the tool.
+  duty.carried = null;
+  held.update();
+  mesh.getMatrixAt(PLAYER, m4()).elements.forEach((x, i) => expect(x, `element ${i}`).toBeCloseTo(hoe.elements[i], 6));
+  duty.carried = 'seedBag';
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(false);
+  // Carried in first person (no fist): nothing.
+  duty.carried = 'bowl';
+  you.fist = null;
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(false);
+  expect(mesh.visible).toBe(false);
+});
+
+test('a log rests on your right shoulder, along your front, whatever the arm does', () => {
+  const p = withLog();
+  const s = sources();
+  const held = new HeldThings(s.crowd, s.you, s.duty);
+  expect(held.arrive(p, new PropsAtlas(props(), 'high'))).toBe(true);
+  const mesh = held.mesh!;
+  const { figure, fist: f, upper } = figureWithArm(-1.2, [10, 0.2, 6]);
+  s.you.fist = f;
+  s.you.figure = figure;
+  s.duty.carried = 'log';
+  const check = (): void => {
+    held.update();
+    expect(mesh.getVisibleAt(PLAYER)).toBe(true);
+    const log = mesh.getMatrixAt(PLAYER, m4());
+    // Its length (its own +Y here) along your front; its middle over the shoulder's joint, SHOULDER_TOP above it and half
+    // its 0.2 m thickness more, so it lies on the shoulder.
+    const along = new THREE.Vector3(0, 1, 0).transformDirection(log);
+    const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(figure.quaternion);
+    expect(Math.abs(along.dot(facing))).toBeCloseTo(1, 6);
+    const middle = new THREE.Vector3(0, 0.6, 0).applyMatrix4(log);
+    const joint = upper.getWorldPosition(new THREE.Vector3());
+    expect(middle.distanceTo(joint.add(new THREE.Vector3(0, SHOULDER_TOP + 0.1, 0)))).toBeLessThan(1e-5);
+  };
+  check();
+  // The forearm and the fist turn (a gait's swing): the log stays on the shoulder.
+  f.parent!.rotation.x += 0.8;
+  f.rotation.z -= 0.6;
+  check();
 });
 
 test('nothing held before the props arrive, and a missing model id is skipped', () => {
@@ -431,7 +557,7 @@ function warmRenderer(drawn: [string, number][]): THREE.WebGLRenderer {
   return renderer as unknown as THREE.WebGLRenderer;
 }
 
-test('inside the hold the warm draws draw the batch with one instance, at no size, and no frame draws it; out of it, the tools are culled as they show', async () => {
+test('inside the hold the warm draws draw the batch with one instance, at no size, and no frame draws it; out of it, the warm instance is in the list only while no tool shows', async () => {
   const { held, mesh, crowd } = built();
   const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), camera = new THREE.PerspectiveCamera();
   sun.castShadow = true;
@@ -465,12 +591,15 @@ test('inside the hold the warm draws draw the batch with one instance, at no siz
   held.update();
   expect(drawCost(held.root)).toMatchObject({ draws: 1, casting: 1 }); // warmed: it casts at once
   expect(mesh.getVisibleAt(0)).toBe(true);
-  expect(mesh.perObjectFrustumCulled).toBe(true); // tools showing: each culled by its own sphere
+  // R15: never culled per instance (the warm instance's draw stays real wherever a warm's camera looks); while tools
+  // show, the warm instance is out of the list, so a frame draws only the tools.
+  expect(mesh.perObjectFrustumCulled).toBe(false);
+  expect(mesh.getVisibleAt(WARM)).toBe(false);
   crowd.hands[0].fist = null;
   held.update();
   expect(mesh.visible).toBe(false);
-  expect(mesh.perObjectFrustumCulled).toBe(false); // none: a later warm draw (a graphics change) still draws one
-  expect(mesh.getVisibleAt(WARM)).toBe(true);
+  expect(mesh.perObjectFrustumCulled).toBe(false);
+  expect(mesh.getVisibleAt(WARM)).toBe(true); // none: a later warm draw (a graphics change) still draws one
 });
 
 /** Lets a settled hold's release run (holdUntil hears its promise a microtask or two later). */
@@ -623,8 +752,10 @@ test('update allocates nothing', () => {
     crowd.hands[2].fist = f[2];
     crowd.hands[2].pose = k % 5 < 3 ? RING : null;
     you.fist = k % 7 === 0 ? null : f[3];
+    you.figure = f[3].parent;
     you.working = k % 6 === 0 ? null : 'tend';
     duty.workTask = 'farm.till';
+    duty.carried = k % 9 < 3 ? 'bowl' : k % 9 < 5 ? 'log' : null; // the log is not in the file: skipped
     f[0].rotation.y = k * 0.1;
     f[3].parent!.position.x = k * 0.01;
   };
@@ -649,7 +780,8 @@ test('update allocates nothing', () => {
   const proto = HeldThings.prototype as unknown as Record<string, unknown>;
   for (const [name, fn] of [
     ['update', proto.update], ['place', proto.place], ['placeRope', proto.placeRope], ['metres', proto.metres], ['idle', proto.idle],
-    ['heldByPerson', heldByPerson], ['heldByPlayer', heldByPlayer],
+    ['carry', proto.carry], ['shoulderOf', proto.shoulderOf], ['heldByPerson', heldByPerson], ['heldByPlayer', heldByPlayer],
+    ['carriedByPlayer', carriedByPlayer],
   ] as const) {
     const text = codeOf(fn);
     expect(text.length, name).toBeGreaterThan(20);

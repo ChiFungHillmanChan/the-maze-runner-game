@@ -2408,13 +2408,22 @@ describe('third person', () => {
   test("at a duty's work your body does the work, turned to the thing worked at; walking, a talk and first person show none, and your own facing stays the camera's", async () => {
     const { r, g, settings, at } = await openRun();
     const update = vi.spyOn(g.you, 'update');
-    /** The work and its moment the figure was last given, and the facing. */
-    const given = (): unknown[] => update.mock.calls.at(-1)!.slice(7);
+    /** The work and its moment the figure was last given, whether it carries, and the facing. */
+    const given = (): unknown[] => update.mock.calls.at(-1)!.slice(7, 9);
+    const carrying = (): unknown => update.mock.calls.at(-1)![9];
     const faced = (): number => update.mock.calls.at(-1)![3];
     r.tick(0);
     r.tick();
     expect(given()).toEqual([null, 0]); // no task: nothing, as it ever was
     expect(faced()).toBe(0);
+    // Something in your hand (the duty's carried, R8): the figure is told, for its carry gaits; put down, not.
+    expect(carrying()).toBe(false);
+    const carried = vi.spyOn(g.duties, 'carried', 'get').mockReturnValue('bowl');
+    r.tick();
+    expect(carrying()).toBe(true);
+    carried.mockReturnValue(null);
+    r.tick();
+    expect(carrying()).toBe(false);
     // A task's work heard (the duty system's own reading, stood in for): the thing worked at is 3 m east of you.
     const working = vi.spyOn(g.duties, 'working', 'get').mockReturnValue('pound');
     vi.spyOn(g.duties, 'workTime', 'get').mockReturnValue(0.5);

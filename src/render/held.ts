@@ -32,9 +32,11 @@ import type { Tier } from './quality';
 //   +Z  across the knuckles toward the thumb (Idle: forward). The fist's vertices reach 0.11 m along it past the
 //       bone, against 0.06 m back: the thumb's side.
 // The line the fingers close round, the hole through a fist, runs across the knuckles: the fist's Z. So a haft lies
-// along Z, its own +Y (its head or blade: a long tool stands along +Y, scripts/props) out of the thumb's side, as a
-// hammer or an axe is held; a small thing is turned the same way, its top to the thumb's side, which is up in bench's
-// hands on a surface. The hole's middle, HAND, is the middle of the fist's vertices in that frame, in metres, measured
+// along Z. A headed tool (the hoe, the axe, the hammer) stands on its head in the props file (its blade at its foot,
+// scripts/props), and is held near the top of its haft with its foot's way, its own −Y, out of the thumb's side, as a
+// hammer or an axe is held (R13): pound's strike turns the thumb's side forward and down to the work (render/clips). A
+// small thing is turned with its top to the thumb's side, which is up in bench's hands on a surface. The hole's middle,
+// HAND, is the middle of the fist's vertices in that frame, in metres, measured
 // with the proportions on: 7 cm from the wrist, 1 cm to the palm's side, and 2.5 cm toward the thumb (the box's middle
 // across the knuckles, as the thumb pulls the vertices' mean further). The bodies differ from it by 3 mm at most.
 // Tests cannot see how a tool looks in the hand: the numbers are this one table (HAND, GRIP), for the pictures to tune.
@@ -50,16 +52,62 @@ export interface Grip {
   readonly turn: readonly [number, number, number];
 }
 
-/** A long tool (`axis: 'long'` in scripts/props/prompts.json, standing along +Y), held 30% up its length from its foot. */
+/**
+ * A headed tool (the hoe, the axe, the hammer: R13), standing on its head in the file: held near the top of its haft,
+ * `at` of its height up from its foot, its own −Y (toward its head) along the fist's +Z, out of the thumb's side.
+ * Tuned on the hoe (1.4 m) in the held-farmer picture after pound's strike was reworked: at 0.85, at the first beat,
+ * the right fist is 0.21 m below the haft's top, the left on the haft below it, and the blade rests on the bed's top in
+ * front of him; at 0.93 the blade sinks into the bed. The axe and the hammer take the same until their models come.
+ */
+const HEAD: Grip = Object.freeze({ at: 0.85, turn: Object.freeze([-Math.PI / 2, 0, 0] as const) });
+/**
+ * Another long tool (`axis: 'long'` in scripts/props/prompts.json, standing along +Y), held 30% up its length from its
+ * foot, its +Y out of the thumb's side. The ladle, the knife and the sickle are not in the props file yet: which way
+ * each stands in it, and so this grip, is to be checked in pictures when their models come.
+ */
 const HAFT: Grip = Object.freeze({ at: 0.3, turn: Object.freeze([Math.PI / 2, 0, 0] as const) });
 /** A small thing, held at its middle. */
 const MIDDLE: Grip = Object.freeze({ at: 0.5, turn: Object.freeze([Math.PI / 2, 0, 0] as const) });
 
 /** Each thing's grip (THE GRIP): the one table to tune from pictures. */
 export const GRIP: Readonly<Record<PropId, Grip>> = Object.freeze({
-  hoe: HAFT, axe: HAFT, hammer: HAFT, ladle: HAFT, knife: HAFT, sickle: HAFT,
+  hoe: HEAD, axe: HEAD, hammer: HEAD, ladle: HAFT, knife: HAFT, sickle: HAFT,
   seedBag: MIDDLE, wateringCan: MIDDLE, bucket: MIDDLE, mortar: MIDDLE, bowl: MIDDLE, basket: MIDDLE, resinPot: MIDDLE, log: MIDDLE,
 });
+
+/**
+ * What you carry (R8) is held otherwise: upright, turned with your figure, whatever the wrist does (the carry gaits hold
+ * the hands up in front, Idle lets them hang), its point CARRY_AT of its height up, in its middle across, at HAND in
+ * the right fist: a basket, a bucket or a can by its handle, a bowl or a pot by its rim, hanging from the hand.
+ */
+export const CARRY_AT = 0.9;
+/**
+ * A log is carried on the right shoulder: its middle SHOULDER_TOP m over the shoulder's joint (the upper arm's root),
+ * and half its thickness more, its length along your front. The joint and not the fist, as a fist's place against the
+ * shoulder moves by 0.24 m between the carry gaits (measured on the kit): the log stays on the shoulder whatever the
+ * arm does. Untuned: the props file has no log yet.
+ */
+export const SHOULDER_TOP = 0.1;
+
+/**
+ * The thing `e` as you carry it, in your figure's upright frame in metres with the grip point at its origin, into
+ * `out`: hanging (CARRY_AT), or for a log lying along +Z (your front) with its underside on the origin's level. Made
+ * once a thing, when the props arrive.
+ */
+export function carryMatrix(e: PropEntry, out: THREE.Matrix4): THREE.Matrix4 {
+  const { min, max } = e.bounds;
+  const middle = new THREE.Matrix4().makeTranslation(-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -(min[2] + max[2]) / 2);
+  if (e.id !== 'log') return out.makeTranslation(0, (min[1] + max[1]) / 2 - (min[1] + CARRY_AT * (max[1] - min[1])), 0).multiply(middle);
+  // Its longest side to +Z: a log standing along +Y turned a quarter about x (its z then up), one along x a quarter
+  // about y (its y up), one along z as it is.
+  const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+  const long = size[1] >= size[0] && size[1] >= size[2] ? 1 : size[0] >= size[2] ? 0 : 2;
+  const turn = new THREE.Matrix4();
+  if (long === 1) turn.makeRotationX(Math.PI / 2);
+  else if (long === 0) turn.makeRotationY(-Math.PI / 2);
+  const up = long === 1 ? size[2] : size[1];
+  return out.makeTranslation(0, up / 2, 0).multiply(turn).multiply(middle);
+}
 
 /**
  * The thing `e` as its fist holds it, in the fist's frame in metres, into `out`: its point GRIP[e.id].at of its height
@@ -105,16 +153,21 @@ export interface PeopleHands {
   readonly hands: readonly PersonHand[];
 }
 
-/** Your hand, as your figure leaves it each frame (render/playerFigure): the right fist while shown, and the work it plays. */
+/**
+ * Your hand, as your figure leaves it each frame (render/playerFigure): the right fist while shown, the figure's root it
+ * is on (placed and turned with you), and the work it plays.
+ */
 export interface PlayerHand {
   readonly fist: THREE.Object3D | null;
+  readonly figure: THREE.Object3D | null;
   readonly working: PlayerWork | null;
 }
 
-/** The task and step of the work your body shows (game/duties DutySystem's), null for none. */
+/** The task and step of the work your body shows (game/duties DutySystem's), null for none; and what you carry (R8). */
 export interface PlayerTask {
   readonly workTask: TaskId | null;
   readonly workStep: number;
+  readonly carried: PropId | null;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -130,9 +183,9 @@ const UP = new THREE.Vector3(0, 1, 0);
  * (gfx/shadowWarm's depth, gfx/mainWarm's main pass: the compile the arrival asks for, a graphics change after) shows
  * the mesh and draws what its list holds; three draws nothing, so builds no pipeline, for a BatchedMesh whose instances
  * are all hidden, as for an InstancedMesh of none (which the warms give one). With it, every warm draw is a real draw of
- * the batch, and none of it is seen: its triangles have no size. While no tool shows, the mesh is hidden (no frame draws
- * it) and not culled per instance, so a warm draw draws the warm instance wherever its camera looks; while tools show,
- * each is culled by its own sphere.
+ * the batch, and none of it is seen: its triangles have no size. The batch is never culled per instance (R15), so a warm
+ * draw draws the warm instance wherever its camera looks. While no tool shows, the mesh is hidden (no frame draws it)
+ * and the warm instance is in its list; while tools show, the warm instance is out of it, and a frame draws the tools.
  */
 export class HeldThings {
   readonly root = new THREE.Group();
@@ -141,6 +194,11 @@ export class HeldThings {
   private readonly geometryOf = Object.fromEntries(PROP_IDS.map((id) => [id, -1])) as Record<PropId, number>;
   /** Each thing's grip (gripMatrix), made once. */
   private readonly grips = Object.fromEntries(PROP_IDS.map((id) => [id, new THREE.Matrix4()])) as Record<PropId, THREE.Matrix4>;
+  /** Each thing as it is carried (carryMatrix), made once. */
+  private readonly carries = Object.fromEntries(PROP_IDS.map((id) => [id, new THREE.Matrix4()])) as Record<PropId, THREE.Matrix4>;
+  /** The fist shoulderOf last looked up from, and the upper arm it found (null: none within reach). */
+  private armFist: THREE.Object3D | null = null;
+  private upperArm: THREE.Object3D | null = null;
   /** The geometry each instance shows now, so a frame sets one only when it changes. */
   private slotGeometry = new Int32Array(0);
   private readonly playerSlot: number;
@@ -216,6 +274,7 @@ export class HeldThings {
         if (!g) continue;
         this.geometryOf[e.id] = batch.addGeometry(g);
         gripMatrix(e, this.grips[e.id]);
+        carryMatrix(e, this.carries[e.id]);
       }
       const ropeId = batch.addGeometry(rope);
       this.slotGeometry = new Int32Array(slots).fill(ropeId);
@@ -231,8 +290,9 @@ export class HeldThings {
       return false;
     }
     batch.name = 'heldThings';
-    // Not culled whole: the batch's one sphere would be fitted once and go stale as people walk (each tool is culled by
-    // its own while tools show: update). Opaque and few: not sorted. Hidden till a tool shows (idle).
+    // Not culled whole: the batch's one sphere would be fitted once and go stale as people walk; nor per instance (R15:
+    // the warm instance's draw must stay real wherever a warm's camera looks). Opaque and few: not sorted. Hidden till a
+    // tool shows (idle).
     batch.frustumCulled = false;
     batch.sortObjects = false;
     this.batch = batch;
@@ -269,13 +329,13 @@ export class HeldThings {
 
   /**
    * Puts each instance at its fist for this frame, or hides it: each person's tool (heldByPerson) in their hand while
-   * the people view says it is drawn and fully animated at its own work, yours (heldByPlayer, from the duty's task and
-   * step and the work your figure plays) while your body is shown, and the bell rope from the first ringer's fist to
-   * BELL_ROPE. Run it after both figures' updates (their mixers and proportions), before the frame is drawn: it brings
-   * each fist's world matrix up to date. With nothing shown the mesh is hidden, so it costs no draw, and not culled per
-   * instance (the warm instance's draw: see the class); with tools shown each is culled by its own sphere. It casts only
-   * where the people do (tierCasts) and once its depth is warmed. Before the props arrive, and while held (holdUntil), it
-   * does nothing. It makes nothing: it runs every frame.
+   * the people view says it is drawn and fully animated at its own work, yours while your body is shown (what you carry,
+   * the duty's `carried`, in place of any tool: carry; else heldByPlayer, from the duty's task and step and the work your
+   * figure plays), and the bell rope from the first ringer's fist to BELL_ROPE. Run it after both figures' updates
+   * (their mixers and proportions), before the frame is drawn: it brings each fist's world matrix up to date. With
+   * nothing shown the mesh is hidden, so it costs no draw, and the warm instance is in the list (see the class); with
+   * tools shown it is out of it. It casts only where the people do (tierCasts) and once its depth is warmed. Before the
+   * props arrive, and while held (holdUntil), it does nothing. It makes nothing: it runs every frame.
    */
   update(): void {
     const batch = this.batch;
@@ -288,24 +348,26 @@ export class HeldThings {
       shown += this.place(i, pose === null ? null : heldByPerson(pose), fist);
       if (pose !== null && !roped && pose.task === 'ring' && pose.gait === 'still') roped = this.placeRope(fist!);
     }
-    const p = this.player;
-    shown += this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working), p.fist);
+    const p = this.player, carried = this.duty.carried;
+    shown += carried !== null ? this.carry(carried, p.fist, p.figure)
+      : this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working), p.fist);
     if (roped) shown++;
     else batch.setVisibleAt(this.ropeSlot, false);
     const on = shown > 0;
     batch.visible = on;
-    batch.perObjectFrustumCulled = on;
+    batch.setVisibleAt(this.warmSlot, !on);
     batch.castShadow = on && tierCasts(this.toldTier) && this.depth!.warmed;
   }
 
   /**
-   * Nothing shows: every hand and the rope hidden, the mesh too, its shadow off, and not culled per instance, so the warm
-   * instance (always in the list) is what a warm draw draws, wherever its camera looks.
+   * Nothing shows: every hand and the rope hidden, the mesh too, its shadow off, and the warm instance in the list, so it
+   * is what a warm draw draws, wherever its camera looks (the batch is never culled per instance).
    */
   private idle(): void {
     const batch = this.batch;
     if (batch === null) return;
     for (let i = 0; i < this.warmSlot; i++) batch.setVisibleAt(i, false);
+    batch.setVisibleAt(this.warmSlot, true);
     batch.visible = false;
     batch.perObjectFrustumCulled = false;
     batch.castShadow = false;
@@ -326,6 +388,50 @@ export class HeldThings {
     }
     batch.setVisibleAt(slot, true);
     return 1;
+  }
+
+  /**
+   * Your instance carrying `id` (R8): upright and turned as `figure` is, hanging at HAND in `fist` (CARRY_AT), or a log
+   * on the shoulder over the arm's upper joint (SHOULDER_TOP; at the fist as the rest where the arm has none). Hidden in
+   * first person (no fist), with no figure, or for a thing the props file lacks: 1 if shown, else 0.
+   */
+  private carry(id: PropId, fist: THREE.Object3D | null, figure: THREE.Object3D | null): number {
+    const batch = this.batch!, slot = this.playerSlot;
+    const g = fist === null || figure === null ? -1 : this.geometryOf[id];
+    if (g < 0) {
+      batch.setVisibleAt(slot, false);
+      return 0;
+    }
+    figure!.getWorldQuaternion(this.turn);
+    const upper = id === 'log' ? this.shoulderOf(fist!) : null;
+    if (upper !== null) upper.getWorldPosition(this.at).y += SHOULDER_TOP;
+    else this.at.set(HAND.x, HAND.y, HAND.z).applyMatrix4(this.metres(fist!, this.m));
+    batch.setMatrixAt(slot, this.m.compose(this.at, this.turn, this.scale.set(1, 1, 1)).multiply(this.carries[id]));
+    if (this.slotGeometry[slot] !== g) {
+      batch.setGeometryIdAt(slot, g);
+      this.slotGeometry[slot] = g;
+    }
+    batch.setVisibleAt(slot, true);
+    return 1;
+  }
+
+  /**
+   * The upper arm `fist` hangs from (its arm's root, the shoulder's joint), up to three bones up; null for none. Looked
+   * up once a fist.
+   */
+  private shoulderOf(fist: THREE.Object3D): THREE.Object3D | null {
+    if (fist !== this.armFist) {
+      this.armFist = fist;
+      this.upperArm = null;
+      let o = fist.parent;
+      for (let n = 0; n < 3 && o !== null; n++, o = o.parent) {
+        if (o.name === 'UpperArmR' || o.name === 'UpperArm.R') {
+          this.upperArm = o;
+          break;
+        }
+      }
+    }
+    return this.upperArm;
   }
 
   /** The rope from HAND in `fist` up to BELL_ROPE: true when placed (false only for a fist at the rope point itself). */

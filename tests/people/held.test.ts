@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { heldByPerson, heldByPlayer } from '../../src/people/held';
+import { carriedByPlayer, heldByPerson, heldByPlayer } from '../../src/people/held';
 import type { PlaceId } from '../../src/people/places';
 import { PLACE_IDS } from '../../src/people/places';
 import type { Activity, NpcPose } from '../../src/people/routine';
@@ -103,4 +103,47 @@ test("every answer is one of the props file's ids", () => {
       if (got !== null) expect(ids.has(got), got).toBe(true);
     }
   }
+});
+
+// What you carry (R8): the thing a carry's step has you take up at its source, from the press at `from` to the press at
+// `at` (TaskRun.carrying), or the bowl while your hands hold a meal. It takes the tool's place in the right fist.
+
+test("what you carry follows the step's source", () => {
+  // The store: the seed for sowing, the crops for the pot, the goats' feed.
+  expect(carriedByPlayer('farm.plant', 0, true, null)).toBe('seedBag');
+  expect(carriedByPlayer('cook.meal', 0, true, null)).toBe('basket');
+  expect(carriedByPlayer('herd.feed', 0, true, null)).toBe('bucket');
+  // The trough: water for the field in the can, for the pot in a bucket.
+  expect(carriedByPlayer('farm.plant', 2, true, null)).toBe('wateringCan');
+  expect(carriedByPlayer('farm.water', 0, true, null)).toBe('wateringCan');
+  expect(carriedByPlayer('cook.meal', 2, true, null)).toBe('bucket');
+  // A bed's crop and the herb bed's herbs in a basket.
+  expect(carriedByPlayer('farm.harvest', 1, true, null)).toBe('basket');
+  expect(carriedByPlayer('heal.herbs', 1, true, null)).toBe('basket');
+  // Wood: from the felled tree, the woodpile or the workbench, a log.
+  expect(carriedByPlayer('wood.fell', 1, true, null)).toBe('log');
+  expect(carriedByPlayer('build.repair', 0, true, null)).toBe('log');
+  expect(carriedByPlayer('herd.mend', 0, true, null)).toBe('log');
+  expect(carriedByPlayer('build.repair', 2, true, null)).toBe('log');
+  // The resin tapped, in its pot.
+  expect(carriedByPlayer('wood.resin', 1, true, null)).toBe('resinPot');
+  // Every carry of every task carries something, and only while carrying; no other step carries anything.
+  const ids = new Set<string>(PROP_IDS);
+  for (const task of Object.keys(TASKS) as TaskId[]) {
+    TASKS[task].steps.forEach((s, step) => {
+      const got = carriedByPlayer(task, step, true, null);
+      if (s.gesture === 'carry') expect(got !== null && ids.has(got), `${task} ${step}`).toBe(true);
+      else expect(got, `${task} ${step}`).toBeNull();
+      expect(carriedByPlayer(task, step, false, null), `${task} ${step} not yet taken up`).toBeNull();
+    });
+    expect(carriedByPlayer(task, TASKS[task].steps.length, true, null), `${task} past its steps`).toBeNull();
+  }
+  expect(carriedByPlayer(null, 0, false, null)).toBeNull(); // no task, empty hands
+});
+
+test('the bowl while hands hold a meal', () => {
+  expect(carriedByPlayer(null, 0, false, 'meal')).toBe('bowl');
+  // The meal is what is in hand whatever the task is at.
+  expect(carriedByPlayer('farm.till', 0, false, 'meal')).toBe('bowl');
+  expect(carriedByPlayer('wood.fell', 1, true, 'meal')).toBe('bowl');
 });

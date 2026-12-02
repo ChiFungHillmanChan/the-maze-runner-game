@@ -5,10 +5,10 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { CAST, type NpcDef } from '../../src/people/cast';
 import { DUTY_WITH, FIXED_STATIONS, REPAIRS, RESIN_TREES, stationSpot, type StationId } from '../../src/people/duties';
 import { ownPace } from '../../src/people/gait';
-import { placeSpot, type PlaceId } from '../../src/people/places';
+import { PLACE_IDS, placeSpot, type PlaceId } from '../../src/people/places';
 import { CYCLE, plannedStops, poseAt, presentAt, type NpcPose } from '../../src/people/routine';
 import { segmentClear } from '../../src/people/walkGraph';
-import { BELL_TOLLS, REACH, TASK_BEATS, TASK_SECONDS, beatIn, jobFor, layOut, momentAt, type Job, type Leg, type Moment, type Round, type Task, type WorkStop } from '../../src/people/work';
+import { BELL_TOLLS, REACH, TASK_BEATS, TASK_SECONDS, beatIn, jobFor, layOut, momentAt, workMotion, type Job, type Leg, type Moment, type Round, type Task, type WorkStop } from '../../src/people/work';
 
 // What people do at their work (people/work): a round of steps at things that stand in the base, fitted whole into the
 // stop's time, from the stop's slot and back to it.
@@ -314,6 +314,17 @@ describe('a job laid out over its stop', () => {
     expect(heard).toBe(20);
     // Quiet work has none.
     for (const task of ['gather', 'scan', 'chart', 'rest'] as const) expect(beatIn(task, 0, 1000)).toBe(false);
+  });
+
+  test('workMotion: the hoe and the axe are swung standing, as pound is (R14); every other task is done with its own motion', () => {
+    expect(workMotion('tend', 'fields')).toBe('pound');
+    expect(workMotion('tend', 'forestEdge')).toBe('pound');
+    for (const place of PLACE_IDS) {
+      for (const task of Object.keys(TASK_SECONDS) as Task[]) {
+        if (task === 'tend' && (place === 'fields' || place === 'forestEdge')) continue;
+        expect(workMotion(task, place), `${task} at ${place}`).toBe(task);
+      }
+    }
   });
 });
 

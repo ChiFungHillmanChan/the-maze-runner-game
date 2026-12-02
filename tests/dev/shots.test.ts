@@ -41,7 +41,7 @@ import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCar
 import { LIFT_AT, LIFT_TIMES, LIFT_VIEWS } from '../../src/dev/shots';
 import { HELD_AT, HELD_VIEWS, heldEye, workMoment } from '../../src/dev/shots';
 import { PeopleSim } from '../../src/people/sim';
-import { TASK_SECONDS } from '../../src/people/work';
+import { TASK_SECONDS, workMotion } from '../../src/people/work';
 import { BELL_ROPE } from '../../src/render/held';
 import { BOARD_VIEWS, THIRD_NOT_ASKED, TP_AT, TP_LEAD, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, filmStep, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
@@ -2140,7 +2140,7 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
       expect(tp!.t).toBeLessThanOrEqual(at.from.t + at.span);
       const p = poseAt(at.who, tp!);
       expect(p, name).toMatchObject({ onStage: true, gait: 'still', task: at.task, place: at.place });
-      const loop = TASK_SECONDS[at.task];
+      const loop = TASK_SECONDS[workMotion(at.task, at.place)]; // the farmer's hoe is swung as pound is (R14)
       const into = ((p.since! % loop) + loop) % loop;
       expect(Math.abs(into - at.beat), `${name}: ${into} s into the loop`).toBeLessThanOrEqual(0.125);
     }

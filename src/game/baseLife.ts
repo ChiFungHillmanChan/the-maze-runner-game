@@ -10,7 +10,7 @@ import { stationSpot } from '../people/duties';
 import type { PlaceId } from '../people/places';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { canEat, canTakeBowl, eat, sprintScaleOn, takeBowl, type PeopleState } from '../people/state';
-import { BELL_TOLLS, beatIn, type Task } from '../people/work';
+import { BELL_TOLLS, beatIn, workMotion, type Task } from '../people/work';
 import { Goats } from '../render/animals';
 import { CageView } from '../render/base';
 import type { Interaction, UseAnchor } from './interact';
@@ -223,8 +223,9 @@ export class BaseLife implements RunSystem {
 
   /**
    * The nearest people at work (workingNear) are each heard as their hands land: once for every frame in which a beat
-   * of their task (people/work TASK_BEATS) was passed since the frame before. Their figure is at that moment of its
-   * motion then (render/people plays a step's motion by the same count), so the blow is heard as the fist comes down.
+   * of the motion their task is done with there (people/work workMotion, TASK_BEATS) was passed since the frame before.
+   * Their figure is at that moment of its motion then (render/people plays a step's motion by the same count), so the
+   * blow is heard as the fist comes down.
    * Whoever is newly heard, or has just taken a step up, sounds nothing until their next beat.
    */
   private tools(f: StepFrame): void {
@@ -233,7 +234,7 @@ export class BaseLife implements RunSystem {
     for (const p of near) {
       const since = p.since ?? 0, was = this.working.get(p.id);
       this.working.set(p.id, since);
-      if (was !== undefined && since > was && beatIn(p.task!, was, since)) this.host.audio.tool(toolOf(p)!, p);
+      if (was !== undefined && since > was && beatIn(workMotion(p.task!, p.place), was, since)) this.host.audio.tool(toolOf(p)!, p);
     }
   }
 

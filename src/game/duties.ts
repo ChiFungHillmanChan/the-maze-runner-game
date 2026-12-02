@@ -8,11 +8,13 @@ import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, stationWork, type DutyId, type Repair, type StationId } from '../people/duties';
 import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords } from '../people/dutyBoard';
 import { cycleSeconds, type NpcPose } from '../people/routine';
+import { carriedByPlayer } from '../people/held';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
 import type { PlayerWork } from '../render/playerFigure';
+import type { PropId } from '../render/propsFile';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { DutyGuideView, FreeView, GuideTask } from './guide';
 import type { Interaction, UseAnchor } from './interact';
@@ -77,13 +79,13 @@ export const STEP_TOOLS: Readonly<Record<TaskId, readonly (Tool | null)[]>> = {
 
 /**
  * What your own body does at each task's steps, in step order (render/playerFigure PlayerWork): the motion the people
- * do the same work with. Hands hold the tool of the job while working, and are empty otherwise (people/held
- * heldByPlayer gives each step's tool, render/held puts it in your fist). Bent to the soil for digging, sowing, watering
- * and picking; the fist knocking home for chopping, splitting and hammering; hands at a sill for the rest; and a carry's
- * taking up and setting down is gather, one go of it.
+ * do the same work with (people/work workMotion). Hands hold the tool of the job while working, and are empty otherwise
+ * (people/held heldByPlayer gives each step's tool, render/held puts it in your fist). A headed tool struck down in both
+ * hands for digging with the hoe, chopping, splitting and hammering (R14); bent to the soil for sowing, watering and
+ * picking; hands at a sill for the rest; and a carry's taking up and setting down is gather, one go of it.
  */
 export const STEP_WORK: Readonly<Record<TaskId, readonly PlayerWork[]>> = {
-  'farm.till': ['tend'], 'farm.plant': ['gather', 'tend', 'gather'], 'farm.water': ['gather', 'tend'], 'farm.harvest': ['tend', 'gather'],
+  'farm.till': ['pound'], 'farm.plant': ['gather', 'tend', 'gather'], 'farm.water': ['gather', 'tend'], 'farm.harvest': ['tend', 'gather'],
   'wood.fell': ['pound', 'gather', 'pound'], 'wood.resin': ['bench', 'gather'], 'cook.meal': ['gather', 'bench', 'gather', 'bench'],
   'heal.herbs': ['tend', 'gather'], 'heal.bandage': ['bench', 'bench'], 'build.repair': ['gather', 'bench', 'gather', 'pound'],
   'herd.feed': ['gather', 'bench'], 'herd.mend': ['gather', 'bench', 'pound'],
@@ -359,6 +361,17 @@ export class DutySystem implements RunSystem {
 
   get workStep(): number {
     return this.stepWorked;
+  }
+
+  /**
+   * What your hand carries now (people/held carriedByPlayer, R8): the bowl while your hands hold a meal, or what the
+   * running task's carry has you take up at its source, from the press there to the press where it goes; null for
+   * nothing. It takes the tool's place in your right fist (render/held), and your body walks and runs with the carry
+   * gaits (render/playerFigure). It makes nothing: it is read every frame.
+   */
+  get carried(): PropId | null {
+    const run = this.runner.run;
+    return carriedByPlayer(run?.def.id ?? null, run?.stepIndex ?? 0, run?.carrying ?? false, this.host.people.hands);
   }
 
   /**
