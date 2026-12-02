@@ -706,6 +706,7 @@ export class Game {
       this.duties = new DutySystem({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
         dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen, openBoard: (today) => this.openMissionBoard(today),
+        boardWords: (w) => this.base.showDutyBoard(w),
       });
       // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
       this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';

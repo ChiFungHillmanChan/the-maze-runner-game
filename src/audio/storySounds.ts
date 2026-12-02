@@ -1,6 +1,7 @@
 import type { StorySound } from '../story/ids';
 
-// The story's own sounds (Phase 4), synthesised like every other sound in the game: there are no audio files.
+// The story's own sounds (Phase 4), synthesised: none of them is an audio file (the story's scream cue is the Husks'
+// scream, AudioEngine.scream, which plays a recorded roar once the roars have loaded).
 // Each is a one-shot that builds its nodes, schedules them to stop by its length and lets them go. AudioEngine.story()
 // places them, fades them with distance and cuts them off; this file only makes them. Cosmetic, so Math.random is allowed.
 

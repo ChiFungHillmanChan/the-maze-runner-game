@@ -1,10 +1,10 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { promptText, useLabel, useText } from '../../src/game/gameUi';
 import { withTouch, type InputFrame } from '../../src/game/input';
 import { newPlayer, stepPlayer } from '../../src/game/player';
 import {
-  FingerTracker, controlsShown, crouchLabel, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchFrame, touchModeAtLoad, touchModeWanted,
+  FingerTracker, controlsShown, crouchLabel, engagedAfter, pressEndsTouch, shouldGate, stickSprints, stickVector, touchFrame, touchModeAtLoad, touchModeWanted,
   zoneAt, type TouchFrame,
 } from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
@@ -20,24 +20,59 @@ import { ROTATE_NOTE, ROTATE_TEXT } from '../../src/ui/rotateGate';
 const R = CONFIG.TOUCH.stickRadius;
 
 test('CONFIG.TOUCH holds the plan values', () => {
-  expect(CONFIG.TOUCH).toEqual({ stickRadius: 56, sprintAt: 0.95, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 });
+  expect(CONFIG.TOUCH).toEqual({ stickRadius: 56, sprintPast: 1.4, sprintHold: 1.5, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 });
 });
 
-test('the stick reads analog and sprints at full tilt', () => {
-  expect(stickVector(0, -56)).toEqual({ forward: 1, strafe: 0, sprint: true });
+test('the stick reads analog, and only a thumb out past the ring leaning forward is where a sprint can start', () => {
+  expect(stickVector(0, -56)).toEqual({ forward: 1, strafe: 0, past: false }); // full tilt at the ring: a walk
   const half = stickVector(0, -28);
   expect(half.forward).toBeCloseTo(0.5);
-  expect(half.sprint).toBe(false);
-  expect(stickVector(56, 0)).toEqual({ forward: 0, strafe: 1, sprint: false }); // full tilt sideways: no sprint
-  expect(stickVector(3, 3)).toEqual({ forward: 0, strafe: 0, sprint: false }); // dead zone
+  expect(half.past).toBe(false);
+  expect(stickVector(0, -0.99 * 1.4 * 56).past).toBe(false); // just short of sprintPast
+  expect(stickVector(0, -1.4 * 56)).toEqual({ forward: 1, strafe: 0, past: true });
+  expect(stickVector(1.4 * 56, 0)).toEqual({ forward: 0, strafe: 1, past: false }); // out past it sideways: no sprint
+  expect(stickVector(3, 3)).toEqual({ forward: 0, strafe: 0, past: false }); // dead zone
   const far = stickVector(0, -500);
   expect(Math.hypot(far.forward, far.strafe)).toBeCloseTo(1);
-  expect(far.sprint).toBe(true);
-  const back = stickVector(0, 56);
-  expect(back).toEqual({ forward: -1, strafe: 0, sprint: false }); // backwards never sprints
-  const diagonal = stickVector(40, -40); // full tilt, forward ~0.71: a sprint
+  expect(far.past).toBe(true);
+  expect(stickVector(0, 500).past).toBe(false); // backwards never sprints
+  const diagonal = stickVector(60, -60); // past the ring, forward ~0.71
   expect(Math.hypot(diagonal.forward, diagonal.strafe)).toBeCloseTo(1);
-  expect(diagonal.sprint).toBe(true);
+  expect(diagonal.past).toBe(true);
+});
+
+test('the stick sprints only once its thumb has stayed out past the ring for 1.5 s (the owner, 2026-12-01)', () => {
+  let t = 1000;
+  const f = new FingerTracker(() => t);
+  f.down(1, 100, 300, 'stick');
+  f.move(1, 100, 300 - R); // pushed to the top of the ring: a walk at full speed, never a sprint
+  for (; t < 6000; t += 100) expect(f.take()).toMatchObject({ forward: 1, sprint: false });
+  f.move(1, 100, 300 - 1.6 * R); // out past the ring
+  const out = t;
+  for (; t < out + 1500; t += 100) expect(f.take().sprint).toBe(false);
+  expect(f.take().sprint).toBe(true); // 1.5 s out there
+  expect(f.sprinting).toBe(true);
+  f.move(1, 100, 300 - R); // eased back to the ring: the sprint stops, and the time starts again
+  expect(f.take()).toMatchObject({ forward: 1, sprint: false });
+  f.move(1, 100, 300 - 1.6 * R);
+  t += 1400;
+  expect(f.take().sprint).toBe(false);
+  t += 1400;
+  expect(f.take().sprint).toBe(false); // 1.4 s since it went out again
+  t += 200;
+  expect(f.take().sprint).toBe(true);
+  f.up(1); // lifted: it lets go of the sprint
+  expect(f.take()).toMatchObject({ forward: 0, sprint: false });
+  f.down(2, 100, 300, 'stick');
+  f.move(2, 100, 300 - 1.6 * R);
+  expect(f.take().sprint).toBe(false); // a new thumb waits its own 1.5 s
+  t += 1500;
+  expect(f.take().sprint).toBe(true);
+  f.release();
+  expect(f.sprinting).toBe(false);
+  expect(stickSprints(null, 1e9)).toBe(false);
+  expect(stickSprints(0, 1499)).toBe(false);
+  expect(stickSprints(0, 1500)).toBe(true);
 });
 
 test('the Crouch button toggles, and its label follows', () => {
@@ -69,9 +104,12 @@ test('on touch a crouched player at full tilt creeps on; only Stand stands them 
     pen: false,
   };
   const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
-  const fingers = new FingerTracker();
+  let now = 0;
+  const fingers = new FingerTracker(() => now);
   fingers.down(1, 100, 300, 'stick');
-  fingers.move(1, 100, 300 - R); // full tilt straight ahead: a sprint, standing
+  fingers.move(1, 100, 300 - 1.6 * R); // out past the ring straight ahead, held there: a sprint, standing
+  fingers.take();
+  now = CONFIG.TOUCH.sprintHold * 1000;
   const p = newPlayer(0);
   /** The Crouch button's player, as GameUi tells it after each frame (setCrouched). */
   let shown = false;
@@ -137,7 +175,7 @@ test('cancel releases the stick (Review Focus 1)', () => {
   const f = new FingerTracker();
   f.down(1, 100, 300, 'stick');
   f.move(1, 100, 300 - R);
-  expect(f.take()).toMatchObject({ forward: 1, strafe: 0, sprint: true });
+  expect(f.take()).toMatchObject({ forward: 1, strafe: 0, sprint: false });
   expect(f.take().forward).toBe(1); // the stick holds while the finger does
   f.cancel(1); // a notification or system gesture took the finger
   expect(f.take()).toMatchObject({ forward: 0, strafe: 0, sprint: false });
@@ -563,6 +601,35 @@ test("the 'aim' set: Fire is up and a tap on it fires once; no stick, Crouch or 
   root.dispatchEvent(pointer('pointerdown', 9, 50, 300));
   root.dispatchEvent(pointer('pointermove', 9, 50, 300 - R));
   expect(touch.poll()).toMatchObject({ forward: 1, lookDX: 0 });
+});
+
+test('on the touch layer a thumb pushed to the ring walks, and one held out past it for 1.5 s sprints and lights the ring', () => {
+  let now = 5000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const doc = { createElement: () => new FakeEl(doc) };
+    const ui = new FakeEl(doc);
+    const touch = new TouchSource(ui as unknown as HTMLElement);
+    const root = ui.kids[0], ring = root.find('touch-stick');
+    touch.show('all');
+    root.dispatchEvent(pointer('pointerdown', 4, 80, 300)); // the left of an 800 px screen: the stick
+    root.dispatchEvent(pointer('pointermove', 4, 80, 300 - R)); // straight up to the top of the ring
+    for (let i = 0; i < 40; i++, now += 100) expect(touch.poll()).toMatchObject({ forward: 1, sprint: false });
+    expect(ring.has('sprint')).toBe(false);
+    root.dispatchEvent(pointer('pointermove', 4, 80, 300 - 1.6 * R)); // out past it
+    expect(touch.poll().sprint).toBe(false);
+    now += 1499;
+    expect(touch.poll().sprint).toBe(false);
+    expect(ring.has('sprint')).toBe(false);
+    now += 1;
+    expect(touch.poll().sprint).toBe(true);
+    expect(ring.has('sprint')).toBe(true);
+    root.dispatchEvent(pointer('pointerup', 4));
+    expect(touch.poll()).toMatchObject({ forward: 0, sprint: false });
+    expect(ring.has('sprint')).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test('prompt text: touch mode drops the E key hint, and the Use button carries the verb', () => {

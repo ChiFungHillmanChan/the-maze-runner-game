@@ -168,7 +168,7 @@ Export save, in the pause menu, downloads the run as a file, and Import, under L
 | Mouse | Drag on the right half | Look around |
 | Right mouse (hold) | none | In third person, stop and look round at yourself. Let go and the camera comes back behind you |
 | W A S D | Thumb on the left half | Move |
-| Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch. On touch a crouched player stays crouched at full tilt, and only Stand stands you up |
+| Shift (hold) | Push the stick out past its ring and hold it there 1.5 s | Sprint while the stamina bar lasts. A push to the ring itself only walks. Shift also stands you up from a crouch. On touch a crouched player stays crouched however far the stick goes, and only Stand stands you up |
 | C | Crouch (then Stand) | Crouch or stand up |
 | E | Use | Use what you face: talk, read a board, work at your duty, eat or take a bowl, start the wayfinder trial, take a page, hide or step out, sleep, open a door or the exit panel. Also carry and set things down, swing what you hold, break a gate, a fence or a door, and get into or out of the truck |
 | Space or Esc (hold) | Hold the Skip button | Skip a short movie. Hold for half a second, so a stray press does not skip it |
@@ -232,6 +232,8 @@ To deploy by hand from a machine logged in with `npx wrangler login`:
 npm run build && npx wrangler@4.162.0 deploy
 ```
 
+The game's first address is retired: its Worker, under the game's first name, now sends every request on to the same path at the game's address (`deploy/retired-address/`, deployed once by hand; CI never touches it). Saves stay with the address they were made at, so saves made at the old address do not come across.
+
 ### Test switches
 
 Add these to the address:
@@ -262,8 +264,8 @@ Some checks need a person and a real device. These are still open:
 
 ## How it is built
 
-- [Three.js](https://threejs.org/), TypeScript and Vite. There is no game engine. The maze, the Husks, the buildings and every prop are built in code, and every sound but the base's music is synthesised with Web Audio.
-- The base's music is one CC0 recording in `src/audio/music/` (about 1.3 MB), levelled and encoded by `scripts/level-music.mjs`; every other sound is made in code. See [CREDITS.md](CREDITS.md).
+- [Three.js](https://threejs.org/), TypeScript and Vite. There is no game engine. The maze, the Husks, the buildings and every prop are built in code, and every sound but the base's music and the Husks' roars is synthesised with Web Audio.
+- The base's music is one CC0 recording in `src/audio/music/` (about 1.3 MB), levelled and encoded by `scripts/level-music.mjs`. The Husks' roars are three short AI-generated recordings in `src/audio/sfx/` (about 120 KB), levelled by the same script with `--mono`; if they can't load, a scream made in code stands in. Every other sound is made in code. See [CREDITS.md](CREDITS.md).
 - The people are the one set of models: CC0 character models, repacked by `scripts/pack-characters.mjs` into `public/characters/` (about 7 MB), then baked by `npm run bake:kit` into `src/render/baked/kit.bin`, which the page loads, and tinted in the game so each person looks like themselves. See [CREDITS.md](CREDITS.md).
 - Each run comes from a seed, so the same seed gives the same maze, the same wall moves, the same locks and the same days in the base, night after night.
 - Which zone each wayfinder takes, and what the map has charted, are worked out from the seed, the day and the save rather than stored, so a sleep, a Continue or a jump of the clock gives the map that living through the days would have.

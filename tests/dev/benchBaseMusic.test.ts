@@ -410,7 +410,8 @@ test('base-music\'s tail crosses CONFIG.RUNNERS.back (440 s) in the Yard: a base
 test('main.ts holds the run\'s music arm only on the dev server, before startRun, and lifts it from the scene; the production fold is in the expression', () => {
   const main = source('main.ts');
   expect(main).toContain('let benchArmHeld = false;');
-  expect(main).toContain('const armMusic = (): boolean => !(import.meta.env.DEV && benchArmHeld) && armWhenReady(pieces, audio);');
+  // The sound effects (the Husk's roars) are armed first, outside the hold, so a bench page that holds the music's arm still loads them.
+  expect(main).toContain('armWhenReady(roars, audio);\n  return !(import.meta.env.DEV && benchArmHeld) && armWhenReady(pieces, audio);');
   const page = main.slice(main.indexOf('async function runBenchPage('), main.indexOf('\n}\n', main.indexOf('async function runBenchPage(')));
   expect(page.indexOf('benchArmHeld = bench.benchHoldsMusicArm(location.search);')).toBeGreaterThan(-1);
   expect(page.indexOf('benchArmHeld = bench.benchHoldsMusicArm(')).toBeLessThan(page.indexOf('startRun(bench.BENCH_SLOT'));

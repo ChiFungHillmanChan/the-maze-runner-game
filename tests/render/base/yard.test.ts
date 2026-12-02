@@ -6,7 +6,7 @@ import { PLACE_SLOTS, placeSpot } from '../../../src/people/places';
 import { jitter as baseJitter } from '../../../src/render/base';
 import { OAK } from '../../../src/render/base/materials';
 import { SLOTS, Solid, frameOf, type Slot } from '../../../src/render/base/solid';
-import { YARD_KINDS, addBedroll, addSeats, addYardThing, jitter, penGate } from '../../../src/render/base/yard';
+import { YARD_KINDS, addBedroll, addSeats, addYardThing, boardSheet, jitter, penGate } from '../../../src/render/base/yard';
 import { SEAT } from '../../../src/render/characters';
 
 // The yard's things (Task 7): the pen, the campfire ring, the board, the woodpile, the herb bed, the field frames, the
@@ -187,10 +187,55 @@ describe('the yard things', () => {
     expect(box.min.y).toBeGreaterThanOrEqual(-1e-9);
   });
 
-  test('the board is a plank on two posts with three papers; the woodpile stacks logs between two stakes, ends lighter', () => {
-    const board = thing(one('board')), bv = allVerts(board);
-    expect(Math.max(...bv.map((v) => v.y))).toBeGreaterThan(1.8);
-    expect(verts(meshOf(board, 'plaster')).length / 24).toBe(3); // three papers, each a box of 24 vertices
+  test('the board: oak posts under a shingled pent roof, a plank backing and a header board, a lantern hook; its papers are painted, not built', () => {
+    const p = one('board'), board = thing(p), inv = frameOf(p).invert();
+    const inFrame = (m: THREE.Mesh | undefined): THREE.Vector3[] => verts(m).map((v) => v.applyMatrix4(inv));
+    expect(meshOf(board, 'plaster')).toBeUndefined();
+    const wood = inFrame(meshOf(board, 'wood')), stone = meshOf(board, 'stone');
+    // Two posts, both reaching above the roof's underside.
+    for (const sx of [-1, 1]) expect(wood.some((v) => v.y > 2.6 && Math.abs(v.x - sx * 1.1) < 0.1), `post ${sx}`).toBe(true);
+    // The roof: wide, out over the front, and falling to it: its top is at the back (z < 0).
+    const roof = wood.filter((v) => v.y > 2.5);
+    expect(Math.max(...roof.map((v) => v.z))).toBeGreaterThanOrEqual(0.35);
+    expect(Math.max(...roof.map((v) => Math.abs(v.x)))).toBeGreaterThanOrEqual(1.3);
+    const top = wood.reduce((a, v) => (v.y > a.y ? v : a), wood[0]);
+    expect(top.z).toBeLessThan(0);
+    // The backing's face, 5 cm out, runs between the posts from the ledge to the header's top.
+    const face = wood.filter((v) => Math.abs(v.z - 0.05) < 1e-6);
+    expect(Math.min(...face.map((v) => v.x))).toBeCloseTo(-1.02, 6);
+    expect(Math.max(...face.map((v) => v.x))).toBeCloseTo(1.02, 6);
+    expect(Math.min(...face.map((v) => v.y))).toBeCloseTo(0.95, 6);
+    expect(Math.max(...face.map((v) => v.y))).toBeCloseTo(2.3, 6);
+    // The hook is iron in the stone slot, high and out in front: no lantern, no glass.
+    const iron = new THREE.Color(0x3a3c3e), sv = inFrame(stone), sc = colours(stone);
+    const hook = sv.filter((v, i) => v.y > 2.2 && Math.abs(sc[i].r - iron.r) < 1e-6 && Math.abs(sc[i].g - iron.g) < 1e-6 && Math.abs(sc[i].b - iron.b) < 1e-6);
+    expect(hook.length).toBeGreaterThan(0);
+    expect(Math.max(...hook.map((v) => v.z))).toBeGreaterThanOrEqual(0.25);
+    expect(meshOf(board, 'glass')).toBeUndefined();
+  });
+
+  test("the board's cap moulding stands at least 4 mm in front of both posts' faces, so none of them z-fight", () => {
+    const p = one('board'), inv = frameOf(p).invert();
+    const wood = verts(meshOf(thing(p), 'wood')).map((v) => v.applyMatrix4(inv));
+    const eps = 1e-6;
+    // The posts' feet (y = 0, outside the backing's width) and the moulding's end corners (x = 1.08, y 2.30-2.36) give each front.
+    const postFront = Math.max(...wood.filter((v) => Math.abs(v.y) < eps && Math.abs(v.x) > 1.0).map((v) => v.z));
+    const capFront = Math.max(...wood.filter((v) => v.y > 2.29 && v.y < 2.37 + eps && Math.abs(Math.abs(v.x) - 1.08) < eps).map((v) => v.z));
+    expect(postFront).toBeCloseTo(0.08, 6);
+    expect(capFront - postFront).toBeGreaterThanOrEqual(0.004);
+  });
+
+  test("the board's sheet lies 6 mm before its backing, inside the posts, header at the top", () => {
+    const inv = frameOf(one('board')).invert(), q = boardSheet().map((c) => new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(inv));
+    const want: readonly (readonly [number, number, number])[] = [[-1.02, 1.025, 0.056], [1.02, 1.025, 0.056], [1.02, 2.3, 0.056], [-1.02, 2.3, 0.056]];
+    q.forEach((v, i) => { expect([v.x, v.y, v.z].map((n) => Math.round(n * 1e6) / 1e6), `corner ${i}`).toEqual([...want[i]]); });
+    // Counter-clockwise from the front: its normal points out of the board.
+    const n = new THREE.Vector3().subVectors(q[1], q[0]).cross(new THREE.Vector3().subVectors(q[3], q[0]));
+    expect(n.z).toBeGreaterThan(0);
+    expect(Math.abs(n.x) + Math.abs(n.y)).toBeLessThan(1e-9);
+  });
+
+  test('the woodpile stacks logs between two stakes, ends lighter', () => {
     const pile = thing(one('woodpile')), pv = allVerts(pile);
     expect(Math.max(...pv.map((v) => v.y))).toBeGreaterThan(0.6);
     expect(Math.max(...pv.map((v) => v.y))).toBeLessThan(1.6);
@@ -229,18 +274,27 @@ describe('the yard things', () => {
   });
 
   // SP-4 (spec 5.2: "There is no cage."): the old hatch is the stores' landing, a stone-edged deck a wreck's crates are set
-  // down by. No headframe, no pulley, no dark mouth of a shaft.
-  test('the stores\' landing is a low stone curb round a deck of planks: nothing above the curb, no dark mouth (SP-4)', () => {
+  // down by. No headframe, no pulley, no dark mouth of a shaft. Its curb is main's dressed one (base detail part 3): blocks
+  // and an iron lip round the deck; main's headframe, winch, rope, bell and lamp are not drawn here.
+  test('the stores\' landing is a low dressed stone curb round a deck of planks: nothing above the curb, no dark mouth (SP-4)', () => {
     const p = one('cage'), s = thing(p), stone = meshOf(s, 'stone')!, wood = meshOf(s, 'wood')!;
     expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:stone', 'base:wood']);
     const o = new THREE.Vector3(p.x, 0, p.z), sv = verts(stone).map((v) => v.sub(o)), wv = verts(wood).map((v) => v.sub(o));
     // Nothing stands above the curb's 0.45 m: no post, no beam, no wheel. (A wreck's crates beside it stand 0.8 m.)
     expect(Math.max(...sv.map((v) => v.y))).toBeCloseTo(0.45, 6);
     expect(Math.max(...wv.map((v) => v.y))).toBeLessThan(0.45);
-    // The stone is the curb alone, 0.35 m wide round the footprint's edge, in the masonry's light tint: no dark mouth.
+    // The stone is the curb alone, 0.35 m wide round the footprint's edge: no dark mouth (main's mouth was near black).
     const half = p.w / 2;
     for (const v of sv) expect(Math.max(Math.abs(v.x), Math.abs(v.z))).toBeGreaterThanOrEqual(half - 0.35 - 1e-6);
-    expect(colours(stone).filter((c) => c.r + c.g + c.b < 1.5)).toHaveLength(0);
+    expect(colours(stone).filter((c) => c.r + c.g + c.b < 0.05)).toHaveLength(0);
+    // Main's dressed curb (part 3): its masonry in the light tints, and an iron lip flush with its top, none of it over the deck.
+    const iron = new THREE.Color(0x3a3c3e);
+    const lip = colours(stone).map((c, i) => [c, sv[i]] as const).filter(([c]) => Math.abs(c.r - iron.r) < 1e-6 && Math.abs(c.g - iron.g) < 1e-6);
+    expect(lip.length).toBeGreaterThan(0);
+    for (const [, v] of lip) {
+      expect(v.y).toBeGreaterThanOrEqual(0.42 - 1e-6);
+      expect(Math.max(Math.abs(v.x), Math.abs(v.z)), 'nothing overhangs the deck').toBeGreaterThanOrEqual(half - 0.35 - 1e-6);
+    }
     // The timber is the deck: planks from curb to curb, 2.3 m across each way, their top just under the stone's.
     const xs = wv.map((v) => v.x), zs = wv.map((v) => v.z), top = Math.max(...wv.map((v) => v.y));
     for (const [lo, hi] of [[Math.min(...xs), Math.max(...xs)], [Math.min(...zs), Math.max(...zs)]]) {
@@ -278,7 +332,7 @@ describe('the yard things', () => {
   test('each prop wears its own slots, so no prop leans on another for a material', () => {
     const slots = (s: Solid): string[] => s.meshes(mats).map((m) => m.name.replace('base:', '')).sort();
     const want: Record<string, string[]> = {
-      pen: ['plaster', 'stone', 'wood'], campfire: ['stone', 'wood'], board: ['plaster', 'wood'], woodpile: ['wood'],
+      pen: ['plaster', 'stone', 'wood'], campfire: ['stone', 'wood'], board: ['stone', 'wood'], woodpile: ['wood'],
       herbBed: ['plaster', 'wood'], field: ['wood'], cage: ['stone', 'wood'],
     };
     for (const p of BASE_PROPS.filter(isYard)) expect(slots(thing(p)), p.id).toEqual(want[p.kind]);
@@ -334,6 +388,7 @@ describe('the yard things', () => {
     for (const p of BASE_PROPS) if ((YARD_KINDS as readonly string[]).includes(p.kind)) addYardThing(s, p);
     addSeats(s);
     addBedroll(s);
+    // No glass: main's hatch lamp (part 3) is not drawn by the beta's landing.
     expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:plaster', 'base:stone', 'base:wood']);
     expect(s.triangles).toBeLessThan(30_000);
   });

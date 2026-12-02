@@ -9,6 +9,7 @@ import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, repairToday, stationSpot, stationWork, type StationId } from '../../src/people/duties';
+import { RUNNER_BOARD, dutyBoardWords, type DutyBoardWords } from '../../src/people/dutyBoard';
 import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
@@ -37,12 +38,15 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
   const scene = new THREE.Group();
   let journal = false;
+  /** The words the board was told to paint (DutyHost.boardWords). */
+  const painted: DutyBoardWords[] = [];
   const host: DutyHost = {
     seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), openBoard: (today) => void boards.push(today), audio: {
       footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
     },
     journalOpen: () => journal,
+    boardWords: (w) => void painted.push(w),
   };
   const sys = new DutySystem(host);
   const player = newPlayer(0);
@@ -101,10 +105,51 @@ function rig(day = 1, poses: NpcPose[] = []) {
   };
   /** Opens (true) or closes the journal, as the player's J would. */
   const setJournal = (open: boolean) => void (journal = open);
-  return { sys, people, toasts, boards, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
+  /** Moves the clock to day `d` (by day, at t 100), as a night's turning over would. */
+  const setDay = (d: number) => void (tp = { day: d, phase: 'day', t: 100 });
+  return { painted, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
+  test('nothing is told before the first step', () => {
+    const r = rig(1);
+    r.sys.draw();
+    expect(r.painted).toEqual([]);
+  });
+
+  test('the board is told its words once a day, and again only when they change', () => {
+    const r = rig(1);
+    for (let i = 0; i < 5; i++) r.frame({}, null);
+    expect(r.painted).toHaveLength(1);
+    expect(r.painted[0]).toEqual(dutyBoardWords(1, 'farmer', false));
+    r.setDay(2);
+    r.frame({}, null);
+    expect(r.painted).toHaveLength(2);
+    expect(r.painted[1].notice[0]).toBe('Day 2.');
+  });
+
+  // Main's E opened the board's papers with a toast; in the beta E opens the mission board (beta stage 04), which wins.
+  test("E at the board opens the mission board on the painted notice's line, with no toast, and paints nothing new", () => {
+    const r = rig(1);
+    r.frame({}, null);
+    const told = r.painted.length;
+    r.frame({ interact: true }, { kind: 'board' });
+    expect(r.boards).toEqual([r.painted[0].notice[1]]);
+    expect(r.boards[0]).toBe('Today: Farming with Bram.');
+    expect(r.toasts).toEqual([]);
+    r.frame({}, null);
+    expect(r.painted).toHaveLength(told); // knowing the duty changes nothing painted
+  });
+
+  test("a runner day's board says to run, painted and on the mission board alike", () => {
+    const r = rig(1);
+    r.sys.runsToday = (d) => d === 1;
+    r.frame({}, null);
+    r.frame({ interact: true }, { kind: 'board' });
+    expect(r.painted.at(-1)!.notice[1]).toBe(RUNNER_BOARD);
+    expect(r.boards).toEqual([RUNNER_BOARD]);
+  });
+
   test('the journal opened mid-task: the task waits, kept, with nothing offered or counted, and goes on once it closes', () => {
     const r = rig(1);
     r.stand('bed4');

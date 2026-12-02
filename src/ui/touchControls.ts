@@ -96,6 +96,7 @@ export class TouchSource implements TouchInput {
   poll(): TouchFrame {
     // Crouched, the stick creeps (P2-R20); the Use finger still down holds Use, and the Skip finger holds the skip.
     const frame = touchFrame(this.fingers.take(), this.taps, this.crouched, this.fingers.useHeld, this.fingers.skipHeld);
+    this.ring.classList.toggle('sprint', frame.sprint); // the ring lights while the stick sprints
     this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = this.taps.fire = false;
     return frame;
   }

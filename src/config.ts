@@ -210,11 +210,13 @@ export const CONFIG = {
 
   /**
    * Touch mode's controls. stickRadius: px from where the thumb landed to the stick's ring, which is full tilt; a push
-   * inside deadZone of it (a share of the radius) is still, and one at sprintAt or more that leans forward sprints.
+   * inside deadZone of it (a share of the radius) is still. A thumb out past the ring, at sprintPast of the radius or
+   * more and leaning forward, sprints once it has stayed out there sprintHold seconds without a break: a push to the
+   * ring itself only walks (the owner, 2026-12-01: full tilt sprinting on its own was not wanted).
    * lookScale: view turn per px of drag, as a multiple of the mouse's. stickZone: the share of the screen's width, from
    * the left, where a finger takes the stick; the rest looks.
    */
-  TOUCH: { stickRadius: 56, sprintAt: 0.95, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 },
+  TOUCH: { stickRadius: 56, sprintPast: 1.4, sprintHold: 1.5, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 },
 
   /**
    * Graphics tiers and the adaptive render scale. A tier sets the smoothing (MSAA, applied at once), the

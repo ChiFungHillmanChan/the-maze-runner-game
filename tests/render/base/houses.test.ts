@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { BASE_PROPS, SHELTER, shelterWalls, type BaseProp } from '../../../src/core/baseLayout';
 import {
-  BELL_PIVOT, DOOR_H, FLOWERS, HOUSE_KINDS, PARCHMENT, SIGN_GREEN, THRESHOLD, addHouse, chimneyTops, glassAware, type HouseKind,
+  BELL_PIVOT, DOOR_H, FLOWERS, HOUSE_KINDS, PARCHMENT, SIGN_GREEN, THRESHOLD, addHouse, chartSheet, chimneyTops, glassAware, type HouseKind,
 } from '../../../src/render/base/houses';
 import { baseMaterials } from '../../../src/render/base/materials';
 import { windowGlow } from '../../../src/render/base/pure/glow';
@@ -246,6 +246,21 @@ describe('the houses', () => {
     const middle = all(v).filter((q) => q.p.x > east - 0.01 && Math.abs(q.p.z) < 0.85 && q.p.y > 1.15 && q.p.y < 2.35);
     expect((v.glass ?? []).filter((q) => q.p.x > east - 0.01 && Math.abs(q.p.z) < 1)).toEqual([]);
     for (const q of middle) expect(q.p.x).toBeLessThanOrEqual(p.w / 2 + 1e-6);
+  });
+
+  test("the Chart House map's words lie 5 mm over its parchment", () => {
+    const p = first('chartHouse'), inv = frameOf(p).invert();
+    const q = chartSheet().map((c) => new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(inv));
+    const z = p.d / 2 - INSET + 0.095, round = (n: number): number => Math.round(n * 1e6) / 1e6;
+    const want: readonly (readonly [number, number])[] = [[1.65, 1.1], [3.55, 1.1], [3.55, 2.4], [1.65, 2.4]]; // BL, BR, TR, TL
+    q.forEach((v, i) => { expect([round(v.x), round(v.y), round(v.z)], `corner ${i}`).toEqual([...want[i], round(z)]); });
+    // Counter-clockwise from the front: its normal points out of the wall.
+    const n = new THREE.Vector3().subVectors(q[1], q[0]).cross(new THREE.Vector3().subVectors(q[3], q[0]));
+    expect(n.z).toBeGreaterThan(0);
+    expect(Math.abs(n.x) + Math.abs(n.y)).toBeLessThan(1e-9);
+    // The parchment's own face is the sheet's 5 mm under.
+    const v = vertsOf(p), face = Math.max(...(v.plaster ?? []).filter((c) => sameColour(c.c, PARCHMENT) && c.p.z > p.d / 2 - INSET + 0.05).map((c) => c.p.z));
+    expect(z - face).toBeCloseTo(0.005, 6);
   });
 
   test("the healer's sign hangs out by the door above head height, and flower boxes stand under the windows (P17)", () => {

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, groupOf } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
@@ -8,6 +8,7 @@ import {
   buildLine, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, sensitivityLabel,
   SETTINGS_TABS, slotLabel, titleEntries,
 } from '../../src/ui/menus';
+import { TitleReel } from '../../src/ui/titleReel';
 import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
 test('M8: the wording of the in-page confirms: Quit asks, a New Game over a save wants a second tap', () => {
@@ -143,7 +144,7 @@ test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons ins
       'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)', 'Raise / Lower', 'Delete']);
   const left = thumbs[0].action;
   expect(left).toMatch(/^Move/);
-  expect(left).toMatch(/edge of the ring to sprint/);
+  expect(left).toMatch(/push out past the ring and hold your thumb there a moment/);
   expect(thumbs[1].action).toMatch(/^Look around/);
   const pen = TOUCH_PEN_CONTROLS, panel = TOUCH_PANEL_CONTROLS;
   expect(pen.map((c) => c.keys)).toEqual(['Draw', 'Pen', 'Eraser', 'Undo', 'Clear (tap twice)', 'Done']);
@@ -202,7 +203,7 @@ class El {
   kids: El[] = [];
   parent: El | null = null;
   readonly attrs: Record<string, string> = {};
-  private readonly listeners = new Map<string, ((e: { preventDefault(): void; stopPropagation(): void }) => void)[]>();
+  private readonly listeners = new Map<string, ((e: { target: El; preventDefault(): void; stopPropagation(): void }) => void)[]>();
   constructor(readonly ownerDocument: unknown, readonly tag = 'div') {}
   readonly classList = {
     add: (c: string) => void (this.className = [...new Set([...this.className.split(' ').filter(Boolean), c])].join(' ')),
@@ -224,12 +225,12 @@ class El {
     this.kids = [];
     this.append(...cs);
   }
-  addEventListener(type: string, fn: (e: { preventDefault(): void; stopPropagation(): void }) => void): void {
+  addEventListener(type: string, fn: (e: { target: El; preventDefault(): void; stopPropagation(): void }) => void): void {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
   }
-  /** Fires `type` here, then up the tree. */
+  /** Fires `type` here, then up the tree, with this element as its target. */
   fire(type: string): void {
-    const e = { preventDefault() {}, stopPropagation() {} };
+    const e = { target: this as El, preventDefault() {}, stopPropagation() {} };
     for (let at: El | null = this; at; at = at.parent) for (const fn of at.listeners.get(type) ?? []) fn(e);
   }
   all(): El[] {
@@ -305,6 +306,19 @@ function title(slots: SlotState[]) {
     showing: (): string[] => ['title-menu', 'title-new', 'title-load'].filter((cls) => !pane(cls).hidden),
   };
 }
+
+test('a click on the title\'s picture, where nothing else is, pauses or plays the reel; one on the menu, a tile or the foot does not', () => {
+  const toggle = vi.spyOn(TitleReel.prototype, 'toggle');
+  const t = title([null, null, null]);
+  t.root.click(); // the layer's own ground, where the reel shows through
+  expect(toggle).toHaveBeenCalledTimes(1);
+  t.button(t.menu, 'Settings').click();
+  t.root.find((e) => e.has('title-tile')).click();
+  t.root.find((e) => e.has('title-foot')).click();
+  t.root.find((e) => e.has('menu-logo')).click();
+  expect(toggle).toHaveBeenCalledTimes(1);
+  toggle.mockRestore();
+});
 
 test("the title's name is the game's, in two lines: THE MAZE OF over FORGOTTEN NAMES, and read aloud as written", () => {
   expect(GAME_NAME).toBe('The Maze of Forgotten Names');

@@ -6,7 +6,7 @@ import { CONFIG } from '../../../src/config';
 import { N } from '../../../src/core/grid';
 import { SECTORS } from '../../../src/core/sectors';
 import { makeAware } from '../../../src/render/gfx/aware';
-import { MAZE_SETS, WALL_COURSE } from '../../../src/render/gfx/paint/mazeSets';
+import { MAZE_SETS, WALL_COURSE, WALL_GRID } from '../../../src/render/gfx/paint/mazeSets';
 import { setJob, setShape, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { setSpec } from '../../../src/render/gfx/paint/sets';
 import { PAINT_FLAT, paintShape, type PaintKey } from '../../../src/render/gfx/painters';
@@ -17,7 +17,7 @@ import { LAYOUT_GLSL, fixtureLayout, mazeLayout, wallDistance } from '../../../s
 import { createWorld } from '../../../src/core/world';
 import { stoneTint, type Rgb } from '../../../src/render/maze/pure/shade';
 import {
-  CANYON, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
+  CANYON, FAR, FAR_RELIEF, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
 } from '../../../src/render/maze/stone';
 import { plantGeo, rockGeo } from '../../../src/render/maze/shapes';
 import { skyAt } from '../../../src/render/sky';
@@ -28,6 +28,11 @@ const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s a
 const lt = layoutTexture(fixtureLayout().layout), M = mazeMaterials(new Surfaces('high', null), lt);
 /** LAYOUT_GLSL's wallDist as the JS port below follows it. */
 const WALL_DIST_SHA = '5fe97b12c274';
+/**
+ * The wall kinds' wallBlock as the JS port below follows it. Re-pinned in the final fix wave (was 5c124a4afc38): the copy
+ * along is counted in the course's own slid frame, so a block crossing the map's copy edge keeps one id.
+ */
+const WALL_BLOCK_SHA = 'bdcb2f55ac8a';
 const all = (): THREE.MeshStandardMaterial[] => [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf];
 
 describe('the patch', () => {
@@ -49,6 +54,7 @@ describe('the patch', () => {
     for (const k of keys) expect(k.startsWith('mz:')).toBe(true);
     expect(all().map((m) => m.customProgramCacheKey())).toEqual(keys);
     expect(mazeMaterials(new Surfaces('high', null), lt).wall.customProgramCacheKey()).toBe(M.wall.customProgramCacheKey());
+    // part 7 adds no option, so no program: the wall, riding and floor keys are pinned as they were.
     expect(M.wall.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
     expect(M.riding.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, ride: true, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
     expect(M.floor.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'floor', relief: 0.05 / 4, rough: [0.12, 0.95] }));
@@ -263,10 +269,10 @@ describe('the canyon', () => {
 
   test('the canyon writes into its own objects: no allocation as the sky changes', () => {
     const g = canyonAware(new THREE.Group());
-    const objs = [CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value];
+    const objs = [CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value, CANYON.uFarRelief.value];
     tellSky(g, skyAt({ day: 1, phase: 'dusk', t: 10 })); tell(g, LOW); tellSky(g, skyAt({ day: 1, phase: 'day', t: 300 })); tell(g, HIGH);
-    expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value]).toEqual(objs);
-    for (let i = 0; i < objs.length; i++) expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value][i]).toBe(objs[i]);
+    expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value, CANYON.uFarRelief.value]).toEqual(objs);
+    for (let i = 0; i < objs.length; i++) expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value, CANYON.uFarRelief.value][i]).toBe(objs[i]);
     expect(CANYON.uWallH.value).toBe(CONFIG.WALL_H);
   });
 
@@ -293,6 +299,526 @@ describe('the canyon', () => {
     // The Yard's moss is today's colour, held once, here: maze.ts kept a copy it never read, so no second copy can drift.
     expect(YARD_MOSS).toBe(0x4f6340);
     expect(readFileSync('src/render/maze.ts', 'utf8')).not.toMatch(/\bYARD_MOSS\b/);
+  });
+});
+
+describe('part 7: the far relief', () => {
+  /** Today's moss and water flatten: the far relief goes in before it, so moss and wet stone flatten it too. */
+  const FLATTEN = 'normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );';
+
+  test('Detail distance sets the far relief by uniform alone, Low included', () => {
+    const g = canyonAware(new THREE.Group()), text: string[] = [], keys: string[] = [];
+    const at = (v: typeof HIGH) => {
+      tell(g, v); text.push(compiled(M.wall).fragmentShader); keys.push(M.wall.customProgramCacheKey());
+      return CANYON.uFarRelief.value.toArray();
+    };
+    const { gain, ref } = FAR_RELIEF;
+    expect(at(LOW)).toEqual([gain, 3, 8, ref]); // Low has no parallax: the far relief is its only relief, from 3 m
+    expect(at({ ...HIGH, detail: 'medium' })).toEqual([gain, 5, 10, ref]);
+    expect(at(HIGH)).toEqual([gain, 7, 14, ref]);
+    // Low to High in play compiles nothing: the same text and key at every level.
+    expect(new Set(text).size).toBe(1); expect(new Set(keys).size).toBe(1);
+    expect(compiled(M.wall).uniforms.uFarRelief).toBe(CANYON.uFarRelief);
+  });
+
+  test('Low draws no block tone and no cracks, for its frame time: uFarDetail is a uniform, 0 on Low and 1 on Medium and High', () => {
+    const g = canyonAware(new THREE.Group()), text: string[] = [], keys: string[] = [];
+    const at = (v: typeof HIGH) => {
+      tell(g, v); text.push(compiled(M.wall).fragmentShader); keys.push(M.wall.customProgramCacheKey());
+      return CANYON.uFarDetail.value;
+    };
+    expect(at(LOW)).toBe(0);
+    expect(at({ ...HIGH, detail: 'medium' })).toBe(1);
+    expect(at(HIGH)).toBe(1);
+    expect(at(LOW)).toBe(0);
+    // one program: the same text and key at every level, so nothing compiles when Detail changes
+    expect(new Set(text).size).toBe(1); expect(new Set(keys).size).toBe(1);
+    // the uniform is the canyon's own, held by reference, on every wall kind, and declared wherever it is read
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor), M.piece(0x7a6248, 0, 1, false)]) {
+      expect(compiled(m).uniforms.uFarDetail, m.customProgramCacheKey()).toBe(CANYON.uFarDetail);
+      const f = compiled(m).fragmentShader;
+      expect(f.match(/uniform float uFarDetail;/g), m.customProgramCacheKey()).toHaveLength(1);
+      expect(f.indexOf('uniform float uFarDetail;')).toBeLessThan(f.indexOf('uFarDetail > 0.5'));
+      expect(f).toContain('if ( uFarDetail > 0.5 ) { // far tone');
+    }
+    // the block tone is one uniform branch (its texture read is in uniform control flow); the cracks a gated ternary
+    const f = compiled(M.wall).fragmentShader;
+    expect(f).toContain('if ( uFarDetail > 0.5 ) { // far tone');
+    expect(f).toContain('float crack = uFarDetail > 0.5 ? stoneCrack( vWPos, Nw, crackFw, crackHalo ) : 0.0;');
+    expect(f.match(/stoneCrack\( vWPos/g)).toHaveLength(1);
+    // the halo stays 0 when the cracks are skipped, so the crack moss line adds nothing
+    expect(f).toContain('float crackHalo = 0.0;');
+    // no kind that has no tone or crack mentions it
+    for (const m of [M.floor, M.rock, M.stones, M.tuft, M.leaf, M.plant]) expect(compiled(m).fragmentShader, m.customProgramCacheKey()).not.toContain('uFarDetail');
+  });
+
+  test('the far relief takes no sample of its own, on the wall kinds only', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor)]) {
+      const f = compiled(m).fragmentShader;
+      expect(f).toContain('stoneKeepNm( textureGrad( normalMap, pUv, gUx, gUy ) )');
+      // Both of normal_fragment_maps' #ifdef branches (object space, tangent space) are swapped; one is compiled, so one read
+      // runs. Every read of the normal map at pUv keeps its texel, and three's own read is gone (W1).
+      expect(f.match(/normalMap, pUv/g)).toHaveLength(2);
+      expect(f.match(/stoneKeepNm\( textureGrad\( normalMap, pUv, gUx, gUy \) \)/g)).toHaveLength(2);
+      expect(f).not.toContain('texture2D( normalMap, vNormalMapUv )');
+      expect(f).toContain('dFdx( stoneNm.a )'); expect(f).toContain('dFdy( stoneNm.a )');
+      expect(f).toContain('smoothstep( uFarRelief.y, uFarRelief.z,');
+      // Its derivatives run in uniform control flow (no if), and moss and water flatten it after.
+      const from = f.indexOf('// far relief (part 7)'), to = f.indexOf(FLATTEN);
+      expect(from).toBeGreaterThan(0);
+      const block = f.slice(from, to);
+      expect(block.length).toBeGreaterThan(0);
+      expect(block).not.toMatch(/\bif\s*\(/);
+    }
+    for (const m of [M.floor, M.rock, M.stones, M.tuft, M.leaf, M.plant]) {
+      const f = compiled(m).fragmentShader;
+      expect(f, m.customProgramCacheKey()).not.toContain('stoneNm'); expect(f, m.customProgramCacheKey()).not.toContain('uFarRelief');
+    }
+  });
+
+  test('the far normal never goes NaN: an exactly edge-on pixel, or no far relief there, keeps the normal', () => {
+    const GUARD = 'return k * abs( det ) > 0.0 ? normalize( abs( det ) * n - k * sign( det ) * ( hx * r1 + hy * r2 ) ) : n;';
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor)]) {
+      const f = compiled(m).fragmentShader, at = f.indexOf('vec3 stoneFarNormal(');
+      expect(at).toBeGreaterThan(0);
+      const body = f.slice(at, f.indexOf('\n}', at));
+      expect(body).toContain(GUARD);
+      expect(body.match(/\breturn\b/g)).toHaveLength(1);
+    }
+    // The return line ported (GLSL's normalize divides by the length, so 0 gives NaN): edge-on, det is 0.
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const unit = (v: THREE.Vector3) => v.clone().divideScalar(v.length());
+    const bend = (n: THREE.Vector3, sx: THREE.Vector3, sy: THREE.Vector3, hx: number, hy: number, k: number, guard: boolean) => {
+      const r1 = V(0, 0, 0).crossVectors(sy, n), r2 = V(0, 0, 0).crossVectors(n, sx), det = sx.dot(r1);
+      const b = n.clone().multiplyScalar(Math.abs(det)).sub(r1.clone().multiplyScalar(hx).add(r2.clone().multiplyScalar(hy)).multiplyScalar(k * Math.sign(det)));
+      return !guard || k * Math.abs(det) > 0 ? unit(b) : n;
+    };
+    const n = V(0, 0, 1), edgeOn = [n, V(1, 0, 0), V(0, 0, 1)] as const; // the screen's y step runs along the normal: det 0
+    expect(V(0, 0, 0).crossVectors(edgeOn[2], n).dot(edgeOn[1])).toBe(0);
+    expect(Number.isNaN(bend(...edgeOn, 0.02, 0.01, 1.6, false).x)).toBe(true); // what it was
+    expect(bend(...edgeOn, 0.02, 0.01, 1.6, true).toArray()).toEqual([0, 0, 1]);
+    expect(bend(n, V(1, 0, 0), V(0, 1, 0), 0.02, 0.01, 0, true)).toBe(n); // no far relief here: the normal as it came
+    const bent = bend(n, V(1, 0, 0), V(0, 1, 0), 0.02, 0.01, 1.6, true); // face on, with relief: bent, and a unit
+    expect(bent.length()).toBeCloseTo(1, 9); expect(bent.z).toBeLessThan(1); expect(bent.x).toBeLessThan(0);
+  });
+});
+
+describe('part 7: the far tone', () => {
+  const wallFs = (): string => compiled(M.wall).fragmentShader;
+  const toneOf = (f: string): string => f.slice(f.indexOf('// far tone (part 7)'), f.indexOf('// far tone end'));
+  const block = () => ({ dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0] as readonly number[], r: 0, j: 0 });
+  /** The wall's GLSL numbers wallBlock reads, and wallBlock ported line for line from it: [course, block, copy along (slid), copy up]. */
+  const wallGlsl = () => {
+    const f = wallFs();
+    const num = (name: string): number => Number(f.match(new RegExp(`const (?:float|int) ${name} = ([-0-9.e]+);`))![1]);
+    const arr = (name: string): number[] => {
+      const m = f.match(new RegExp(`const float ${name}\\[ (\\d+) \\] = float\\[ \\1 \\]\\( ([^)]*) \\);`))!;
+      const v = m[2].split(',').map(Number);
+      expect(v).toHaveLength(Number(m[1]));
+      return v;
+    };
+    const WM = num('WALL_M'), K = num('WALL_K'), YS = arr('WALL_YS'), OFF = arr('WALL_OFF'), XS = arr('WALL_XS');
+    const port = (u: number, v: number): [number, number, number, number] => {
+      const cy = Math.floor(v), my = (v - cy) * WM;
+      let r = 0; for (let i = 1; i < YS.length - 1; i++) if (my >= YS[i]) r = i;
+      const s = u * WM + OFF[r], cx = Math.floor(s / WM), xx = s - cx * WM;
+      let j = 0; for (let i = 1; i < K - 1; i++) if (xx >= XS[r * K + i]) j = i;
+      return [r, j, cx, cy];
+    };
+    return { WM, K, YS, OFF, XS, port };
+  };
+  /** A course's middle, in copies up the map, for course `r`. */
+  const courseMid = (YS: readonly number[], WM: number, r: number): number => (YS[r] + YS[r + 1]) / 2 / WM;
+
+  test('wallBlock, ported line for line from its GLSL, finds the block the wall painter laid', () => {
+    const f = wallFs(), at = f.indexOf('vec4 wallBlock( vec2 t ) {');
+    expect(at).toBeGreaterThan(0);
+    const body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    expect(createHash('sha1').update(body).digest('hex').slice(0, 12), 'wallBlock changed: port it again').toBe(WALL_BLOCK_SHA);
+    const { WM, K, YS, OFF, XS, port } = wallGlsl();
+    expect(WM).toBe(4); expect(YS).toHaveLength(8); expect(OFF).toHaveLength(7); expect(XS).toHaveLength(7 * K);
+    expect(K).toBe(Math.max(...WALL_GRID.rows.map((r) => r.xs.length)));
+    // the slides are WALL_GRID's own (one source): the GLSL and the painter cannot drift
+    expect(OFF).toEqual(WALL_GRID.rows.map((r) => r.off));
+    // a slot past a course's last block holds 10000, and so does the course's own end bound
+    WALL_GRID.rows.forEach((row, r) => { for (let i = row.xs.length - 1; i < K; i++) expect(XS[r * K + i]).toBe(10000); });
+    let seed = 5;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const c = block();
+    const rows = new Set<number>(), blocks = new Set<number>();
+    for (let i = 0; i < 20000; i++) {
+      const u = -40 + 80 * rand(), v = -40 + 80 * rand(), [r, j, cx, cy] = port(u, v), X = (u - Math.floor(u)) * 4;
+      WALL_GRID(X, (v - Math.floor(v)) * 4, c);
+      expect([c.r, c.j]).toEqual([r, j]);
+      // The painter lays X from the block at ( X + off ) mod M: the copy along is the map's, and one more where that wrapped.
+      expect([cx, cy]).toEqual([Math.floor(u) + (X + OFF[r] >= WM ? 1 : 0), Math.floor(v)]);
+      rows.add(r); blocks.add(r * K + j);
+    }
+    expect(rows.size).toBe(7);
+    expect(blocks.size).toBe(WALL_GRID.rows.reduce((n, row) => n + row.xs.length - 1, 0)); // every block is found
+  });
+
+  test('a block that crosses the map\'s copy edge keeps one id, in every course: its course\'s slid frame keys it', () => {
+    const { WM, YS, port } = wallGlsl(), c = block(), e = 1e-4;
+    for (let r = 0; r < 7; r++) {
+      const mid = courseMid(YS, WM, r);
+      // The painter's own block either side of the edge is one block (no joint within 0.4 mm of the edge) ...
+      WALL_GRID(WM * (1 - e), mid * WM, c);
+      const before = [c.r, c.j];
+      WALL_GRID(WM * e, mid * WM, c);
+      expect([c.r, c.j], `course ${r}`).toEqual(before);
+      for (const k of [-13, -5, -2, -1, 0, 1, 2, 3, 7, 20]) for (const cy of [-4, 0, 3]) {
+        const lo = port(k - e, cy + mid), hi = port(k + e, cy + mid);
+        // ... and it has one id, where the map's copy (floor( u ), the old key) gave it two: a seam down the block's middle.
+        expect(lo, `course ${r}, u ${k}`).toEqual(hi);
+        expect(lo[0]).toBe(r); expect(lo[3]).toBe(cy);
+        expect(Math.floor(k - e)).not.toBe(Math.floor(k + e));
+      }
+    }
+  });
+
+  test('along every course a block\'s id changes at a painted joint and nowhere else', () => {
+    const { WM, YS, port } = wallGlsl(), c = block(), step = 1 / 2048; // in copies: 2 mm
+    let changes = 0;
+    for (let r = 0; r < 7; r++) for (const cy of [-2, 1]) {
+      const mid = courseMid(YS, WM, r), v = cy + mid;
+      WALL_GRID(0, mid * WM, c); // u = -3: the map's copy starts
+      let prev = port(-3, v).join(), prevJ = c.j;
+      for (let i = 1; i <= 6 * 2048; i++) {
+        const u = -3 + i * step, id = port(u, v).join();
+        WALL_GRID((u - Math.floor(u)) * WM, mid * WM, c);
+        // the painter's block changed between the two samples exactly when the id did
+        expect(id !== prev, `course ${r}, u ${u}`).toBe(c.j !== prevJ);
+        if (id !== prev) { expect(c.dx0, `course ${r}, u ${u}`).toBeLessThan(step * WM + 1e-9); changes++; }
+        prev = id; prevJ = c.j;
+      }
+    }
+    expect(changes).toBeGreaterThan(14 * 6 * 2); // at least the blocks' two a copy, in each course and copy walked
+  });
+
+  test('a course\'s darker run ends at a joint: it counts its own blocks\' slid copies, FAR.courseRun metres of them', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550)]) {
+      const tone = toneOf(compiled(m).fragmentShader);
+      expect(tone).toContain('float hC = stoneHash( vec4( blk.w, blk.x, floor( blk.z / ( FAR_COURSE_RUN / WALL_M ) ), plane + 0.5 ) );');
+      expect(tone).not.toMatch(/\balong\b/); // not the world's metres, which end a run mid-block
+    }
+    const { WM, YS, OFF, port } = wallGlsl(), c = block(), per = FAR.courseRun / WM, step = 1 / 2048;
+    expect(Number.isInteger(per)).toBe(true); // a run is a whole number of copies: 12 m is 3
+    for (let r = 0; r < 7; r++) {
+      const mid = courseMid(YS, WM, r), run = (u: number): number => Math.floor(port(u, mid)[2] / per);
+      const ends: number[] = [];
+      let prev = run(-10);
+      for (let i = 1; i <= 20 * 2048; i++) {
+        const u = -10 + i * step, now = run(u);
+        if (now === prev) continue;
+        // the run changes where a block begins: the painter's block here starts within this step
+        WALL_GRID((u - Math.floor(u)) * WM, mid * WM, c);
+        expect(c.dx0, `course ${r}, u ${u}`).toBeLessThan(step * WM + 1e-9);
+        ends.push(u); prev = now;
+      }
+      // every run is FAR.courseRun metres long, and its ends sit at the course's slid joint, u M + off = 12 k
+      expect(ends.length, `course ${r}`).toBeGreaterThanOrEqual(6);
+      for (let i = 1; i < ends.length; i++) expect(ends[i] - ends[i - 1]).toBeCloseTo(per, 2);
+      for (const u of ends) {
+        const at = (u * WM + OFF[r]) / FAR.courseRun;
+        expect(at - Math.floor(at), `course ${r}, u ${u}`).toBeLessThan(step * WM / FAR.courseRun + 1e-9);
+      }
+    }
+  });
+
+  test('the far tone rides on the stone\'s own UV and place, on the wall kinds only (M3)', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550)]) {
+      const f = compiled(m).fragmentShader, a = f.indexOf('// far tone (part 7)'), b = f.indexOf('// far tone end');
+      expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a);
+      const tone = f.slice(a, b);
+      // The block is found at the albedo's UV, the parallax's pUv, so a joint's sunken side keeps its own block's tone.
+      // pUv is the map's UV, written only by the parallax (whose view ray reads the camera's direction, as the albedo's
+      // does), so on a riding kind it rides with the wall's own UVs (M3).
+      expect(tone).toContain('vec4 blk = wallBlock( pUv );');
+      expect(tone).not.toContain('vMapUv');
+      expect(f).toContain('textureGrad( map, pUv, gUx, gUy )');
+      expect(f.match(/\bpUv\s*=(?!=)[^;]*;/g)).toEqual([
+        'pUv = vMapUv;', 'pUv = vec2( 0.0 );',
+        'pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );',
+      ]);
+      expect(f.indexOf('vec2 pUv = vMapUv;')).toBeLessThan(a);
+      expect(tone).toContain('texture2D( tDetail, q / FAR_PATCH');
+      expect(tone).not.toContain('vWPos');
+      // a fixed wall's two sides part by their plane; a riding piece's both round to 0, and the comment says so
+      expect(tone).toContain('float plane = floor( dot( STONE_P, Nw ) + 0.5 ); // parts a fixed wall\'s two sides; a riding piece\'s');
+      // the wall's stone keeps its one patch read: today's three reads of tDetail and the streak's two, plus the tone's one
+      expect(f.match(/texture2D\( tDetail,/g)!.length).toBe(
+        compiled(M.stones).fragmentShader.match(/texture2D\( tDetail,/g)!.length + 1);
+    }
+    for (const m of [M.floor, M.rock, M.stones]) expect(compiled(m).fragmentShader).not.toContain('wallBlock(');
+    const plane = (d: number): number => Math.floor(d + 0.5), half = CONFIG.WALL_T / 2;
+    expect(plane(half)).toBe(0); // a riding piece's sides: each half a wall out along its own normal, so both 0
+    for (let k = -12; k <= 12; k++) { // a fixed wall stands on a cell's edge, k CELL + CELL / 2, its sides half a wall either way
+      const c = k * CONFIG.CELL + CONFIG.CELL / 2;
+      expect(plane(c + half), `wall at ${c}`).not.toBe(plane(-(c - half)));
+    }
+  });
+
+  test('the far numbers in the GLSL are FAR\'s', () => {
+    const f = wallFs(), glf = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
+    const list = (v: readonly number[]): string => v.map(glf).join(', ');
+    const floats: [string, keyof typeof FAR][] = [
+      ['BLOCK', 'block'], ['COURSE', 'course'], ['COURSE_SHARE', 'courseShare'], ['COURSE_RUN', 'courseRun'],
+      ['SWAP_SHARE', 'swapShare'], ['PATCH', 'patch'], ['PALE', 'pale'], ['DARK', 'dark'],
+      ['NEAR', 'near'], ['FULL', 'full'], ['STREAK_LONG', 'streakLong'], ['STREAK_MORE', 'streakMore'], ['STREAK_DARK', 'streakDark'],
+      ['GRIME', 'grime'], ['DAMP', 'damp'], ['MOSS', 'moss'],
+      ['CRACK_X', 'crackX'], ['CRACK_SLANT', 'crackSlant'], ['CRACK_WANDER', 'crackWander'], ['CRACK_STEP', 'crackStep'], ['CRACK_W', 'crackW'],
+      ['CRACK_HALO', 'crackHalo'], ['CRACK_DARK', 'crackDark'], ['CRACK_STAIN', 'crackStain'], ['CRACK_MOSS', 'crackMoss'],
+    ];
+    for (const [k, key] of floats) expect(f, k).toContain(`const float FAR_${k} = ${glf(FAR[key] as number)};`);
+    // Each form by name (W4): the swapped stone's tone a vec3, the cracks' count a loop's bound (int), their shares an array,
+    // their tops' and lengths' ranges vec2s.
+    expect(f).toContain(`const vec3 FAR_SWAP_TONE = vec3( ${list(FAR.swapTone)} );`);
+    expect(f).toContain(`const int FAR_CRACKS = ${FAR.cracks};`);
+    expect(f).toContain(`const float FAR_CRACK_SHARE[ ${FAR.cracks} ] = float[ ${FAR.cracks} ]( ${list(FAR.crackShare)} );`);
+    expect(f).toContain(`const vec2 FAR_CRACK_TOP = vec2( ${list(FAR.crackTop)} );`);
+    expect(f).toContain(`const vec2 FAR_CRACK_LEN = vec2( ${list(FAR.crackLen)} );`);
+    // every key is named above, once
+    const named = [...floats.map(([, key]) => key), 'swapTone', 'cracks', 'crackShare', 'crackTop', 'crackLen'];
+    expect([...named].sort()).toEqual(Object.keys(FAR).sort());
+    expect(FAR.crackShare).toHaveLength(FAR.cracks);
+    expect(FAR).toEqual({
+      block: 0.14, course: 0.1, courseShare: 0.15, courseRun: 12, swapShare: 0.05, swapTone: [1.14, 1.08, 0.97], patch: 37, pale: 0.12, dark: 0.1,
+      near: 12, full: 45, streakLong: 0.6, streakMore: 0.08, streakDark: 0.15, grime: 0.1, damp: 0.1, moss: 0.45,
+      cracks: 3, crackShare: [0.75, 0.45, 0.2], crackTop: [10, 29], crackLen: [5, 15], crackX: 1.2, crackSlant: 0.12, crackWander: 0.18,
+      crackStep: 1.4, crackW: 0.012, crackHalo: 0.12, crackDark: 0.75, crackStain: 0.25, crackMoss: 0.6,
+    });
+    expect(Object.isFrozen(FAR)).toBe(true);
+    for (const v of Object.values(FAR)) if (typeof v !== 'number') expect(Object.isFrozen(v)).toBe(true);
+    // the stones (weathered as a wall, no far detail) declare them too, so the one stoneFar line compiles in every wall kind
+    expect(compiled(M.stones).fragmentShader).toContain(`const float FAR_NEAR = ${glf(FAR.near)};`);
+  });
+
+  test('stoneHash has no sine, and the stones keep today\'s weathering text', () => {
+    const f = wallFs(), at = f.indexOf('float stoneHash( vec4 p ) {'), body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    expect(at).toBeGreaterThan(0);
+    expect(body).not.toMatch(/\bsin\b|\bcos\b/);
+    expect(body).toContain('fract( p * vec4( 0.1031, 0.1030, 0.0973, 0.1099 ) )');
+    // the wall kinds' pars sit in order: the globals, the hash, the block finder
+    expect(f.indexOf('vec3 stoneMoss = vec3( 0.0 );')).toBeLessThan(at);
+    expect(at).toBeLessThan(f.indexOf('vec4 wallBlock( vec2 t ) {'));
+    for (const m of [M.floor, M.rock, M.stones]) expect(compiled(m).fragmentShader).not.toContain('stoneHash');
+  });
+});
+
+describe('part 7: the weathering from afar, and the cracks', () => {
+  /** A kind's weathering: its text from the stone's tint to the Yard's sky. */
+  const weathering = (f: string): string => {
+    const a = f.indexOf('vec3 stoneTintC = diffuse;'), b = f.indexOf('skyVis = mix( skyVis, 1.0, stoneOpen );');
+    expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a);
+    return f.slice(a, b);
+  };
+  /** Today's streak, grime and damp lines, which the wall kinds make bolder from afar and on the Yard. */
+  const TODAY = [
+    'float sLen = mix( 5.0, 40.0, sCol * sCol );',
+    'float streak = smoothstep( 0.5, 0.72, sN ) * exp( - max( uWallH - y, 0.0 ) / sLen ) * side;',
+    'col *= 1.0 - 0.5 * streak;',
+    'col *= 1.0 - 0.32 * smoothstep( uWallH - 2.8, uWallH - 0.25, y ) * side;',
+    'col *= mix( 1.0, 0.52, damp );',
+  ];
+  const BOLDER = [
+    'float sLen = mix( 5.0, 40.0, sCol * sCol ) * ( 1.0 + FAR_STREAK_LONG * stoneOpen );',
+    'float more = FAR_STREAK_MORE * max( stoneOpen, stoneFar );',
+    'float streak = smoothstep( 0.5 - more, 0.72 - more, sN ) * exp( - max( uWallH - y, 0.0 ) / sLen ) * side;',
+    'col *= 1.0 - ( 0.5 + FAR_STREAK_DARK * stoneFar ) * streak;',
+    'col *= 1.0 - ( 0.32 + FAR_GRIME * stoneFar ) * smoothstep( uWallH - 2.8, uWallH - 0.25, y ) * side;',
+    'col *= mix( 1.0, 0.52 - FAR_DAMP * stoneFar, damp );',
+    'm += FAR_MOSS * stoneFar * ( 1.0 - smoothstep( 0.2, 1.2 + 1.5 * dB.g, y ) ) * smoothstep( 0.35, 0.6, dB.g );',
+  ];
+  const STONE_FAR = 'stoneFar = smoothstep( FAR_NEAR, FAR_FULL, length( vWPos - cameraPosition ) );';
+  const CLAMP = 'm = clamp( m, 0.0, 1.0 );';
+  const CRACK_FW = 'float crackFw = max( fwidth( abs( Nw.z ) > abs( Nw.x ) ? vWPos.x : vWPos.z ), 1e-4 );';
+  /** stoneCrack's lines for a crack's place and its halo, as the JS port below follows them. */
+  const CRACK_SLANT = 'float slant = FAR_CRACK_SLANT * ( 2.0 * fract( h * 97.0 ) - 1.0 );';
+  const CRACK_ROOM = 'float run = slant * len, room = 0.5 * LAYOUT_CELL - FAR_CRACK_WANDER - FAR_CRACK_HALO;';
+  const CRACK_X0 = 'float x0 = clamp( FAR_CRACK_X * ( 2.0 * fract( h * 89.0 ) - 1.0 ), - room - min( run, 0.0 ), room - max( run, 0.0 ) );';
+  const CRACK_PATH = 'float path = x0 + slant * ( top - P.y ) + FAR_CRACK_WANDER * ( 2.0 * stoneCrackNoise( P.y / FAR_CRACK_STEP + 37.0 * h ) - 1.0 );';
+  const CRACK_TAPER = 'float taper = sin( PI * s ), w = FAR_CRACK_W * taper, hw = FAR_CRACK_HALO * ( 0.4 + 0.6 * taper ), d = abs( a - path );';
+  const CRACK_CORE = 'core = max( core, ( 1.0 - smoothstep( 0.0, max( w, fw ), d ) ) * min( 1.0, w / fw ) );';
+  const CRACK_ENDS = 'float ends = smoothstep( 0.0, 0.08, s ) * ( 1.0 - smoothstep( 0.92, 1.0, s ) );';
+  const CRACK_HALO = 'halo = max( halo, ( 1.0 - smoothstep( 0.0, max( hw, fw ), d ) ) * min( 1.0, hw / fw ) * ends );';
+
+  test('near and off the Yard the weathering is today\'s: each bolder term is nothing at stoneFar 0 and stoneOpen 0', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor)]) {
+      const f = compiled(m).fragmentShader, w = weathering(f);
+      expect(f).toContain(STONE_FAR);
+      expect(f.indexOf(STONE_FAR)).toBeLessThan(f.indexOf('vec3 stoneTintC = diffuse;')); // set before the weathering reads it
+      for (const line of BOLDER) expect(w, line).toContain(line);
+      for (const line of TODAY) expect(w, line).not.toContain(line);
+      // `more` just before the streak; the far moss after today's three moss lines, before the clamp
+      expect(w).toContain(`${BOLDER[1]}\n  ${BOLDER[2]}`);
+      expect(w.indexOf('m += max( up, 0.0 ) * smoothstep( 0.45, 0.72, dB.g ) * 0.85;')).toBeLessThan(w.indexOf(BOLDER[6]));
+      expect(w.indexOf(BOLDER[6])).toBeLessThan(w.indexOf(CLAMP));
+      // Each bolder term is a FAR number times stoneFar, stoneOpen or the larger: at 0 and 0 it is nothing, so today's
+      // number is left (look C).
+      const terms = w.match(/FAR_(?:STREAK_LONG|STREAK_MORE|STREAK_DARK|GRIME|DAMP|MOSS)\b[^;]*/g)!;
+      expect(terms).toHaveLength(6);
+      for (const t of terms) expect(t, t).toMatch(/^FAR_[A-Z_]+ \* (stoneFar|stoneOpen|max\( stoneOpen, stoneFar \))/);
+      expect(w.match(/\bmore\b/g)).toHaveLength(3); // made once, read only by the streak's two edges
+      // A moving wall carries its stone (M3): its weathering reads no world place; the camera's distance comes in by stoneFar.
+      if (m === M.riding) expect(w).not.toContain('vWPos');
+    }
+    // The near-detail stones keep today's look (W2): today's lines word for word, and no bolder term in their weathering.
+    const s = weathering(compiled(M.stones).fragmentShader);
+    for (const line of TODAY) expect(s, line).toContain(line);
+    expect(s).not.toContain('FAR_STREAK_MORE'); expect(s).not.toContain('FAR_MOSS');
+    expect(s).not.toMatch(/FAR_|stoneFar|crack/);
+    // stoneFar 0 nearer than FAR.near; every stone kind has it and the front cell, as globals
+    expect(FAR.near).toBeGreaterThan(0); expect(FAR.full).toBeGreaterThan(FAR.near);
+    for (const m of all()) {
+      const f = compiled(m).fragmentShader;
+      expect(f, m.customProgramCacheKey()).toContain('float stoneFar = 0.0;\nvec4 stoneCell = vec4( 0.0 );');
+    }
+    for (const m of [M.floor, M.rock, M.tuft, M.leaf, M.plant]) expect(compiled(m).fragmentShader).not.toContain(STONE_FAR);
+  });
+
+  test('cracks are placed by the layout\'s seed on walls that never move; none on a bare face, a top, or a wall that moves (M3)', () => {
+    const f = compiled(M.wall).fragmentShader;
+    for (const pin of ['float stoneCrack(', 'stoneCell = sCell;', 'floor( stoneCell.b * 255.0 + 0.5 )', 'float bare = layoutHas( floor( stoneCell.r * 255.0 + 0.5 ), bit * 16.0 );']) {
+      expect(f, pin).toContain(pin);
+    }
+    // the front cell is sCell's, kept inside its block
+    const cellAt = f.indexOf('vec4 sCell = mazeCell(');
+    expect(f.indexOf('stoneCell = sCell;')).toBeGreaterThan(cellAt);
+    expect(f.indexOf('stoneCell = sCell;')).toBeLessThan(f.indexOf('}', cellAt));
+    // The pixel's width along the face is taken at the top of the weathering's block, in uniform control flow: inside main
+    // and the block alone, before any branch, and before the first crack is drawn.
+    expect(f).toContain(CRACK_FW);
+    const fwAt = f.indexOf(CRACK_FW), blockAt = f.indexOf('{\n  float y = STONE_P.y;');
+    expect(fwAt).toBeLessThan(f.indexOf('stoneCrack( vWPos'));
+    expect(fwAt).toBeLessThan(f.indexOf('uFarDetail > 0.5')); // before the far tone's branch too
+    expect(blockAt).toBeGreaterThan(0);
+    expect(f.slice(blockAt + 1, fwAt)).not.toMatch(/\bif\b|\bfor\b|\bwhile\b|[{}]/);
+    const fromMain = f.slice(f.indexOf('void main() {'), fwAt);
+    expect(fromMain.split('{').length - fromMain.split('}').length).toBe(2);
+    // right after the far tone, the crack darkens the stone and its halo stains it; its moss before the clamp
+    expect(f).toContain('} // far tone end\n  float crackHalo = 0.0; float crack = uFarDetail > 0.5 ? stoneCrack( vWPos, Nw, crackFw, crackHalo ) : 0.0;\n  col *= 1.0 - FAR_CRACK_DARK * crack;\n  col *= 1.0 - FAR_CRACK_STAIN * crackHalo;');
+    expect(f).toContain(`m += FAR_CRACK_MOSS * crackHalo * smoothstep( 0.3, 0.6, dB.g + 0.25 );\n  ${CLAMP}`);
+    expect(f.indexOf('m += FAR_CRACK_MOSS * crackHalo')).toBeLessThan(f.indexOf(CLAMP));
+    // stoneCrack reads no texture and takes no derivative; it comes after the layout's GLSL and the far tone's helpers (W3)
+    const at = f.indexOf('float stoneCrack('), body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    expect(body).not.toMatch(/texture|dFd[xy]|fwidth/);
+    expect(f.indexOf('vec4 stoneCell = vec4( 0.0 );')).toBeLessThan(f.indexOf('float stoneHash( vec4 p ) {'));
+    expect(f.indexOf('float stoneHash( vec4 p ) {')).toBeLessThan(f.indexOf('vec4 wallBlock( vec2 t ) {'));
+    expect(f.indexOf('vec4 wallBlock( vec2 t ) {')).toBeLessThan(at);
+    expect(f.indexOf('float layoutHas(')).toBeLessThan(at);
+    // the face: along x when it looks along z; its front cell as sCell's; the side its wall stands on as the plinth's pull
+    expect(body).toContain('bool alongX = abs( N.z ) > abs( N.x );');
+    expect(body).toContain('vec2 g = layoutGrid( P.xz + N.xz * 0.1 );');
+    expect(body).toContain('float bit = alongX ? ( N.z > 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S ) : ( N.x > 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E );');
+    // none on a face the layout keeps bare, or on a top
+    expect(body).toContain('if ( bare > 0.5 || abs( N.y ) > 0.5 ) return 0.0;');
+    // each crack's draws: the cell's own byte (the seed's), the side, the crack, the cell's place
+    expect(body).toContain('for ( int i = 0; i < FAR_CRACKS; i ++ ) {');
+    expect(body).toContain('float h = stoneHash( vec4( floor( stoneCell.b * 255.0 + 0.5 ), bit, float( i ), g.x + 157.0 * g.y ) );');
+    expect(body).toContain('if ( h >= FAR_CRACK_SHARE[ i ] ) continue;');
+    // its middle held so its whole run stays on its cell's face (the slant drawn first), and its path
+    for (const pin of [CRACK_SLANT, CRACK_ROOM, CRACK_X0, CRACK_PATH]) expect(body, pin).toContain(pin);
+    expect(body.indexOf(CRACK_SLANT)).toBeLessThan(body.indexOf(CRACK_ROOM));
+    expect(body.indexOf(CRACK_ROOM)).toBeLessThan(body.indexOf(CRACK_X0));
+    expect(body.indexOf(CRACK_X0)).toBeLessThan(body.indexOf(CRACK_PATH));
+    // thin at both ends, at least a pixel wide at its true share of darkness; its halo the widest at its middle, faded out
+    // at both ends, and at its true share far off as the core is
+    for (const pin of [CRACK_TAPER, CRACK_CORE, CRACK_ENDS, CRACK_HALO]) expect(body, pin).toContain(pin);
+    expect(body).not.toMatch(/smoothstep\( 1\.0,/); // GLSL leaves smoothstep with edge0 >= edge1 undefined
+    // Walls that never move: the fixed walls, the exit's doorway, a plaque. Not a wall that moves (it leaves its cells
+    // behind), a gate, the floor, the rubble or the near-detail stones.
+    for (const m of [M.wall, M.staticWall(SECTORS[2].wallColor), M.piece(0x7a6248, 0, 1, false)]) expect(compiled(m).fragmentShader).toContain('float stoneCrack(');
+    for (const m of [M.riding, M.piece(0x5a5550), M.floor, M.rock, M.stones]) {
+      const g = compiled(m).fragmentShader;
+      expect(g, m.customProgramCacheKey()).not.toContain('stoneCrack'); expect(g, m.customProgramCacheKey()).not.toContain('crackFw');
+    }
+  });
+
+  /** GLSL's smoothstep. */
+  const smooth = (e0: number, e1: number, x: number): number => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  test('a crack stays on its own cell\'s face: its run, wander and halo inside ±LAYOUT_CELL / 2, so no cell\'s edge cuts it', () => {
+    const f = compiled(M.wall).fragmentShader, at = f.indexOf('float stoneCrack('), body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    for (const pin of [CRACK_SLANT, CRACK_ROOM, CRACK_X0, CRACK_PATH, CRACK_TAPER]) expect(body, pin).toContain(pin); // what the port follows
+    expect(f).toContain('mix( stoneHash( vec4( i, 5.0, 3.0, 1.0 ) ), stoneHash( vec4( i + 1.0, 5.0, 3.0, 1.0 ) ), smoothstep( 0.0, 1.0, t - i ) );');
+    const CELL = Number(LAYOUT_GLSL.match(/const float LAYOUT_CELL = ([-0-9.e]+);/)![1]), half = CELL / 2;
+    expect(CELL).toBe(CONFIG.CELL);
+    // The clamp's range is never empty: the longest, most slanted run fits between the margins. The core lies in the halo.
+    expect(FAR.crackSlant * FAR.crackLen[1]).toBeLessThan(2 * (half - FAR.crackWander - FAR.crackHalo));
+    expect(FAR.crackW).toBeLessThanOrEqual(FAR.crackHalo * 0.4);
+    // The draw, ported from the GLSL in float32 (stoneHash and stoneCrackNoise as written), over random cell bytes, sides,
+    // cracks and cells (any run's seed): every crack's path, its wander and its halo's half-width stay within ±half.
+    const f32 = Math.fround, fract = (x: number): number => f32(x - Math.floor(x));
+    const hash = (x: number, y: number, z: number, w: number): number => {
+      let a = fract(f32(x * 0.1031)), b = fract(f32(y * 0.1030)), c = fract(f32(z * 0.0973)), e = fract(f32(w * 0.1099));
+      const dot = f32(a * f32(e + 33.33) + b * f32(c + 33.33) + c * f32(a + 33.33) + e * f32(b + 33.33)); // dot( p, p.wzxy + 33.33 )
+      a = f32(a + dot); b = f32(b + dot); c = f32(c + dot); e = f32(e + dot);
+      return fract(f32(f32(a + b) * f32(c + e)));
+    };
+    const noise = (t: number): number => {
+      const i = Math.floor(t);
+      const lo = hash(i, 5, 3, 1), hi = hash(i + 1, 5, 3, 1);
+      return lo + (hi - lo) * smooth(0, 1, t - i);
+    };
+    const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+    let seed = 11;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    let cracks = 0, worst = 0, cut = 0, x0Lo = 0, x0Hi = 0;
+    for (let k = 0; k < 4000; k++) {
+      const own = Math.floor(rand() * 256), bit = [1, 2, 4, 8][Math.floor(rand() * 4)], i = Math.floor(rand() * FAR.cracks);
+      const gx = Math.floor(rand() * N), gy = Math.floor(rand() * N);
+      const h = hash(own, bit, i, gx + 157 * gy);
+      if (h >= FAR.crackShare[i]) continue;
+      cracks++;
+      const top = mix(FAR.crackTop[0], FAR.crackTop[1], fract(h * 53)), len = mix(FAR.crackLen[0], FAR.crackLen[1], fract(h * 71));
+      const slant = FAR.crackSlant * (2 * fract(h * 97) - 1);
+      const run = slant * len, room = 0.5 * CELL - FAR.crackWander - FAR.crackHalo;
+      const drawn = FAR.crackX * (2 * fract(h * 89) - 1), x0 = Math.min(Math.max(drawn, -room - Math.min(run, 0)), room - Math.max(run, 0));
+      x0Lo = Math.min(x0Lo, x0); x0Hi = Math.max(x0Hi, x0);
+      let left = false;
+      for (let y = top - len; y <= top; y += 0.05) {
+        const s = (top - y) / len, wander = FAR.crackWander * (2 * noise(y / FAR.crackStep + 37 * h) - 1);
+        const hw = FAR.crackHalo * (0.4 + 0.6 * Math.sin(Math.PI * s));
+        worst = Math.max(worst, Math.abs(x0 + slant * (top - y) + wander) + hw);
+        if (Math.abs(drawn + slant * (top - y) + wander) + hw > half) left = true; // as it was drawn before the clamp
+      }
+      if (left) cut++;
+    }
+    expect(cracks).toBeGreaterThan(1000);
+    expect(worst).toBeLessThanOrEqual(half + 1e-6);
+    // the clamp holds a crack near the edge, no further in (the halo is narrowest at the run's ends, where it drifts most)
+    expect(worst).toBeGreaterThan(half - 0.2);
+    expect(cut).toBeGreaterThan(0); // unclamped, some cracks did leave their cell (the cut the clamp prevents)
+    expect(x0Lo).toBeLessThan(-1); expect(x0Hi).toBeGreaterThan(1); // the cracks still spread across the face
+  });
+
+  test('a crack\'s halo fades out at both its ends, and far off keeps its true share, as the core does', () => {
+    const f = compiled(M.wall).fragmentShader;
+    expect(f).toContain(CRACK_ENDS); expect(f).toContain(CRACK_HALO);
+    // CRACK_ENDS and CRACK_HALO, as written
+    const ends = (s: number): number => smooth(0, 0.08, s) * (1 - smooth(0.92, 1, s));
+    const halo = (d: number, hw: number, fw: number, s: number): number => (1 - smooth(0, Math.max(hw, fw), d)) * Math.min(1, hw / fw) * ends(s);
+    expect(ends(0)).toBe(0); expect(ends(1)).toBe(0);
+    for (const s of [0.08, 0.3, 0.5, 0.92]) expect(ends(s)).toBe(1);
+    for (const s of [0.04, 0.96]) expect(ends(s)).toBeCloseTo(0.5, 6);
+    // Its strength summed across the crack is its true half-width's at any pixel size: far off it thins, it is not widened
+    // to a pixel at full stain and moss. It stays in 0..1.
+    for (const hw of [FAR.crackHalo * 0.4, FAR.crackHalo]) {
+      for (const fw of [1e-3, 0.01, 0.05, hw, 0.3, 1]) {
+        const span = Math.max(hw, fw), n = 4000;
+        let sum = 0;
+        for (let k = 0; k < n; k++) sum += (halo(((k + 0.5) / n) * span, hw, fw, 0.5) * span) / n;
+        expect(sum / (hw / 2), `hw ${hw} fw ${fw}`).toBeCloseTo(1, 3);
+        for (let k = 0; k <= 20; k++) {
+          const v = halo((k / 20) * span, hw, fw, 0.5);
+          expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1);
+        }
+      }
+    }
   });
 });
 

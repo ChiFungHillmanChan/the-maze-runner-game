@@ -5,7 +5,8 @@ import { isPermanentWall } from '../../../src/core/placements';
 import { isYard, sectorOfCell } from '../../../src/core/sectors';
 import { createWorld } from '../../../src/core/world';
 import {
-  BURROW_CLEAR, IVY_REACH, IVY_STEPS, WALL_BITS, LAYOUT_GLSL, bareOn, burrowOn, fixtureLayout, ivyOn, ivyReach, mazeLayout, wallDistance, wallOn, zoneOf,
+  BURROW_CLEAR, FACE_SALT, IVY_REACH, IVY_STEPS, WALL_BITS, YARD_IVY_CLIMB, YARD_IVY_DROP, LAYOUT_GLSL, bareOn, burrowOn, faceDraw, fixtureLayout, ivyOn,
+  ivyReach, ivyReachInto, mazeLayout, wallDistance, wallOn, zoneOf,
   type IvyFace,
 } from '../../../src/render/maze/pure/layout';
 
@@ -225,6 +226,39 @@ describe('ivy', () => {
     expect(ivyReach(8, 100, 'N', true)).not.toBe(ivyReach(7, 100, 'N', true));
     expect(ivyReach(7, 100, 'E', true)).not.toBe(ivyReach(7, 100, 'N', true));
     expect(ivyReach(7, 101, 'N', true)).not.toBe(ivyReach(7, 100, 'N', true));
+  });
+
+  test('a face looking into the Yard reaches further, by the same draw', () => {
+    expect(YARD_IVY_DROP).toEqual([22, 29]); expect(YARD_IVY_CLIMB).toEqual([6, 12]);
+    const out = new Float64Array(2);
+    for (let f = 0; f < 500; f++) {
+      const cell = f >> 2, side = DIRS[f & 3];
+      const d = ivyReach(7, cell, side, true, true), c = ivyReach(7, cell, side, false, true);
+      expect(d).toBeGreaterThanOrEqual(22); expect(d).toBeLessThanOrEqual(29);
+      expect(c).toBeGreaterThanOrEqual(6); expect(c).toBeLessThanOrEqual(12);
+      expect((d - 22) / 7).toBeCloseTo((ivyReach(7, cell, side, true) - 14) / 15, 12);
+      expect((c - 6) / 6).toBeCloseTo((ivyReach(7, cell, side, false) - 3) / 6, 12);
+      ivyReachInto(out, 0, 7, cell, side, true, true); ivyReachInto(out, 1, 7, cell, side, false, true);
+      expect(out[0]).toBe(d); expect(out[1]).toBe(c);
+      ivyReachInto(out, 0, 7, cell, side, true);
+      expect(out[0]).toBe(ivyReach(7, cell, side, true)); // no yard: today's
+    }
+  });
+
+  test("faceDraw is the face's own draw", () => {
+    for (let f = 0; f < 200; f++) {
+      const cell = f >> 2, side = DIRS[f & 3], u = faceDraw(7, cell, side, FACE_SALT.hang);
+      expect(u).toBeGreaterThanOrEqual(0); expect(u).toBeLessThan(1);
+      expect(faceDraw(7, cell, side, FACE_SALT.hang)).toBe(u);
+      expect((ivyReach(7, cell, side, true) - 14) / 15).toBeCloseTo(u, 12);
+      expect((ivyReach(7, cell, side, false) - 3) / 6).toBeCloseTo(faceDraw(7, cell, side, FACE_SALT.climb), 12);
+    }
+    const u = faceDraw(7, 100, 'N', FACE_SALT.yardPick);
+    expect(faceDraw(8, 100, 'N', FACE_SALT.yardPick)).not.toBe(u);
+    expect(faceDraw(7, 101, 'N', FACE_SALT.yardPick)).not.toBe(u);
+    expect(faceDraw(7, 100, 'E', FACE_SALT.yardPick)).not.toBe(u);
+    expect(faceDraw(7, 100, 'N', FACE_SALT.yardScale)).not.toBe(u);
+    expect(new Set(Object.values(FACE_SALT)).size).toBe(6);
   });
 });
 

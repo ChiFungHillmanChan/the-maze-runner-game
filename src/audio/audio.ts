@@ -7,8 +7,8 @@ import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 import { typeClick } from './typing';
 import type { KeyKind } from '../story/typer';
 
-// Every sound in the game, synthesised with WebAudio: the only audio files are the base music's pieces, played once
-// decoded (decode, basePlay). AudioEngine only makes sounds; when to make them is soundscape.ts's job (ruling R16), and
+// Every sound in the game is synthesised with WebAudio except the files: the base music's pieces and the Husk's recorded
+// roars, played once decoded (decode, basePlay, setRoars). AudioEngine only makes sounds; when to make them is soundscape.ts's job (ruling R16), and
 // the music's is its director's.
 //
 // - Nothing is built until unlock(), which must run inside a user gesture: it resumes the context there (made at idle
@@ -52,6 +52,8 @@ export interface AudioProbe {
   breath: { id: number | null; x: number; z: number; gain: number }[];
   /** The cookhouse murmur's level now; null before the graph is built. */
   cookhouse: number | null;
+  /** How many recorded Husk roars are set (AudioEngine.setRoars): 0 means screams use the synth. */
+  roars: number;
   /**
    * The music bus: the setting's on, the music gain (its volume) and the duck as they stand now, whether a base piece
    * is playing, and the maze music playing (null when it isn't: stopped, resolving or never started). Absent before
@@ -169,23 +171,51 @@ const BELL_DIP = 2.5;
 const FADE_STOP = 6;
 
 /**
- * A Husk's scream at pitch 1. The voice: Hz `from`, up to `peak` by `rise` s, sagging to `sag` by `sagAt` of its
- * length, falling to `to` at the end, wavering by up to `waver` cents (about ±6%) at 8-11 Hz; the two saws sit
- * `detune` cents apart. The throat: two formants [Hz, Q, level]. The breath: noise in a band at `raspBand` Hz,
- * swelling from `rasp` to `raspTail` as the scream dies, and rattled by the voice by ±`rattle`.
+ * The synth scream, the fallback for when no recorded roar is set (AudioEngine.setRoars). It sits an octave below the
+ * old shriek and carries no waver or flutter, so it can never cackle: no low-frequency oscillator moves its pitch or
+ * its level, and only the glide and the envelope shape it.
  *
- * Levels: the formants pass at most 4/π of the squared-off voice, so formants and rasp together peak near 0.8;
- * `flutter` only takes level away, and the envelope peaks at `level`, so under 0.6 reaches the panner.
+ * A Husk's scream at pitch 1. The voice: Hz `from`, up to `peak` by `rise` s, sagging to `sag` by `sagAt` of its
+ * length, falling to `to` at the end; the two saws sit `detune` cents apart, so close that their beat stays under 3 Hz
+ * at the peak (480 Hz × 8 cents is about 2.2 Hz): a slow swell, where a wider gap would beat at laugh rate an octave
+ * down. The throat: two formants [Hz, Q, level].
+ * The breath: noise in a band at `raspBand` Hz, swelling from `rasp` to `raspTail` as the scream dies, and rattled by
+ * the voice by ±`rattle` (the voice's own audio-rate signal, not a slow wobble).
+ *
+ * Levels: the formants pass at most 4/π of the squared-off voice, so formants and rasp together peak near 0.8, and
+ * the envelope peaks at `level`, so about 0.7 reaches the panner (the graph is float: nothing clips there). `level`
+ * is set so the fallback is as loud as the old shriek: an octave down, the loudness meter weighs it lighter, so it
+ * needs more gain (measured as for ROAR_LEVEL: -24.2 LUFS at 0.7, so 0.9 puts it at -22.0 against the old -21.9).
  */
 const SHRIEK = {
-  from: 420, peak: 950, rise: 0.25, sag: 820, sagAt: 0.6, to: 300,
-  waver: 100, detune: [-13, 11],
+  from: 210, peak: 480, rise: 0.25, sag: 400, sagAt: 0.6, to: 150,
+  detune: [-4, 4],
   formants: [[900, 5, 0.3], [2600, 7, 0.22]] as const,
   raspBand: 1800, rasp: 0.1, raspTail: 0.18, rattle: 0.07,
-  /** The waver also shakes the level by this share, so the throat flutters as the pitch does. */
-  flutter: 0.12,
-  attack: 0.04, level: 0.7,
+  attack: 0.04, level: 0.9,
 };
+/**
+ * A recorded roar's level at the panner, set so a roar is as loud as the synth scream it replaces. Measured with
+ * scripts/loudness.mjs's K-weighting (short-term max) on offline renders in Chrome (listener 3 m away, pitch 1,
+ * length 1.6 s): the old shriek -21.9 LUFS; the three roars at 0.7 -13.1, -13.9 and -13.1, and at 0.26 -21.7, -22.4
+ * and -21.4.
+ */
+export const ROAR_LEVEL = 0.26;
+
+/**
+ * Which recorded roar a scream plays, of `n`: a hash of where it stands (to a tenth of a metre) and how many screams
+ * there have been, so it is the same for the same inputs and spreads over every variant by position and count. It is a
+ * spread, not a no-repeat rule: back-to-back screams from one spot can pick the same roar.
+ */
+export function roarPick(pos: SoundPos, count: number, n: number): number {
+  let h = 0x811c9dc5; // FNV-1a over the three integers' bytes
+  for (const v of [Math.round(pos.x * 10), Math.round(pos.z * 10), count]) {
+    for (let shift = 0; shift < 32; shift += 8) h = Math.imul(h ^ ((v >>> shift) & 0xff), 0x01000193);
+  }
+  h ^= h >>> 15; // fold the high bits down: FNV's low bits alone are weak for a small modulus
+  return (h >>> 0) % n;
+}
+
 /**
  * The scream's distortion: a hard tanh soft clip that squares the saws off and fills in their harmonics. Worked out at
  * the first scream, not when the module loads, so the title's first paint doesn't wait for it.
@@ -325,6 +355,10 @@ export class AudioEngine {
   private drone: Drone | null = null;
   /** silence() cut the drone: it stays off for the rest of that glow, until glow() hears level 0. */
   private droneCut = false;
+  /** The recorded Husk roars a scream can play (setRoars); none means the synth. */
+  private roars: readonly AudioBuffer[] = [];
+  /** Screams played so far, so the same spot does not always pick the same roar. */
+  private screams = 0;
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
   /** The player's ears as last told (setListener): where the listener goes back to when a scene's film lets go of it. */
@@ -745,7 +779,7 @@ export class AudioEngine {
     if (g) this.moveDuck(g, before);
   }
 
-  /** A base piece's file as an AudioBuffer. Rejects before the graph, and never throws. */
+  /** A sound file (a base piece, a Husk roar) as an AudioBuffer. Rejects before the graph, and never throws. */
   decode(bytes: ArrayBuffer): Promise<AudioBuffer> {
     const g = this.g;
     if (!g) return Promise.reject(new Error('no audio graph yet'));
@@ -1145,10 +1179,16 @@ export class AudioEngine {
     src.start(t, Math.random(), SNIFF_TIMES[SNIFF_TIMES.length - 1] + 0.4);
   }
 
+  /** Sets the recorded roars a Husk's scream plays, replacing any set before; none goes back to the synth. */
+  setRoars(buffers: readonly AudioBuffer[]): void {
+    this.roars = buffers;
+  }
+
   /**
    * A Husk's scream from `pos`, starting `delay` s from now and silent again `length` s later: two detuned saws,
    * distorted, through two throat formants, over a rasp of breath. It shoots up, wails and falls away with a fast
-   * waver; `pitch` scales the voice and the throat together.
+   * waver; `pitch` scales the voice and the throat together. With recorded roars set (setRoars) it plays one of those
+   * instead, at `pitch` as its playback rate, through the same envelope and panner.
    */
   scream(pos: SoundPos, opts: { delay: number; pitch: number; length: number }): void {
     const g = this.live;
@@ -1156,22 +1196,27 @@ export class AudioEngine {
     const { ctx } = g, S = SHRIEK, k = opts.pitch, len = opts.length;
     const t = ctx.currentTime + Math.max(0, opts.delay), end = t + len, stop = end + 0.05;
     const env = gain(ctx, 0, panner(ctx, SCREAM_FALLOFF, pos, g.master));
-    const flutter = gain(ctx, 1 - S.flutter, env);
-    // The voice: two saws a few cents apart, wavering together, squared off by the shaper.
+    if (this.roars.length > 0) {
+      // A recorded roar: the length and the fall are shaped by the envelope, as the synth's are, and `pitch` is the rate.
+      const roar = sample(ctx, this.roars[roarPick(pos, this.screams++, this.roars.length)], k);
+      roar.connect(env);
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(ROAR_LEVEL, t + S.attack);
+      env.gain.setValueAtTime(ROAR_LEVEL, t + len * 0.6);
+      env.gain.linearRampToValueAtTime(ROAR_LEVEL * 0.3, t + len * 0.85);
+      env.gain.linearRampToValueAtTime(0, end);
+      roar.start(t);
+      roar.stop(stop);
+      return;
+    }
+    // The voice: two saws a few cents apart, held steady, squared off by the shaper.
     const shaper = ctx.createWaveShaper();
     shaper.curve = shriekCurve();
     shaper.oversample = '4x'; // the clipped saws are bright: keep their top end from folding back down
     const voices = gain(ctx, 0.5, shaper);
-    const waver = osc(ctx, 'sine', 8 + Math.random() * 3);
-    const waverDepth = gain(ctx, 0); // cents
-    waver.connect(waverDepth);
-    waver.connect(gain(ctx, S.flutter)).connect(flutter.gain);
-    waverDepth.gain.setValueAtTime(S.waver * 0.4, t);
-    waverDepth.gain.linearRampToValueAtTime(S.waver, t + S.rise + 0.15); // full waver once at the top
     for (const cents of S.detune) {
       const o = osc(ctx, 'sawtooth', S.from * k);
       o.detune.value = cents;
-      waverDepth.connect(o.detune);
       const f = o.frequency;
       f.setValueAtTime(S.from * k, t);
       f.exponentialRampToValueAtTime(S.peak * k, t + S.rise);
@@ -1184,13 +1229,13 @@ export class AudioEngine {
     // The throat: the voice's harmonics sweep through two formants, the lower opening as the scream climbs.
     const [[f1, q1, l1], [f2, q2, l2]] = S.formants;
     const mouth = filter(ctx, 'bandpass', f1 * k, q1);
-    shaper.connect(mouth).connect(gain(ctx, l1, flutter));
-    shaper.connect(filter(ctx, 'bandpass', f2 * k, q2)).connect(gain(ctx, l2, flutter));
+    shaper.connect(mouth).connect(gain(ctx, l1, env));
+    shaper.connect(filter(ctx, 'bandpass', f2 * k, q2)).connect(gain(ctx, l2, env));
     mouth.frequency.setValueAtTime(f1 * k * 0.75, t);
     mouth.frequency.linearRampToValueAtTime(f1 * k, t + S.rise);
     mouth.frequency.linearRampToValueAtTime(f1 * k * 0.85, end);
     // The breath: hissing noise, rattled by the voice itself, louder as the scream gives out.
-    const rasp = gain(ctx, S.rasp, flutter);
+    const rasp = gain(ctx, S.rasp, env);
     const src = noise(ctx, g.white, 0.9 + Math.random() * 0.2);
     src.connect(filter(ctx, 'bandpass', S.raspBand * k, 1.1)).connect(rasp);
     shaper.connect(gain(ctx, S.rattle)).connect(rasp.gain);
@@ -1203,8 +1248,6 @@ export class AudioEngine {
     env.gain.linearRampToValueAtTime(S.level * 0.3, t + len * 0.85);
     env.gain.linearRampToValueAtTime(0, end);
     src.start(t, Math.random(), len + 0.05);
-    waver.start(t);
-    waver.stop(stop);
   }
 
   /**
@@ -1456,7 +1499,7 @@ export class AudioEngine {
   /** DEV debug read of the listener, the grind and breath pools, the cookhouse murmur and the music bus. */
   probe(): AudioProbe {
     const g = this.g;
-    if (!g) return { state: this.state, listener: null, grind: [], breath: [], cookhouse: null };
+    if (!g) return { state: this.state, listener: null, grind: [], breath: [], cookhouse: null, roars: this.roars.length };
     const L = g.ctx.listener, l = this.lis;
     const listener: AudioProbe['listener'] = L.positionX
       ? { x: L.positionX.value, z: L.positionZ.value, forward: [L.forwardX.value, L.forwardY.value, L.forwardZ.value], up: [L.upX.value, L.upY.value, L.upZ.value] }
@@ -1468,7 +1511,7 @@ export class AudioEngine {
       on: this.musicOn, volume: g.music.gain.value, duck: g.duck.gain.value, base: this.base !== null,
       maze: maze.sounding ? { zone: maze.zone, urgency: this.mazeUrgency, tempo: maze.tempo } : null,
     };
-    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read), cookhouse: g.cook.gain.value, music };
+    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read), cookhouse: g.cook.gain.value, roars: this.roars.length, music };
   }
 
   /** The graph, when one-shots can play now. */
@@ -1568,6 +1611,15 @@ function noise(ctx: BaseAudioContext, buffer: AudioBuffer, rate = 1): AudioBuffe
   const s = ctx.createBufferSource();
   s.buffer = buffer;
   s.loop = true;
+  s.playbackRate.value = rate;
+  sourceLog?.push(s);
+  return s;
+}
+
+/** A recorded sound played once, at `rate`, not looping; logged like the other sources so hushStory() can cut it. */
+function sample(ctx: BaseAudioContext, buffer: AudioBuffer, rate: number): AudioBufferSourceNode {
+  const s = ctx.createBufferSource();
+  s.buffer = buffer;
   s.playbackRate.value = rate;
   sourceLog?.push(s);
   return s;

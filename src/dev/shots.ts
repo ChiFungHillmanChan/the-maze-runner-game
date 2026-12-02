@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
+import { BASE_PROPS, footprint, toWorld, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import { GLOW } from '../core/glow';
 import type { ViewSetting } from '../core/save';
@@ -111,6 +111,7 @@ export type ShotName =
   | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
   | 'guide-day' | 'guide-dusk' | 'guide-night'
   | 'tp-wall' | 'tp-orbit'
+  | 'board-near' | 'board-far' | 'chart-map'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
@@ -433,6 +434,15 @@ export const SIGHT_FILMS = {
 export type SightFilm = keyof typeof SIGHT_FILMS;
 
 /**
+ * The duty board and the Chart House map, in the afternoon (base detail, part 2): board-near stands 2.5 m in front of
+ * the board's face (today's notice must read there), board-far 15 m back (its "DUTIES" header must read), chart-map 4 m
+ * in front of the Chart House's map (its title and zone letters). Placed from BASE_PROPS and toWorld only, so the same
+ * views shoot on a tree without the board's words, for a before and after. In SHOTS after TP_VIEWS, before the beta's sights.
+ * (Main's lift close-ups, LIFT_VIEWS, are not here: the beta draws no headframe, winch or rising car to shoot.)
+ */
+export const BOARD_VIEWS = ['board-near', 'board-far', 'chart-map'] as const satisfies readonly ShotName[];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -459,6 +469,7 @@ export const SHOTS: readonly ShotName[] = [
   ...PART_C_VIEWS,
   ...GUIDE_VIEWS,
   ...TP_VIEWS,
+  ...BOARD_VIEWS,
   ...SIGHT_VIEWS,
   ...BEYOND_VIEWS,
 ];
@@ -4102,8 +4113,23 @@ function views(): Record<ShotName, View> {
     'exit-stand': exitStandView(0),
     'exit-stand-near': exitStandView(STAND_NEAR),
     ...(Object.fromEntries((Object.keys(SIGHT_FILMS) as SightFilm[]).map((view) => [view, filmed(view)])) as Record<SightFilm, View>),
+    // The duty board's words and the Chart House map (BOARD_VIEWS, main's base detail part 2).
+    'board-near': facing('dutyBoard', 0, 2.5, 0),
+    'board-far': facing('dutyBoard', 0, 15, 0.03),
+    'chart-map': facing('chartHouse', 2.6, 4, 0),
   };
 }
+
+/**
+ * A view in the afternoon standing `back` m out from the front face of the prop `id`, at `along` m along it, looking
+ * square at that point of the face with `pitch` (BOARD_VIEWS).
+ */
+const facing = (id: string, along: number, back: number, pitch: number): View => async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  const p = BASE_PROPS.find((q) => q.id === id)!;
+  const at = toWorld(p, along, p.d / 2 + back), face = toWorld(p, along, p.d / 2);
+  stand(game, at.x, at.z, yawToward(at.x, at.z, face.x, face.z), pitch);
+};
 
 /**
  * Reads the frame on the canvas: its luma, its centre half's, and the draw calls it took (renderer.info counts a whole

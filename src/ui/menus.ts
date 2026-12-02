@@ -383,6 +383,11 @@ export class TitleScreen extends Layer {
     this.file.setAttribute('aria-hidden', 'true');
     this.file.addEventListener('change', () => this.onFile());
     this.root.append(this.reel.root, form, this.reel.picker, foot, this.file, this.marks.test);
+    // A click or tap on the picture itself, the layer's own ground where the reel shows through and nothing else is,
+    // pauses the reel on its frame, or plays it on (TitleReel.toggle). The menu, the tiles and the foot take their own.
+    this.root.addEventListener('click', (e) => {
+      if (e.target === this.root) this.reel.toggle();
+    });
     this.root.setAttribute('data-pane', this.pane);
     doc.addEventListener('keydown', (e) => this.onKey(e as KeyboardEvent));
   }

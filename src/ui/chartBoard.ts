@@ -5,6 +5,7 @@ import type { BoardView } from '../people/board';
 import { npcDef } from '../people/cast';
 import type { RotaEntry } from '../people/rota';
 import { zoneLetter } from '../people/runnerTypes';
+import type { DutyBoardWords } from '../people/dutyBoard';
 
 // The Chart House board (C11): its lines, worded once for the board's own panel and the journal's Schedule tab, and
 // the panel the board is read on. Reading it holds nothing still: the walls and the clock run on.
@@ -137,8 +138,12 @@ const BOARD_FIT_STEP = 0.05;
 /** A press and its release this close (CSS px) are a tap; further apart is a drag, which scrolls the sheet instead. */
 export const BOARD_TAP_SLOP = 8;
 
+/** The titles of the two boards the one panel reads. */
+export const CHART_TITLE = 'The Chart House board';
+export const DUTY_TITLE = 'The duty board';
+
 /**
- * The board as it is read at the Chart House: a pinned sheet of its lines. It holds neither the player nor the clock;
+ * The board as it is read at the Chart House (or the duty board in the yard, openDuty): a pinned sheet of its lines. It holds neither the player nor the clock;
  * GameUi puts it away on E, Esc or a walk off, and in touch mode a tap on the sheet does (styles.css lets only touch
  * mode's sheet, and a short screen's, take the pointer). Its text shrinks until every line fits (a forecast's lines);
  * on a phone or a short screen it stops at a 12 px floor and the sheet scrolls, and only a tap that stayed put closes it.
@@ -146,6 +151,7 @@ export const BOARD_TAP_SLOP = 8;
 export class ChartBoardPanel {
   private readonly root: HTMLElement;
   private readonly sheet: HTMLElement;
+  private readonly title: HTMLElement;
   private readonly list: HTMLElement;
   private shown = false;
 
@@ -154,7 +160,7 @@ export class ChartBoardPanel {
     this.root = div(doc, 'chart-board');
     this.root.hidden = true;
     const sheet = (this.sheet = this.root.appendChild(div(doc, 'chart-board-sheet')));
-    sheet.append(div(doc, 'chart-board-title', 'The Chart House board'));
+    this.title = sheet.appendChild(div(doc, 'chart-board-title', CHART_TITLE));
     this.list = sheet.appendChild(div(doc, 'chart-board-lines'));
     // One of the two shows: the keys on a desktop, the tap in touch mode.
     sheet.append(
@@ -186,7 +192,37 @@ export class ChartBoardPanel {
   /** Shows `lines`, in place of any shown before, at the largest text that fits them all. */
   open(lines: readonly string[]): void {
     const doc = this.root.ownerDocument;
+    this.title.textContent = CHART_TITLE;
+    this.root.className = 'chart-board';
     this.list.replaceChildren(...lines.map((l) => div(doc, 'chart-board-line', l)));
+    this.show();
+  }
+
+  /**
+   * Shows the duty board's papers in place of any shown before: today's notice, the duty list, then each standing
+   * notice in a hand of its own. It is the same sheet as the Chart House board's, so it takes the same keys, tap and
+   * fit; only the root's `duty-board` class tells the two apart.
+   */
+  openDuty(words: DutyBoardWords): void {
+    const doc = this.root.ownerDocument;
+    const lines = (cls: string, texts: readonly string[]) => texts.map((t) => div(doc, cls, t));
+    const paper = (cls: string, ...kids: HTMLElement[]) => {
+      const p = div(doc, `chart-board-paper ${cls}`.trim());
+      p.append(...kids);
+      return p;
+    };
+    this.title.textContent = DUTY_TITLE;
+    this.root.className = 'chart-board duty-board';
+    this.list.replaceChildren(
+      paper('chart-board-notice', ...lines('chart-board-line', words.notice)),
+      paper('', div(doc, 'chart-board-paper-head', 'Duties'), ...lines('chart-board-line', words.duties)),
+      ...words.standing.map((n) => paper('chart-board-hand', ...lines('chart-board-line', n))),
+    );
+    this.show();
+  }
+
+  /** Shows the sheet at the largest text that fits it: from whole, it shrinks in steps to its floor. */
+  private show(): void {
     this.root.hidden = false;
     this.shown = true;
     const sheet = this.sheet;

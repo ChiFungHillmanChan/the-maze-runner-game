@@ -74,7 +74,7 @@ import { MEMORY_PEOPLE } from '../../src/story/ids';
 import { rootWalls } from '../../src/story/rootWalls';
 import { partCell } from '../../src/story/truck';
 import { STAND_HUSKS as ALL_HUSKS } from '../../src/story/exitStand';
-import { THIRD_NOT_ASKED, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
+import { BOARD_VIEWS, THIRD_NOT_ASKED, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
 import { VIEW_FOV } from '../../src/render/scene';
 import { edgeBox } from '../../src/core/wallBoxes';
@@ -428,8 +428,10 @@ const guide = (): number => GUIDE_VIEWS.length;
 const tp = (): number => TP_VIEWS.length;
 /** The redesign's sights, appended after the third-person views: those shot before the ending (SIGHT_VIEWS), then those beyond the door (BEYOND_VIEWS). */
 const sights = (): number => SIGHT_VIEWS.length + BEYOND_VIEWS.length;
-/** What Part B's blocks count their places from the end past: Part C's views, then the guide's, the third-person views and the sights. */
-const afterB = (): number => partC() + guide() + tp() + sights();
+/** The duty board's and the Chart House map's views (main's base detail part 2), after the third-person views and before the sights (BOARD_VIEWS). */
+const board = (): number => BOARD_VIEWS.length;
+/** What Part B's blocks count their places from the end past: Part C's views, then the guide's, the third-person views, the board's and the sights. */
+const afterB = (): number => partC() + guide() + tp() + sights() + board();
 /** What every block before Part B's counts its place from the end past. */
 const tail = (): number => partB() + afterB();
 const endingViews = ENDING_VIEWS as readonly ShotName[];
@@ -887,7 +889,7 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     const order = shotOrder(SHOTS);
     // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the third-person views, the sights, the ending's views, the sights beyond the door
     expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([
-      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...SIGHT_VIEWS, ...ENDING_VIEWS, ...BEYOND_VIEWS,
+      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...BOARD_VIEWS, ...SIGHT_VIEWS, ...ENDING_VIEWS, ...BEYOND_VIEWS,
     ]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
@@ -1559,7 +1561,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
       'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
       'ending-out', 'ending-back', 'ending-sky', 'story-programs',
     ]);
-    expect(SHOTS.slice(-afterB(), -guide() - tp() - sights())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-afterB(), -guide() - tp() - sights() - board())).toEqual(PART_C_VIEWS);
     expect(SHOTS.slice(-afterB() - WIND_VIEWS.length, -afterB())).toEqual(WIND_VIEWS); // Part B's last block just before
   });
 
@@ -1785,7 +1787,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
 
   test("they come after Part C's in SHOTS (the third-person views and the sights after them), are shot before the ending's views, and --only names the three alone", () => {
     expect(GUIDE_VIEWS).toEqual(['guide-day', 'guide-dusk', 'guide-night']);
-    expect(SHOTS.slice(-guide() - tp() - sights(), -tp() - sights())).toEqual(GUIDE_VIEWS);
+    expect(SHOTS.slice(-guide() - tp() - sights() - board(), -tp() - sights() - board())).toEqual(GUIDE_VIEWS);
     for (const v of GUIDE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     // scripts/shots.mjs --only guide-day,guide-dusk,guide-night: three planned (no leader, no ending view), in this order
     expect(shotOrder(shotsWanted('?shots=1&only=guide-day,guide-dusk,guide-night')!)).toEqual(GUIDE_VIEWS);
@@ -2294,7 +2296,7 @@ describe('the third-person views (?view=third): your body on screen, shot only w
     // The cage arrival's three (tp-arrival, tp-trailer, tp-climb) went with it: Found has no third track (R29).
     const names = ['tp-wall', 'tp-orbit'];
     expect(TP_VIEWS).toEqual(names);
-    expect(SHOTS.slice(-tp() - sights(), -sights())).toEqual(names);
+    expect(SHOTS.slice(-tp() - sights() - board(), -sights() - board())).toEqual(names);
     for (const v of TP_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     const order = shotOrder(SHOTS), at = order.indexOf(TP_VIEWS[0]);
     expect(order.slice(at, at + tp())).toEqual(TP_VIEWS);
@@ -2451,4 +2453,16 @@ test('beta stage 09: the grey zone\'s views are sights, shot before the glow\'s 
   expect(at).toBeGreaterThan(SIGHT_VIEWS.indexOf('garden-top'));
   expect(at + GREY_VIEWS.length).toBe(SIGHT_VIEWS.indexOf('glow-night'));
   expect(shotsWanted('?shots=1&only=grey-maze,grey-out')).toEqual(['grey-out', 'grey-maze']);
+});
+
+// Main's base detail part 2 (BOARD_VIEWS). Main's lift close-ups (LIFT_VIEWS) are not in the beta: no headframe, winch or rising car.
+test("the board's views come after the third-person views and before the beta's sights, once each, shot before the ending's light (BOARD_VIEWS)", () => {
+  expect(BOARD_VIEWS).toEqual(['board-near', 'board-far', 'chart-map']);
+  expect(SHOTS.slice(-board() - sights(), -sights())).toEqual([...BOARD_VIEWS]);
+  expect(new Set(SHOTS).size).toBe(SHOTS.length);
+  const order = shotOrder(SHOTS), at = order.indexOf(BOARD_VIEWS[0]);
+  expect(order.slice(at - tp(), at)).toEqual(TP_VIEWS);
+  expect(order.slice(at, at + board())).toEqual([...BOARD_VIEWS]);
+  expect(at + board()).toBeLessThan(order.indexOf('ending'));
+  expect(shotsWanted('?shots=1&only=chart-map,board-near')).toEqual(['board-near', 'chart-map']);
 });

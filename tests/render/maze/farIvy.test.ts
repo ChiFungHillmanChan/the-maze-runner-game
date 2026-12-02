@@ -5,7 +5,7 @@ import { setSpec } from '../../../src/render/gfx/paint/sets';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import {
   CURTAIN_RAG, CURTAIN_RAG_UP, CURTAIN_REPEAT, CURTAIN_SHARE, CURTAIN_STRIP, CURTAIN_TAPER, IVY_CLIMB, IVY_DROP, curtainShare, ivyGeo,
-  ivyMaterial, ivyReach,
+  ivyMaterial, ivyReach, placeCurtain,
 } from '../../../src/render/maze/farIvy';
 import { fixtureLayout, ivyReach as layoutReach } from '../../../src/render/maze/pure/layout';
 import { layoutTexture } from '../../../src/render/maze/stone';
@@ -53,6 +53,16 @@ describe('how far the ivy reaches', () => {
     let lo = Infinity, hi = -Infinity;
     for (let f = 0; f < 4000; f++) { const d = ivyReach(f, true, 11); lo = Math.min(lo, d); hi = Math.max(hi, d); }
     expect(lo).toBeLessThan(14.05); expect(hi).toBeGreaterThan(28.95); // the whole range is used
+  });
+
+  test("a Yard face's curtain hangs to the Yard's reach", () => {
+    const o = new THREE.Object3D();
+    placeCurtain({ cell: 400, side: 'N', hanging: true, slide: 0, scale: 1.2, yard: true }, 7, o);
+    expect(o.scale.y).toBe(ivyReach(1600, true, 7, true));
+    expect(o.scale.y).toBeGreaterThanOrEqual(22);
+    placeCurtain({ cell: 400, side: 'N', hanging: true, slide: 0, scale: 1.2 }, 7, o);
+    expect(o.scale.y).toBe(ivyReach(1600, true, 7));
+    expect(ivyReach(1600, true, 7, true)).not.toBe(ivyReach(1600, true, 7));
   });
 });
 

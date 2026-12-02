@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../../config';
 import { SECTORS } from '../../core/sectors';
 import { makeAware, type Aware } from '../gfx/aware';
-import { MAZE_SETS, WALL_COURSE } from '../gfx/paint/mazeSets';
+import { MAZE_SETS, WALL_COURSE, WALL_GRID } from '../gfx/paint/mazeSets';
 import type { TexelSet } from '../gfx/paint/pbr';
 import { setSpec } from '../gfx/paint/sets';
 import type { GraphicsValues } from '../gfx/settings';
@@ -24,6 +24,21 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 // - The relief, the canyon's light and the mist follow uniforms alone (Detail distance, the Sky, a scene's dark), so a
 //   setting changed in play never compiles anything. On Low (Detail distance `near`) the relief's loop is skipped by a
 //   uniform branch: the cheap path.
+// - Low (Detail distance `near`) draws no block tone and no cracks, for its frame-time budget, and keeps the far relief and
+//   the weathering: one uniform, uFarDetail (0 on Low, 1 on Medium and High), gates both inside the one program, so it
+//   changes by uniform alone and compiles nothing. Its derivatives (the cracks' fwidth, the relief's dFdx) run before it.
+// - Part 7's far tone (the walls' blocks and patches over 5-20 m; Medium and High only) is keyed on the map's UV (the albedo's, after the
+//   parallax) and the stone's own place (STONE_P), never on vWPos or the layout map, so a wall that moves carries it (M3).
+//   Its texture read sits in the uFarDetail uniform branch (uniform control flow). Its blocks are the wall set's own courses (WALL_GRID, ported into GLSL as wallBlock), each keyed in its course's own
+//   slid frame, so a block is one tone and a darker run ends at a joint; its hash has no sine.
+// - Part 7's far relief needs no Detail-distance compile: it reuses the normal map's one read, bends the normal by its
+//   height's screen slope beyond the parallax, and is Low's only relief.
+// - Part 7's weathering grows bolder from afar (stoneFar) and on the Yard (stoneOpen), on the wall kinds only: near the
+//   camera and off the Yard every term is today's number (look C), and the near-detail stones keep today's text.
+// - Part 7's cracks are drawn from the layout map's cell byte (the seed's), so they come on walls that never move only (the
+//   fixed walls, the exit's doorway, the plaques): a wall that moves leaves its cells behind (M3). A face the layout keeps
+//   bare, and a top, has none; nor has Low (uFarDetail 0). They read no texture, and their one derivative is taken before
+//   any branch.
 // - It composes with fog first (gfx/fogFirst.ts): the fog chunks are never touched; the mist is mixed in linear light just
 //   before `#include <tonemapping_fragment>`, where fog first then mixes the fog.
 // - Static walls and the floor map their stone in world metres (the mockup's WORLD_UV), so courses run on from wall to wall;
@@ -58,11 +73,51 @@ export interface Canyon {
    * at it), z the halvings that refine the hit. The loops' bounds stay 40 and 6, so a change is a uniform, never a compile.
    */
   readonly uReliefSteps: { value: THREE.Vector3 };
+  /**
+   * The far relief (part 7), on the wall kinds: x the gain, y and z the metres its fade-in runs from and to, w the reference
+   * distance (metres) where the gain is x.
+   */
+  readonly uFarRelief: { value: THREE.Vector4 };
+  /** 1 where Detail distance draws the far look's block tone and cracks (`medium`, `far`), 0 where it does not (`near`, Low). */
+  readonly uFarDetail: { value: number };
   /** The moss of the Yard (0), then of each zone (zone + 1), as the layout map's zone byte counts them. */
   readonly uMossZone: { value: THREE.Color[] };
 }
 
 const rgb = (c: THREE.Color, v: Readonly<Rgb>): THREE.Color => c.setRGB(v[0], v[1], v[2]); // linear in, linear held
+
+/**
+ * The far relief (part 7): the normal bent by the screen slope of the painted height, at `gain` where the camera is `ref`
+ * metres off. A joint's height step a pixel shrinks as 1/distance, so the gain grows with it, by `distance / ref` held to
+ * `lo`..`hi`.
+ */
+export const FAR_RELIEF = { gain: 1.6, ref: 30, lo: 0.3, hi: 3 } as const;
+
+/**
+ * The far look (part 7), on the wall kinds. Low (Detail `near`) draws no block tone and no cracks, for its frame-time budget
+ * (uFarDetail 0); it keeps the weathering's bolder terms, and the far relief (FAR_RELIEF) at every level.
+ * - The tone: how much a block's tone varies (`block`, of its hash), how far a darker course run takes the stone (`course`,
+ *   over `courseShare` of its runs, each `courseRun` metres of the course's own blocks, joint to joint: a whole number of
+ *   the wall set's copies), how many blocks are another stone (`swapShare`, by
+ *   `swapTone`), the metres of the patch noise (`patch`) and how much its pale and dark patches move the tone.
+ * - The weathering, bolder from afar (stoneFar: 0 nearer than `near` metres, 1 past `full`) and on the Yard (stoneOpen):
+ *   the streaks run longer on the Yard (`streakLong`), and from afar or on the Yard there are `streakMore` of them; from
+ *   afar they are darker (`streakDark`), and so are the grime under the caps (`grime`) and the damp (`damp`), with moss low
+ *   down (`moss`).
+ * - The cracks, on walls that never move: up to `cracks` a face, crack i there when its draw is under `crackShare[ i ]`;
+ *   its top (metres up) within `crackTop`, its length within `crackLen`, its middle within ±`crackX` of the face's, its
+ *   slant within ±`crackSlant` (metres a metre), and it wanders ±`crackWander` over `crackStep` metres. Its core is
+ *   `crackW` half-wide at its middle and darkens the stone by `crackDark`; its halo, `crackHalo` wide, stains it by
+ *   `crackStain` and takes moss by `crackMoss`.
+ */
+export const FAR = Object.freeze({
+  block: 0.14, course: 0.1, courseShare: 0.15, courseRun: 12, swapShare: 0.05, swapTone: Object.freeze([1.14, 1.08, 0.97] as const),
+  patch: 37, pale: 0.12, dark: 0.1,
+  near: 12, full: 45, streakLong: 0.6, streakMore: 0.08, streakDark: 0.15, grime: 0.1, damp: 0.1, moss: 0.45,
+  cracks: 3, crackShare: Object.freeze([0.75, 0.45, 0.2] as const), crackTop: Object.freeze([10, 29] as const),
+  crackLen: Object.freeze([5, 15] as const), crackX: 1.2, crackSlant: 0.12, crackWander: 0.18, crackStep: 1.4, crackW: 0.012,
+  crackHalo: 0.12, crackDark: 0.75, crackStain: 0.25, crackMoss: 0.6,
+});
 
 /** One object for the session: every stone material holds these uniforms by reference. They start at the afternoon's. */
 export const CANYON: Canyon = Object.freeze({
@@ -78,6 +133,8 @@ export const CANYON: Canyon = Object.freeze({
   uRelief: { value: 1 },
   uReliefFade: { value: new THREE.Vector2(7, 14) },
   uReliefSteps: { value: new THREE.Vector3(40, 8, 6) },
+  uFarRelief: { value: new THREE.Vector4(FAR_RELIEF.gain, 7, 14, FAR_RELIEF.ref) },
+  uFarDetail: { value: 1 },
   uMossZone: { value: [YARD_MOSS, ...SECTORS.map((s) => s.mossColor)].map((hex) => new THREE.Color(hex)) },
 });
 
@@ -89,11 +146,16 @@ export function setCanyonDim(k: number): void {
 /**
  * The relief at each Detail distance: on or off, where it fades (§6.1: `medium` to 10 m from 5, `far` to 14 from 7), and
  * its steps and halvings (I2: Medium's bounded below High's; `near`, Low's, draws none). `far` is the mockup's 40/8/6.
+ * `far` (the field) is where the far relief fades in, from and to (metres): over the parallax's fade-out, and on Low, which
+ * has no parallax, from 3 m. `on` is also uFarDetail (part 7): Low (`near`) draws no block tone and no cracks, for its
+ * frame-time budget, and keeps the far relief and the weathering; Medium and High draw all of them.
  */
-const RELIEF: Readonly<Record<GraphicsValues['detail'], { on: number; from: number; to: number; steps: readonly [number, number, number] }>> = {
-  near: { on: 0, from: 5, to: 10, steps: [0, 0, 0] },
-  medium: { on: 1, from: 5, to: 10, steps: [16, 4, 3] },
-  far: { on: 1, from: 7, to: 14, steps: [40, 8, 6] },
+const RELIEF: Readonly<Record<GraphicsValues['detail'], {
+  on: number; from: number; to: number; steps: readonly [number, number, number]; far: readonly [number, number];
+}>> = {
+  near: { on: 0, from: 5, to: 10, steps: [0, 0, 0], far: [3, 8] },
+  medium: { on: 1, from: 5, to: 10, steps: [16, 4, 3], far: [5, 10] },
+  far: { on: 1, from: 7, to: 14, steps: [40, 8, 6], far: [7, 14] },
 };
 
 /** Written by the sky, read into CANYON: made once, with plain arrays (shadeOf writes into them). */
@@ -116,6 +178,8 @@ const HEARS: Aware = {
     CANYON.uRelief.value = r.on;
     CANYON.uReliefFade.value.set(r.from, r.to);
     CANYON.uReliefSteps.value.set(r.steps[0], r.steps[1], r.steps[2]);
+    CANYON.uFarRelief.value.set(FAR_RELIEF.gain, r.far[0], r.far[1], FAR_RELIEF.ref);
+    CANYON.uFarDetail.value = r.on;
   },
 };
 
@@ -364,6 +428,28 @@ function patchVertex(src: string, o: StoneOpts, k: Kind): string {
 
 // The fragment shader.
 
+/**
+ * The wall kinds' tone, after the weathering's first `col`: a block's, a course run's, a swapped block's and a patch's
+ * (not on Low: see FAR_TONE_GLSL).
+ */
+const WALL_COL = 'vec3 col = diffuseColor.rgb * ( 0.8 + 0.4 * dC.a );';
+/** The wall weathering's last moss line: the bolder moss and the cracks' go in before it. */
+const MOSS_CLAMP = 'm = clamp( m, 0.0, 1.0 );';
+// Low (Detail `near`) skips the whole block by the uniform uFarDetail, for its frame-time budget. Its texture2D( tDetail, ... )
+// read (dF) is inside that branch, which is uniform control flow (every pixel takes the same side), so it is safe.
+const FAR_TONE_GLSL = `if ( uFarDetail > 0.5 ) { // far tone (part 7): the wall set's own blocks, at the albedo's UV and the stone's own place (a riding wall carries it)
+  vec4 blk = wallBlock( pUv ); // pUv: the map's UV after the parallax, so a joint's sunken side keeps its own block's tone
+  float plane = floor( dot( STONE_P, Nw ) + 0.5 ); // parts a fixed wall's two sides; a riding piece's (0.3 m either side of its own middle) both round to 0
+  float hB = stoneHash( vec4( blk.zw, blk.x * 8.0 + blk.y, plane ) );
+  // a course's darker runs: FAR_COURSE_RUN metres of its own slid copies (blk.z), so a run starts and ends at a joint
+  float hC = stoneHash( vec4( blk.w, blk.x, floor( blk.z / ( FAR_COURSE_RUN / WALL_M ) ), plane + 0.5 ) );
+  col *= 1.0 + FAR_BLOCK * ( hB - 0.5 );
+  col *= 1.0 - FAR_COURSE * step( 1.0 - FAR_COURSE_SHARE, hC );
+  col = mix( col, col * FAR_SWAP_TONE, step( 1.0 - FAR_SWAP_SHARE, fract( hB * 61.7 ) ) );
+  vec4 dF = texture2D( tDetail, q / FAR_PATCH + vec2( 0.17, 0.53 ) );
+  col *= 1.0 + FAR_PALE * smoothstep( 0.55, 0.75, dF.a ) - FAR_DARK * smoothstep( 0.55, 0.75, dF.g );
+} // far tone end`;
+
 /** The mockup's weathering, by kind; `STONE_P` and `STONE_N` are the stone's own position and normal (the piece's, riding). */
 const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   // Walls and dressed stone: streaks from the caps, grime under them, rising damp with a salt line, moss low and in joints.
@@ -453,6 +539,178 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   none: 'skyVis = mix( uVisMin, 1.0, pow( clamp( vWPos.y / uWallH, 0.0, 1.0 ), 0.7 ) );',
 };
 
+/**
+ * The wall kinds' bolder weathering (part 7): each of today's lines, and what it becomes. Every added term is a FAR number
+ * times stoneFar, stoneOpen or the larger, so near the camera and off the Yard each is today's number (look C).
+ */
+const FAR_WEATHER: readonly (readonly [string, string])[] = [
+  ['float sLen = mix( 5.0, 40.0, sCol * sCol );', 'float sLen = mix( 5.0, 40.0, sCol * sCol ) * ( 1.0 + FAR_STREAK_LONG * stoneOpen );'],
+  ['float streak = smoothstep( 0.5, 0.72, sN ) * exp( - max( uWallH - y, 0.0 ) / sLen ) * side;',
+    'float more = FAR_STREAK_MORE * max( stoneOpen, stoneFar );\n  float streak = smoothstep( 0.5 - more, 0.72 - more, sN ) * exp( - max( uWallH - y, 0.0 ) / sLen ) * side;'],
+  ['col *= 1.0 - 0.5 * streak;', 'col *= 1.0 - ( 0.5 + FAR_STREAK_DARK * stoneFar ) * streak;'],
+  ['col *= 1.0 - 0.32 * smoothstep( uWallH - 2.8, uWallH - 0.25, y ) * side;',
+    'col *= 1.0 - ( 0.32 + FAR_GRIME * stoneFar ) * smoothstep( uWallH - 2.8, uWallH - 0.25, y ) * side;'],
+  ['col *= mix( 1.0, 0.52, damp );', 'col *= mix( 1.0, 0.52 - FAR_DAMP * stoneFar, damp );'],
+  [MOSS_CLAMP, `m += FAR_MOSS * stoneFar * ( 1.0 - smoothstep( 0.2, 1.2 + 1.5 * dB.g, y ) ) * smoothstep( 0.35, 0.6, dB.g );\n  ${MOSS_CLAMP}`],
+];
+
+/** The cracks in the weathering (part 7), on walls that never move: the pixel's width along the face, first of all. */
+const WALL_TOP = 'float y = STONE_P.y; vec3 Nw = normalize( STONE_N ); float up = Nw.y;';
+const CRACK_FW = 'float crackFw = max( fwidth( abs( Nw.z ) > abs( Nw.x ) ? vWPos.x : vWPos.z ), 1e-4 ); // in uniform flow, before any branch';
+/**
+ * Right after the far tone: the crack darkens the stone, its halo stains it. Low (uFarDetail 0) draws none: the halo stays 0,
+ * so the crack moss line adds nothing, and crackFw (CRACK_FW), taken before any branch, is unused there.
+ */
+const CRACK_COL = `float crackHalo = 0.0; float crack = uFarDetail > 0.5 ? stoneCrack( vWPos, Nw, crackFw, crackHalo ) : 0.0;
+  col *= 1.0 - FAR_CRACK_DARK * crack;
+  col *= 1.0 - FAR_CRACK_STAIN * crackHalo;`;
+/** And moss takes the halo where the stone is mossy already. */
+const CRACK_MOSS = 'm += FAR_CRACK_MOSS * crackHalo * smoothstep( 0.3, 0.6, dB.g + 0.25 );';
+
+/**
+ * The weathering of `k`'s wall. The near-detail stones keep today's text (W2). The wall kinds (the set's own courses) take
+ * the far tone after its first colour and the bolder weathering; those that never move (`bare`) take the cracks too.
+ */
+const wallWeather = (k: Kind): string => {
+  if (!k.parts) return WEATHER.wall;
+  let w = FAR_WEATHER.reduce((s, [today, far]) => swap(s, today, far), WEATHER.wall);
+  w = swap(w, WALL_COL, `${WALL_COL}\n  ${FAR_TONE_GLSL.replaceAll('\n', '\n  ')}${k.bare ? `\n  ${CRACK_COL}` : ''}`);
+  if (!k.bare) return w;
+  w = swap(w, WALL_TOP, `${WALL_TOP}\n  ${CRACK_FW}`);
+  return swap(w, MOSS_CLAMP, `${CRACK_MOSS}\n  ${MOSS_CLAMP}`);
+};
+
+/**
+ * The wall kinds' far relief (part 7): the normal map's texel as its one read took it (`stoneKeepNm` keeps it), and the
+ * bend by its height's slope across the pixel, three's perturbNormalArb with a gain (walls are front-sided: no
+ * faceDirection).
+ */
+const FAR_PARS = `uniform vec4 uFarRelief;
+uniform float uFarDetail;
+const float FAR_GAIN_LO = ${glf(FAR_RELIEF.lo)};
+const float FAR_GAIN_HI = ${glf(FAR_RELIEF.hi)};
+vec4 stoneNm = vec4( 0.0, 0.0, 1.0, 1.0 );
+vec4 stoneKeepNm( vec4 t ) {
+  stoneNm = t;
+  return t;
+}
+vec3 stoneFarNormal( vec3 n, vec3 sx, vec3 sy, float hx, float hy, float k ) {
+  vec3 r1 = cross( sy, n ), r2 = cross( n, sx );
+  float det = dot( sx, r1 );
+  // an exactly edge-on pixel (det 0) or no far relief there (k 0) keeps the normal: it never normalizes 0 into NaN
+  return k * abs( det ) > 0.0 ? normalize( abs( det ) * n - k * sign( det ) * ( hx * r1 + hy * r2 ) ) : n;
+}`;
+
+/** Before today's moss and water flatten, on the wall kinds: the normal bent by the far relief, outside every branch. */
+const FAR_RELIEF_GLSL = `{ // far relief (part 7): the slope across the pixel of the height the normal map's one read took
+  float fhx = dFdx( stoneNm.a ), fhy = dFdy( stoneNm.a );
+  vec3 fsx = normalize( dFdx( - vViewPosition ) ), fsy = normalize( dFdy( - vViewPosition ) );
+  float fd = length( vWPos - cameraPosition );
+  float fk = uFarRelief.x * smoothstep( uFarRelief.y, uFarRelief.z, fd ) * clamp( fd / uFarRelief.w, FAR_GAIN_LO, FAR_GAIN_HI );
+  normal = stoneFarNormal( normal, fsx, fsy, fhx, fhy, fk );
+}`;
+
+/**
+ * The wall set's courses as GLSL (part 7): `wallBlock( t )` finds the block the painter laid at the map's UV `t` (in copies):
+ * x the course, y the block in it, z the block's copy along its course's own slid frame, w the copy up. It is WALL_GRID's
+ * own find (mazeSets.ts `courses`) over its numbers: the courses' bounds up the copy (`WALL_YS`), each course's slide
+ * (`WALL_OFF`) and its blocks' bounds along it (`WALL_XS`, `WALL_K` a course).
+ * - The painter lays a texel `X` metres along the copy from the block at `( X + off ) mod M`, so a course's blocks run on
+ *   across the map's copy edge (u = k), and one block can sit either side of it. The copy along is counted in that slid
+ *   frame (`s`), where it steps at the course's joint `xx` 0, never mid-block. Up the copy no slide: its edge is the bed
+ *   joint under the first course.
+ * - A slot past a course's last block holds 10000, and so does its end bound (4), so an `xx` a hair under the end never
+ *   steps past the last block.
+ */
+const WALL_BLOCK_GLSL = (() => {
+  const { ys, rows } = WALL_GRID, k = Math.max(...rows.map((r) => r.xs.length));
+  const xs = rows.flatMap((r) => Array.from({ length: k }, (_, i) => (i < r.xs.length - 1 ? r.xs[i] : 10000)));
+  const arr = (name: string, v: readonly number[]): string => `const float ${name}[ ${v.length} ] = float[ ${v.length} ]( ${v.map(glf).join(', ')} );`;
+  return [
+    `const float WALL_M = ${glf(Math.round(ys[ys.length - 1]))};`, // the copy's metres (the last bound, summed, is a hair under),
+    `const int WALL_K = ${k};`,
+    arr('WALL_YS', ys),
+    arr('WALL_OFF', rows.map((r) => r.off)),
+    arr('WALL_XS', xs),
+    `vec4 wallBlock( vec2 t ) {
+  float cy = floor( t.y ), my = ( t.y - cy ) * WALL_M;
+  int r = 0;
+  for ( int i = 1; i < ${rows.length}; i ++ ) if ( my >= WALL_YS[ i ] ) r = i;
+  float s = t.x * WALL_M + WALL_OFF[ r ], cx = floor( s / WALL_M ), xx = s - cx * WALL_M;
+  int j = 0;
+  for ( int i = 1; i < WALL_K - 1; i ++ ) if ( xx >= WALL_XS[ r * WALL_K + i ] ) j = i;
+  return vec4( float( r ), float( j ), cx, cy );
+}`,
+  ].join('\n');
+})();
+
+/**
+ * `FAR`'s numbers as GLSL consts, on every kind weathered as a wall (the stones' stoneFar line reads two): each is `FAR_`
+ * and its key in capitals. `cracks` is a loop's bound (an int), `crackShare` a share a crack (an array of `cracks`), a pair
+ * is a vec2 and `swapTone` a vec3; the rest are floats.
+ */
+const FAR_CONSTS = Object.entries(FAR).map(([key, v]) => {
+  const name = `FAR_${key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`;
+  if (typeof v === 'number') return key === 'cracks' ? `const int ${name} = ${v};` : `const float ${name} = ${glf(v)};`;
+  const xs: readonly number[] = v, list = xs.map(glf).join(', ');
+  return key === 'crackShare' ? `const float ${name}[ ${xs.length} ] = float[ ${xs.length} ]( ${list} );` : `const vec${xs.length} ${name} = vec${xs.length}( ${list} );`;
+}).join('\n');
+if (FAR.crackShare.length !== FAR.cracks || !Number.isInteger(FAR.cracks)) throw new Error('stone: FAR.crackShare must hold one share for each of FAR.cracks');
+
+/** The far tone's helpers, on the wall kinds: a sine-free hash (as farIvy's) and wallBlock. */
+const FAR_TONE_PARS = `float stoneHash( vec4 p ) {
+  p = fract( p * vec4( 0.1031, 0.1030, 0.0973, 0.1099 ) );
+  p += dot( p, p.wzxy + 33.33 );
+  return fract( ( p.x + p.y ) * ( p.z + p.w ) );
+}
+${WALL_BLOCK_GLSL}`;
+
+/**
+ * The cracks (part 7), on walls that never move: `stoneCrack( P, N, fw, halo )` gives the core's cover (0..1) at the world
+ * point `P` on a face looking `N`, `fw` the pixel's width along the face, and writes the halo's into `halo`. A face runs along
+ * x when it looks along z; its front cell is sCell's (`stoneCell`), whose own byte (the seed's hash) draws the cracks with
+ * the side the wall stands on, the crack's index and the cell's place. A face the layout keeps bare and a top have none. It
+ * reads no texture and takes no derivative (it may return early); its noise is two hashes and a smoothstep.
+ */
+const CRACK_GLSL = `float stoneCrackNoise( float t ) {
+  float i = floor( t );
+  return mix( stoneHash( vec4( i, 5.0, 3.0, 1.0 ) ), stoneHash( vec4( i + 1.0, 5.0, 3.0, 1.0 ) ), smoothstep( 0.0, 1.0, t - i ) );
+}
+float stoneCrack( vec3 P, vec3 N, float fw, out float halo ) {
+  halo = 0.0;
+  // the face: the metres along it from its front cell's middle, and the side of that cell its wall stands on (as the
+  // plinth's pull: looking +x is the cell's W wall)
+  bool alongX = abs( N.z ) > abs( N.x );
+  vec2 g = layoutGrid( P.xz + N.xz * 0.1 );
+  vec2 mid = ( g - LAYOUT_MID ) * LAYOUT_CELL;
+  float a = alongX ? P.x - mid.x : P.z - mid.y;
+  float bit = alongX ? ( N.z > 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S ) : ( N.x > 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E );
+  float bare = layoutHas( floor( stoneCell.r * 255.0 + 0.5 ), bit * 16.0 );
+  if ( bare > 0.5 || abs( N.y ) > 0.5 ) return 0.0;
+  float core = 0.0;
+  for ( int i = 0; i < FAR_CRACKS; i ++ ) {
+    float h = stoneHash( vec4( floor( stoneCell.b * 255.0 + 0.5 ), bit, float( i ), g.x + 157.0 * g.y ) );
+    if ( h >= FAR_CRACK_SHARE[ i ] ) continue;
+    float top = mix( FAR_CRACK_TOP.x, FAR_CRACK_TOP.y, fract( h * 53.0 ) );
+    float len = mix( FAR_CRACK_LEN.x, FAR_CRACK_LEN.y, fract( h * 71.0 ) );
+    float s = ( top - P.y ) / len; // 0 at its top, 1 at its foot
+    if ( s < 0.0 || s > 1.0 ) continue;
+    float slant = FAR_CRACK_SLANT * ( 2.0 * fract( h * 97.0 ) - 1.0 );
+    // Its middle is held so the whole run (it drifts by slant * ( top - P.y ), 0 to run), its wander and its halo stay on
+    // its own cell's face: a crack that left it would be cut at the cell's edge.
+    float run = slant * len, room = 0.5 * LAYOUT_CELL - FAR_CRACK_WANDER - FAR_CRACK_HALO;
+    float x0 = clamp( FAR_CRACK_X * ( 2.0 * fract( h * 89.0 ) - 1.0 ), - room - min( run, 0.0 ), room - max( run, 0.0 ) );
+    float path = x0 + slant * ( top - P.y ) + FAR_CRACK_WANDER * ( 2.0 * stoneCrackNoise( P.y / FAR_CRACK_STEP + 37.0 * h ) - 1.0 );
+    float taper = sin( PI * s ), w = FAR_CRACK_W * taper, hw = FAR_CRACK_HALO * ( 0.4 + 0.6 * taper ), d = abs( a - path );
+    // At least a pixel wide, at its true share of darkness: far off it thins to a faint line, and neither goes nor crawls.
+    // The halo the same way, faded out at both ends.
+    core = max( core, ( 1.0 - smoothstep( 0.0, max( w, fw ), d ) ) * min( 1.0, w / fw ) );
+    float ends = smoothstep( 0.0, 0.08, s ) * ( 1.0 - smoothstep( 0.92, 1.0, s ) );
+    halo = max( halo, ( 1.0 - smoothstep( 0.0, max( hw, fw ), d ) ) * min( 1.0, hw / fw ) * ends );
+  }
+  return core;
+}`;
+
 function fragmentPars(o: StoneOpts, k: Kind): string {
   return [
     'varying vec3 vWPos;',
@@ -464,7 +722,12 @@ function fragmentPars(o: StoneOpts, k: Kind): string {
     'uniform vec3 uBounce;\nuniform vec4 uMist;\nuniform vec3 uMistColor;\nuniform vec3 uMossZone[ 7 ];\nuniform sampler2D tDetail;',
     LAYOUT_GLSL,
     // What the weathering leaves for the light: the sky's share, how wet, how mossy; whether the canyon is open (the Yard).
-    'float skyVis = 1.0;\nfloat wetAmt = 0.0;\nfloat mossAmt = 0.0;\nfloat stoneOpen = 0.0;\nvec3 stoneMoss = vec3( 0.0 );',
+    // How far off the stone is (part 7: 0 near, 1 far), and the cell in front of the face, as sCell reads it.
+    'float skyVis = 1.0;\nfloat wetAmt = 0.0;\nfloat mossAmt = 0.0;\nfloat stoneOpen = 0.0;\nvec3 stoneMoss = vec3( 0.0 );\nfloat stoneFar = 0.0;\nvec4 stoneCell = vec4( 0.0 );',
+    k.weather === 'wall' ? FAR_CONSTS : '',
+    // In order (W3): the globals above, then the hash, wallBlock, and the cracks, which read them and the layout's GLSL.
+    k.parts ? `${FAR_PARS}\n${FAR_TONE_PARS}` : '',
+    k.bare ? CRACK_GLSL : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -517,7 +780,9 @@ function patchFragment(src: string, o: StoneOpts, k: Kind, mat: THREE.MeshStanda
   fs = swap(fs, '#include <map_fragment>', `${mapStart(k)}\n${chunkWith('map_fragment', 'texture2D( map, vMapUv )', tex('map'))}`);
   fs = swap(fs, '#include <roughnessmap_fragment>', chunkWith('roughnessmap_fragment', 'vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );',
     `vec4 stoneOrm = ${tex('roughnessMap')};\n\tvec4 texelRoughness = stoneOrm;`));
-  fs = swap(fs, '#include <normal_fragment_maps>', chunkWith('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv )', tex('normalMap')));
+  // The wall kinds keep the normal map's texel for the far relief, which then reads no texture of its own.
+  const nm = k.parts ? `stoneKeepNm( ${tex('normalMap')} )` : tex('normalMap');
+  fs = swap(fs, '#include <normal_fragment_maps>', chunkWith('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv )', nm));
   fs = swap(fs, '#include <aomap_fragment>', chunkWith('aomap_fragment', 'texture2D( aoMap, vAoMapUv )', orm ? 'stoneOrm' : tex('aoMap')));
   fs = o.keep
     ? swap(fs, '#include <normal_fragment_begin>', chunkWith('normal_fragment_begin', 'gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
@@ -528,16 +793,19 @@ function patchFragment(src: string, o: StoneOpts, k: Kind, mat: THREE.MeshStanda
   fs = swap(fs, '#include <color_fragment>', `#include <color_fragment>
 { // the cell in front of the face: its zone's moss, and the Yard (zone 0) is open sky with no mist
   vec4 sCell = mazeCell( vWPos.xz + normalize( vWNrm ).xz * 0.1 );
+  stoneCell = sCell;
   float zone = floor( sCell.g * 255.0 + 0.5 );
   stoneOpen = zone < 0.5 ? 1.0 : 0.0;
   stoneMoss = uMossZone[ int( clamp( zone, 0.0, 6.0 ) ) ];
-}
+}${k.weather === 'wall' ? `
+// How far off the stone is (part 7): the wall kinds' weathering reads bolder from afar.
+stoneFar = smoothstep( FAR_NEAR, FAR_FULL, length( vWPos - cameraPosition ) );` : ''}
 // The stone's own tint (a zone's, M11): the weathering's fixed colours are the mockup's on untinted stone, so they take it.
 vec3 stoneTintC = diffuse;
 #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
 stoneTintC *= vColor.rgb; // three 0.187's vColor is a vec4 either way
 #endif
-${WEATHER[k.weather]}
+${k.weather === 'wall' ? wallWeather(k) : WEATHER[k.weather]}
 skyVis = mix( skyVis, 1.0, stoneOpen );${stone ? '\ndiffuseColor.a = 1.0; // the joint mask is read: stone is opaque (F-19)' : ''}`);
   if (o.curtain) fs = swap(fs, '#include <alphatest_fragment>', `{ // vMapUv.y runs down from the top in copies; the bottom metre or so is ragged
   float len = vCurtainLen, down = vMapUv.y * ${glf(o.curtain)};
@@ -549,8 +817,9 @@ skyVis = mix( skyVis, 1.0, stoneOpen );${stone ? '\ndiffuseColor.a = 1.0; // the
   fs = swap(fs, '#include <metalnessmap_fragment>', `roughnessFactor = mix( roughnessFactor, ${rw.toFixed(2)}, wetAmt * 0.8 );
 roughnessFactor = mix( roughnessFactor, ${rm.toFixed(2)}, mossAmt );
 #include <metalnessmap_fragment>`);
-  // Moss and water both fill the stone's grain: wet stone is damp, not hammered (I1).
-  fs = swap(fs, '#include <clearcoat_normal_fragment_begin>', 'normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );\n#include <clearcoat_normal_fragment_begin>');
+  // Moss and water both fill the stone's grain: wet stone is damp, not hammered (I1). On the wall kinds the far relief
+  // bends the normal first, so they flatten it too.
+  fs = swap(fs, '#include <clearcoat_normal_fragment_begin>', `${k.parts ? `${FAR_RELIEF_GLSL}\n` : ''}normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );\n#include <clearcoat_normal_fragment_begin>`);
   fs = swap(fs, '#include <lights_fragment_end>', `#if defined( RE_IndirectDiffuse )
 iblIrradiance *= skyVis;
 irradiance *= mix( 0.5, 1.0, skyVis );

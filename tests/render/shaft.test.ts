@@ -34,6 +34,51 @@ describe('the lift shaft', () => {
     shaft.dispose();
   });
 
+  test('two guide rails run down the ±x walls, clear of the car', () => {
+    const shaft = createShaft();
+    const pos = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).geometry.getAttribute('position');
+    const v = (i: number) => ({ x: pos.getX(i), y: pos.getY(i), z: pos.getZ(i) });
+    for (const s of [-1, 1]) {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        const p = v(i);
+        if (Math.sign(p.x) !== s || Math.abs(p.z) > 0.1 || Math.abs(p.x) < 1.08 || Math.abs(p.x) > 1.2) continue;
+        lo = Math.min(lo, p.y);
+        hi = Math.max(hi, p.y);
+      }
+      expect(lo, `rail at ${s}`).toBeLessThanOrEqual(-39.5);
+      expect(hi, `rail at ${s}`).toBeGreaterThanOrEqual(-0.5);
+    }
+    // nothing above the floor stands inside the car's 1.08 m square (the car's bars are at ±1.035)
+    for (let i = 0; i < pos.count; i++) {
+      const p = v(i);
+      if (p.y > -SHAFT_DEPTH + 0.01) expect(Math.abs(p.x) >= 1.08 || Math.abs(p.z) >= 1.08, `vertex ${i}`).toBe(true);
+    }
+    shaft.dispose();
+  });
+
+  test('the rails\' brackets reach the wall: every 2.5 m, each ends at the wall face (|x| = 2)', () => {
+    const shaft = createShaft();
+    const pos = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).geometry.getAttribute('position');
+    for (let k = 0; -1.25 - 2.5 * k > -SHAFT_DEPTH; k++) {
+      const y = -1.25 - 2.5 * k;
+      for (const s of [-1, 1]) {
+        // Within 0.04 m of this height (the bracket is 0.06 tall; float32 rounds its faces a hair past 0.03) and 0.05 m of the wall's middle (z = 0): the ribs' bands (y = -0.625 - 1.25j, 0.12 m
+        // tall) miss it, and the panels' corners are at the shaft's top and floor, so only the bracket has vertices here.
+        let outer = 0, inner = 0;
+        for (let i = 0; i < pos.count; i++) {
+          if (Math.abs(pos.getY(i) - y) > 0.04 || Math.abs(pos.getZ(i)) > 0.05 || Math.sign(pos.getX(i)) !== s) continue;
+          const ax = Math.abs(pos.getX(i));
+          if (Math.abs(ax - 2) < 1e-3) outer++;
+          if (Math.abs(ax - 1.16) < 1e-3) inner++;
+        }
+        expect(outer, `bracket k=${k} side ${s} meets the wall`).toBeGreaterThan(0);
+        expect(inner, `bracket k=${k} side ${s} meets the flange`).toBeGreaterThan(0);
+      }
+    }
+    shaft.dispose();
+  });
+
   test('the lamps ride with the lift: at lift 0 they are near the bottom, at lift 1 near the ground', () => {
     const shaft = createShaft();
     const lamps = shaft.group.getObjectByName('shaftLamps')!;

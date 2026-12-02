@@ -35,6 +35,11 @@
   display: none;
 }
 
+/* Sprinting: the thumb has stayed out past the ring, leaning forward, long enough (CONFIG.TOUCH.sprintHold). */
+.touch-stick.sprint {
+  border-color: var(--c-touch-stick-sprint);
+}
+
 .touch-knob {
   position: absolute;
   left: 50%;

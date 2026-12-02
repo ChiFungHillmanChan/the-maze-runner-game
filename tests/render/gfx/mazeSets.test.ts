@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { MAZE_SETS, WALL_COURSE, courses, detailPainter, flagPainter, rockPainter, wallPainter, type Block } from '../../../src/render/gfx/paint/mazeSets';
+import { MAZE_SETS, WALL_COURSE, WALL_GRID, courses, detailPainter, flagPainter, rockPainter, wallPainter, type Block } from '../../../src/render/gfx/paint/mazeSets';
 import { mulberry32 } from '../../../src/render/gfx/paint/noise';
 import { standIns, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { setKey, setKeys } from '../../../src/render/gfx/paint/sets';
@@ -189,6 +189,30 @@ describe('the tallest course', () => {
       let open = 0;
       for (let x = 0; x < side; x++) if (px[(y * side + x) * 4 + 3] < 255) open++;
       expect(open, `row ${y}`).toBeGreaterThan(0.9 * side);
+    }
+  });
+});
+
+describe('the wall grid', () => {
+  test('WALL_GRID is the wall painter\'s own courses, rows and all', () => {
+    const find = courses(mulberry32(2), 4, 7, 0.42, 0.34, 0.7, 0.85);
+    expect(WALL_GRID.ys).toEqual(find.ys);
+    expect(WALL_GRID.rows).toEqual(find.rows);
+    expect(WALL_GRID.rows).toHaveLength(7);
+    for (const { xs, off } of WALL_GRID.rows) {
+      expect(xs[0]).toBe(0);
+      for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThan(xs[i - 1]);
+      expect(Math.abs(xs[xs.length - 1] - 4)).toBeLessThan(1e-12);
+      expect(off).toBeGreaterThanOrEqual(0);
+      expect(off).toBeLessThan(4);
+    }
+    let seed = 11;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const a: Block = { dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0], r: 0, j: 0 }, b: Block = { ...a };
+    for (let i = 0; i < 2000; i++) {
+      const X = -8 + 16 * rand(), Y = -8 + 16 * rand();
+      WALL_GRID(X, Y, a); find(X, Y, b);
+      expect([a.r, a.j]).toEqual([b.r, b.j]);
     }
   });
 });

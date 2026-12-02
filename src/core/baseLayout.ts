@@ -219,8 +219,40 @@ export function treeKind(i: number): TreeKind {
 export const PINE_REACH = 16.5;
 
 /**
+ * Main's lift (base detail part 3, render/base/lift): the beta leaves its winch out (its landing is a plank deck, beta
+ * stage 07), so nothing in the beta's world stands here; render/base/lift still reads these numbers.
+ *
+ * The hatch's winch, which stands on the hatch's winch side (its frame's +z, toward the way in from the north ring):
+ * its middle `reach` m from the shaft's axis, along the direction turned `turn` from the hatch frame's +z toward its +x.
+ * It is `w` m along its axle (its handles included) and `d` m deep.
+ */
+export const HATCH_WINCH = { reach: 2.29, turn: (25 * Math.PI) / 180, w: 1.1, d: 0.65 } as const;
+
+/**
+ * The world-axis box round the winch's turned w x d rectangle. The four corners go through the hatch's own frame
+ * (`toWorld`), so the box follows the hatch whichever way it faces.
+ */
+export function winchBox(): BaseBox {
+  const hatch = BASE_PROPS.find((p) => p.kind === 'cage')!;
+  const { reach, turn, w, d } = HATCH_WINCH;
+  const sin = Math.sin(turn), cos = Math.cos(turn);
+  // In the hatch frame as (along, out): the middle, then the half-axle along (cos, -sin) and the half-depth along (sin, cos).
+  const ca = reach * sin, co = reach * cos;
+  const xs: number[] = [], zs: number[] = [];
+  for (const sa of [-1, 1]) for (const sd of [-1, 1]) {
+    const a = ca + sa * (w / 2) * cos + sd * (d / 2) * sin;
+    const o = co - sa * (w / 2) * sin + sd * (d / 2) * cos;
+    const q = toWorld(hatch, a, o);
+    xs.push(q.x);
+    zs.push(q.z);
+  }
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+}
+
+/**
  * Everything solid in the base, in BASE_PROPS order: each solid prop's footprint and the shelter's walls, then each
  * trunk as the square around its circle (the collision is all boxes; the square keeps the bark outside the player).
+ * The beta draws no winch by its landing (render/base/yard's cage), so winchBox() is not solid here.
  */
 export const BASE_SOLIDS: readonly BaseBox[] = [
   ...BASE_PROPS.flatMap((p) => (p.solid ? [footprint(p)] : p.kind === 'shelter' ? shelterWalls(p) : [])),
