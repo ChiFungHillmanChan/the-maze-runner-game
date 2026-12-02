@@ -259,6 +259,21 @@ describe('the heart room and the endings found below', () => {
     expect(r.step().cues).not.toContainEqual({ kind: 'ending', id: 'bin' });
   });
 
+  test('Recycle Bin only on Release\'s night (beta 15d): after "Everyone, together." or the editor, `_cut/` is never emptied', () => {
+    for (const choice of ['n6.all', 'n6.coop'] as const) {
+      const r = rig({ day: 7, phase: 'dusk', t: 59 });
+      setFlag(r.people, choice, 6);
+      r.step();
+      r.tp = { day: 7, phase: 'night', t: 0.1 };
+      expect(r.step().cues, choice).not.toContainEqual({ kind: 'ending', id: 'bin' });
+    }
+    const r = rig({ day: 7, phase: 'dusk', t: 59 });
+    setFlag(r.people, 'n6.ship', 6); // "You decide.": Release's night
+    r.step();
+    r.tp = { day: 7, phase: 'night', t: 0.1 };
+    expect(r.step().cues).toContainEqual({ kind: 'ending', id: 'bin' });
+  });
+
   test('the lantern burns its oil below, and says when it is dry', () => {
     const r = rig();
     r.step();

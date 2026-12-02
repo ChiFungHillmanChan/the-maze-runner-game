@@ -17,8 +17,11 @@ import type { NameSource } from '../story/huskNames';
 import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
 import { hasFlag, setFlag } from '../people/state';
 import {
-  decorateOpening, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
+  askView, decorateOpening, isAskPick, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, strikeFlag, strikeOffered, strikeView,
+  unnamedTalk, zonesTonight,
 } from '../story/castLines';
+import { askOption } from '../story/askLines';
+import { p4Line } from '../story/patchEffects';
 import type { TalkBeta } from './people';
 import type { PatchRegistry } from '../story/patches';
 import { BOARD_LINES } from '../story/script/s18';
@@ -107,9 +110,9 @@ export class CastSystem implements RunSystem {
       const lead = leadLine({
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
         idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
-      });
-      const name = nameOption(id, st.story.flags, h.log.dev);
-      return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null);
+      }) ?? p4Line(h.log.dev, id, this.nameOf(id), tp.day);
+      const name = nameOption(id, st.story.flags, h.log.dev), ask = askOption(id, trust, st.story.flags);
+      return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null, ask?.text ?? null);
     },
     pick: (id, view, shown) => {
       if (isEndPick(view, shown)) return null;
@@ -118,6 +121,12 @@ export class CastSystem implements RunSystem {
         if (name === null) return null;
         this.host.learn?.(name.source);
         return nameView(id, name.answer);
+      }
+      if (isAskPick(view, shown)) {
+        const ask = askOption(id, this.host.people.trust[id] ?? 0, this.host.people.story.flags);
+        if (ask === null) return null;
+        setFlag(this.host.people, ask.flag, this.host.timePoint().day);
+        return askView(id, ask.answer);
       }
       if (!isStrikePick(view, shown)) return undefined;
       setFlag(this.host.people, strikeFlag(id), this.host.timePoint().day);

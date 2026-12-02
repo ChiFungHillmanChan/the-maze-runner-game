@@ -52,9 +52,12 @@ export interface NightSixFacts {
   remyBack?: boolean;
 }
 
-/** How many Husks `_cut/` still holds: the nine and NPC_10 not back, and anyone cut this run. */
+/**
+ * How many Husks `_cut/` still holds: the nine and NPC_10 not back, and anyone cut this run. Back is on the roster or
+ * in reserve (§11.1): the one waiting at the lift for the board's Cut… or Wait is not yet (beta 15d).
+ */
 export function cutStillHas(r: RosterSave, remyBack = false): number {
-  const back = (id: NpcId): boolean => onRoster(r, id) || r.reserves.includes(id) || r.waiting === id;
+  const back = (id: NpcId): boolean => onRoster(r, id) || r.reserves.includes(id);
   const cut = new Set(r.cuts.map((c) => c.id));
   const pool = UNNAMED_ACTORS.filter((id) => !back(id) && !r.deleted.includes(id)).length;
   const run = [...cut].filter((id) => !back(id) && !UNNAMED_ACTORS.includes(id) && !r.deleted.includes(id)).length;
@@ -70,6 +73,9 @@ export function everyoneReason(r: RosterSave, f: NightSixFacts): string | null {
   const n = cutStillHas(r, f.remyBack);
   return n > 0 ? fill(S7['n6.r.left'], { n }) : null;
 }
+
+/** Whether "Everyone, together." is met now: nobody cut, nobody deleted, nobody left in `_cut/` (beta 15d: re-read at the hold). */
+export const everyoneMet = (r: RosterSave, remyBack: boolean): boolean => everyoneReason(r, { nameOf: (id) => id, remyBack }) === null;
 
 /** The question card as the board shows it. The intro keeps the dev's pause marks for the caption's typer (stage 03). */
 export function nightSixView(r: RosterSave, f: NightSixFacts): NightSixView {

@@ -9,6 +9,7 @@ import { climbSite } from '../story/deepSites';
 import { gardenPlan } from '../story/garden';
 import { ENDING_LOOKS, ENDING_TRIS, SLEEPER_SQUARE, type EndingKind } from './endingLooks';
 import { LIFT_LOOKS, LIFT_TRIS, type LiftKind } from './liftProps';
+import { LOOP_LOOKS, LOOP_TRIS, type LoopKind } from './loopProps';
 import { CAP_H, CAP_W } from './maze/shapes';
 import { part, type Part } from './props';
 import type { Glow, Look } from './storyProps';
@@ -28,7 +29,7 @@ import type { Glow, Look } from './storyProps';
 //    scene's yaw is turned over on its way into the prop frame (story/scene, propYawFromScene), which puts -z toward
 //    the door's axis. Its width (4 m) runs along x.
 
-type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench' | LiftKind | EndingKind;
+type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench' | LiftKind | EndingKind | LoopKind;
 type V3 = readonly [number, number, number];
 
 /** Each look's triangle cap (Review Focus 3). */
@@ -36,6 +37,7 @@ export const DEEP_TRIS = {
   burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
   ...LIFT_TRIS, // beta stage 07 (render/liftProps)
   ...ENDING_TRIS, // beta stage 11 (render/endingLooks)
+  ...LOOP_TRIS, // beta 15d (render/loopProps)
 } as const;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
@@ -511,6 +513,7 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   bench: { '*': { parts: benchParts } },
   ...LIFT_LOOKS, // beta stage 07: the axe, the case, the chain, and `_cut/`'s beds, sign, machines and followers (render/liftProps)
   ...ENDING_LOOKS, // beta stage 11: Keep Them Company's second sitter (render/endingLooks)
+  ...LOOP_LOOKS, // beta 15d: the north gate's wheel (render/loopProps)
 };
 
 // ---- beta stage 05: stacks and the bench ----

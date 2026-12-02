@@ -61,7 +61,7 @@ export const LOG_KINDS = Object.freeze({
   shortcut: kind('patch', 'P3: took a shortcut (three of the same in a day seal it). subject: the shortcut; place: its zone.'),
   talk: kind('patch', 'P4, P5, §6: an interaction with someone (a talk opened, a duty worked beside them). subject: their id.', true),
   hithusk: kind('patch', 'P6: hit or burned a Husk. subject: its owner; place: hit or burn.'),
-  sleep: kind('patch', 'P7: slept on the bedroll. n: the game seconds skipped; place: base or out.'),
+  sleep: kind('patch', 'P7: asleep (the bedroll at night, or by day: beta 15d). n: the game seconds asleep; place: base or out.', true),
   door: kind('patch', 'P8: used the door tool. subject: the wall it opened.'),
   vault: kind('patch', 'P9: entered a vault. subject: the vault (0 or 1).'),
   breakdoor: kind('patch', "P10: broke someone's house door. subject: the owner; place: the piece."),
@@ -78,7 +78,7 @@ export const LOG_KINDS = Object.freeze({
   // §6, Humanity
   callright: kind('humanity', "§6: called a Husk by its right name. subject: its owner."),
   callwrong: kind('humanity', 'S4.0: called a Husk by a wrong name. subject: its owner.'),
-  lead: kind('humanity', '§6: led a chasing Husk away from a person. subject: its owner.'),
+  lead: kind('humanity', '§6: led a chasing Husk away from a person (story/lead). subject: the person.'),
   refuse_cut: kind('humanity', '§6: refused the day-6 cut ("Don\'t" on the roster).'),
   message: kind('humanity', '§5, §6: left a message on the board. subject: human, out, who, walls or thanks.'),
   strike: kind('humanity', '§6: organised a strike (the Strike ending).'),

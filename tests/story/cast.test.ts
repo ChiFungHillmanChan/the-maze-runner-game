@@ -37,6 +37,15 @@ describe('who is cut', () => {
     expect(cutTonight(d, rosterOf(s), 3, (id) => stayedBoth(s, id, 3))).toBe('kit');
   });
 
+  test('someone back from `_cut/` today is not cut tonight: their two days start on the roster (beta 15d)', () => {
+    const s = base(), d = newDev(), r = rosterOf(s);
+    talkAllBut(d, [3, 4, 5]);
+    const slot = r.slots.find((x) => x.who === 'kit')!;
+    Object.assign(slot, { who: 'cass', since: 4 }); // Cass rescued into Kit's slot on day 4
+    expect(cutTonight(d, r, 4, () => true)).toBeNull();
+    expect(cutTonight(d, r, 5, () => true)).toBe('cass'); // in two days running with no word: P5's
+  });
+
   test('one word on either day saves them', () => {
     const s = base(), d = newDev();
     talkAllBut(d, [2, 3], 'kit');

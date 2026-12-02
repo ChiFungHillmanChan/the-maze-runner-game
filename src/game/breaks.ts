@@ -93,6 +93,8 @@ export interface BreakHost {
    * gate or a wreck sooner, and people cannot see it (§8.2): no witnesses and no trust charged for what it breaks.
    */
   axe?(): AxeId | null;
+  /** Beta 15d, P10's patch ("Doors too weak"): how many times as many strikes a piece of `kind` takes now. None: 1. */
+  strikesScale?(kind: BreakKind): number;
 }
 
 type Pt = { x: number; z: number };
@@ -384,7 +386,8 @@ export class BreakSystem implements RunSystem {
 
   /** Strikes to break a piece of `kind`: by hand, or fewer with the player's axe (AXE_STRIKES). */
   private strikesFor(kind: BreakKind): number {
-    return this.axeOn(kind) ? AXE_STRIKES[kind]! : BREAK_RULES[kind].strikes;
+    const base = this.axeOn(kind) ? AXE_STRIKES[kind]! : BREAK_RULES[kind].strikes;
+    return Math.round(base * (this.host.strikesScale?.(kind) ?? 1));
   }
 
   /** Sets `t` alight for BURN_SECONDS; the cost lands now, when `blame`. */

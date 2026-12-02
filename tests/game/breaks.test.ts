@@ -56,6 +56,8 @@ interface RigOpts {
   roots?: readonly Breakable[];
   /** Beta 15a: who is in the base (BreakHost.inBase); none: everyone (an old rig). */
   inBase?: NpcId[];
+  /** Beta 15d: P10's strength on house doors (BreakHost.strikesScale). */
+  houseScale?: number;
 }
 
 /** A BreakSystem on seed SEED from `tp`, played as Game plays it: anchors, the use target, use, step and draw. */
@@ -98,6 +100,7 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     roots: o.roots,
     ...(o.axe ? { axe: () => o.axe! } : {}),
     ...(o.inBase ? { inBase: (id: NpcId) => o.inBase!.includes(id) } : {}),
+    ...(o.houseScale ? { strikesScale: (kind: string) => (kind === 'house' ? o.houseScale! : 1) } : {}),
   };
   const sys = new BreakSystem(host);
   const run = newRun();
@@ -204,6 +207,17 @@ describe("the player's axe (beta stage 07, §8.2): fewer strikes, and invisible 
     r.strikes(1);
     expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('broken');
     expect(r.people.trust.ivo).toBe(start('ivo') - 8);
+  });
+});
+
+describe("P10's patch (beta 15d): doors made stronger", () => {
+  test('one fix: a house door takes twelve strikes, the prompt counts to twelve', () => {
+    const r = rig(at(5, 'day', 150), { houseScale: 1.5 });
+    r.stand(HUT3.spot.x, HUT3.spot.z, HUT3.spot.yaw);
+    r.strikes(11);
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('intact');
+    r.strikes(1);
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('broken');
   });
 });
 

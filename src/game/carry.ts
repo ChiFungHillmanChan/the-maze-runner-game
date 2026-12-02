@@ -4,6 +4,7 @@ import { reinstallDev } from '../story/humanity';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import { copyStory } from '../story/state';
+import { keepCut } from '../story/huskRun';
 import { startSave } from './runFlow';
 
 // What an ending hands on to the run that comes after it (beta spec §12 "After", §7.2; beta stage 01): the save the
@@ -36,12 +37,17 @@ export const REINSTALL_START: Readonly<Partial<Record<BookId, (save: SaveData) =
   },
 };
 
-/** `to`'s story with DAY1_CARRY's fields as `from`'s story has them. A save with no story block carries nothing. */
-function carried(to: StorySave, from: SaveData): StorySave {
+/**
+ * `to`'s story with DAY1_CARRY's fields as `from`'s story has them. A save with no story block carries nothing. The
+ * people cut this run go on only while `people`, the people block of the save gone to, still has them cut (keepCut:
+ * a rollback to before a cut undoes its Husk; beta 15d).
+ */
+function carried(to: StorySave, from: SaveData, people: SaveData['people']): StorySave {
   const out = copyStory(to);
   if (!from.story) return out;
   const src = copyStory(from.story);
   for (const k of DAY1_CARRY) Object.assign(out, { [k]: src[k] });
+  out.husks = keepCut(out.husks, people);
   return out;
 }
 
@@ -50,7 +56,7 @@ function carried(to: StorySave, from: SaveData): StorySave {
  * resumes), with DAY1_CARRY carried from `live`, the run as it stood when the ending came, and the opener set.
  */
 export function rollbackSave(last: SaveData, live: SaveData, ending: BookId | null): SaveData {
-  const story = carried(last.story ?? startSave(last.seed).story!, live);
+  const story = carried(last.story ?? startSave(last.seed).story!, live, last.people);
   const dev = live.dev ?? last.dev; // §7.2: a rollback resets the maze, never the dev's log (beta stage 02)
   return { ...last, story: { ...story, opener: ending }, ...(dev ? { dev } : {}) };
 }
@@ -62,7 +68,7 @@ export function rollbackSave(last: SaveData, live: SaveData, ending: BookId | nu
  */
 export function day1Save(live: SaveData, ending: BookId): SaveData {
   const next = startSave(live.seed, live.body);
-  const story = carried(next.story!, live);
+  const story = carried(next.story!, live, next.people);
   if (ending === 'idle') story.idles = Math.min(99, story.idles + 1);
   // The dev's log goes on into a new pass of the same test: what it saw stays, tonight's notes do not (story/devlog).
   return { ...next, story: { ...story, opener: ending }, ...(live.dev ? { dev: day1Dev(live.dev) } : {}) };

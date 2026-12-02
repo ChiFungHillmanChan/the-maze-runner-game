@@ -3,7 +3,7 @@ import type { SceneSite } from '../story/beat';
 import type { LogKind } from '../story/devlog';
 import {
   FIVE, GREY_ENTRY, SIT_REACH, firstReached, greyBoxList, greyBoxesNear, greySite, greyWorld, heroSpot, homeSpot, isGray, newTrip,
-  sitBeside, sixthShown, tripStep, visitStep, type GreyFrom, type GreyShape, type GreyTrip,
+  runSeconds, shutsAt, sitBeside, sixthShown, tripStep, visitStep, type GreyFrom, type GreyShape, type GreyTrip,
 } from '../story/grey';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
@@ -138,6 +138,11 @@ export class GreySystem implements RunSystem {
     if (firstReached(g, p)) return this.end('first', greySite('first'));
     const trip = this.tripNow;
     if (!trip) return;
+    // A door-tool door stands until a build that runs takes it (§10.2): at a held build (a night with no build) the doors
+    // still stand, so its shut moves on to the next build (beta 15d).
+    if (trip.from.way === 'door' && !trip.shut && runSeconds(f.tp) >= runSeconds(trip.shutsAt) && this.deps.story.world.doors.length > 0) {
+      trip.shutsAt = shutsAt('door', f.tp);
+    }
     const e = tripStep(trip, p, f.tp);
     if (e === 'home') {
       this.deps.log('gray', 'home', trip.from.way);

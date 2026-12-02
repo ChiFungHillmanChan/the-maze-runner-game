@@ -52,7 +52,10 @@ export type SceneId = (typeof SCENE_IDS)[number];
 /** Sounds a scene or a beat can ask for: the story's own, then the engine's. */
 export const STORY_SOUNDS = [
   'chains', 'breath', 'hatch', 'flash', 'cry', 'slab', 'fire', 'blaze', 'burn', 'coreHum', 'timber', 'crowd', 'swing', 'glow',
-  'shot', 'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur',
+  'shot',
+  // Beta 15d: night 2's ten things waking under the base centre.
+  'stir',
+  'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur',
 ] as const;
 export type StorySound = (typeof STORY_SOUNDS)[number];
 
@@ -77,6 +80,8 @@ export const STORY_PROPS = [
   'axe', 'fireCase', 'chain', 'bed', 'sign', 'terminal', 'console', 'follower',
   // Beta stage 11: Keep Them Company's second sitter, you, beside a protagonist in the grey.
   'sitter',
+  // Beta 15d: the wheel beside the north gate (TODO 2a).
+  'wheel',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 

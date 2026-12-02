@@ -15,6 +15,7 @@
 @import './styles/tokens-book.css';
 @import './styles/tokens-endings-b.css';
 @import './styles/tokens-endings-a.css';
+@import './styles/tokens-loop.css';
 @import './styles/fonts.css';
 @import './styles/00-hidden.css';
 @import './styles/01-base.css';
@@ -42,3 +43,4 @@
 @import './styles/23-book.css';
 @import './styles/24-endings-b.css';
 @import './styles/25-endings-a.css';
+@import './styles/26-loop.css';

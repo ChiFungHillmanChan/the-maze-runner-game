@@ -4,7 +4,7 @@ import { npcDef } from '../../src/people/cast';
 import { UNNAMED_ACTORS, newRoster } from '../../src/people/roster';
 import { appendEntry, buildTime, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import {
-  N6_CHOICES, START_HUSKS, asksOn, cutStillHas, everyoneReason, n6Flag, nightSixView, pickedChoice, questionUp,
+  N6_CHOICES, START_HUSKS, asksOn, cutStillHas, everyoneMet, everyoneReason, n6Flag, nightSixView, pickedChoice, questionUp,
 } from '../../src/story/nightSix';
 
 // Beta stage 04 (cast), task 9: night 6's question (beta spec §11.1, §17.5, S7.1–S7.2).
@@ -55,6 +55,19 @@ describe('the card', () => {
     r.reserves.push(...UNNAMED_ACTORS);
     expect(cutStillHas(r)).toBe(1);
     expect(everyoneReason(r, { ...facts, remyBack: true })).toBeNull();
+    expect(everyoneMet(r, true)).toBe(true);
+  });
+
+  test('the one waiting at the lift is not back yet: on the roster or in reserve only (§11.1; beta 15d)', () => {
+    const r = newRoster();
+    r.reserves.push(...UNNAMED_ACTORS.slice(1));
+    r.waiting = UNNAMED_ACTORS[0]!;
+    expect(cutStillHas(r, true)).toBe(1);
+    expect(everyoneReason(r, { ...facts, remyBack: true })).toBe('_cut/ still has 1.');
+    expect(everyoneMet(r, true)).toBe(false);
+    r.reserves.push(r.waiting); // the board's Wait
+    r.waiting = null;
+    expect(everyoneMet(r, true)).toBe(true);
   });
 
   test('the pick is a flag', () => {

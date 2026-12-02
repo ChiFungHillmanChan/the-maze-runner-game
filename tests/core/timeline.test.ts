@@ -5,7 +5,7 @@ import { EDGE_COUNT } from '../../src/core/grid';
 import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
-  DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, lockChanges, lockPoseAt, locksAt, locksOfNight, openVaultsAt,
+  DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, gatePoseOf, lockChanges, lockPoseAt, locksAt, locksOfNight, openVaultsAt,
   shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
@@ -37,6 +37,11 @@ test('poses', () => {
   expect(vaultDoorPoseAt(v0, { day: 2, phase: 'night', t: 55 })).toBe(1); expect(vaultDoorPoseAt(v0, { day: 2, phase: 'night', t: 61 })).toBe(0);
   expect(vaultDoorPoseAt(v0, { day: 2, phase: 'night', t: 120 })).toBe(1); expect(vaultDoorPoseAt(v0, { day: 3, phase: 'night', t: 100 })).toBe(1);
   expect(vaultWarningAt(v0, { day: 2, phase: 'night', t: 102 })).toBe(true); expect(vaultWarningAt(v0, { day: 2, phase: 'night', t: 97 })).toBe(false);
+  // Beta 15d, P9: a window of 0.8 opens the door later, the 03:00 close kept.
+  const patched = { ...v0, window: 0.8 }, openAt = CONFIG.WAVE_TIMES[2] - (CONFIG.WAVE_TIMES[2] - CONFIG.WAVE_TIMES[1]) * 0.8;
+  expect(vaultDoorPoseAt(patched, { day: 2, phase: 'night', t: 61 })).toBe(1);
+  expect(vaultDoorPoseAt(patched, { day: 2, phase: 'night', t: openAt + CONFIG.VAULT_DOOR_TIME + 0.1 })).toBe(0);
+  expect(vaultDoorPoseAt(patched, { day: 2, phase: 'night', t: 120 })).toBe(1);
   const k = L.shiftedSectors.findIndex(s => s.length > 0); // first wave that moved (a fallback may leave k=1 empty)
   const night = Math.floor((k - 1) / 3) + 1, t0 = CONFIG.WAVE_TIMES[(k - 1) % 3];
   const moving = L.shiftWalls.findIndex(w => L.shiftedSectors[k].includes(w.sector) && L.states[k][w.id] !== L.states[k - 1][w.id]);
@@ -371,4 +376,22 @@ test('day 1 has no locks', () => {
     const gatesClosed = gatePoseAt(tp) >= 0.5;
     expect(wallsAt(L, tp, SHUT)).toEqual(wallsForState(L, L.states[0], { gatesClosed, openVaults: [], coreDoorOpen: false, locks: [] }));
   }
+});
+
+test('beta 15d: the north gate by hand (TODO 2a): its pose is the hand\'s where that is further shut, its walls and key with it', () => {
+  const w = createWorld(5);
+  const day: TimePoint = { day: 2, phase: 'day', t: 100 };
+  const run = SHUT;
+  const n = w.base.gateEdges.N, e = w.base.gateEdges.E;
+  expect([gatePoseOf(w, 'N', day), wallsAt(w, day, run)[n]]).toEqual([0, 0]);
+  const open = blockingKey(w, day);
+  w.base.northHand = 0.7;
+  expect([gatePoseOf(w, 'N', day), gatePoseOf(w, 'E', day)]).toEqual([0.7, 0]);
+  expect([wallsAt(w, day, run)[n], wallsAt(w, day, run)[e]]).toEqual([1, 0]);
+  expect(blockingKey(w, day)).not.toBe(open);
+  w.base.northHand = 0.3;
+  expect(wallsAt(w, day, run)[n]).toBe(0);
+  expect(blockingKey(w, day)).toBe(open);
+  expect(gatePoseOf(w, 'N', { day: 2, phase: 'night', t: 10 })).toBe(1); // the clock's shut wins
+  delete w.base.northHand;
 });

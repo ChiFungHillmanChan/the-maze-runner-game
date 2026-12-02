@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { newPeople, setFlag } from '../../src/people/state';
 import {
-  STAND_IN_CATCHES, catchOutcome, copyHuskRun, newHuskRun, noteCatch, p6Speed, readHuskRun, rollIn,
+  STAND_IN_CATCHES, catchOutcome, copyHuskRun, keepCut, newHuskRun, noteCatch, p6Speed, readHuskRun, rollIn,
 } from '../../src/story/huskRun';
 
 describe('the run block', () => {
@@ -71,4 +71,17 @@ describe('catches and Stand-In (beta §7.3)', () => {
 test('P6: +10% a fix, three at most', () => {
   expect([0, 1, 2, 3, 4, 9].map(p6Speed).map((v) => Math.round(v * 100) / 100)).toEqual([1, 1.1, 1.2, 1.3, 1.3, 1.3]);
   expect(p6Speed(-1)).toBe(1);
+});
+
+describe('keepCut (beta 15d)', () => {
+  test('only the cut the people block still has cut, in order; the catches all kept; a new block', () => {
+    const run = { extra: ['pell' as const, 'kit' as const, 'sol' as const], catches: { ivo: 2 } };
+    const people = newPeople();
+    setFlag(people, 'dropped.sol', 3);
+    setFlag(people, 'dropped.pell', 4);
+    const kept = keepCut(run, people);
+    expect(kept).toEqual({ extra: ['pell', 'sol'], catches: { ivo: 2 } });
+    expect(kept.catches).not.toBe(run.catches);
+    expect(run.extra).toHaveLength(3);
+  });
 });

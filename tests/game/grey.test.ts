@@ -110,6 +110,22 @@ describe('out through the wall (enterGrey: stage 08\'s call)', () => {
     expect(r.logs).toEqual([['gray', 'out', 'door']]);
   });
 
+  test('a door stands until a build takes it: on a night with no build (held) it shuts at the next build that runs (beta 15d)', () => {
+    const r = rig();
+    r.tp.now = night(3, 10);
+    r.story.world.doors.push('5:N'); // the door-tool door you came through
+    r.sys.enterGrey({ ...FROM, way: 'door' });
+    r.step({ x: GREY_ORIGIN.x + 50, z: GREY_ORIGIN.z - OUT_NEAR + 5 });
+    r.tp.now = night(3, 56.1); // 00:00's build held: the doors still stand
+    r.step();
+    expect(r.endings).toEqual([]);
+    expect(r.sys.trip).toMatchObject({ shut: false, shutsAt: night(3, 113) });
+    r.story.world.doors.length = 0; // 03:00's build runs and takes them
+    r.tp.now = night(3, 113.1);
+    r.step();
+    expect(r.endings.map((e) => e[0])).toEqual(['out']);
+  });
+
   test('a reload or any way back that is not the opening ends the trip with nothing logged', () => {
     const r = rig();
     r.sys.enterGrey(FROM);

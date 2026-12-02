@@ -227,6 +227,24 @@ describe("the cast in talks (task 6)", () => {
     expect(cast.talk.pick('dace', answer, 0)).toBeNull();
   });
 
+  test("S9's questions (beta 15d): Pell's \"Where's the exit?\" once a run; Mara's about the box only at trust 70", () => {
+    const { cast, people } = stand({ day: 2, phase: 'day', t: 30 });
+    const v = cast.talk.opening('pell', { ...VIEW, npc: 'pell' });
+    const at = v.replies.findIndex((r) => r.text === "Where's the exit?");
+    expect(at).toBe(2);
+    const answer = cast.talk.pick('pell', v, at)!;
+    expect(answer.lines).toEqual(["It's like it was never drawn."]);
+    expect(people.story.flags['asked.pell']).toBe(2);
+    expect(cast.talk.pick('pell', answer, 0)).toBeNull();
+    expect(cast.talk.opening('pell', { ...VIEW, npc: 'pell' }).replies).toHaveLength(2); // asked: gone for the run
+    people.trust.mara = 60;
+    expect(cast.talk.opening('mara', { ...VIEW, npc: 'mara' }).replies.map((r) => r.text)).not.toContain("The box's password starts with your name?");
+    people.trust.mara = 70;
+    const m = cast.talk.opening('mara', { ...VIEW, npc: 'mara' });
+    const ask = m.replies.findIndex((r) => r.text === "The box's password starts with your name?");
+    expect(cast.talk.pick('mara', m, ask)!.lines).toEqual(["Someone used to call me something else. I don't remember what."]);
+  });
+
   test('the unnamed: named "Unnamed", "(unwritten)" whatever their script, and drawn faceless', () => {
     const { cast, people, faceless, dev } = stand({ day: 3, phase: 'night', t: 1 });
     expect(faceless).toHaveBeenLastCalledWith([]);

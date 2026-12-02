@@ -69,28 +69,29 @@ describe('the names beat', () => {
     expect(makeBeats().some((b) => b.id === 'huskNames')).toBe(true);
   });
 
+  // Beta 15d rewrote these two: the three mementos by landmarks (Cass's, Oren's, Fen's) are beats/mementos' now, taken
+  // rather than looked at (tests/story/mementos.test.ts), so this beat keeps the tube, the sheet and the carving.
   test('each unread place offers Look closer; a look cues learn for the nearest in reach; a learned one offers none', () => {
-    const cass = nameSpots(W).find((s) => s.source === 'cass.statue')!;
-    const c = ctx({ x: cass.x + 0.5, z: cass.z });
+    const tube = nameSpots(W).find((s) => s.source === 'ivo.tube')!;
+    const c = ctx({ x: tube.x + 0.5, z: tube.z });
     const uses = huskNamesBeat().uses!(c);
-    expect(uses).toHaveLength(6);
+    expect(uses).toHaveLength(3);
     expect(uses.every((u) => u.use === 'nameRead' && u.prompt === NAME_LOOK && u.reach === NAME_REACH)).toBe(true);
-    expect(run(c, [{ kind: 'use', use: 'nameRead' }])).toEqual([{ kind: 'learn', source: 'cass.statue' }]);
-    expect(run(ctx({ x: cass.x + 5, z: cass.z }), [{ kind: 'use', use: 'nameRead' }])).toEqual([]); // out of reach
-    setFlag(c.people, learnedFlag('cass'), 2);
-    expect(huskNamesBeat().uses!(c)).toHaveLength(5);
+    expect(run(c, [{ kind: 'use', use: 'nameRead' }])).toEqual([{ kind: 'learn', source: 'ivo.tube' }]);
+    expect(run(ctx({ x: tube.x + 5, z: tube.z }), [{ kind: 'use', use: 'nameRead' }])).toEqual([]); // out of reach
+    setFlag(c.people, learnedFlag('ivo'), 2);
+    expect(huskNamesBeat().uses!(c)).toHaveLength(2);
     expect(run(c, [{ kind: 'use', use: 'nameRead' }])).toEqual([]);
+    const cass = nameSpots(W).find((s) => s.source === 'cass.statue')!;
+    expect(run(ctx({ x: cass.x, z: cass.z }), [{ kind: 'use', use: 'nameRead' }])).toEqual([]); // the mementos' beat's
   });
 
-  test('its props: the tube and four keepsakes, all run, read or not', () => {
+  test('its props: the tube and the sheet, all run, read or not (the mementos draw their own)', () => {
     const c = ctx({ x: 0, z: 0 });
     const props = huskNamesBeat().props!(c);
-    expect(props.map((v) => [v.id, v.key, v.state])).toEqual([
-      ['tube', 'name.ivo.tube', 'lying'], ['keepsake', 'name.cass.statue', 'small'], ['keepsake', 'name.oren.fountain', 'small'],
-      ['keepsake', 'name.fen.chalk', 'small'], ['keepsake', 'name.bram.sheet', 'flat'],
-    ]);
+    expect(props.map((v) => [v.id, v.key, v.state])).toEqual([['tube', 'name.ivo.tube', 'lying'], ['keepsake', 'name.bram.sheet', 'flat']]);
     for (const o of ['ivo', 'cass', 'oren', 'fen', 'bram'] as const) setFlag(c.people, learnedFlag(o), 1);
-    expect(huskNamesBeat().props!(c)).toHaveLength(5);
+    expect(huskNamesBeat().props!(c)).toHaveLength(2);
   });
 });
 

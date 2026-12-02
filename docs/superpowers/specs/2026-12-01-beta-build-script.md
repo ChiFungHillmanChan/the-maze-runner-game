@@ -379,6 +379,11 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 | dace.build | Dace | Dusk | "Tonight it's {zone}. I can hear it already." |
 | dace.tape | Dace | Asked about the tape | "Found it in the maze. Someone whispering. Take it, it scares me." |
 | dace.tape_ask | Talk option | Dace, while Wren's name is not learned (asks about the tape) | "The tape?" (added by review-story) |
+| mara.lena_ask | Talk option | Mara, trust ≥ 70, until asked (asks about the box) | "The box's password starts with your name?" (added by gaps-loop) |
+| pell.todo_ask | Talk option | Pell, until asked (asks about the exit) | "Where's the exit?" (added by gaps-loop) |
+| hollis.camp_ask | Talk option | Hollis, until asked (asks about the old camp) | "Anything out there older than the base?" (added by gaps-loop) |
+| lio.drive_ask | Talk option | Lio, until asked (asks to drive) | "Can you teach me to drive?" (added by gaps-loop) |
+| sol.leaves_ask | Talk option | Sol, until asked (asks about trees) | "Know anything about the trees out there?" (added by gaps-loop) |
 | tove.arrive | Tove | Day 2, out of the lift | "Hi. I'm Tove. I think. Is that right?" |
 | tove.copy | Tove | Copies yesterday's top action | climb: "I tried the wall. Like you." · doors: "I broke a door. Like you." · sunset: "I sat and watched it go down. Like you." · talk: "I talked to everyone. Like you." |
 | bram.wood | Bram (Husk) | Swing the axe near NPC_05 | "Wood…" |
@@ -675,3 +680,10 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | editor.stand | `Stand up` (leave the desk: the editor closes; added by endings-b) |
 | editor.hint | "Build an exit in the // TODO cell. Any shape." (under the grid; added by endings-b) |
 | editor.noexit | "There's no exit yet." (Done with no door on the `// TODO` side; added by endings-b) |
+| sleep.day | `Lie down` · verb `Lie down` (the bedroll by day and at dusk; added by gaps-loop) |
+| sleep.up | `Get up` · verb `Get up` (asleep by day; added by gaps-loop) |
+| sleep.veil | "Asleep. Any key or tap to get up." (the veil while asleep by day; added by gaps-loop) |
+| gate.wheel | `Turn the gate wheel` · verb `Turn` (the north gate's wheel, by day; added by gaps-loop) |
+| memento.take | `Take the memento` · verb `Take` (a landmark memento; added by gaps-loop) |
+| memento.put | `Put the memento back` · verb `Put back` (at its landmark; added by gaps-loop) |
+| memento.item | `Memento ({zone})` (the memento carried, on the HUD's items line; added by gaps-loop) |

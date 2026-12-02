@@ -1,4 +1,6 @@
 import { CONFIG } from '../config';
+import { DaySleepVeil } from '../ui/daySleepVeil';
+import { LOOP_UI } from '../story/script/s18loop';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import { chartedMemory } from '../core/chartMemory';
 import { CELL_COUNT, MID, N, cellIdx } from '../core/grid';
@@ -935,6 +937,12 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   },
 
   ...ENDINGS_B_GALLERY, // beta stage 12
+
+  // Beta 15d: asleep by day (the veil over the world, the clock running fast above it).
+  runScreen('day-sleep', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { use: { kind: 'story', use: 'getUp', ...LOOP_UI.getUp }, hud: { duty: DAY_DUTY, story: dayStory } });
+    new DaySleepVeil(l.root).show(true);
+  }),
 
   // Touch
   runScreen('touch-play', 'day', 'day', 'touch', (l, s, d) => {

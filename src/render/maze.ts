@@ -8,7 +8,7 @@ import { CELL_COUNT, DIRS, cellCenter, cellIdx, edgeCells, edgeCenter, edgeIsVer
 import type { Layout } from '../core/layout';
 import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
-import { gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
+import { gatePoseOf, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
 import { sideKey } from '../core/wallEdits';
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
@@ -460,9 +460,8 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose
     const c = shiftWallCenter(sw, pose);
     if (place(m, m.pieces.shift[sw.id], c.x, y, c.z, broken ? 1 : pose)) setShiftAt(m.shift, sw.id, c, y);
   }
-  const gate = gatePoseAt(tp, held);
   DIRS.forEach((d, i) => {
-    const e = world.base.gateEdges[d];
+    const e = world.base.gateEdges[d], gate = gatePoseOf(world, d, tp, held); // the north one by hand too (beta 15d)
     const a = gateLeafCenter(e, -1, gate), b = gateLeafCenter(e, 1, gate);
     placeMesh(m, m.gateLeaves[2 * i], m.pieces.gateLeaves[2 * i], a.x, 0, a.z, gate);
     placeMesh(m, m.gateLeaves[2 * i + 1], m.pieces.gateLeaves[2 * i + 1], b.x, 0, b.z, gate);

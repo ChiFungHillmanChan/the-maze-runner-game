@@ -28,11 +28,7 @@ const said = (id: string): boolean =>
 
 /** The lines no system says yet, and why (the plan doc's "Left"). */
 const UNSAID: Readonly<Record<string, string>> = {
-  'mara.lena': 'S9 question line: no talk asks it (people/talk scripts have no beta questions)',
-  'pell.todo': 'S9 question line: no talk asks it',
-  'hollis.camp': 'S9 question line: no talk asks it',
-  'lio.drive': 'S9 question line: no talk asks it',
-  'sol.leaves': 'S9 question line: no talk asks it',
+  // Beta 15d: S9's five question lines are asked (story/askLines); nothing left unsaid.
 };
 
 test('every S9 and S17 line is said somewhere in src, or listed as unsaid with why', () => {

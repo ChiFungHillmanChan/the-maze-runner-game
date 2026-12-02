@@ -13,7 +13,8 @@ import type { RunSystem, StepFrame } from './system';
 // The TODOs' detectors (beta spec §5.1): each watches the run for its day's line and logs a `todo` with its id
 // (story/todos) once that day, which ticks the line the next lunch, feeds the dev's dusk and the Shelved count. Day
 // 2's gate line and day 4's mementos need what later stages build: the north gate's hand lever and the mementos call
-// `done` with their id. A movement line done without ever stopping is also `todo_fast` (§6: obeying like a bot).
+// `done` with their id. A route line done without ever stopping is also `todo_fast` (§6: obeying like a bot): 3a (out,
+// seen, back), 5a (the vault and back) and 7a (from the build to the sealed zone) here, 4a in the mementos' beat.
 
 /** Metres from the base centre that count as standing in it (day 2's 21:00 line). */
 export const CENTRE_R = 6;
@@ -61,7 +62,9 @@ export class TodoWatch implements RunSystem {
   private stillFor = 0;
   /** absOf seconds the player has stood still in the base centre since, or null. */
   private centreSince: number | null = null;
-  private night3: { out: boolean; seen: boolean } = { out: false, seen: false };
+  private night3: { out: boolean; seen: boolean; stopped: boolean } = { out: false, seen: false, stopped: false };
+  /** Day 7 after the build: moving yet (the stops count from there, not while the walls move), stopped since. */
+  private night7 = { moving: false, stopped: false };
   private trip: Trip | null = null;
   private wasInRoom = false;
   private atBoardFor = 0;
@@ -98,14 +101,20 @@ export class TodoWatch implements RunSystem {
     } else if (day === 3 && tp.phase === 'night') {
       const n = this.night3;
       if (!yard) n.out = true;
+      if (!yard && this.stillFor >= STOP_SECS) n.stopped = true;
       if (n.out && !yard && this.host.husks().some((h) => h.mode === 'chase')) n.seen = true;
-      if (n.seen && yard) this.done('todo.3.a');
+      if (n.seen && yard) this.routeDone('todo.3.a', n.stopped);
     } else if (day === 5) {
       this.vaultTrip(player.x, player.z, yard);
     } else if (day === 6) {
       if (this.host.roster().cuts.some((c) => c.how === 'board' && c.day === 6)) this.done('todo.6.a');
     } else if (day === 7) {
-      if (now > buildTime(7, 1) && cell >= 0 && inSealed(this.host.world.base.sealed, cell)) this.done('todo.7.a');
+      const s = this.night7;
+      if (now > buildTime(7, 1)) {
+        if (!still) s.moving = true;
+        else if (s.moving && this.stillFor >= STOP_SECS) s.stopped = true;
+        if (cell >= 0 && inSealed(this.host.world.base.sealed, cell)) this.routeDone('todo.7.a', s.stopped);
+      }
     }
 
     const extras = extraTodos(this.host.log.dev, day, this.host.idles());
@@ -124,7 +133,8 @@ export class TodoWatch implements RunSystem {
   private newDay(day: number): void {
     this.day = day;
     this.centreSince = null;
-    this.night3 = { out: false, seen: false };
+    this.night3 = { out: false, seen: false, stopped: false };
+    this.night7 = { moving: false, stopped: false };
     this.trip = null;
     this.atBoardFor = 0;
     this.talkSeen = -1;
@@ -148,12 +158,16 @@ export class TodoWatch implements RunSystem {
     const v = this.outerVault();
     if (v !== null && Math.hypot(x - v.x, z - v.z) <= VAULT_R) t.reached = true;
     if (yard) {
-      if (t.reached) {
-        this.done('todo.5.a');
-        if (!t.stopped && !this.fastLogged('todo.5.a')) this.host.log.logEvent('todo_fast', 'todo.5.a');
-      }
+      if (t.reached) this.routeDone('todo.5.a', t.stopped);
       this.trip = null;
     }
+  }
+
+  /** A route line done: `todo_fast` too, once that day, when there was no stop on the way. */
+  private routeDone(id: TodoId, stopped: boolean): void {
+    const was = doneOn(this.host.log.dev, id, this.day);
+    this.done(id);
+    if (!was && !stopped && !this.fastLogged(id)) this.host.log.logEvent('todo_fast', id);
   }
 
   private fastLogged(id: TodoId): boolean {

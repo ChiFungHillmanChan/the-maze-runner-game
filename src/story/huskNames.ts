@@ -101,8 +101,8 @@ export interface NameSpot {
   readonly prop: { id: 'tube' | 'keepsake'; state: string } | null;
 }
 
-/** The first landmark of `kind` in zone `zone`'s, its cell's centre. */
-function landmarkAt(world: World, zone: number, kind: string): { x: number; z: number } {
+/** The first landmark of `kind` in zone `zone`'s, its cell's centre (the mementos' places too: story/mementos). */
+export function landmarkAt(world: World, zone: number, kind: string): { x: number; z: number } {
   const mark = world.landmarks.find((l) => l.zone === zone && l.kind === kind) ?? world.landmarks.find((l) => l.zone === zone)!;
   return cellCenter(mark.cell);
 }

@@ -27,6 +27,7 @@ import { makeRootBeats } from './roots';
 import { truckBeat } from './truck';
 import { makeWhisperBeats } from './whisper';
 import { worldBeat } from './world';
+import { makeLoopBeats } from './loop';
 
 /**
  * Every beat of the story, in the order they are stepped (`lift`, the lift's session state, is Game's to read); the feats come last, to see what every other beat did. The
@@ -50,6 +51,7 @@ export function makeBeats(lift: LiftRun = newLiftRun()): Beat[] {
     huskNamesBeat(), // beta stage 06: where the Husks' names are learned
     endingsABeat(), // beta stage 11: Not Responding's line at the next dusk, Bram's at the pile
     worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
+    ...makeLoopBeats(), // beta 15d: night 2's ten things waking, the north gate's wheel, the mementos
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), climbBeat(),
     ...makeFeatBeats(),

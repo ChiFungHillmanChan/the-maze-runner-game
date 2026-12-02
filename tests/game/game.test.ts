@@ -1,4 +1,12 @@
 import { readFileSync } from 'node:fs';
+import { GATE_PAIRS, wheelSpot } from '../../src/story/northGate';
+import { makeLoopBeats, northGateBeat } from '../../src/story/beats/loop';
+import { mementoSpots } from '../../src/story/mementos';
+import { releaseClean, variantFacts } from '../../src/story/endingVariants';
+import { doneOn } from '../../src/story/todos';
+import { wallsAt } from '../../src/core/timeline';
+import { LEAD_FAR } from '../../src/story/lead';
+import { humanityOf } from '../../src/story/humanity';
 import * as THREE from 'three';
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import type { MusicFrame } from '../../src/audio/musicDirector';
@@ -26,7 +34,7 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { applyTrust, hasFlag, setFlag } from '../../src/people/state';
-import { newDev, zeroTodoDays } from '../../src/story/devlog';
+import { PHASE_START, newDev, zeroTodoDays } from '../../src/story/devlog';
 import { type Beat, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
 import { F, MISSION_IDS, memoryId, mission, type BookId, type MissionId, type SceneId } from '../../src/story/ids';
 import { suggestName } from '../../src/story/names';
@@ -38,7 +46,7 @@ import { newStory } from '../../src/story/state';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
 import { S5 } from '../../src/story/script/s5';
-import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
+import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, rescuedFlag, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -81,7 +89,7 @@ import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
 import { ROOM_WAKE } from '../../src/core/baseLayout';
 import { tpAt } from '../../src/core/hours';
-import { ROSTER_START, rosterOf } from '../../src/people/roster';
+import { ROSTER_START, UNNAMED_ACTORS, rosterOf } from '../../src/people/roster';
 import { strikeFlag } from '../../src/story/castLines';
 import { deleteName } from '../../src/story/deleteTool';
 import { appendEntry } from '../../src/story/devlog';
@@ -991,8 +999,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
-    expect(own).toHaveLength(22);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d)
+    expect(own).toHaveLength(25);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -2306,6 +2314,29 @@ describe('the final run in play (Task 35)', () => {
     s.rules.now = {};
     for (let i = 0; i < 40; i++) r.tick(100);
     expect(g.clock.timePoint()).toMatchObject({ day: 41, phase: 'dawn' });
+  });
+
+  test('beta 15d: the bedroll by day: Lie down, the clock ten times as fast, the veil, a key gets you up; the sleep is in the log', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const shelter = BASE_PROPS.find((p) => p.kind === 'shelter')!;
+    const c = toWorld(shelter, 0, 0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    Object.assign(g.player, { x: c.x, z: c.z, yaw: Math.atan2(BEDROLL_ANCHOR.x - c.x, -(BEDROLL_ANCHOR.z - c.z)) });
+    settle(r);
+    expect(r.ui.use).toEqual({ kind: 'story', use: 'daySleep', prompt: 'Lie down', verb: 'Lie down' });
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.timeScale).toBe(10);
+    const from = g.clock.timePoint().t;
+    for (let i = 0; i < 60; i++) r.tick(); // a real second
+    expect(g.clock.timePoint().t - from).toBeCloseTo(10, 0);
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'getUp' });
+    r.input.next = { forward: 1 };
+    r.tick();
+    expect(g.timeScale).toBe(1);
+    const slept = g.betaLog.dev.log.filter((e) => e.kind === 'sleep' && e.place === 'base').reduce((n, e) => n + e.n, 0);
+    expect(slept).toBeGreaterThanOrEqual(9);
   });
 
   test('no bedroll while the story forbids sleep', () => {
@@ -6322,6 +6353,139 @@ describe('a broken Continue wired in (beta stage 10)', () => {
   });
 });
 
+describe('beta 15d: the patches that change the world', () => {
+  test("P9, P10, P11 through a build: the vaults' window, the house doors' strength and the truck's top speed", () => {
+    const r = rig(), g = r.game;
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 300 });
+    r.tick(0);
+    r.tick();
+    g.betaLog.logEvent('vault', 'v0');
+    g.betaLog.logEvent('breakdoor', 'door.hut3');
+    g.betaLog.logEvent('truck');
+    g.clock.jumpTo(night(2, CONFIG.WAVE_TIMES[0] + 0.5));
+    r.tick();
+    r.tick();
+    const rules = g.betaLog.dev.notes.flatMap((n) => n.lines.map((l) => l.rule));
+    expect(rules).toEqual(expect.arrayContaining(['P9', 'P10', 'P11']));
+    expect(g.world.vaults.every((v) => v.window === 0.8)).toBe(true);
+    const own = g as unknown as { breaks: { host: { strikesScale(kind: string): number } }; truck: { host: { topSpeed(): number } } };
+    expect([own.breaks.host.strikesScale('house'), own.breaks.host.strikesScale('fence')]).toEqual([1.5, 1]);
+    expect(own.truck.host.topSpeed()).toBeCloseTo(0.8);
+  });
+
+  test("TODO 2a by hand: the wheel by the north gate, five times shut and opened on day 2; the gate's walls with it", () => {
+    fakes.story.make = () => [northGateBeat()]; // the loop's own beat alone: no opening scene
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    const s = wheelSpot(g.world), n = g.world.base.gateEdges.N;
+    Object.assign(g.player, { x: s.x, z: s.z + 1, yaw: 0 });
+    r.tick();
+    r.tick();
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'gateWheel', prompt: 'Turn the gate wheel' });
+    for (let i = 0; i < 2 * GATE_PAIRS; i++) {
+      r.input.next = { interact: true };
+      r.tick();
+      for (let k = 0; k < 30; k++) r.tick(100);
+      expect(wallsAt(g.world, g.clock.timePoint(), g.run)[n], `turn ${i + 1}`).toBe(i % 2 === 0 ? 1 : 0);
+    }
+    expect(doneOn(g.betaLog.dev, 'todo.2.a', 2)).toBe(true);
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'todo' && e.subject === 'todo.2.a')).toHaveLength(1);
+  });
+
+  test('TODO 4 by hand, and the clean Release proved: days 1 to 6 each with a TODO done through the run, Humanity never past 4, the day-6 cut', () => {
+    fakes.story.make = () => makeLoopBeats(); // the wheel and the mementos; the rest of the story has no TODO
+    const r = rig(), g = r.game, dev = g.betaLog.dev;
+    r.tick(0);
+    const ticks = (n: number, ms = 100): void => { for (let i = 0; i < n; i++) r.tick(ms); };
+    const press = (): void => {
+      r.input.next = { interact: true };
+      r.tick();
+      r.tick();
+    };
+    const todos = (): string[] => dev.log.filter((e) => e.kind === 'todo').map((e) => `${e.day}:${e.subject}`);
+    // Day 1: in your room as 18:00 strikes.
+    g.clock.jumpTo({ day: 1, phase: 'day', t: PHASE_START.dusk - 1 });
+    Object.assign(g.player, { x: ROOM_WAKE.x, z: ROOM_WAKE.z });
+    r.input.next = { lookDX: 1 }; // the test's start: any input
+    ticks(25);
+    // Day 2: the wheel, five times there and back.
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    const w = wheelSpot(g.world);
+    Object.assign(g.player, { x: w.x, z: w.z + 1, yaw: 0 });
+    ticks(2);
+    for (let i = 0; i < 2 * GATE_PAIRS; i++) {
+      press();
+      ticks(30);
+    }
+    // Day 3: out at night, seen by a Husk, back.
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    ticks(2);
+    const still = vi.spyOn(g.night, 'step').mockReturnValue('none');
+    const out = cellCenter(g.world.vaults[0].cell);
+    Object.assign(g.player, { x: out.x, z: out.z });
+    ticks(2);
+    g.night.husks[0]!.mode = 'chase';
+    ticks(2);
+    g.night.husks[0]!.mode = 'patrol';
+    Object.assign(g.player, { x: 0, z: 4 });
+    ticks(2);
+    still.mockRestore();
+    // Day 4: five mementos back on their landmarks.
+    g.clock.jumpTo({ day: 4, phase: 'day', t: 50 });
+    ticks(2);
+    const spots = mementoSpots(g.world);
+    for (let i = 0; i < 5; i++) {
+      const { lies, place } = spots[i];
+      Object.assign(g.player, { x: lies.x, z: lies.z, yaw: Math.atan2(place.x - lies.x, -(place.z - lies.z)) });
+      ticks(2);
+      expect(r.ui.use, `take ${i}`).toMatchObject({ kind: 'story', use: 'mementoTake' });
+      press();
+      expect(r.ui.use, `put ${i}`).toMatchObject({ kind: 'story', use: 'mementoPut' });
+      press();
+    }
+    // Day 5: the outer vault's door and back.
+    g.clock.jumpTo({ day: 5, phase: 'day', t: 50 });
+    Object.assign(g.player, { x: 0, z: 4 });
+    ticks(2);
+    const outer = g.world.vaults.map((v) => cellCenter(v.cell)).sort((a, b) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z))[0];
+    Object.assign(g.player, outer);
+    ticks(2);
+    Object.assign(g.player, { x: 0, z: 4 });
+    ticks(2);
+    // Day 6: the cut on the board.
+    g.clock.jumpTo({ day: 6, phase: 'day', t: 30 });
+    ticks(2);
+    g.duties.use({ kind: 'board' }, { tp: g.clock.timePoint() } as StepFrame);
+    const board = r.ui.missionBoard;
+    board.onCut(board.view!.roster.cards.find((c) => c.cuttable)!.id!);
+    board.clickClose();
+    ticks(2);
+    expect(todos()).toEqual(['1:todo.1.b', '2:todo.2.a', '3:todo.3.a', '4:todo.4.a', '5:todo.5.a', '6:todo.6.a']);
+    expect(zeroTodoDays(dev, 7)).toEqual([]);
+    const facts = variantFacts(dev, rosterOf(g.people), null, false);
+    expect(humanityOf(dev).reached.o).toBe(0);
+    expect(releaseClean(facts)).toBe(true);
+  });
+
+  test('§6 lead: a chasing Husk on a person, kept chasing you till it is far from them, is a lead and +2 Humanity', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    vi.spyOn(g.night, 'step').mockReturnValue('none'); // the Husks stand where the test puts them
+    const husk = g.night.husks[0]!;
+    vi.spyOn(g.peopleSystem, 'poses', 'get').mockReturnValue([{ id: 'mara', x: 40, z: 40, onStage: true } as never]);
+    const before = humanityOf(g.betaLog.dev).n;
+    Object.assign(husk, { x: 44, z: 40, mode: 'chase' });
+    r.tick();
+    Object.assign(husk, { x: 40 + LEAD_FAR + 1, z: 40 });
+    r.tick();
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'lead').map((e) => e.subject)).toEqual(['mara']);
+    expect(humanityOf(g.betaLog.dev).n).toBe(before + 2);
+  });
+});
+
 describe('No Response end to end (beta stage 10)', () => {
   test('two still minutes, three times over: the wakings say open.wake, open.wake, open.idle2, open.idle3, and the third puts "Get up." on the Today card', { timeout: 120_000 }, () => {
     fakes.story.make = fakes.story.real; // the run's own beats: the waking line is the open beat's
@@ -6462,9 +6626,17 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     toCard(c, 'ship');
   });
 
+  /** Night 7 after "Everyone, together." with everyone back: the nine in reserve and Remy rescued (§11.1 met). */
+  const everyoneNight = (): SaveData => {
+    const save = lastNight('all');
+    rosterOf(save.people).reserves.push(...UNNAMED_ACTORS);
+    setFlag(save.people, rescuedFlag('you'), NIGHT_SIX);
+    return save;
+  };
+
   test("Everyone: no builds on night 7, the talk typed and answered on the board, and its dawn ahead of the deadline's Release", () => {
     fakes.story.make = fakes.story.real; // the run's own beats: the deadline would cue Release at the hold
-    const c = endRig({ save: lastNight('all') }), g = c.g;
+    const c = endRig({ save: everyoneNight() }), g = c.g;
     g.clock.jumpTo(tpAt(NIGHT_SEVEN, '21:00'));
     c.r.tick();
     expect(c.said.mock.calls.map(([id]) => id)).toContain('n7.talk.why');
@@ -6478,6 +6650,17 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     until(c, 20);
     expect([1, 2, 3].map((b) => builtOn(g, NIGHT_SEVEN, b))).toEqual([false, false, false]);
     expect(toCard(c, 'all').crowd!.length).toBeGreaterThanOrEqual(10);
+  });
+
+  test('Everyone re-read at the hold (beta 15d): someone cut on day 7 after the pick, and the dawn is Release, not Everyone', () => {
+    fakes.story.make = fakes.story.real;
+    const c = endRig({ save: everyoneNight() }), g = c.g;
+    g.clock.jumpTo(tpAt(NIGHT_SEVEN, '10:00'));
+    c.r.tick();
+    expect(g.cast.cutOnBoard('kit')).toBe(true);
+    g.clock.jumpTo(night(NIGHT_SEVEN, CONFIG.FINAL.holdAt - 0.02));
+    until(c, 20);
+    expect(c.r.endings.map((e) => e.id)).toEqual(['ship']);
   });
 
   test('Co-Developer: the desk in your room opens the editor and holds the night; Done is the ending', () => {

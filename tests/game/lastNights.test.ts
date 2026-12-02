@@ -8,7 +8,8 @@ import { LastNights, lateRoster, stuckHusks, type LastNightsHost } from '../../s
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
-import { ROSTER_START, rosterOf } from '../../src/people/roster';
+import { ROSTER_START, UNNAMED_ACTORS, rosterOf } from '../../src/people/roster';
+import { rescuedFlag } from '../../src/people/husks';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { SceneSite } from '../../src/story/beat';
 import { strikeFlag } from '../../src/story/castLines';
@@ -124,7 +125,11 @@ describe('night 7', () => {
     expect(r.said.filter(([id]) => /^n7\.talk\.[a-z]+$/.test(id)).map(([id]) => id)).toEqual(['n7.talk.why', 'n7.talk.job', 'n7.talk.cut', 'n7.talk.exit']);
     r.clock.tp = { day: NIGHT_SEVEN, phase: 'night', t: CONFIG.FINAL.holdAt };
     r.sys.step(r.frame(r.clock.tp));
-    expect(r.endings.map(([id, s]) => [id, s?.crowd?.length])).toEqual([['all', 10]]);
+    expect(r.endings).toEqual([]); // _cut/ still holds the nine and Remy: §11.1 no longer met (beta 15d)
+    rosterOf(r.people).reserves.push(...UNNAMED_ACTORS);
+    setFlag(r.people, rescuedFlag('you'), NIGHT_SIX);
+    r.sys.step(r.frame(r.clock.tp));
+    expect(r.endings.map(([id, s]) => [id, s?.crowd?.length])).toEqual([['all', 19]]); // the ten and the nine back
   });
 
   test('Co-Developer: the teach at 20:59, the desk in your room opens the editor, Done is the ending; standing up is not', () => {
