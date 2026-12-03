@@ -260,14 +260,14 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
       { caps: ['Tab', 'J'], join: 'or', title: 'Open or close the journal', detail: 'The game keeps running while it is open.', of: ['Tab', 'J'] },
       { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People, Missions, Log and Endings.', of: ['Q'] },
       { caps: ['M'], title: 'Draw on the map', detail: 'Time stands still while you draw.', of: ['M'] },
-      { caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab, it scrolls the book instead.', of: ['Wheel'] },
+      { caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab, the wheel scrolls the book instead.', of: ['Wheel'] },
       {
         caps: ['↑', '↓'], join: 'or', how: 'in the journal', title: 'Move the mark, or scroll',
         detail: 'They do what the wheel does: on the Missions tab they move the mark from card to card, then scroll on past the last; on the Endings tab they scroll the book.',
         of: ['↑ or ↓'],
       },
       { caps: ['R'], title: 'Centre the map', of: ['R'] },
-      { caps: ['Right-drag'], title: 'Move the map', detail: 'While you draw on it. The +, − and Centre buttons beside the map work too.', of: ['Right-drag'] },
+      { caps: ['Right-drag'], title: 'Move the map', detail: 'This works while you draw on the map. The +, − and Centre buttons beside it work too.', of: ['Right-drag'] },
     ],
   },
   {

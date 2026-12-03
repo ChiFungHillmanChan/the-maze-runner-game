@@ -143,7 +143,7 @@ test('the right mouse (hold) row is listed and drawn as a gesture', () => {
 test('the journal map zooms with the wheel and R centres it, and the wheel scrolls the endings book', () => {
   expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' });
   const journal = keyGroups(false).find((g) => g.title === 'Journal and map')!;
-  expect(journal.rows).toContainEqual({ caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab, it scrolls the book instead.', of: ['Wheel'] });
+  expect(journal.rows).toContainEqual({ caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab, the wheel scrolls the book instead.', of: ['Wheel'] });
   expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
 });
 
