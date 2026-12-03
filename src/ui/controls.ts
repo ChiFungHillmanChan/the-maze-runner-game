@@ -32,7 +32,7 @@ const TAB_STRIP = 'Tap a tab to turn to it: Map, Schedule, Pages, Code, People, 
 const SKIPPING = 'Skip a short movie';
 
 /** The delete tool (beta stage 10), for X and Raise, and a click and Delete, alike (S18 tool.keys). */
-const TOOL_RAISE = `${TOOL_UI.keys.raise}, once the box by the Chart House door has given it to you. You walk as ever with it up`;
+const TOOL_RAISE = `${TOOL_UI.keys.raise}. You get it from the box by the Chart House door, and you can still walk with it raised`;
 const TOOL_FIRE = `${TOOL_UI.keys.fire}, with the tool up: one of its twenty shots, and that name is gone for good`;
 
 /** The game's own controls, in the order a new player needs them. */
@@ -60,7 +60,7 @@ export const GAME_CONTROLS: readonly Control[] = [
     action: 'With the journal open, do what the wheel does there: on the Missions tab, move the mark from card to card and scroll on past the last; on the Endings tab, scroll the book',
   },
   { keys: 'R', action: 'Centre the map' },
-  { keys: 'Right-drag', action: 'Move the map while you draw (+, − and Centre are beside the map too)' },
+  { keys: 'Right-drag', action: 'Move the map while you draw. The +, − and Centre buttons beside the map work too' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
   { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel and the Chart House board', short: 'pause' },
   { keys: 'Space or Esc (hold)', action: SKIPPING },
@@ -81,7 +81,7 @@ export const PEN_CONTROLS: readonly Control[] = [
   { keys: 'Eraser', action: 'Rub out each whole mark it touches' },
   { keys: 'Undo', action: 'Take back the last mark' },
   { keys: 'Clear (tap twice)', action: 'Wipe every mark: tap once, then again within 3 s' },
-  { keys: 'Done / M / Esc', action: 'Stop drawing. Done or M goes straight back to the maze; Esc pauses' },
+  { keys: 'Done / M / Esc', action: 'Stop drawing. Done or M takes you straight back to the maze; Esc pauses the game' },
 ];
 
 /** A row's action as a key list words it, for a touch row that does the same. */
@@ -105,11 +105,11 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: 'Lantern', action: actionOf(GAME_CONTROLS, 'F') },
   { keys: 'Journal', action: `Open or close the journal. ${TAB_STRIP} The game keeps running while it is open` },
   { keys: 'Tap the mini map', action: "Open the journal on the map. The mini map is the small map in the corner, once you carry a map" },
-  { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. +, − and Centre are beside the map too' },
+  { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. The +, − and Centre buttons beside the map work too' },
   { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
   { keys: 'Skip (hold)', action: SKIPPING },
-  { keys: `${TOOL_UI.raise.touch} / ${TOOL_UI.lower.touch}`, action: `${TOOL_RAISE}. The button stands above Crouch` },
-  { keys: TOOL_UI.fire.touch, action: `${TOOL_FIRE}. It stands where Crouch was while the tool is up, and Crouch and Lantern are put away` },
+  { keys: `${TOOL_UI.raise.touch} / ${TOOL_UI.lower.touch}`, action: `${TOOL_RAISE}. The button sits above Crouch` },
+  { keys: TOOL_UI.fire.touch, action: `${TOOL_FIRE}. It takes Crouch's place while the tool is up, and Crouch and Lantern are put away` },
 ];
 
 /** The map pen in touch mode: Draw on the Map tab starts it, Done ends it. */
@@ -135,7 +135,7 @@ const TRUCK_OUT = 'Get out. With no room to step down beside the truck, you stay
 export const TRUCK_CONTROLS: readonly Control[] = [
   { keys: 'E (at the truck)', action: TRUCK_IN },
   { keys: 'W', action: 'Drive forward' },
-  { keys: 'S', action: 'Brake. Held on once the truck has stopped, it backs up' },
+  { keys: 'S', action: 'Brake. Keep holding it after the truck stops to back up' },
   { keys: 'A or D', action: 'Steer left or right' },
   { keys: 'W or S (as Lio drives)', action: 'Tell Lio to go, or to back up. He steers the way you look, so turn your view to turn the truck' },
   { keys: 'E (in the seat)', action: TRUCK_OUT },
@@ -172,7 +172,7 @@ export const TOUCH_KEYPAD_CONTROLS: readonly Control[] = [
   { keys: 'Step away', action: LEAVE_BOX },
 ];
 
-const AIMING = 'The ring in the middle of the screen is where the shot goes, and the screen names whose Husk, or who, it is on. You stand still while you hold the gun';
+const AIMING = 'The ring in the middle of the screen marks where the shot goes, and the screen names who it is on, or whose Husk it is. You stand still while you hold the gun';
 const FIRING = 'Fire one bullet. The screen counts the bullets left';
 
 /** With the gun up (stage 6): nobody walks, the look alone turns, and the left button under the lock is a shot. */
@@ -230,7 +230,7 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
       { caps: ['Mouse'], title: 'Look around', of: ['Mouse'] },
       {
         caps: ['Right mouse'], how: 'hold', title: 'Look round at yourself',
-        detail: 'In third person: you stop, and the camera turns round you. Let go and it comes back behind you.', of: ['Right mouse (hold)'],
+        detail: 'In third person you stop, and the camera circles round you. Let go of the button and it swings back behind you.', of: ['Right mouse (hold)'],
       },
       { caps: ['Shift'], how: 'hold', title: 'Sprint', detail: 'While the stamina bar lasts. Once it runs dry, let go to get your breath back.', of: ['Shift (hold)'] },
       { caps: ['C'], title: 'Crouch or stand up', detail: `${CROUCHED} Shift stands you up and sprints.`, of: ['C'] },
@@ -260,14 +260,14 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
       { caps: ['Tab', 'J'], join: 'or', title: 'Open or close the journal', detail: 'The game keeps running while it is open.', of: ['Tab', 'J'] },
       { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People, Missions, Log and Endings.', of: ['Q'] },
       { caps: ['M'], title: 'Draw on the map', detail: 'Time stands still while you draw.', of: ['M'] },
-      { caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] },
+      { caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab, it scrolls the book instead.', of: ['Wheel'] },
       {
         caps: ['↑', '↓'], join: 'or', how: 'in the journal', title: 'Move the mark, or scroll',
-        detail: 'What the wheel does there. On the Missions tab the mark goes from card to card, and on past the last. On the Endings tab the book scrolls.',
+        detail: 'They do what the wheel does: on the Missions tab they move the mark from card to card, then scroll on past the last; on the Endings tab they scroll the book.',
         of: ['↑ or ↓'],
       },
       { caps: ['R'], title: 'Centre the map', of: ['R'] },
-      { caps: ['Right-drag'], title: 'Move the map', detail: 'While you draw. +, − and Centre are beside the map too.', of: ['Right-drag'] },
+      { caps: ['Right-drag'], title: 'Move the map', detail: 'While you draw on it. The +, − and Centre buttons beside the map work too.', of: ['Right-drag'] },
     ],
   },
   {
@@ -296,7 +296,7 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
   {
     title: 'The delete tool',
     rows: [
-      { caps: ['X'], title: TOOL_UI.keys.raise, detail: 'Once the box by the Chart House door has given it to you. You walk as ever with it up.', of: ['X'] },
+      { caps: ['X'], title: TOOL_UI.keys.raise, detail: 'You get it from the box by the Chart House door. You can still walk with it raised.', of: ['X'] },
       { caps: ['Click'], how: 'tool up', title: TOOL_UI.keys.fire, detail: 'One of its twenty shots, and that name is gone for good.', of: ['Click (tool up)'] },
     ],
   },
@@ -345,7 +345,7 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
     rows: [
       { caps: ['Journal'], title: 'Open or close the journal', detail: `${TAB_STRIP} The game keeps running while it is open.`, of: ['Journal'] },
       { caps: ['Mini map'], how: 'tap', title: 'Open the journal on the map', detail: 'The small map in the corner, once you carry a map.', of: ['Tap the mini map'] },
-      { caps: ['Pinch', 'drag'], join: 'or', title: 'Zoom and move the map', detail: 'While you draw, move it with two fingers. +, − and Centre are beside the map too.', of: ['Pinch, drag'] },
+      { caps: ['Pinch', 'drag'], join: 'or', title: 'Zoom and move the map', detail: 'While you draw, move it with two fingers. The +, − and Centre buttons beside the map work too.', of: ['Pinch, drag'] },
     ],
   },
   {
@@ -372,12 +372,12 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
     rows: [
       {
         caps: [TOOL_UI.raise.touch, TOOL_UI.lower.touch], join: 'or', title: TOOL_UI.keys.raise,
-        detail: 'Once the box by the Chart House door has given it to you. The button stands above Crouch; you walk as ever with the tool up.',
+        detail: 'You get it from the box by the Chart House door. The button sits above Crouch, and you can still walk with the tool raised.',
         of: [`${TOOL_UI.raise.touch} / ${TOOL_UI.lower.touch}`],
       },
       {
         caps: [TOOL_UI.fire.touch], how: 'tool up', title: TOOL_UI.keys.fire,
-        detail: 'One of its twenty shots, and that name is gone for good. It stands where Crouch was; Crouch and Lantern are put away while the tool is up.',
+        detail: "One of its twenty shots, and that name is gone for good. It takes Crouch's place while the tool is up, and Crouch and Lantern are put away.",
         of: [TOOL_UI.fire.touch],
       },
     ],

@@ -93,7 +93,7 @@ test("the delete tool's rows (beta stage 10): X and a click, Raise / Lower and D
   const keys = KEY_GROUPS.find((g) => g.title === 'The delete tool')!.rows, touch = TOUCH_GROUPS.find((g) => g.title === 'The delete tool')!.rows;
   expect(keys.map((r) => [r.caps, r.title])).toEqual([[['X'], 'Raise or lower the delete tool'], [['Click'], 'Delete what the ring is on']]);
   expect(touch.map((r) => [r.caps, r.title])).toEqual([[['Raise', 'Lower'], 'Raise or lower the delete tool'], [['Delete'], 'Delete what the ring is on']]);
-  expect(row(GAME_CONTROLS, 'X')!.action).toMatch(/^Raise or lower the delete tool, /);
+  expect(row(GAME_CONTROLS, 'X')!.action).toMatch(/^Raise or lower the delete tool\. You get it from the box by the Chart House door/);
   expect(row(TOUCH_CONTROLS, 'Delete')!.action).toMatch(/^Delete what the ring is on, /);
   expect(Object.keys(DEBUG_CONTROLS)).not.toContain('X'); // G is the debug god mode: the tool keeps clear of it
 });
@@ -143,7 +143,7 @@ test('the right mouse (hold) row is listed and drawn as a gesture', () => {
 test('the journal map zooms with the wheel and R centres it, and the wheel scrolls the endings book', () => {
   expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' });
   const journal = keyGroups(false).find((g) => g.title === 'Journal and map')!;
-  expect(journal.rows).toContainEqual({ caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] });
+  expect(journal.rows).toContainEqual({ caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab, it scrolls the book instead.', of: ['Wheel'] });
   expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
 });
 
@@ -178,7 +178,7 @@ test('the arrows are listed for a player with no wheel, in one row after T: the 
   expect(journal.rows.map((r) => r.title)).toEqual(['Open or close the journal', 'Next journal tab', 'Draw on the map', 'Zoom the map', 'Move the mark, or scroll', 'Centre the map', 'Move the map']);
   expect(journal.rows).toContainEqual({
     caps: ['↑', '↓'], join: 'or', how: 'in the journal', title: 'Move the mark, or scroll',
-    detail: 'What the wheel does there. On the Missions tab the mark goes from card to card, and on past the last. On the Endings tab the book scrolls.',
+    detail: 'They do what the wheel does: on the Missions tab they move the mark from card to card, then scroll on past the last; on the Endings tab they scroll the book.',
     of: ['↑ or ↓'],
   });
   // Drawn as keys, and free: the game moves on W A S D, and no debug key is an arrow.
@@ -312,7 +312,7 @@ describe('the Settings tables', () => {
       { caps: ['Eraser'], title: 'Rub out each whole mark it touches', of: ['Eraser'] },
       { caps: ['Undo'], title: 'Take back the last mark', of: ['Undo'] },
       { caps: ['Clear'], how: 'tap twice', title: 'Wipe every mark', detail: 'Tap once, then again within 3 s.', of: ['Clear (tap twice)'] },
-      { caps: ['Done', 'M', 'Esc'], join: 'or', title: 'Stop drawing', detail: 'Done or M goes straight back to the maze; Esc pauses.', of: ['Done / M / Esc'] },
+      { caps: ['Done', 'M', 'Esc'], join: 'or', title: 'Stop drawing', detail: 'Done or M takes you straight back to the maze; Esc pauses the game.', of: ['Done / M / Esc'] },
     ]);
     expect(groupOf('At the exit panel', PANEL_CONTROLS).rows[2]).toMatchObject({ caps: ['Close', 'E', 'Esc'], join: 'or', title: 'Leave the panel' });
     expect(groupOf('Debug', [{ keys: 'Alt+T', action: 'pass the wayfinder trial' }]).rows[0]).toEqual(
@@ -379,7 +379,7 @@ describe('the controls a player meets late: the gun, the truck, the box keypad a
     expect(TOUCH_GUN_CONTROLS.map((c) => c.keys)).toEqual(['Drag', 'Fire']);
     for (const aim of [action(GUN_CONTROLS, 'Mouse'), action(TOUCH_GUN_CONTROLS, 'Drag')]) {
       expect(aim).toMatch(/^Aim\. /);
-      expect(aim).toMatch(/The ring in the middle of the screen is where the shot goes, and the screen names whose Husk, or who, it is on/);
+      expect(aim).toMatch(/The ring in the middle of the screen marks where the shot goes, and the screen names who it is on, or whose Husk it is/);
       expect(aim).toMatch(/You stand still while you hold the gun$/); // the armed step turns the look and walks nobody
     }
     for (const fire of [action(GUN_CONTROLS, 'Click'), action(TOUCH_GUN_CONTROLS, 'Fire')]) expect(fire).toMatch(/^Fire one bullet\. The screen counts the bullets left/);
@@ -400,7 +400,7 @@ describe('the controls a player meets late: the gun, the truck, the box keypad a
     expect(nextSpeed(5, -1, 10)).toBe(0);
     expect(nextSpeed(0, -1, 1)).toBeLessThan(0);
     expect(action(TRUCK_CONTROLS, 'W')).toBe('Drive forward');
-    expect(action(TRUCK_CONTROLS, 'S')).toBe('Brake. Held on once the truck has stopped, it backs up');
+    expect(action(TRUCK_CONTROLS, 'S')).toBe('Brake. Keep holding it after the truck stops to back up');
     expect(action(TRUCK_CONTROLS, 'A or D')).toBe('Steer left or right');
     expect(action(TOUCH_TRUCK_CONTROLS, 'Left thumb')).toBe('Drive. Push forward to go, and to the left or right to steer. Pull back to brake, and keep it back to back up');
     // Getting in is the truck's own use, and until the lesson is passed it is Lio who drives, by day and near her.
