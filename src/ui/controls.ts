@@ -331,6 +331,8 @@ export const DEBUG_CONTROLS = {
   'Alt+L': 'lose Ivo for good',
   'Alt+C': 'play the next scene',
   'Alt+X': 'complete the next mission',
+  V: 'fly (dev build): WASD, Space up, C down, Shift fast; god mode on',
+  'Alt+F': 'clear view: no fog, see the whole maze (dev build)',
 } as const;
 
 export type DebugKey = keyof typeof DEBUG_CONTROLS;

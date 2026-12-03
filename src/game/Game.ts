@@ -59,6 +59,7 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
+import { FLY, flyCamera, stepFly, takeOff, type FlyState } from './fly';
 import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
@@ -89,6 +90,9 @@ function freeAll(parts: readonly (() => void)[]): void {
   }
   if (thrown) throw thrown.error;
 }
+
+/** The dev clear view's fog end (Alt+F), in metres: past the whole maze seen from the flight's ceiling. */
+const CLEAR_FOG = 4000;
 
 /** Whether camera `c` stands within CHASE.sceneNear of the eye at (x, eye, z) (R29). */
 function atEye(c: Readonly<ChaseCam>, x: number, eye: number, z: number): boolean {
@@ -336,6 +340,11 @@ export class Game {
   timeScale = 1;
   /** Present with ?debug=1. */
   readonly debug: DebugOverlay | null;
+  /** The dev god mode's flight (game/fly, the debug V key in a dev build): null while you walk. */
+  private fly: FlyState | null = null;
+  /** The dev clear view (Alt+F): the fog pushed out past the whole maze, and the far plane with it. */
+  private clearView = false;
+  private readonly flyCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
   readonly audio: AudioEngine;
   private readonly soundscape: Soundscape;
   /** The soundscape's frame: the live player, Husks and moving pieces, with the rest refreshed in place each frame. */
@@ -801,7 +810,8 @@ export class Game {
     // round you instead of turning you (ChaseRig.look), its pitch as first person's (invertY applied above).
     const orbiting = input.orbitHeld === true && !this.control.touch && this.chaseWanted();
     const move = orbiting ? ORBIT_STILL : free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false };
-    stepPlayer(this.player, move, hidden ? NO_BOXES : boxes, dt, look);
+    if (this.fly) stepFly(this.player, this.fly, free ? input : { ...input, forward: 0, strafe: 0, rise: false, sink: false }, dt, look);
+    else stepPlayer(this.player, move, hidden ? NO_BOXES : boxes, dt, look);
     this.walking = move.forward !== 0 || move.strafe !== 0;
     this.walkYaw = this.player.yaw + Math.atan2(move.strafe, move.forward);
     this.rig.look(orbiting, input.lookDX * look, -input.lookDY * look, this.player.pitch);
@@ -1138,7 +1148,8 @@ export class Game {
     // From the frame after the slope first shows (BEYOND_SHOWN is set in the systems' draw, after this pick, so that first
     // frame keeps the held night's light under the ending's flash at full white) the run is drawn in a morning's light,
     // though its clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
-    const sky = skyAt(this.beyondShown ? ENDING_LIGHT : tp), look = skyView(sky);
+    const lit = skyAt(this.beyondShown ? ENDING_LIGHT : tp);
+    const sky = this.clearView ? { ...lit, fogFar: CLEAR_FOG } : lit, look = skyView(sky); // the dev clear view (Alt+F)
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     this.view.keepSkyFog(this.beyondShown); // and the ending's fog the Sky's with its light, not the exit door's placed colour
@@ -1219,7 +1230,8 @@ export class Game {
       copyCam(cam, this.lastCam); // where an ease into a scene filmed as written starts (R29)
       this.view.followShadow(p.x, p.z);
     } else {
-      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
+      if (this.fly) this.view.placeCamera(flyCamera(p, this.fly, this.flyCam)); // the dev flight: at the flying eye, no shake
+      else this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
       this.view.followShadow(p.x, p.z);
     }
     // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
@@ -1261,7 +1273,7 @@ export class Game {
    * its deadline with no body), and you are not hidden in the vines.
    */
   private chaseWanted(): boolean {
-    return this.opts.settings.view === 'third' && !this.bodyGone && this.night.hiddenIn < 0;
+    return this.opts.settings.view === 'third' && !this.bodyGone && this.night.hiddenIn < 0 && !this.fly; // the flight is first person
   }
 
   /** Your body is in: your figure built and the people's in too (their compile settled, or its deadline passed). */
@@ -1393,6 +1405,28 @@ export class Game {
   private readonly tagged = (id: NpcId): boolean =>
     knownByName(this.people, id) && this.peopleSystem.view.figure(id)?.root.visible === true;
 
+  /**
+   * The dev flight on or off (the debug V key). Taking off turns god mode on, so nothing catches you up there, and
+   * leaves it on after you land; landing puts you down where you flew to, and the next step pushes you out of any wall
+   * you came down in. Not from inside the vines.
+   */
+  private toggleFly(): string {
+    if (this.fly) {
+      this.fly = null;
+      return 'Fly off: landed (debug)';
+    }
+    if (this.night.hiddenIn >= 0) return 'Step out of the vines to fly (debug)';
+    this.fly = takeOff(this.player, this.eye);
+    this.night.god = true;
+    return `Fly on, god mode on: WASD fly, Space up, C down, Shift x${FLY.boost} (debug)`;
+  }
+
+  /** The dev clear view (Alt+F): no fog to speak of, and the far plane past the whole maze. */
+  private toggleClearView(): string {
+    this.clearView = !this.clearView;
+    return `Clear view ${this.clearView ? 'on: no fog' : 'off'} (debug)`;
+  }
+
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);
     const { clock, run, night, player, audio, ui } = this;
@@ -1400,6 +1434,8 @@ export class Game {
       clock, run, night, player, audio, ui, people: this.peopleSystem.sim, setTimeScale: (scale) => (this.timeScale = scale), flow: (e) => this.flow(e),
       syncPages: () => this.syncPages(), openCoreDoor: () => this.doors.openCoreDoor(), volume: () => this.opts.settings.volume,
       cutscene: this.cutscene,
+      // The dev god mode (game/fly): a dev build only, so a ?debug=1 on the live site never flies.
+      fly: import.meta.env.DEV ? { toggle: () => this.toggleFly(), toggleClear: () => this.toggleClearView() } : undefined,
       story: { nextMission: () => this.storySystem.nextMission() },
       runnerDebug: {
         passTest: () => becomeRunner(this.runner, clock.day, CONFIG.RUNNER_TEST.limit),

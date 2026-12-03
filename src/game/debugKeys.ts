@@ -53,6 +53,8 @@ export interface DebugHost {
   readonly cutscene: { play(c: SceneCall): void };
   /** The story, once there is one to step: completes the next open mission and says which. Read at each press. */
   story?: { nextMission(): string };
+  /** The dev god mode (game/fly), a dev build only: each says what it did. */
+  fly?: { toggle(): string; toggleClear(): string };
 }
 
 /** Registers the run's debug keys (DEBUG_CONTROLS) on `debug`. */
@@ -129,4 +131,10 @@ export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
     ui.notify(`Scene: ${id} (debug)`);
   });
   debug.addKey('Alt+X', DEBUG_CONTROLS['Alt+X'], () => ui.notify(host.story ? host.story.nextMission() : 'No story to step yet (debug)'));
+  // The dev god mode: fly anywhere through the walls, and see the whole maze. Not in a production build.
+  const { fly } = host;
+  if (fly) {
+    debug.addKey('V', DEBUG_CONTROLS['V'], () => ui.notify(fly.toggle()));
+    debug.addKey('Alt+F', DEBUG_CONTROLS['Alt+F'], () => ui.notify(fly.toggleClear()));
+  }
 }
