@@ -47,14 +47,23 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ forward: -1, strafe: -1, sprint: false });
   });
 
-  test('Space is no breath key: held, it is only the skip', () => {
+  test('Space is no breath key: held, it is the skip, and the dev flight\'s rise (game/fly)', () => {
     key('keydown', 'Space');
     const frame = input.poll();
     expect(frame).not.toHaveProperty('holdBreath');
     expect(frame).toEqual({
       forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
-      pen: false, skipHeld: true,
+      pen: false, skipHeld: true, rise: true,
     });
+  });
+
+  test('C held sinks the dev flight; neither rise nor sink is set while not held', () => {
+    expect(input.poll()).not.toHaveProperty('rise');
+    key('keydown', 'KeyC');
+    expect(input.poll()).toMatchObject({ crouch: true, sink: true });
+    expect(input.poll()).toMatchObject({ crouch: false, sink: true }); // the crouch is a press, the sink a hold
+    key('keyup', 'KeyC');
+    expect(input.poll()).not.toHaveProperty('sink');
   });
 
   test('Space held gives skipHeld; Esc held does; a touch Skip finger does', () => {

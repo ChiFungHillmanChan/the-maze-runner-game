@@ -24,6 +24,10 @@ export interface InputFrame extends MoveInput {
    * stand still (Game). Input.poll sets it only while held, so a frame made by hand may leave it out, as not held.
    */
   orbitHeld?: boolean;
+  /** Space held, set only while held: the dev flight rises (game/fly). */
+  rise?: boolean;
+  /** C held, set only while held: the dev flight sinks (game/fly). */
+  sink?: boolean;
 }
 
 const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
@@ -133,6 +137,8 @@ export class Input {
       skipHeld: k.has('Space') || k.has('Escape'),
     };
     if (this.orbit) frame.orbitHeld = true;
+    if (k.has('Space')) frame.rise = true;
+    if (k.has('KeyC')) frame.sink = true;
     this.dx = this.dy = 0;
     this.pressed.clear();
     return this.touch ? withTouch(frame, this.touch.poll()) : frame;
