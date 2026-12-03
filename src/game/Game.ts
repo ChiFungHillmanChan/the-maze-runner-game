@@ -32,7 +32,7 @@ import { GuideTrail } from '../render/guideTrail';
 import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
-import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
+import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, viewFar, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
@@ -1155,7 +1155,7 @@ export class Game {
     this.view.keepSkyFog(this.beyondShown); // and the ending's fog the Sky's with its light, not the exit door's placed colour
     // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background
     // is the fog colour, so it never cuts a hard edge at dusk (R17).
-    this.view.setFar(look.far);
+    this.view.setFar(this.clearView ? viewFar(CLEAR_FOG) : look.far); // by day the plane stays the day's, so the clear view sets its own
     this.view.sunDir.copy(sky.sunDir);
     // The wind and the fire on the view's real seconds: a scene's campfire flickers and its grass sways. The flicker is
     // a pure sum of sines (fireFlicker), so the same second always looks the same.
