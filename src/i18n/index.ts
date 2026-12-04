@@ -1,0 +1,219 @@
+// The game's languages: English, 繁體中文 and 简体中文. English is the source and the key: every string the game shows
+// is written in English in the code, and the catalogs (src/i18n/catalog/<lang>.json, built from
+// scripts/i18n-extract.mjs's inventory) map each English string to its translation. `tr` translates at the point text
+// is shown: an exact match, the same with its outer spaces kept, or a pattern (a key holding `{slot}`s, whose slots
+// are filled by code) matched against the composed text, its slot values translated in turn. Text the catalog does not
+// hold (a player's name, a number) is shown as it is. Pure: no DOM, so the story's modules may use it.
+
+export type Lang = 'en' | 'zh-Hant' | 'zh-Hans';
+
+export const LANGS: readonly Lang[] = ['en', 'zh-Hant', 'zh-Hans'];
+
+/** Each language in its own words: the Settings choice shows them so, whatever language is on. */
+export const LANG_NAMES: Readonly<Record<Lang, string>> = { en: 'English', 'zh-Hant': '繁體中文', 'zh-Hans': '简体中文' };
+
+export const isLang = (x: unknown): x is Lang => typeof x === 'string' && (LANGS as readonly string[]).includes(x);
+
+/**
+ * The language a first start picks from the browser's list (navigator.languages), first match wins: Chinese written
+ * in traditional characters (zh-Hant, zh-TW, zh-HK, zh-MO) → 繁; simplified (zh-Hans, zh-CN, zh-SG, plain zh) → 简;
+ * English or anything else → English.
+ */
+export function detectLang(languages: readonly string[]): Lang {
+  for (const raw of languages) {
+    const l = raw.toLowerCase();
+    if (!/^zh\b/.test(l) && !l.startsWith('zh-') && l !== 'zh') {
+      if (/^en\b/.test(l)) return 'en';
+      continue;
+    }
+    if (/-hans\b/.test(l)) return 'zh-Hans'; // the script, where named, decides
+    if (/-hant\b|-tw\b|-hk\b|-mo\b/.test(l)) return 'zh-Hant';
+    return 'zh-Hans';
+  }
+  return 'en';
+}
+
+export type Catalog = Readonly<Record<string, string>>;
+
+/** A key's marks that code fills: `{name}`, `{0}`… (not the typed captions' `{p}`, `{p2}` and `{del:N}`). */
+const SLOT = /\{([A-Za-z0-9]+)\}/g;
+const TYPING = /\{(?:p2?|del:\d+)\}/;
+const isSlot = (name: string): boolean => name !== 'p' && name !== 'p2';
+
+interface Pattern {
+  re: RegExp;
+  slots: string[];
+  /** The longest literal piece: a text without it cannot match. */
+  needle: string;
+  value: string;
+  /** How much of the key is literal: the more, the more specific. */
+  weight: number;
+}
+
+interface Loaded {
+  map: Map<string, string>;
+  patterns: Pattern[];
+  /** Every translation: text already translated is left alone. */
+  values: Set<string>;
+  cache: Map<string, string>;
+}
+
+const CACHE_MAX = 4000;
+const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function compile(cat: Catalog): Loaded {
+  const map = new Map<string, string>();
+  const patterns: Pattern[] = [];
+  const values = new Set<string>();
+  for (const [en, value] of Object.entries(cat)) {
+    if (typeof value !== 'string' || value === '') continue;
+    map.set(en, value);
+    values.add(value);
+    if (TYPING.test(en)) continue;
+    const parts = en.split(SLOT);
+    // parts: literal, slot, literal, slot, … literal
+    if (parts.length < 3) continue;
+    const slots: string[] = [];
+    let re = '^';
+    let literal = '';
+    let needle = '';
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 2 === 0) {
+        re += escape(parts[i]!);
+        literal += parts[i]!;
+        if (parts[i]!.length > needle.length) needle = parts[i]!;
+      } else if (isSlot(parts[i]!)) {
+        slots.push(parts[i]!);
+        re += '([\\s\\S]+?)';
+      } else re += escape(`{${parts[i]}}`);
+    }
+    if (slots.length === 0 || !/[A-Za-z]/.test(literal)) continue; // a key of slots alone would match anything
+    patterns.push({ re: new RegExp(`${re}$`), slots, needle, value, weight: literal.length });
+  }
+  patterns.sort((a, b) => b.weight - a.weight);
+  return { map, patterns, values, cache: new Map() };
+}
+
+let current: Lang = 'en';
+let loaded: Loaded | null = null;
+const catalogs = new Map<Lang, Loaded>();
+const listeners = new Set<(l: Lang) => void>();
+
+/** The language on now. */
+export function lang(): Lang {
+  return current;
+}
+
+/** Puts a catalog in place for `l` (tests, and setLang once loaded); it is used at once if `l` is on. */
+export function setCatalog(l: Lang, cat: Catalog): void {
+  const c = compile(cat);
+  catalogs.set(l, c);
+  if (l === current) loaded = l === 'en' ? null : c;
+}
+
+/** The catalogs, each its own chunk: English loads none. */
+const LOADERS = import.meta.glob<Catalog>('./catalog/*.json', { import: 'default' });
+
+/** Loads `l`'s catalog (once), turns it on and tells every listener. English needs nothing. */
+export async function setLang(l: Lang): Promise<void> {
+  if (l !== 'en' && !catalogs.has(l)) {
+    const load = LOADERS[`./catalog/${l}.json`];
+    const cat = load ? await load() : {};
+    setCatalog(l, cat);
+  }
+  const changed = l !== current;
+  current = l;
+  loaded = l === 'en' ? null : catalogs.get(l) ?? null;
+  if (changed) for (const fn of listeners) fn(l);
+}
+
+/** Turns `l` on with whatever catalog it has, synchronously (tests). */
+export function useLang(l: Lang): void {
+  const changed = l !== current;
+  current = l;
+  loaded = l === 'en' ? null : catalogs.get(l) ?? null;
+  if (changed) for (const fn of listeners) fn(l);
+}
+
+/** Called after every change of language; returns the unsubscribe. */
+export function onLangChange(fn: (l: Lang) => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+const LATIN = /[A-Za-z]/;
+
+function translate(c: Loaded, s: string, depth: number): string {
+  const exact = c.map.get(s);
+  if (exact !== undefined) return exact;
+  if (!LATIN.test(s) || c.values.has(s)) return s;
+  const cached = c.cache.get(s);
+  if (cached !== undefined) return cached;
+  let out = s;
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(s)!;
+  const core = m[2]!;
+  const hit = core !== s ? c.map.get(core) : undefined;
+  if (hit !== undefined) out = m[1] + hit + m[3];
+  else {
+    for (const p of c.patterns) {
+      if (!core.includes(p.needle)) continue;
+      const got = p.re.exec(core);
+      if (!got) continue;
+      const fills: Record<string, string> = {};
+      p.slots.forEach((name, i) => {
+        const v = got[i + 1]!;
+        fills[name] = depth > 0 ? slotValue(c, v, depth - 1) : v;
+      });
+      out = m[1] + fill(p.value, fills) + m[3];
+      break;
+    }
+  }
+  if (c.cache.size >= CACHE_MAX) c.cache.clear();
+  c.cache.set(s, out);
+  return out;
+}
+
+/**
+ * A slot's value translated: as it is, or else with its first letter's case turned (code capitalises a phrase it puts
+ * at a sentence's start: "The pen fence is mended." from "the pen fence").
+ */
+function slotValue(c: Loaded, v: string, depth: number): string {
+  const t = translate(c, v, depth);
+  if (t !== v) return t;
+  const first = v.charAt(0);
+  const turned = (first === first.toUpperCase() ? first.toLowerCase() : first.toUpperCase()) + v.slice(1);
+  return turned !== v ? c.map.get(turned) ?? v : v;
+}
+
+/** `en` in the language on now: itself in English, or where the catalog does not hold it. */
+export function tr(en: string): string {
+  if (loaded === null || en === '') return en;
+  return translate(loaded, en, 2);
+}
+
+/** `{slot}` marks filled from `fills`; a mark with no fill stays as written. */
+export function fill(text: string, fills: Readonly<Record<string, string | number>>): string {
+  return text.replace(SLOT, (all, name: string) => (Object.hasOwn(fills, name) ? String(fills[name]) : all));
+}
+
+/** `en` translated, then its `{slot}`s filled. */
+export function trf(en: string, fills: Readonly<Record<string, string | number>>): string {
+  return fill(tr(en), fills);
+}
+
+/** Whether a character is CJK (Han, kana, Hangul, CJK punctuation and full-width forms): two columns wide. */
+export function isWide(ch: string): boolean {
+  const c = ch.codePointAt(0) ?? 0;
+  return (
+    (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0x303e) || (c >= 0x3040 && c <= 0x33ff) ||
+    (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xa000 && c <= 0xa4cf) ||
+    (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) ||
+    (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x20000 && c <= 0x3fffd)
+  );
+}
+
+/** Whether `text` holds any CJK character. */
+export function hasWide(text: string): boolean {
+  for (const ch of text) if (isWide(ch)) return true;
+  return false;
+}

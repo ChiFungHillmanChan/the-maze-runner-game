@@ -1,0 +1,135 @@
+import { afterEach, expect, test } from 'vitest';
+import { LANG_NAMES, LANGS, detectLang, fill, hasWide, isWide, lang, onLangChange, setCatalog, setLang, tr, trf, useLang } from '../../src/i18n';
+import { CHAR_MS, WIDE_CHAR_MS, columns, finalText, planLine, wrapCaption } from '../../src/story/typer';
+import { withName } from '../../src/story/names';
+
+// The translation layer (src/i18n): English is the key; tr finds a string's translation exactly, with its outer spaces
+// kept, or by a pattern whose slots code fills, and leaves what the catalog does not hold as it is.
+
+afterEach(() => {
+  useLang('en');
+});
+
+const CAT = {
+  'Settings': '設定',
+  'Walk away': '走開',
+  'Day {day}': '第 {day} 天',
+  'Talk to {name}': '和{name}交談',
+  'Break {name} ({hits}/{strikes})': '打破{name}（{hits}/{strikes}）',
+  'the pen gate': '圍欄門',
+  'the pen fence': '圍欄',
+  '{upper} is mended.': '{upper}修好了。',
+  'Test #{n} started.': '測試 #{n} 開始。',
+  "I think I lo{del:2}like it.": '我覺得我愛{del:1}喜歡它。',
+  'newcomer': '新來的',
+  'Hello, {name}.': '你好，{name}。',
+};
+
+test('the three languages, each named in its own words', () => {
+  expect(LANGS).toEqual(['en', 'zh-Hant', 'zh-Hans']);
+  expect(LANG_NAMES).toEqual({ en: 'English', 'zh-Hant': '繁體中文', 'zh-Hans': '简体中文' });
+});
+
+test("a first start's language comes from the browser's list, first match wins", () => {
+  const cases: [string[], string][] = [
+    [['zh-TW'], 'zh-Hant'], [['zh-HK'], 'zh-Hant'], [['zh-MO'], 'zh-Hant'], [['zh-Hant'], 'zh-Hant'], [['zh-Hant-TW'], 'zh-Hant'],
+    [['zh-CN'], 'zh-Hans'], [['zh-SG'], 'zh-Hans'], [['zh-Hans'], 'zh-Hans'], [['zh-Hans-HK'], 'zh-Hans'], [['zh'], 'zh-Hans'],
+    [['en-GB', 'zh-TW'], 'en'], [['fr', 'zh-TW'], 'zh-Hant'], [['ja', 'de'], 'en'], [[], 'en'], [['ZH-tw'], 'zh-Hant'],
+  ];
+  for (const [list, want] of cases) expect(detectLang(list), list.join(',')).toBe(want);
+});
+
+test('English is the identity, with or without a catalog', () => {
+  setCatalog('zh-Hant', CAT);
+  expect(lang()).toBe('en');
+  expect(tr('Settings')).toBe('Settings');
+  expect(tr('Day 3')).toBe('Day 3');
+});
+
+test('exact keys, and the same with its outer spaces kept', () => {
+  setCatalog('zh-Hant', CAT);
+  useLang('zh-Hant');
+  expect(tr('Settings')).toBe('設定');
+  expect(tr(' Walk away')).toBe(' 走開');
+  expect(tr('  Settings\n')).toBe('  設定\n');
+  expect(tr('Nobody wrote this')).toBe('Nobody wrote this');
+  expect(tr('')).toBe('');
+});
+
+test('patterns: slots captured, each translated in turn; text already translated is left alone', () => {
+  setCatalog('zh-Hant', CAT);
+  useLang('zh-Hant');
+  expect(tr('Day 12')).toBe('第 12 天');
+  expect(tr('Talk to Mara')).toBe('和Mara交談');
+  expect(tr('Break the pen gate (2/5)')).toBe('打破圍欄門（2/5）');
+  // A slot capitalised by code at a sentence's start still finds its key.
+  expect(tr('The pen fence is mended.')).toBe('圍欄修好了。');
+  expect(tr('設定')).toBe('設定');
+  // Keys holding a typed caption's markup are exact keys only.
+  expect(tr("I think I lo{del:2}like it.")).toBe('我覺得我愛{del:1}喜歡它。');
+  // Asked again, the same answer (from the cache).
+  expect(tr('Day 12')).toBe('第 12 天');
+});
+
+test('trf translates, then fills; fill leaves a mark it has no value for', () => {
+  setCatalog('zh-Hans', { 'Day {day}': '第 {day} 天' });
+  useLang('zh-Hans');
+  expect(trf('Day {day}', { day: 4 })).toBe('第 4 天');
+  expect(fill('{a} and {b}', { a: 1 })).toBe('1 and {b}');
+});
+
+test('a change of language is heard; setLang with a loaded catalog switches', async () => {
+  setCatalog('zh-Hant', CAT);
+  const heard: string[] = [];
+  const off = onLangChange((l) => heard.push(l));
+  await setLang('zh-Hant');
+  expect(tr('Settings')).toBe('設定');
+  await setLang('zh-Hant'); // no change, nothing heard
+  await setLang('en');
+  off();
+  await setLang('zh-Hant');
+  expect(heard).toEqual(['zh-Hant', 'en']);
+});
+
+test("withName puts a person's line into the language before filling the name", () => {
+  setCatalog('zh-Hant', CAT);
+  expect(withName('Hello, {name}.', null)).toBe('Hello, newcomer.');
+  useLang('zh-Hant');
+  expect(withName('Hello, {name}.', 'Ash')).toBe('你好，Ash。');
+  expect(withName('Hello, {name}.', null)).toBe('你好，新來的。');
+});
+
+test('CJK is wide; Chinese types at half speed, so a line takes about as long as its English', () => {
+  expect(isWide('說')).toBe(true);
+  expect(isWide('。')).toBe(true);
+  expect(isWide('a')).toBe(false);
+  expect(hasWide('Mara說')).toBe(true);
+  expect(columns('Mara說。')).toBe(8);
+  expect(WIDE_CHAR_MS).toBeCloseTo(2 * CHAR_MS);
+  const p = planLine('好了吧');
+  expect(p.steps.map((s) => s.text)).toEqual(['好', '好了', '好了吧']);
+  expect(p.length).toBeCloseTo(2 * WIDE_CHAR_MS);
+  // A Chinese comma pauses as an English one does.
+  expect(planLine('好，走').steps[2]!.at - planLine('好，走').steps[1]!.at).toBeGreaterThan(WIDE_CHAR_MS);
+});
+
+test('{del:N} counts characters, not UTF-16 units, in Chinese too', () => {
+  expect(finalText('我覺得我愛{del:1}喜歡它。')).toBe('我覺得我喜歡它。');
+  expect(finalText('𠀀𠀁{del:1}x')).toBe('𠀀x'); // a character outside the BMP is one
+});
+
+test('wrapCaption breaks Chinese by width, never putting closing punctuation first on a line', () => {
+  const line = '我覺得這個迷宮的牆每天晚上都在移動，可是沒有人記得它們原來在哪裡。';
+  const rows = wrapCaption(line, 20);
+  expect(rows.join('')).toBe(line);
+  for (const r of rows) {
+    expect(columns(r)).toBeLessThanOrEqual(22); // hanging punctuation may go one character over
+    expect(/^[。，、！？」』）…：；]/.test(r), r).toBe(false);
+  }
+  expect(rows.length).toBeGreaterThan(1);
+  // Latin names and spaces inside Chinese keep their places.
+  expect(wrapCaption('Mara說：「好。」', 56)).toEqual(['Mara說：「好。」']);
+  expect(wrapCaption('第 3 天', 56)).toEqual(['第 3 天']);
+  // English wraps exactly as before.
+  expect(wrapCaption('one two three four', 9)).toEqual(['one two', 'three', 'four']);
+});
