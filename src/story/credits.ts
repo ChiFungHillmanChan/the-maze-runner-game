@@ -1,3 +1,4 @@
+import { lang, tr } from '../core/i18n';
 import { CAST, npcDef, type NpcId } from '../people/cast';
 import { ROSTER_START, onRoster, type RosterSave } from '../people/roster';
 import { countKind, interactionsTotal, type DevSave, type LogKind } from './devlog';
@@ -61,14 +62,14 @@ const NOTABLE: readonly LogKind[] = ['wall', 'sunset', 'callright', 'chain1', 'c
  * by the name they typed or "Protagonist (unnamed)". The ending lanes' Co-Developer scene reads the same two names.
  */
 export function developedBy(name: string | null, coDeveloper: boolean): string[] {
-  return coDeveloper ? [S15['cr.dev.name'], name ?? S15['cr.unnamed']] : [S15['cr.dev.name']];
+  return coDeveloper ? [tr(S15['cr.dev.name']), name ?? tr(S15['cr.unnamed'])] : [tr(S15['cr.dev.name'])];
 }
 
 /** The relation a person's row names for `n` interactions, `best` when they had the most. */
 function relationOf(id: CreditPerson, n: number, best: boolean): string {
-  if (n === 0) return S15['cr.zero'];
-  const rel = best ? S15['cr.best'] : n >= V02_FROM ? V02[id] : JOBS[id];
-  return fill(S15['cr.row'], { person: npcDef(id).name, relation: rel, n });
+  if (n === 0) return tr(S15['cr.zero']);
+  const rel = best ? tr(S15['cr.best']) : n >= V02_FROM ? tr(V02[id]) : tr(JOBS[id]);
+  return fill(tr(S15['cr.row']), { person: npcDef(id).name, relation: rel, n });
 }
 
 /** The credits of the run as `i` stands. */
@@ -82,26 +83,26 @@ export function credits(i: CreditsInput): CreditsView {
   const rows = ROSTER_START.map((id): CreditRow => {
     if (r.deleted.includes(id)) return { kind: 'deleted', id };
     const cut = r.cuts.find((c) => c.id === id);
-    if (cut && !back(id)) return { kind: 'cut', id, text: fill(S15['cr.cut'], { person: npcDef(id).name, day: cut.day }) };
+    if (cut && !back(id)) return { kind: 'cut', id, text: fill(tr(S15['cr.cut']), { person: npcDef(id).name, day: cut.day }) };
     const n = totals.get(id) ?? 0;
     if (id === 'mara' && i.pageOneRead && (i.maraTrust ?? 0) >= V01_TRUST) {
-      return { kind: 'person', id, text: fill(S15['cr.row'], { person: npcDef(id).name, relation: S15['cr.v01'], n }) };
+      return { kind: 'person', id, text: fill(tr(S15['cr.row']), { person: npcDef(id).name, relation: tr(S15['cr.v01']), n }) };
     }
-    return { kind: 'person', id, text: n === 0 ? `${npcDef(id).name}: ${S15['cr.zero']}` : relationOf(id as CreditPerson, n, id === best) };
+    return { kind: 'person', id, text: n === 0 ? `${npcDef(id).name}${lang() === 'en' ? ': ' : '：'}${tr(S15['cr.zero'])}` : relationOf(id as CreditPerson, n, id === best) };
   });
   const rescued = pass.filter((e) => e.kind === 'rescue' && e.subject !== undefined).map((e) =>
-    fill(S15['cr.rescued'], { husk: CAST.find((c) => c.id === e.subject)?.name ?? e.subject!, day: e.day }));
-  const parts = S15['cr.did.row'].split(' · ');
+    fill(tr(S15['cr.rescued']), { husk: CAST.find((c) => c.id === e.subject)?.name ?? e.subject!, day: e.day }));
+  const parts = tr(S15['cr.did.row']).split(' · ');
   const did = DID.map((a, k) => parts[k].replace('{n}', String(a.kinds.reduce((s, kind) => s + countKind(pass, kind), 0)))).join(' · ');
   const h = humanityOf(dev);
   return {
-    title: fill(S15['cr.title'], { n: i.test }),
-    protagonist: { head: S15['cr.protag'], name: i.name ?? S15['cr.unnamed'] },
-    roster: { head: S15['cr.roster'], rows },
+    title: fill(tr(S15['cr.title']), { n: i.test }),
+    protagonist: { head: tr(S15['cr.protag']), name: i.name ?? tr(S15['cr.unnamed']) },
+    roster: { head: tr(S15['cr.roster']), rows },
     rescued,
-    did: { head: S15['cr.did'], row: did, blank: NOTABLE.some((k) => countKind(pass, k) === 0) ? S15['cr.blank'] : null },
-    humanity: h.knows ? fill(S15['cr.human'], { n: h.n, day: h.knowsDay }) : fill(S15['cr.human.never'], { n: h.n }),
-    developed: { head: S15['cr.dev'], names: developedBy(i.name, i.coDeveloper === true) },
+    did: { head: tr(S15['cr.did']), row: did, blank: NOTABLE.some((k) => countKind(pass, k) === 0) ? tr(S15['cr.blank']) : null },
+    humanity: h.knows ? fill(tr(S15['cr.human']), { n: h.n, day: h.knowsDay }) : fill(tr(S15['cr.human.never']), { n: h.n }),
+    developed: { head: tr(S15['cr.dev']), names: developedBy(i.name, i.coDeveloper === true) },
   };
 }
 

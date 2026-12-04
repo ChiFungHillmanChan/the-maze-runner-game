@@ -11,7 +11,8 @@ import { CYCLE, LUNCH_START, PHASE_START, absOf, buildTime, ctOf, type DevSave, 
 import type { HumanityStage } from '../story/humanity';
 import { defaultNameOf } from '../story/patches';
 import type { S2Id } from '../story/script/s2';
-import { CHAR_MS, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
+import { tr } from '../core/i18n';
+import { CHAR_MS, columns, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
 import { CONFIG } from '../config';
 import type { RunSystem, StepFrame } from './system';
 import { scrub } from '../ui/scrub';
@@ -161,7 +162,7 @@ export class DevVoice implements RunSystem {
   /** The opening's `Test #{n} started.`, typed over the black while its caption time lasts (Game's opening black). */
   opening(): void {
     const l = openLine(this.ctx(), 'open.black', { n: testLabel(this.host.test()) });
-    this.system = { plan: planLine(l.text, l.fills), ms: 0 };
+    this.system = { plan: planLine(tr(l.text), l.fills), ms: 0 };
     this.logSaid(l);
   }
 
@@ -266,9 +267,10 @@ export class DevVoice implements RunSystem {
   private enqueue(line: DevLine): void {
     if (this.queue.length >= QUEUE_MAX) return;
     // Beta stage 10: a deleted name is blank squares in the caption too (ui/scrub keeps each length, so {del:N} holds).
-    const fills = Object.fromEntries(Object.entries(line.fills ?? {}).map(([k, v]) => [k, typeof v === 'string' ? scrub(v) : v]));
-    const plan = planLine(scrub(line.text), fills);
-    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, plan.final.length * HOLD_PER_CHAR));
+    // The line in the language on now (its markup is the translation's own), and each word it fills in too (a zone's name).
+    const fills = Object.fromEntries(Object.entries(line.fills ?? {}).map(([k, v]) => [k, typeof v === 'string' ? scrub(tr(v)) : v]));
+    const plan = planLine(scrub(tr(line.text)), fills);
+    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, columns(plan.final) * HOLD_PER_CHAR));
     this.queue.push({ line, plan, ms: 0, held: null, hold });
   }
 

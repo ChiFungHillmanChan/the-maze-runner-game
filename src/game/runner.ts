@@ -536,7 +536,8 @@ export class RunnerSystem implements RunSystem {
     const seen = this.seenOn(plan, tp.day), l = this.line;
     if (l !== null && l.plan === plan && l.seen === seen) return l.text;
     const text = seen >= plan.needed ? 'Run done'
-      : `Run: zone ${zoneLetter(plan.zone)}${plan.withMara ? ' with Mara' : ''} · landmarks ${seen}/${plan.needed}`;
+      : plan.withMara ? `Run: zone ${zoneLetter(plan.zone)} with Mara · landmarks ${seen}/${plan.needed}`
+      : `Run: zone ${zoneLetter(plan.zone)} · landmarks ${seen}/${plan.needed}`;
     this.line = { plan, seen, text };
     return text;
   }

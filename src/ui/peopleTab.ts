@@ -1,3 +1,5 @@
+import { trIn } from '../core/i18n';
+import { tr } from '../core/i18n';
 import { CAST, type NpcId } from '../people/cast';
 import { HUSK_HOLDS, type HuskOwner } from '../people/husks';
 import { arrived } from '../people/lives';
@@ -44,7 +46,7 @@ export function peopleRows(s: PeopleState, day: number): PeopleRow[] {
       id: d.id,
       name: d.name,
       duty: d.dutyLabel,
-      trust: TRUST_WORDS[trustLevel(trust)],
+      trust: trIn('trust', TRUST_WORDS[trustLevel(trust)]),
       bar: Math.round(trust / 20),
       special: sp && hasFlag(s, `special.${d.id}`) ? sp.label : null,
       remembered: remembers(s.story.flags, d.id) ? memoryDef(d.id).gain : null,
@@ -91,7 +93,7 @@ export function peopleCards(doc: Document, rows: readonly PeopleRow[], freed: re
     bar.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < BAR_SEGMENTS; i++) bar.append(div(doc, i < r.bar ? 'journal-person-seg on' : 'journal-person-seg'));
     trust.append(div(doc, 'journal-person-word', r.trust));
-    if (r.special) card.append(div(doc, 'journal-person-special', scrub(r.special)));
+    if (r.special) card.append(div(doc, 'journal-person-special', scrub(tr(r.special))));
     if (r.remembered) card.append(div(doc, 'journal-person-special journal-person-memory', r.remembered));
     if (freed.includes(r.id)) card.append(div(doc, 'journal-person-special journal-person-held', heldLine(r.id)));
     return card;

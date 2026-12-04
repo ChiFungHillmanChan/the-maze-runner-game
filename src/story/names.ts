@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import { rngFor } from '../core/rng';
 
@@ -15,9 +16,9 @@ export function cleanName(raw: string): string | null {
   return name.length >= CONFIG.NAME.min && name.length <= CONFIG.NAME.max && NAME_PATTERN.test(name) ? name : null;
 }
 
-/** Text with `{name}` filled in: "newcomer" until there is a name. */
+/** Text in the language on now, with `{name}` filled in: "newcomer" until there is a name. */
 export function withName(text: string, name: string | null): string {
-  return text.replaceAll('{name}', name ?? 'newcomer');
+  return tr(text).replaceAll('{name}', name ?? tr('newcomer'));
 }
 
 /** The names the entry suggests: original, and none a cast name or one the film and book refusals (tests/ip-names) catch. */

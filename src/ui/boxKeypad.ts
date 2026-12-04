@@ -1,3 +1,4 @@
+import { onLangChange, trIn } from '../core/i18n';
 import { CODE_LENGTH } from '../story/deleteTool';
 import { TOOL_UI } from '../story/script/s18tools';
 import { button, el } from './menus';
@@ -45,6 +46,7 @@ export class BoxKeypad {
   private from: Element | null = null;
   private readonly cells: HTMLElement[] = [];
   private readonly keyIt: HTMLButtonElement;
+  private readonly offLang: () => void;
   private readonly doc: Document;
   private code = '';
   private onDone: ((code: string | null) => void) | null = null;
@@ -70,7 +72,10 @@ export class BoxKeypad {
     for (const letter of LETTERS) letters.append(button(doc, letter, () => this.press(letter), 'menu-button box-keypad-letter'));
     const foot = el(doc, 'div', 'box-keypad-foot');
     this.keyIt = button(doc, KEY_IT, () => this.press('Enter'), 'menu-button menu-primary');
-    foot.append(button(doc, BACK, () => this.press('Backspace')), this.keyIt, button(doc, STEP_AWAY, () => this.press('Escape')));
+    // "Back" here is the key that takes the last letter away, not the way out: its own word, kept by hand.
+    const back = Object.assign(button(doc, trIn('keypad', BACK), () => this.press('Backspace')), { translate: false });
+    this.offLang = onLangChange(() => { back.textContent = trIn('keypad', BACK); });
+    foot.append(back, this.keyIt, button(doc, STEP_AWAY, () => this.press('Escape')));
     box.append(title, el(doc, 'p', 'box-keypad-hint', KEYPAD_HINT), cells, letters, foot);
     this.root.append(box);
     this.show();
@@ -93,6 +98,7 @@ export class BoxKeypad {
   }
 
   dispose(): void {
+    this.offLang();
     this.guardKeys(false);
     this.onDone = null;
     this.from = null;

@@ -2,6 +2,7 @@
 // source: every string here is copied from it exactly (beta roadmap rule: quote, never reword). A line missing from it
 // is added to the script first, marked `(added by spine)`. Pure data, and the one filler the opening's lines need.
 
+import { tr } from '../../core/i18n';
 import { testLabel } from '../book';
 
 /** S2: the opening's lines by script id. `{n}` is the test number, `{p}` a pause. */
@@ -25,5 +26,5 @@ export type S2Id = keyof typeof S2;
  * later stage) as a space.
  */
 export function spoken(text: string, test: number): string {
-  return text.replace(/\{n\}/g, testLabel(test)).replace(/\{p2?\}/g, ' ').replace(/\s+/g, ' ').trim();
+  return tr(text).replace(/\{n\}/g, testLabel(test)).replace(/\{p2?\}/g, ' ').replace(/\s+/g, ' ').trim();
 }

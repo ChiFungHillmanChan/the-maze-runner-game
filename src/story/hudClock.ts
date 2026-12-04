@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { RUN_DAYS, buildUnderWay, clockLabel, hourOf, nextBuild } from '../core/hours';
+import { tr } from '../core/i18n';
 import { S18V } from './script/s18v';
 
 // The HUD clock (beta spec §17.2): `DAY 3 · 19:42` with a thin bar across the day to the next build, and under it
@@ -43,7 +44,7 @@ const fill = (template: string, values: Readonly<Record<string, string | number>
   template.replace(/\{([a-z:]+)\}/g, (m, k: string) => (Object.hasOwn(values, k) ? String(values[k]) : m));
 
 const ticksOf = (last: boolean): readonly HudTick[] =>
-  Object.freeze(BUILD_MINUTES.map((m, i) => Object.freeze({ at: barAt(m), pink: i === 2, label: i === 0 && last ? S18V['hud.release'] : null })));
+  Object.freeze(BUILD_MINUTES.map((m, i) => Object.freeze({ at: barAt(m), pink: i === 2, label: i === 0 && last ? tr(S18V['hud.release']) : null })));
 const TICKS = ticksOf(false), LAST_TICKS = ticksOf(true);
 
 /** The ticks of the HUD's day `day`: the release on the last night. */
@@ -54,17 +55,17 @@ export function hudTicks(day: number): readonly HudTick[] {
 /** The HUD clock at `tp`. `held`: the story holds the night (the line hides). */
 export function hudClock(tp: TimePoint, held = false): HudClockView {
   const day = tp.phase === 'dawn' ? tp.day + 1 : tp.day;
-  const head = fill(S18V['hud.clock'], { day, time: clockLabel(tp) });
+  const head = fill(tr(S18V['hud.clock']), { day, time: clockLabel(tp) });
   const ticks = hudTicks(day);
   const wave = buildUnderWay(tp);
   if (wave !== null) {
     const p = (tp.t - CONFIG.WAVE_TIMES[wave - 1]!) / CONFIG.SHIFT_DURATION;
-    return { head, line: S18V['hud.building'], fill: Math.min(1, Math.max(0, p)), building: true, ticks, warn: true };
+    return { head, line: tr(S18V['hud.building']), fill: Math.min(1, Math.max(0, p)), building: true, ticks, warn: true };
   }
   const at = barAt(hourOf(tp));
   if (held) return { head, line: null, fill: at, building: false, ticks, warn: false };
   const next = nextBuild(tp);
   // A hair under, so a whole second in floating point is not read as the next one up (ui/clockText's rule).
   const s = Math.max(0, Math.ceil(next.inSeconds - 1e-6));
-  return { head, line: fill(S18V['hud.next'], { time: next.label, 'mm:ss': mss(s) }), fill: at, building: false, ticks, warn: tp.phase === 'dusk' };
+  return { head, line: fill(tr(S18V['hud.next']), { time: next.label, 'mm:ss': mss(s) }), fill: at, building: false, ticks, warn: tp.phase === 'dusk' };
 }

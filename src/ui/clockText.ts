@@ -28,5 +28,5 @@ export function countdownText(phase: Phase, phaseProgress: number, clockHeld = f
   // A hair under, so a progress that is a whole second in floating point (410/600) is not read as the next one up.
   const s = Math.max(0, Math.ceil(left - 1e-6));
   if (phase === 'dusk') return s > 0 ? { text: `Gates close in ${mss(s)}`, warn: true } : { text: 'Gates closing', warn: true };
-  return { text: `${phase === 'day' ? 'Dusk' : 'Dawn'} in ${mss(s)}`, warn: false };
+  return { text: phase === 'day' ? `Dusk in ${mss(s)}` : `Dawn in ${mss(s)}`, warn: false };
 }
