@@ -1,4 +1,4 @@
-import { lang, onLangChange, tr, type Lang } from '../core/i18n';
+import { lang, misses, onLangChange, tr, type Lang } from '../core/i18n';
 
 // The interface's text, translated where it reaches the page: a MutationObserver over the page translates every text
 // node and every read-aloud attribute (aria-label, title, placeholder, alt) the code writes in English, as it lands.
@@ -110,6 +110,8 @@ export const htmlLang = (l: Lang): string => (l === 'en' ? 'en' : l);
  */
 export function installDomTranslator(doc: Document): () => void {
   const root = doc.body;
+  // A dev build shows what a play-through in Chinese still met in English (the browser checks read it).
+  if (import.meta.env.DEV) (globalThis as { __i18nMisses?: Set<string> }).__i18nMisses = misses;
   const title = doc.title;
   const apply = (l: Lang): void => {
     doc.documentElement.lang = htmlLang(l);

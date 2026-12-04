@@ -1,3 +1,4 @@
+import { listOf } from '../core/i18n';
 import { BASE_BREAKABLES, BREAK_RULES, brokeFlag, canBreak, clearBroken, type Breakable, type Breaker, type Flags } from './breakables';
 import { castIndex, npcDef, type NpcId } from './cast';
 import { seenBy, type Cover } from './cover';
@@ -93,7 +94,7 @@ export function chargeBreak(st: PeopleState, piece: Breakable, day: number, seen
 /** "A", "A and B", or "A, B and C", with the cast's names. */
 function nameList(ids: readonly NpcId[]): string {
   const names = ids.map((id) => npcDef(id).name);
-  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return listOf(names);
 }
 
 /** The toast a break raises: what broke it, then who won't thank you, then who saw. */

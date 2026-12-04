@@ -63,8 +63,9 @@ const isNode = (v) => typeof v === 'object' && v !== null && typeof v.type === '
 export function looksLikeCode(s) {
   if (!/[A-Za-z]/.test(s)) return true;
   if (/#include|#define|#ifdef|#endif|\bgl_\w|\b(?:vec[234]|mat[234]|uniform|varying|attribute|sampler2D|void main)\b|;\s*$|;\s*\n/.test(s)) return true;
-  if (/^\s*[.#]?[a-z][\w-]*(?:\s*[:>+~,]\s*|\s+)?[.#[]?[\w-]*\s*\{/.test(s) || /\b(?:px|rem|vh|vw|deg)\b.*[;:]|^[a-z-]+:\s*[^ ]+;?$/.test(s)) return true; // CSS
-  if (/^[a-z][\w-]*(?:\s+[a-z][\w-]*)*$/.test(s) && /-/.test(s)) return true; // a class list: 'dialogue dialogue-touch'
+  if (/^\s*[.#]?[a-z][\w-]*(?:\s*[:>+~,]\s*|\s+)?[.#[]?[\w-]*\s*\{\s*(?:$|[\w-]+\s*:)/.test(s) || /\b(?:px|rem|vh|vw|deg)\b.*[;:]|^[a-z-]+:\s*[^ ]+;?$/.test(s)) return true; // CSS
+  const bare = s.replace(/\{\w+\}/g, 'x');
+  if (/^[a-z][\w-]*(?:\s+[a-z][\w-]*)*$/.test(bare) && /[a-z]-[a-z{]/.test(s)) return true; // a class list: 'dialogue dialogue-touch', `menu-cap menu-cap-${kind}`
   if (/^[\w$.-]*[./_$][\w$./-]*$/.test(s) && !/\s/.test(s)) return true; // 'a.b', 'x_y', 'path/to', '$x'
   if (/^(?:[A-Z][a-z]+){2,}\d*$/.test(s) || /^(?:Key[A-Z]|Digit\d|Numpad|Arrow(?:Up|Down|Left|Right)$|Shift(?:Left|Right)$|Control|Alt(?:Left|Right)$|Meta)/.test(s)) return true; // KeyE, ShiftLeft, PascalCase ids
   if (/px\b.*\b(?:serif|monospace|sans-serif|Menlo|Georgia|system-ui)\b/.test(s) || /^"[^"]+"(?:,\s*"[^"]+")+$/.test(s)) return true; // a font
@@ -219,10 +220,20 @@ export function notText(root = ROOT) {
   return new Set(existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []);
 }
 
+/**
+ * Words the heuristic cannot tell from code (a lone lower-case word a label shows by itself: 'breathing', the key
+ * tables' 'or'), listed by hand in src/i18n/extra.json.
+ */
+export function extra(root = ROOT) {
+  const f = join(root, 'src', 'i18n', 'extra.json');
+  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : [];
+}
+
 /** Every player-facing string in src, once each, in file order: [{ key, file, line }]. */
 export function extract(root = ROOT) {
   const skip = notText(root);
   const seen = new Map();
+  for (const key of extra(root)) seen.set(key, { key, file: 'src/i18n/extra.json', line: 0 });
   const files = allFiles(join(root, 'src'))
     .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
     .map((f) => relative(root, f).split(sep).join('/'))

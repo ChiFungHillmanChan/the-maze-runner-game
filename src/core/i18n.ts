@@ -160,16 +160,26 @@ function translate(c: Loaded, s: string, depth: number): string {
     for (const p of c.patterns) {
       if (!core.includes(p.needle)) continue;
       const got = p.re.exec(core);
-      if (!got) continue;
+      // A slot never spans two sentences: "You broke {n}." must not swallow the sentence code glued after it.
+      if (!got || got.slice(1).some((v) => SENTENCE.test(v.trim()))) continue;
       const fills: Record<string, string> = {};
       p.slots.forEach((name, i) => {
         const v = got[i + 1]!;
         fills[name] = depth > 0 ? slotValue(c, v, depth - 1) : v;
       });
-      out = m[1] + fill(p.value, fills) + m[3];
+      out = m[1] + tidy(fill(p.value, fills)) + m[3];
       break;
     }
+    // Sentences glued by code ("You broke the pen gate." + " Bram saw you."): each translated on its own.
+    if (out === s && depth > 0) {
+      const parts = core.split(SENTENCE);
+      if (parts.length > 1) {
+        const each = parts.map((x) => translate(c, x, depth - 1));
+        if (each.some((x, i) => x !== parts[i])) out = m[1] + tidy(each.join(' ')) + m[3];
+      }
+    }
   }
+  if (out === s && depth === 2) miss(s);
   if (c.cache.size >= CACHE_MAX) c.cache.clear();
   c.cache.set(s, out);
   return out;
@@ -185,6 +195,38 @@ function slotValue(c: Loaded, v: string, depth: number): string {
   const first = v.charAt(0);
   const turned = (first === first.toUpperCase() ? first.toLowerCase() : first.toUpperCase()) + v.slice(1);
   return turned !== v ? c.map.get(turned) ?? v : v;
+}
+
+/** Where code glues one sentence to the next: after a full stop, `!` or `?` (and a closing quote), before the next. */
+const SENTENCE = /(?<=[.!?…]["'”’)]?)\s+(?=\S)/;
+const WIDE_RUN = '\\p{Script=Han}\\u3000-\\u303f\\uff00-\\uffef';
+const BETWEEN_WIDE = new RegExp(`([${WIDE_RUN}])[ \\t]+(?=[${WIDE_RUN}])`, 'gu');
+const AFTER_STOP = /([。！？，、：；」』）》])[ \t]+/g;
+
+/**
+ * Chinese text glued from pieces by code written for English: the spaces English puts between words and sentences
+ * dropped where they would sit between two Chinese characters or after Chinese punctuation. A space beside a Latin
+ * word or a number stays (「按 E 交談」).
+ */
+export function tidy(text: string): string {
+  return current === 'en' ? text : text.replace(BETWEEN_WIDE, '$1').replace(AFTER_STOP, '$1');
+}
+
+/** `a`, `a and b`, `a, b and c` in English; 「a、b和c」 in Chinese. */
+export function listOf(items: readonly string[]): string {
+  if (items.length < 2) return items.join('');
+  const zh = current !== 'en';
+  return `${items.slice(0, -1).join(zh ? '、' : ', ')}${zh ? '和' : ' and '}${items[items.length - 1]}`;
+}
+
+/**
+ * Text that reached `tr` in Chinese and found no translation: what a play-through in Chinese still shows in English.
+ * Only text of two words or more counts, not a lone word (a name), a number or a key. A dev build exposes it
+ * (src/i18n/dom.ts) for the browser checks; capped, so a long session cannot grow it without end.
+ */
+export const misses = new Set<string>();
+function miss(s: string): void {
+  if (misses.size < 2000 && /[a-z]{2,} [a-z]{2,}/i.test(s)) misses.add(s.trim());
 }
 
 /** `en` in the language on now: itself in English, or where the catalog does not hold it. */

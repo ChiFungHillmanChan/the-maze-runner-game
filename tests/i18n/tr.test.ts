@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { LANG_NAMES, LANGS, detectLang, fill, hasWide, isWide, lang, onLangChange, setCatalog, setLang, tr, trf, useLang } from '../../src/core/i18n';
+import { LANG_NAMES, LANGS, detectLang, fill, hasWide, isWide, lang, listOf, misses, onLangChange, setCatalog, setLang, tidy, tr, trf, useLang } from '../../src/core/i18n';
 import { CHAR_MS, WIDE_CHAR_MS, columns, finalText, planLine, wrapCaption } from '../../src/story/typer';
 import { withName } from '../../src/story/names';
 
@@ -132,4 +132,27 @@ test('wrapCaption breaks Chinese by width, never putting closing punctuation fir
   expect(wrapCaption('第 3 天', 56)).toEqual(['第 3 天']);
   // English wraps exactly as before.
   expect(wrapCaption('one two three four', 9)).toEqual(['one two', 'three', 'four']);
+});
+
+test('lists join the language’s way, and pieces glued for English lose the spaces Chinese has no use for', () => {
+  expect(listOf([])).toBe('');
+  expect(listOf(['Bram'])).toBe('Bram');
+  expect(listOf(['Bram', 'Kit', 'Juno'])).toBe('Bram, Kit and Juno');
+  expect(tidy('好。 再見')).toBe('好。 再見'); // English on: nothing changes
+  setCatalog('zh-Hant', CAT);
+  useLang('zh-Hant');
+  expect(listOf(['Bram', 'Kit', 'Juno'])).toBe('Bram、Kit和Juno');
+  expect(tidy('修好了。 Bram 很高興')).toBe('修好了。Bram 很高興');
+  expect(tidy('第 3 天 走開')).toBe('第 3 天走開'); // a number keeps its spaces; two Chinese words lose theirs
+});
+
+test('sentences code glued together are translated one by one, and what no catalog holds is noted', () => {
+  setCatalog('zh-Hant', { ...CAT, 'You broke {n}.': '你打破了{n}。', '{who} saw you.': '{who}看見你了。' });
+  useLang('zh-Hant');
+  expect(tr('You broke the pen gate. Bram saw you.')).toBe('你打破了圍欄門。Bram看見你了。');
+  misses.clear();
+  expect(tr('Nothing like this is held anywhere')).toBe('Nothing like this is held anywhere');
+  expect(misses.has('Nothing like this is held anywhere')).toBe(true);
+  expect(tr('Mara')).toBe('Mara');
+  expect(misses.has('Mara')).toBe(false); // a name is not a miss
 });

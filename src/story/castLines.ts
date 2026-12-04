@@ -1,4 +1,4 @@
-import { tr } from '../core/i18n';
+import { listOf, tr } from '../core/i18n';
 import type { Phase } from '../core/clock';
 import type { NpcId } from '../people/cast';
 import { zoneLetter } from '../people/runnerTypes';
@@ -37,7 +37,7 @@ export interface LeadCtx {
 export function zonesTonight(next: { night: number; zones: readonly number[] } | null, day: number): string | null {
   if (!next || next.night !== day || next.zones.length === 0) return null;
   const l = next.zones.map(zoneLetter);
-  return l.length === 1 ? `zone ${l[0]}` : `zones ${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`;
+  return tr(l.length === 1 ? `zone ${l[0]}` : `zones ${listOf(l)}`);
 }
 
 /** Rook warns below this trust. */

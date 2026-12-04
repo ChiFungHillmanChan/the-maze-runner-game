@@ -1,3 +1,4 @@
+import { listOf } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import type { Layout } from '../core/layout';
 import { lockLabels, type NightView } from '../core/schedule';
@@ -13,11 +14,14 @@ import { BOARD_TABS } from '../story/script/s18';
 
 /** `a`, `a and b`, `a, b and c`. */
 function listed(items: readonly string[]): string {
-  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  return listOf(items);
 }
 
 /** `zone B`, `zones B, D and F`. */
-const zonesNamed = (zones: readonly number[]): string => `${zones.length === 1 ? 'zone' : 'zones'} ${listed(zones.map(zoneLetter))}`;
+const zonesNamed = (zones: readonly number[]): string => {
+  const letters = listed(zones.map(zoneLetter));
+  return zones.length === 1 ? `zone ${letters}` : `zones ${letters}`;
+};
 
 /** What a night's moves read as: `zones B, D and F move`, `zone B moves`, or `no zone moves` (a night of fallbacks). */
 function moves(zones: readonly number[]): string {
