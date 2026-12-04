@@ -1531,8 +1531,13 @@ export interface BenchOptions {
  * cues Found on the run's first frame, then Rook's talk after it, and the first night's scene at
  * its first night; a mission marked here is never cued. The run is the bench's alone, so there is no undoing it.
  */
-/** Frames a New Game's opening black may take to lift (its hold and fade are a few seconds): twelve seconds of them at 60 a second. */
-export const OPENING_FRAMES = 720;
+/**
+ * How long (ms, on the frames' own clock) a New Game's opening black may take to lift: at most ui/overlays' WAIT_MAX and
+ * WAIT_SHOWN, then its hold and fade back (about 11 s). A time, not a count of frames: the black runs on real seconds,
+ * and the bench's frames are uncapped, where the 720 frames this once was (twelve seconds at 60 a second) went by in
+ * about 2 s on Low with the black still up, and the bench threw before its first scene.
+ */
+export const OPENING_MS = 12_000;
 
 /**
  * Readies a fresh run's beta opening for a dev page (beta stage 01, §2, §16): the test begun, as the player's first
@@ -1540,11 +1545,13 @@ export const OPENING_FRAMES = 720;
  * whose black stops every step after it) under the rows or the pictures; then the New Game's opening black (S2
  * open.black, `Test #n started.`) waited out, since no step of play runs under a blackout (Game's step returns). Before
  * it, a view or row that needs the story's step (the way down, a climb) found none. Throws when the black has not
- * lifted within OPENING_FRAMES frames.
+ * lifted within OPENING_MS.
  */
 export async function pastOpening(game: Pick<Game, 'testStart' | 'ui'>, next: () => Promise<number> = nextFrame): Promise<void> {
   game.testStart.step(1, 0, true);
-  for (let i = 0; i < OPENING_FRAMES && game.ui.blackout.active; i++) await next();
+  if (!game.ui.blackout.active) return;
+  const from = await next();
+  for (let now = from; game.ui.blackout.active && now - from < OPENING_MS; ) now = await next();
   if (game.ui.blackout.active) throw new Error('the opening black did not lift');
 }
 

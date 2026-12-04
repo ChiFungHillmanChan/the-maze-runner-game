@@ -1147,6 +1147,8 @@ function steps(S, G) {
       await G.both('notice');
       await S.press('button', 'Continue', true);
       await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
+      // The title's column fades in after the notice; on a cold, loaded dev server its name can still be hidden here.
+      await S.maybe(`__smoke.text().join(' ').includes('UNSUPERVISED')`, 5);
       G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('UNSUPERVISED'), 'Continue brings the title, and it carries the name');
       G.check((await S.eval('document.title')) === 'UNSUPERVISED', "the tab's name is UNSUPERVISED");
       G.check((await stored(KEYS.notice)) === '1', 'the notice is marked seen');

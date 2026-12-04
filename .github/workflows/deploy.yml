@@ -16,7 +16,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The beta's suite (about 7,900 tests) takes over 20 minutes on a hosted runner.
+    timeout-minutes: 45
     concurrency:
       group: check-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,7 +31,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # tests/game/game.test.ts builds whole runs; its worker ran out of Node's default heap on a hosted runner.
       - run: npm test
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       - run: npm run build
 
   deploy:
