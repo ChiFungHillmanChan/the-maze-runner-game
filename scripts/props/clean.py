@@ -41,11 +41,22 @@ if '--upright' in a:
 
 before = tri_count(ob)
 if before > tris:
-    m = ob.modifiers.new('dec', 'DECIMATE')
-    m.decimate_type = 'COLLAPSE'
-    m.ratio = tris / before
-    m.use_collapse_triangulate = True
-    bpy.ops.object.modifier_apply(modifier=m.name)
+    # website exports come split at every face (unwelded): weld first, or the collapse has no edges to collapse and
+    # stalls near 100k triangles; then collapse again until under the budget (one pass stops short on seams)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    ext = max(ob.dimensions) or 1.0
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=ext * 1e-5)
+    bm.to_mesh(ob.data)
+    bm.free()
+    for _ in range(6):
+        now = tri_count(ob)
+        if now <= tris: break
+        m = ob.modifiers.new('dec', 'DECIMATE')
+        m.decimate_type = 'COLLAPSE'
+        m.ratio = max(tris / now, 0.001)
+        m.use_collapse_triangulate = True
+        bpy.ops.object.modifier_apply(modifier=m.name)
 
 # size: the longest side, or the height (Blender Z after glTF import), in metres
 bb = [ob.matrix_world @ Vector(c) for c in ob.bound_box]

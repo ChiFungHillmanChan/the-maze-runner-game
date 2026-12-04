@@ -45,6 +45,7 @@
     "prompt": "A single hand sickle, about 40 cm long: a short worn wooden grip and a curved forged iron blade with a slightly rusted edge. Hand-crafted rustic village harvesting tool, grounded realistic, matte materials, softly weathered, game-ready asset, the whole tool shown, no background.",
     "size": 0.4,
     "axis": "long",
+    "upright": true,
     "tris": 1500,
     "cell": 1
   },
@@ -70,6 +71,7 @@
     "prompt": "A single small utility knife, about 22 cm long: a short forged iron blade, slightly dull and stained, in a plain worn wooden handle bound with a leather strip. Hand-crafted rustic village tool, grounded realistic, matte materials, softly weathered, game-ready asset, the whole knife shown, no background.",
     "size": 0.22,
     "axis": "long",
+    "upright": true,
     "tris": 1500,
     "cell": 1
   },
