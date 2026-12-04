@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
-import { GOAT_COUNT, Goats, goatSpot } from '../../src/render/animals';
+import { CONFIG } from '../../src/config';
+import {
+  COATS, GOAT_COUNT, GOAT_KEY, GREY_GOAT, Goats, PART, SPEED_SPAN, STRIDE, TURN_RATE, WALK_FROM, WALK_TO, goatGeometry, goatLife,
+  goatMood, goatSpeed, goatSpot, smoothYaw, strideStep, turnBetween, type GoatLife, type GoatMood,
+} from '../../src/render/animals';
+import type { Aware } from '../../src/render/gfx/aware';
+import { presetValues } from '../../src/render/gfx/settings';
+
+const DEVICE = { touch: false, shortSide: 1080 };
 
 // The goats in the pen (Task 11): a pure path each, drawn as one instanced mesh.
 
@@ -81,21 +89,244 @@ describe('goats', () => {
     goats.dispose();
   });
 
-  test('a goat takes smooth normals: where the corners of its body meet there is one normal', () => {
+  test("a goat takes smooth normals: its body's faces share their corners (indexed), each corner one normal", () => {
     const goats = new Goats(PEN);
-    const pos = goats.geometry.getAttribute('position'), nrm = goats.geometry.getAttribute('normal');
-    // The body is the first part, a box of 12 triangles: 36 vertices over 8 corners.
-    const seen = new Map<string, THREE.Vector3>();
-    for (let i = 0; i < 36; i++) {
-      const key = [pos.getX(i), pos.getY(i), pos.getZ(i)].map((x) => x.toFixed(4)).join(',');
-      const n = new THREE.Vector3().fromBufferAttribute(nrm, i);
-      const was = seen.get(key);
-      if (was) expect(was.distanceTo(n), `vertex ${i}`).toBeLessThan(1e-3);
-      else seen.set(key, n);
+    const g = goats.geometry, idx = g.getIndex()!, part = g.getAttribute('aPart');
+    expect(idx).not.toBeNull();
+    // Count the body's corners used by more than one of its triangles: shared, so the light rolls over them.
+    const uses = new Map<number, number>();
+    for (let k = 0; k < idx.count; k++) {
+      const v = idx.getX(k);
+      if (part.getX(v) === PART.body) uses.set(v, (uses.get(v) ?? 0) + 1);
     }
-    expect(seen.size).toBe(8);
-    // And the shape itself is as it was: 5 goats' worth of one goat of 200 triangles.
-    expect(pos.count / 3).toBe(200);
+    expect([...uses.values()].filter((n) => n >= 3).length).toBeGreaterThan(50);
+    goats.dispose();
+  });
+
+  // Base detail part 5: the goat is a better code-built one (horns, beard, hooves, its ears; the grey goat's torn), and
+  // it is posed in the vertex shader, still one instanced draw and one shadow call. Today's was 200 triangles; this is
+  // under 1500 a goat, five goats: under 7500 in the draw.
+  test('the new goat: every part there, within its triangles, standing on the ground under 1.15 m', () => {
+    const g = goatGeometry();
+    const part = g.getAttribute('aPart'), pos = g.getAttribute('position');
+    expect(g.getAttribute('aTip')).toBeDefined();
+    expect(part.count).toBe(pos.count);
+    const parts = new Set<number>();
+    for (let i = 0; i < part.count; i++) parts.add(part.getX(i));
+    expect([...parts].sort((a, b) => a - b)).toEqual(Object.values(PART).sort((a, b) => a - b));
+    expect(g.getIndex()!.count / 3).toBeLessThan(1500);
+    g.computeBoundingBox();
+    expect(g.boundingBox!.min.y).toBeGreaterThanOrEqual(-0.002);
+    expect(g.boundingBox!.min.y).toBeLessThan(0.01); // its hooves on the ground
+    expect(g.boundingBox!.max.y).toBeLessThan(1.15);
+    // The horns and the beard are on the head.
+    let horn = 0, beard = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (part.getX(i) !== PART.head) continue;
+      if (pos.getY(i) > 1.0) horn++;
+      if (pos.getY(i) < 0.8) beard++;
+    }
+    expect(horn).toBeGreaterThan(0);
+    expect(beard).toBeGreaterThan(0);
+    g.dispose();
+  });
+
+  test('five coats, and only the grey goat has a torn ear', () => {
+    const goats = new Goats(PEN);
+    expect(COATS).toHaveLength(GOAT_COUNT);
+    const c = new THREE.Color();
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      goats.getColorAt(i, c);
+      expect(c.getHex(), `goat ${i}`).toBe(new THREE.Color(COATS[i]).getHex());
+    }
+    const torn = goats.geometry.getAttribute('aTorn');
+    expect(torn).toBeInstanceOf(THREE.InstancedBufferAttribute);
+    for (let i = 0; i < GOAT_COUNT; i++) expect(torn.getX(i), `goat ${i}`).toBe(i === GREY_GOAT ? 1 : 0);
+    goats.dispose();
+  });
+
+  test('posed in the vertex shader: its own program and depth material, the pose as instance attributes', () => {
+    const goats = new Goats(PEN);
+    const mat = goats.material as THREE.MeshStandardMaterial;
+    expect(mat.customProgramCacheKey()).toBe(GOAT_KEY);
+    expect(goats.customDepthMaterial).toBeInstanceOf(THREE.MeshDepthMaterial);
+    expect(goats.customDepthMaterial!.customProgramCacheKey()).toBe(`${GOAT_KEY}:depth`);
+    const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: '', uniforms: {} } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    mat.onBeforeCompile(shader, undefined as unknown as THREE.WebGLRenderer);
+    expect(shader.vertexShader).toContain('goatPose(transformed');
+    expect(shader.vertexShader).toContain('goatPose(gtP, objectNormal');
+    const depth = { vertexShader: THREE.ShaderLib.depth.vertexShader, fragmentShader: '', uniforms: {} } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    goats.customDepthMaterial!.onBeforeCompile(depth, undefined as unknown as THREE.WebGLRenderer);
+    expect(depth.vertexShader).toContain('goatPose(transformed');
+    for (const name of ['aGait', 'aLife']) {
+      const a = goats.geometry.getAttribute(name);
+      expect(a, name).toBeInstanceOf(THREE.InstancedBufferAttribute);
+      expect(a.itemSize, name).toBe(4);
+      expect(a.count, name).toBe(GOAT_COUNT);
+    }
+    goats.dispose();
+  });
+});
+
+describe("the goats' pose, pure", () => {
+  test('goatSpeed is the ground covered either side; it stays a walk and falls near still when the pace drops', () => {
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      let slow = Infinity, fast = 0;
+      for (let t = 0; t < 120; t += 0.37) {
+        const v = goatSpeed(i, t, PEN);
+        const a = goatSpot(i, t - SPEED_SPAN / 2, PEN), b = goatSpot(i, t + SPEED_SPAN / 2, PEN);
+        expect(v).toBeCloseTo(Math.hypot(b.x - a.x, b.z - a.z) / SPEED_SPAN, 9);
+        slow = Math.min(slow, v);
+        fast = Math.max(fast, v);
+      }
+      expect(fast, `goat ${i}`).toBeLessThan(1.2);
+      expect(fast, `goat ${i}`).toBeGreaterThan(WALK_TO);
+      expect(slow, `goat ${i}`).toBeLessThan(WALK_FROM); // it stops to graze or stand
+    }
+  });
+
+  test('goatMood: the three weights sum to 1; a walking goat walks; a still one grazes or idles, each in long bouts', () => {
+    const m: GoatMood = { walk: 0, graze: 0, idle: 0 };
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      let grazed = false, idled = false;
+      for (let t = 0; t < 200; t += 0.5) {
+        for (const v of [0, 0.03, 0.1, 0.2, 0.5]) {
+          goatMood(i, t, v, m);
+          expect(m.walk + m.graze + m.idle).toBeCloseTo(1, 9);
+          for (const w of [m.walk, m.graze, m.idle]) expect(w).toBeGreaterThanOrEqual(0);
+        }
+        expect(goatMood(i, t, 0.5, m).walk).toBe(1);
+        goatMood(i, t, 0, m);
+        expect(m.walk).toBe(0);
+        if (m.graze > 0.9) grazed = true;
+        if (m.idle > 0.9) idled = true;
+      }
+      expect(grazed && idled, `goat ${i}`).toBe(true);
+    }
+  });
+
+  test('strideStep: the legs turn a cycle a stride of ground, none standing still, kept in 0..2π', () => {
+    expect(strideStep(0, 0, 1)).toBe(0);
+    expect(strideStep(1, 0, 5)).toBe(1);
+    expect(strideStep(0, STRIDE / 4, 1)).toBeCloseTo(Math.PI / 2, 9);
+    let p = 0;
+    for (let k = 0; k < 100; k++) {
+      p = strideStep(p, 0.4, 0.1);
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(p).toBeLessThan(Math.PI * 2);
+    }
+    // 4 m at 0.4 m/s: 4 / STRIDE cycles.
+    const cycles = 4 / STRIDE;
+    expect(p).toBeCloseTo((cycles - Math.floor(cycles)) * Math.PI * 2, 6);
+  });
+
+  test('smoothYaw turns the short way round, never past its target, and gets there', () => {
+    expect(turnBetween(0.1, -0.1)).toBeCloseTo(0.2, 9);
+    expect(turnBetween(3, -3)).toBeCloseTo(6 - Math.PI * 2, 9); // across ±π, the short way
+    let y = 3;
+    const target = -3; // 0.28 rad away, across π
+    for (let k = 0; k < 120; k++) {
+      const next = smoothYaw(y, target, 1 / 60);
+      expect(Math.abs(turnBetween(target, next))).toBeLessThanOrEqual(Math.abs(turnBetween(target, y)) + 1e-12);
+      expect(next).toBeGreaterThanOrEqual(y); // up through π, not back down through 0
+      y = next;
+    }
+    expect(Math.abs(turnBetween(target, y))).toBeLessThan(0.28 * Math.exp(-TURN_RATE * 2) * 1.05);
+    expect(smoothYaw(1, 2, 0)).toBe(1);
+  });
+
+  test('goatLife: an idle goat looks about, a grazing one chews, a walking one does neither; tails and ears flick now and then', () => {
+    const life: GoatLife = { turn: 0, chew: 0, tail: 0, ears: 0 };
+    const walking = { walk: 1, graze: 0, idle: 0 }, grazing = { walk: 0, graze: 1, idle: 0 }, idle = { walk: 0, graze: 0, idle: 1 };
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      let turned = 0, chewed = 0, tails = 0, ears = 0;
+      for (let t = 0; t < 60; t += 0.05) {
+        goatLife(i, t, walking, life);
+        expect(life.turn).toBeCloseTo(0, 12);
+        expect(life.chew).toBeCloseTo(0, 12);
+        goatLife(i, t, idle, life);
+        expect(Math.abs(life.turn)).toBeLessThanOrEqual(0.7);
+        turned = Math.max(turned, Math.abs(life.turn));
+        goatLife(i, t, grazing, life);
+        expect(life.turn).toBeCloseTo(0, 12);
+        chewed = Math.max(chewed, life.chew);
+        for (const v of [life.chew, life.tail, life.ears]) expect(v >= 0 && v <= 1).toBe(true);
+        if (life.tail > 0.5) tails++;
+        if (life.ears > 0.5) ears++;
+      }
+      expect(turned, `goat ${i}`).toBeGreaterThan(0.3);
+      expect(chewed, `goat ${i}`).toBeGreaterThan(0.9);
+      // Now and then: some of the time, never most of it.
+      expect(tails, `goat ${i}`).toBeGreaterThan(0);
+      expect(tails, `goat ${i}`).toBeLessThan(1200 * 0.25);
+      expect(ears, `goat ${i}`).toBeGreaterThan(0);
+      expect(ears, `goat ${i}`).toBeLessThan(1200 * 0.25);
+    }
+  });
+
+  test('update poses each goat for its speed and mood, smooths its facing, and holds the pose beyond the animate distance', () => {
+    const goats = new Goats(PEN);
+    const gait = goats.geometry.getAttribute('aGait');
+    goats.update(10);
+    const m: GoatMood = { walk: 0, graze: 0, idle: 0 };
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      goatMood(i, 10, goatSpeed(i, 10, PEN), m);
+      expect(gait.getY(i)).toBeCloseTo(m.walk, 5);
+      expect(gait.getZ(i)).toBeCloseTo(m.graze, 5);
+      expect(gait.getW(i)).toBeCloseTo(m.idle, 5);
+    }
+    // A frame on, the facing comes round toward the way, not snapped to it.
+    const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), e = new THREE.Euler();
+    goats.getMatrixAt(0, mat);
+    mat.decompose(p, q, s);
+    const before = e.setFromQuaternion(q, 'YXZ').y;
+    goats.update(10 + 1 / 60);
+    goats.getMatrixAt(0, mat);
+    mat.decompose(p, q, s);
+    const after = e.setFromQuaternion(q, 'YXZ').y;
+    expect(Math.abs(turnBetween(after, before))).toBeLessThan(0.2);
+    // An eye far off: the goats still go where goatSpot says, but hold their pose.
+    const cam = new THREE.PerspectiveCamera();
+    cam.position.set(PEN.maxX + 500, 2, PEN.maxZ + 500);
+    cam.updateMatrixWorld();
+    goats.onBeforeRender(undefined as never, undefined as never, cam, undefined as never, undefined as never, undefined as never);
+    const held = Array.from({ length: GOAT_COUNT * 4 }, (_, k) => (gait.array as Float32Array)[k]);
+    goats.update(30);
+    expect(Array.from(gait.array as Float32Array)).toEqual(held);
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      goats.getMatrixAt(i, mat);
+      mat.decompose(p, q, s);
+      expect(p.x).toBeCloseTo(goatSpot(i, 30, PEN).x, 5);
+      expect(goats.animates(i)).toBe(false);
+    }
+    // Near again: posed again. A shadow's camera is no eye.
+    cam.position.set((PEN.minX + PEN.maxX) / 2, 2, PEN.maxZ + 3);
+    cam.updateMatrixWorld();
+    goats.onBeforeRender(undefined as never, undefined as never, cam, undefined as never, undefined as never, undefined as never);
+    const shadowCam = new THREE.OrthographicCamera();
+    shadowCam.position.set(9999, 0, 9999);
+    shadowCam.updateMatrixWorld();
+    goats.onBeforeRender(undefined as never, undefined as never, shadowCam, undefined as never, undefined as never, undefined as never);
+    for (let i = 0; i < GOAT_COUNT; i++) expect(goats.animates(i)).toBe(true);
+    goats.update(30.5);
+    expect(Array.from(gait.array as Float32Array)).not.toEqual(held);
+    goats.dispose();
+  });
+
+  test('the animate distance follows the graphics values: Low animates nearer than High', () => {
+    const goats = new Goats(PEN);
+    const aware = goats.userData.aware as Aware;
+    const mid = { x: (PEN.minX + PEN.maxX) / 2, z: (PEN.minZ + PEN.maxZ) / 2 };
+    const cam = new THREE.PerspectiveCamera();
+    const d = (CONFIG.PEOPLE.draw.animate.low + CONFIG.PEOPLE.draw.animate.high) / 2;
+    cam.position.set(mid.x, 2, mid.z + d);
+    cam.updateMatrixWorld();
+    goats.onBeforeRender(undefined as never, undefined as never, cam, undefined as never, undefined as never, undefined as never);
+    aware.graphics!(presetValues('high', DEVICE));
+    const high = Array.from({ length: GOAT_COUNT }, (_, i) => goats.animates(i));
+    aware.graphics!(presetValues('low', DEVICE));
+    const low = Array.from({ length: GOAT_COUNT }, (_, i) => goats.animates(i));
+    expect(high.filter(Boolean).length).toBeGreaterThan(low.filter(Boolean).length);
     goats.dispose();
   });
 });
