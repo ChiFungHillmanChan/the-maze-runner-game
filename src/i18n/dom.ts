@@ -143,10 +143,15 @@ export function installDomTranslator(doc: Document): () => void {
   observer.observe(root, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: [...ATTRS] });
   apply(lang());
   if (lang() !== 'en') doTree(root);
+  // After the other listeners: a pane that rebuilds itself in the new language (Settings' key tables) has done so before
+  // the page is walked, so its old English is not translated in pieces (nor logged as misses) on its way out.
   const off = onLangChange((l) => {
     apply(l);
-    redo(root, l);
-    observer.takeRecords(); // our own writes
+    queueMicrotask(() => {
+      if (lang() !== l) return;
+      redo(root, l);
+      observer.takeRecords(); // our own writes
+    });
   });
   return () => {
     off();

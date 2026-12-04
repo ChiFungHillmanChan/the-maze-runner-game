@@ -51,7 +51,7 @@ export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
 
 /** A title row's label: `Slot 2 · Day 14`, `Slot 2 · Day 14 · evening` for a dusk save, `Slot 1 · Can't be read`, or `Slot 3 · Empty`. */
 export const slotLabel = (s: SlotState, slot: number): string =>
-  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
+  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? (s.evening === true ? `Day ${s.day} · evening` : `Day ${s.day}`) : "Can't be read"}`;
 
 /** The pause menu's Export save file: `unsupervised-slot2-day14.json`. */
 export const exportFileName = (s: SlotSummary): string => `unsupervised-slot${s.slot}-day${s.day}.json`;

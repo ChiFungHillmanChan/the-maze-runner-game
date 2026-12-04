@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import { starsText, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { SCROLL_HINT } from './endingsTab';
 
@@ -25,7 +26,7 @@ export function markableIds(v: MissionsTabView): string[] {
 function cardHtml(c: MissionCard, pinned: string | null, current: boolean): string {
   const warning = c.kind === 'warning';
   const stars = c.stars > 0 ? `<span class="journal-mission-stars">${starsText(c.stars)}</span> ` : '';
-  const place = [c.where, c.when].filter((s): s is string => !!s).map(esc).join(' · ');
+  const place = [c.where, c.when].filter((s): s is string => !!s).map((s) => esc(tr(s))).join(' · ');
   const from = [c.who, c.reward === null ? null : `Reward: ${c.reward}`].filter((s): s is string => !!s).map(esc).join(' · ');
   // A warning is a state, never pinned (missionBoard Decision 6); the pinned card says so in place of its button.
   const pin = warning ? ''
