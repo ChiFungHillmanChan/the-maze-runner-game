@@ -28,7 +28,7 @@ test('every place that shows a name or a line runs it through scrub (one import 
     'ui/cutscene.ts': [/scrub\(line\.who/, /scrub\(line\.text\)/, /scrub\(f\.card\)/],
     'game/devVoice.ts': [/planLine\(scrub\(tr\(line\.text\)\), fills\)/],
     'ui/patchSlip.ts': [/const text = scrub\(/],
-    'ui/hud.ts': [/toastEl\.textContent = scrub\(tr\(text\)\)/],
+    'ui/hud.ts': [/toastEl\.textContent = scrub\(shown\)/],
     'ui/nameTags.ts': [/name = scrub\(this\.nameOf\(p\.id\)\)/, /el\.textContent = scrub\(this\.nameOf\(id\)\)/],
     'ui/overlays.ts': [/scrub\(tr\(hint\)\)/],
     'ui/peopleTab.ts': [/const name = scrub\(r\.name\)/, /scrub\(tr\(r\.special\)\)/],

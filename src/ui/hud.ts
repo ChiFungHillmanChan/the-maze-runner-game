@@ -450,7 +450,9 @@ export class Hud {
   }
 
   private showToast(text: string): void {
-    this.toastEl.textContent = scrub(tr(text)); // beta stage 10: a deleted name is blank squares
+    // Toasts raised in one frame come joined by ' · ' (GameUi's TOAST_JOIN): each is its own key.
+    const shown = text.split(' · ').map((t) => tr(t)).join(' · ');
+    this.toastEl.textContent = scrub(shown); // beta stage 10: a deleted name is blank squares
     this.toastEl.classList.add('show');
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), toastMs(text));
