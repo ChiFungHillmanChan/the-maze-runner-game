@@ -178,11 +178,18 @@ mat4 goatSkin() {
     + skinWeight.z * goatBone(skinIndex.z) + skinWeight.w * goatBone(skinIndex.w);
 }
 `;
+// The skin is blended once a vertex (16 fetches): in the normal's chunk, which comes first in main, and kept for the
+// position's; the depth material has no normal chunk, so its position chunk blends it.
 const SKIN_NORMAL = /* glsl */ `
 #include <beginnormal_vertex>
-objectNormal = normalize(mat3(goatSkin()) * objectNormal);
+mat4 goatM = goatSkin();
+objectNormal = normalize(mat3(goatM) * objectNormal);
 `;
 const SKIN_VERTEX = /* glsl */ `
+#include <begin_vertex>
+transformed = (goatM * vec4(transformed, 1.0)).xyz;
+`;
+const SKIN_VERTEX_DEPTH = /* glsl */ `
 #include <begin_vertex>
 transformed = (goatSkin() * vec4(transformed, 1.0)).xyz;
 `;
@@ -198,7 +205,7 @@ export function skinnedBy<M extends THREE.Material>(m: M, bones: THREE.Texture, 
     shader.uniforms.goatBones = { value: bones };
     let v = patch(shader.vertexShader, '#include <common>', SKIN_HEAD);
     if (!depth) v = patch(v, '#include <beginnormal_vertex>', SKIN_NORMAL);
-    shader.vertexShader = patch(v, '#include <begin_vertex>', SKIN_VERTEX);
+    shader.vertexShader = patch(v, '#include <begin_vertex>', depth ? SKIN_VERTEX_DEPTH : SKIN_VERTEX);
   };
   m.customProgramCacheKey = () => (depth ? `${GOAT_SKIN_KEY}:depth` : GOAT_SKIN_KEY);
   return m;

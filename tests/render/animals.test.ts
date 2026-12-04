@@ -439,6 +439,40 @@ describe("the goats' pose, pure", () => {
     atlas.dispose();
   });
 
+  test('the bones are uploaded only when a goat is posed: none past the animate distance, none out of view on Low', () => {
+    const goats = new Goats(PEN), p = props(), atlas = new PropsAtlas(p);
+    const aware = goats.userData.aware as Aware;
+    aware.graphics!(presetValues('low', DEVICE));
+    goats.useProps(p, atlas);
+    const bones = goats.bones!, mid = goats.boundingSphere!.center;
+    const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 500);
+    const look = (x: number, z: number, atX: number, atZ: number) => {
+      camera.position.set(x, 1.6, z);
+      camera.lookAt(atX, 1, atZ);
+      camera.updateMatrixWorld();
+      goats.onBeforeRender(null as never, null as never, camera, null as never, null as never, null as never);
+    };
+    const uploads = (at: number) => {
+      const v = bones.version;
+      goats.update(at);
+      return bones.version - v;
+    };
+    // near and looking at the pen: posed and uploaded
+    look(mid.x, mid.z + 6, mid.x, mid.z);
+    expect(uploads(50)).toBe(1);
+    // far off: every goat holds its pose, nothing uploaded
+    look(mid.x, mid.z + 200, mid.x, mid.z);
+    expect(uploads(50.1)).toBe(0);
+    // near but looking away, on Low (no goat casts): nothing uploaded
+    look(mid.x, mid.z + 6, mid.x, mid.z + 60);
+    expect(uploads(50.2)).toBe(0);
+    // on High a goat out of view still casts a shadow into it: posed
+    aware.graphics!(presetValues('high', DEVICE));
+    expect(uploads(50.3)).toBe(1);
+    goats.dispose();
+    atlas.dispose();
+  });
+
   test('the modelled goats are tinted near white, each a little warmer or cooler, but for one brown', () => {
     expect(MODEL_TINTS.length).toBe(GOAT_COUNT);
     MODEL_TINTS.forEach((t, i) => {

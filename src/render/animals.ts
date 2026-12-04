@@ -37,6 +37,8 @@ import type { Tier } from './quality';
 // the low tier the modelled goats cast no shadow (as the ripe crops do not).
 
 export const GOAT_COUNT = 5;
+/** A modelled goat's bounding sphere's radius (m), about its middle: it is 0.95 m tall and about 1.1 m long. */
+const GOAT_SPHERE = 0.9;
 
 /** Metres a goat's middle keeps inside the pen's fence: room for its body. */
 const KEEP_IN = 1.1;
@@ -415,6 +417,11 @@ export class Goats extends THREE.InstancedMesh {
   private tier: Tier = 'high';
   /** Where the eye was at the last draw (x, z); NaN for none yet: every goat animates. */
   private eyeX = NaN;
+  /** The eye's frustum as last drawn (onBeforeRender), and a goat's sphere for the test against it (inView). */
+  private readonly view = new THREE.Frustum();
+  private readonly viewM = new THREE.Matrix4();
+  private viewKnown = false;
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), GOAT_SPHERE);
   private eyeZ = NaN;
   private readonly at: GoatSpot = { x: 0, z: 0, yaw: 0 };
   private readonly mood: GoatMood = { walk: 0, graze: 0, idle: 0 };
@@ -453,6 +460,8 @@ export class Goats extends THREE.InstancedMesh {
       const e = camera.matrixWorld.elements;
       this.eyeX = e[12];
       this.eyeZ = e[14];
+      this.view.setFromProjectionMatrix(this.viewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      this.viewKnown = true;
     };
     makeAware(this, {
       graphics: (v) => {
@@ -506,9 +515,17 @@ export class Goats extends THREE.InstancedMesh {
     }
     this.instanceColor!.needsUpdate = true;
     const now = Number.isNaN(this.last) ? 0 : this.last;
-    this.last = NaN; // posed afresh: every goat's row written
+    this.last = NaN; // posed afresh: every goat's row written, in view or not
     this.eyeAt(NaN, NaN);
+    this.viewKnown = false;
     this.update(now);
+  }
+
+  /** Whether a goat standing at (x, z) is in the eye's frustum as last drawn (true till the first draw). */
+  private inView(x: number, z: number): boolean {
+    if (!this.viewKnown) return true;
+    this.sphere.center.set(x, GOAT_SPHERE * 0.6, z);
+    return this.view.intersectsSphere(this.sphere);
   }
 
   /** Sets where the eye is (NaN: none, every goat animates). */
@@ -538,6 +555,7 @@ export class Goats extends THREE.InstancedMesh {
     const seconds = this.devClock ?? at;
     const o = this.o, dt = seconds - this.last, snap = !(dt >= 0 && dt <= 1);
     const animate = CONFIG.PEOPLE.draw.animate[this.tier];
+    let posed = false;
     for (let i = 0; i < GOAT_COUNT; i++) {
       const g = goatInto(i, seconds, this.pen, this.at);
       const yaw = (this.yaw[i] = snap ? g.yaw : smoothYaw(this.yaw[i], g.yaw, dt));
@@ -567,13 +585,17 @@ export class Goats extends THREE.InstancedMesh {
       p.turn = life.turn;
       p.chew = life.chew;
       p.seconds = seconds + i * 1.3;
+      // A goat out of the eye's view keeps its bones' pose, when no goat casts a shadow (low), so a view with none in
+      // it uploads no bones (the texture's upload costs about 0.09 ms a frame on Low). One frame late at most.
+      if (!this.castShadow && !this.inView(g.x, g.z)) continue;
       m.rig.pose(p, m.bones.image.data as Float32Array, i * m.rig.joints * 16);
+      posed = true;
     }
     this.last = seconds;
     this.instanceMatrix.needsUpdate = true;
     this.gait.needsUpdate = true;
     this.life.needsUpdate = true;
-    if (this.model) this.model.bones.needsUpdate = true;
+    if (posed) this.model!.bones.needsUpdate = true; // uploaded only when a goat's pose changed
   }
 
   /** Frees its own geometry, materials and instance buffers. */
