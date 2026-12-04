@@ -3,13 +3,14 @@ import { CONFIG } from '../config';
 import { CAST, paletteFor, type NpcId } from '../people/cast';
 import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces';
 import type { NpcPose } from '../people/routine';
-import type { Task } from '../people/work';
+import { workMotion, type Task } from '../people/work';
 import {
-  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, type CharacterKit, type Motion, type ProportionBones,
+  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
+import { feetOf, paceOf, phaseOf, putFeet, type Feet, type FootMotion, type FootRing } from './footfall';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
 import type { InTurn } from './gfx/shadowWarm';
@@ -114,9 +115,11 @@ export function animTier(dist: number, inView: boolean, tier: Tier): AnimTier {
 }
 
 /**
- * The motion of each task of work (people/work): its own, of the same name, each made for empty hands at something that
- * stands in the base (render/clips); standing easy is the idle. One go of a task is one loop of its motion
- * (work TASK_SECONDS; tests/render/people pins the two), so a step of whole goes ends as the figure straightens.
+ * The motion of each task of work (people/work), by the task it is done with there (workMotion: the hoe and the axe are
+ * swung as pound is): its own, of the same name, each made at something that stands in the base (render/clips); hands
+ * hold the tool of the job while working, and are empty otherwise (render/held, people/held); standing easy is the idle.
+ * One go of a task is one loop of its motion (work TASK_SECONDS; tests/render/people pins the two), so a step of whole
+ * goes ends as the figure straightens.
  */
 const TASK_MOTION: Readonly<Record<Task, Motion>> = {
   tend: 'tend', gather: 'gather', bench: 'bench', pound: 'pound', scan: 'scan', ring: 'ring', chart: 'chart', rest: 'idle',
@@ -124,15 +127,15 @@ const TASK_MOTION: Readonly<Record<Task, Motion>> = {
 
 /**
  * What a person's figure plays: their gait on the way, otherwise what they do where they are: at a step of their work
- * the motion of the task their hands are at (the lookout's bell and a runner's look round a landmark are tasks too), a
- * meeting talks, and standing anywhere else is the idle. Only the fire sits, on its log seats (render/base); the
- * cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view itself goes by the speed on the
- * way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
+ * the motion their hands' task is done with there (people/work workMotion; the lookout's bell and a runner's look round a
+ * landmark are tasks too), a meeting talks, and standing anywhere else is the idle. Only the fire sits, on its log seats
+ * (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view itself goes by
+ * the speed on the way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
  */
 export function motionFor(pose: NpcPose): Motion {
   if (pose.gait === 'walk') return 'walk';
   if (pose.gait === 'jog') return 'jog';
-  if (pose.task !== undefined) return TASK_MOTION[pose.task];
+  if (pose.task !== undefined) return TASK_MOTION[workMotion(pose.task, pose.place)];
   switch (pose.activity) {
     case 'fire':
       return 'sit';
@@ -159,6 +162,17 @@ export interface TalkPartner {
   z: number;
 }
 
+/**
+ * A person's right hand as the last update left it (PeopleView.hands), for the tools in hand (render/held): written in
+ * place every frame, the same object for the person always.
+ */
+export interface PersonHand {
+  /** Their right Fist bone (the same bone every frame), while their figure is drawn and fully animated this frame; else null. */
+  fist: THREE.Object3D | null;
+  /** The pose that drew it, while its motion is its own work's (not a talk, not a scene's motion); else null. */
+  pose: Pick<NpcPose, 'task' | 'place' | 'activity' | 'gait'> | null;
+}
+
 /** One person's figure: its root (placed and turned), its one skinned draw and the mixer that moves it. */
 export interface Figure {
   readonly id: NpcId;
@@ -176,6 +190,14 @@ interface LiveFigure extends Figure {
   readonly material: THREE.MeshPhysicalMaterial;
   /** The bones the proportions scale; null for a body with no Head bone. */
   readonly bones: ProportionBones | null;
+  /** Of those, the right Fist bone, which holds a tool (PersonHand); null for none. */
+  readonly fist: THREE.Bone | null;
+  /** Its Foot bones, where its steps fall (render/footfall feetOf). */
+  readonly feet: Feet;
+  /** The stride this update's full step played (null: none), and its clip's phase before and after that step (feet). */
+  pace: FootMotion | null;
+  paceFrom: number;
+  paceTo: number;
   /** Its face; null for a body with no Head bone or no Face part, which keeps the model's own features. */
   readonly face: FaceOf | null;
   /** Its blink seed (blinkSeed). */
@@ -225,6 +247,11 @@ export class PeopleView extends THREE.Group {
   mixersStepped = 0;
   /** Every face, one instance each, CAST.length of them at most: kept from kit to kit, freed by dispose. */
   readonly faces: FaceLayer;
+  /**
+   * Each person's right hand, in CAST order, as the last update left it (PersonHand): the fist of a figure drawn and fully
+   * animated (within draw.animate: animTier's 'full'), with the pose it worked by; none for anyone else. Made once.
+   */
+  readonly hands: readonly PersonHand[] = CAST.map((): PersonHand => ({ fist: null, pose: null }));
   private kit: CharacterKit | null = null;
   private readonly figures = new Map<NpcId, LiveFigure>();
   /** The figures in CAST order, for the frame's loops (no iterator). */
@@ -260,6 +287,8 @@ export class PeopleView extends THREE.Group {
   private readonly frustum = new THREE.Frustum();
   private readonly viewProjection = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), FIGURE_BOUNDS.radius);
+  /** Where a foot set down stands, read into once a step (feet). */
+  private readonly footAt = new THREE.Vector3();
 
   /** `casters`: at most this many cast a shadow on High, the nearest first, ties by id (SHADOW_CASTERS, the lever). */
   constructor(private readonly casters = SHADOW_CASTERS) {
@@ -301,8 +330,8 @@ export class PeopleView extends THREE.Group {
       this.add(root);
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
-        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
-        stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0,
+        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+        stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0, feet: feetOf(root), pace: null, paceFrom: 0, paceTo: 0,
       };
       this.figures.set(def.id, f);
       this.list.push(f);
@@ -383,12 +412,14 @@ export class PeopleView extends THREE.Group {
     // R19: a chase camera no higher than HIDE_OVER_HEAD over a head passes through whoever it stands within hidePeople of.
     const reach2 = CONFIG.CHASE.hidePeople * CONFIG.CHASE.hidePeople;
     const cx = chaseAt === null ? 0 : chaseAt.x, cy = chaseAt === null ? Infinity : chaseAt.y, cz = chaseAt === null ? 0 : chaseAt.z;
+    this.emptyHands();
     let ranked = 0;
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
       const f = this.figures.get(pose.id);
       if (!f) continue;
       f.posedAt = this.frame;
+      f.pace = null;
       if (!pose.onStage) {
         this.hide(f);
         continue;
@@ -437,13 +468,27 @@ export class PeopleView extends THREE.Group {
           const loop = f.clip.duration;
           f.action.time = (((count - f.pending) % loop) + loop) % loop;
         }
+        // Its feet (feet): fully animated, drawn the frame before too, at a stride its own clip plays, that clip's phase
+        // before and after the step.
+        const pace = how === 'full' && f.shown && f.action !== null && f.clip === this.kit?.clips.get(motion) ? paceOf(motion) : null;
+        if (pace !== null) f.paceFrom = phaseOf(f.action!);
         f.mixer.update(f.pending);
         f.pending = 0;
+        if (pace !== null) {
+          f.pace = pace;
+          f.paceTo = phaseOf(f.action!);
+        }
         this.mixersStepped++;
         // A step may write the bones' scale: the proportions go on after every one (ruling F6).
         if (f.bones) applyProportions(f.bones);
       }
       f.shown = true;
+      // A tool shows only in a hand animated this frame, at the figure's own work (render/held).
+      if (how === 'full') {
+        const hand = this.hands[f.index];
+        hand.fist = f.fist;
+        hand.pose = talking || pose.motion !== undefined ? null : pose;
+      }
       if (f.rankedAt !== this.frame) {
         f.rankedAt = this.frame;
         this.ranked[ranked++] = f;
@@ -452,6 +497,21 @@ export class PeopleView extends THREE.Group {
     for (let i = 0; i < this.list.length; i++) if (this.list[i].posedAt !== this.frame) this.hide(this.list[i]);
     this.rank(ranked);
     this.shadowsAndFaces(ranked, tier);
+  }
+
+  /**
+   * Pushes this frame's touch-downs into `ring`, each as the person's place in CAST (render/footfall putFeet): of those
+   * the last update stepped fully animated (animTier's 'full'; one stepped now and then makes none), drawn the frame
+   * before too, at a stride their own clip plays, within `near` m of the eye (flat), each foot whose FOOT_DOWN that step
+   * passed, where it is in the world. Once a frame, after update: they are put once, so a second call before the next
+   * update puts none (R25). It makes nothing.
+   */
+  feet(ring: FootRing, near = 20): void {
+    for (let i = 0; i < this.list.length; i++) {
+      const f = this.list[i];
+      if (f.pace !== null && f.dist <= near) putFeet(ring, f.pace, f.paceFrom, f.paceTo, f.feet, f.root, f.index, this.footAt);
+      f.pace = null;
+    }
   }
 
   /**
@@ -464,6 +524,7 @@ export class PeopleView extends THREE.Group {
     this.list.length = 0;
     this.figures.clear();
     this.ranked.fill(null);
+    this.emptyHands();
     this.freeRetired();
     this.faces.mesh.removeFromParent();
     this.faces.dispose();
@@ -554,6 +615,7 @@ export class PeopleView extends THREE.Group {
     this.list.length = 0;
     this.figures.clear();
     this.ranked.fill(null);
+    this.emptyHands(); // their fists go with them
     this.retiredAt = this.frame;
     this.kit = null;
   }
@@ -577,5 +639,15 @@ export class PeopleView extends THREE.Group {
   private hide(f: LiveFigure): void {
     f.root.visible = false;
     f.shown = false;
+    f.pace = null;
+  }
+
+  /** Every hand empty (PersonHand), until update fills those of this frame's fully animated figures. It makes nothing. */
+  private emptyHands(): void {
+    for (let i = 0; i < this.hands.length; i++) {
+      const hand = this.hands[i];
+      hand.fist = null;
+      hand.pose = null;
+    }
   }
 }

@@ -13,8 +13,8 @@ const line = (id: 'ship' | 'all' | 'coop' | 'strike' | 'clear', i: number): stri
 
 // --- Release: outside the exit is not grass but the title screen ---------------------------------------------------------
 
-/** The cover art: the ten in two rows of five behind where you stand, each in their own promo pose. */
-const PROMO: readonly SceneMotion[] = ['scan', 'talk', 'ring', 'chart', 'idle', 'gather', 'pound', 'tend', 'carry', 'chop'];
+/** The cover art: the ten in two rows of five behind where you stand, each in their own promo pose (a walk for the ninth: the carry clips are gone, base detail R40). */
+const PROMO: readonly SceneMotion[] = ['scan', 'talk', 'ring', 'chart', 'idle', 'gather', 'pound', 'tend', 'walk', 'chop'];
 /** Where you stand on the cover: out on the flat past the door, facing back out toward the camera. */
 const COVER = 7.5;
 const coverCast = (): CastMember[] => TEN.map((who, i) => ({

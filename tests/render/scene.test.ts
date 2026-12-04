@@ -1780,7 +1780,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
 
     /** The synthetic kit people.test uses: every body rigged with a face, and a clip for every motion. */
     function peopleKit(): CharacterKit {
-      const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+      const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'sit', 'lie', 'hurt', 'pickUp'];
       const clip = (name: string) => new THREE.AnimationClip(name, 1, [
         new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
         ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),

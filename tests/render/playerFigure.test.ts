@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { BodyId } from '../../src/people/bodies';
 import { TASK_SECONDS, TASK_STROKES } from '../../src/people/work';
 import { CAST, paletteFor } from '../../src/people/cast';
-import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
+import { CLIP_NAMES, PROPORTIONS, figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
 import { BODY_PROGRAM } from '../../src/render/figure/bodyMaterial';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, FADE, PeopleView } from '../../src/render/people';
@@ -13,6 +13,7 @@ import {
   STILL_SPEED, playerGait, type DutyWork, type Gait, type PlayerMotion, type PlayerWork, type Stride,
 } from '../../src/render/playerFigure';
 import { CONFIG } from '../../src/config';
+import { codeOnly } from '../codeOnly';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { clipGroundSpeed } from './gaitSpeed';
 import { loadKit } from './playerHead';
@@ -20,6 +21,7 @@ import { RIG_BONES, skinnedMeshes, synthBody } from './synthBody';
 
 afterEach(() => vi.restoreAllMocks());
 
+/** The player's motions: a figure is built with every one of them, and not without any. */
 const MOTIONS: readonly PlayerMotion[] = ['idle', 'walk', 'jog', 'crouchWalk'];
 
 /** A clip of `seconds` that turns the synthetic rig's Hips about y, so a mixer's progress through it can be read. */
@@ -119,7 +121,8 @@ function walker(fig: PlayerFigure, x = 0): (speed: number, dt?: number, crouched
 /** The player's speeds (m/s): walking, sprinting, crouched, and a slow step (the arrival's). */
 const SPEEDS = { walk: CONFIG.PLAYER.walk, sprint: CONFIG.PLAYER.sprint, crouch: CONFIG.CROUCH.walk, slow: 1.2 } as const;
 /** playerGait into a fresh Gait. */
-const at = (speed: number, crouched = false, last: PlayerMotion = 'idle'): Gait => playerGait(speed, crouched, last, { motion: 'idle', rate: 1 });
+const at = (speed: number, crouched = false, last: PlayerMotion = 'idle'): Gait =>
+  playerGait(speed, crouched, last, { motion: 'idle', rate: 1 });
 /**
  * How fast the ground slides under the planted foot (m/s) for a body whose clips' natural speeds are `natural`: the
  * body's speed less what the clip at its rate keeps up with.
@@ -136,6 +139,7 @@ test('the player\'s palette and bodies are the spec\'s, and nobody in the cast w
 
 test('the clips\' natural ground speeds are the kit\'s: walk, jog and crouchWalk, measured on both bodies with the people\'s proportions on, and the ground slides under a planted foot by at most 0.3 m/s short of the clamp', () => {
   const kit = loadKit(), strides = ['walk', 'jog', 'crouchWalk'] as const;
+  expect(Object.keys(CLIP_SPEED).sort()).toEqual([...strides].sort());
   const measured = {} as Record<'man' | 'woman', Record<Stride, number>>;
   for (const body of ['man', 'woman'] as const) {
     measured[body] = { walk: 0, jog: 0, crouchWalk: 0 };
@@ -207,6 +211,22 @@ test('playerGait: the motion and its rate by ground speed: walk or jog, whicheve
   expect(playerGait(SPEEDS.walk, false, 'idle', out)).toBe(out);
   expect(out).toEqual({ motion: 'jog', rate: SPEEDS.walk / CLIP_SPEED.jog });
 });
+
+test('with a thing in hand you walk, jog and sprint as with none: there are no carry gaits, nor carry clips in the kit (R40)', () => {
+  // No motion plays the pack's Walk_Carry or Run_Carry, so the kit bakes neither, and a stride is the walk, the jog or
+  // the crouch whatever the hand holds (render/held hangs the thing in your fist through them).
+  expect(Object.keys(CLIP_NAMES)).not.toContain('carry');
+  expect(Object.keys(CLIP_NAMES)).not.toContain('carryRun');
+  expect(Object.values(CLIP_NAMES)).not.toContain('Walk_Carry');
+  expect(Object.values(CLIP_NAMES)).not.toContain('Run_Carry');
+  const clips = [...loadKit().clips.keys()];
+  expect(clips).not.toContain('carry');
+  expect(clips).not.toContain('carryRun');
+  // The figure is told nothing of what you carry: no carry in its code, and its update takes the work and its moment last.
+  const code = codeOnly(readFileSync('src/render/playerFigure.ts', 'utf8'), true);
+  expect(code).not.toMatch(/carry/i);
+  expect(code).toMatch(/work: PlayerWork \| null = null, workTime = 0,\s*\)/);
+}, 60_000);
 
 test('setKit builds one dressed figure, hidden until shown, sharing the people\'s body program', () => {
   const fig = new PlayerFigure('woman');

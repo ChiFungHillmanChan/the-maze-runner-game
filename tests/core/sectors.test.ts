@@ -20,6 +20,22 @@ function cellAtBearing(deg: number, ring: number): number {
 /** The pinned hash of every zone's candidates (see its test). */
 const PINNED_CANDIDATES = 3399716902;
 
+describe('isYard', () => {
+  test('it answers as the cellXY-based test did, for every cell of the grid', () => {
+    const old = (c: number): boolean => {
+      const [x, y] = cellXY(c);
+      return x >= CONFIG.YARD_MIN && x <= CONFIG.YARD_MAX && y >= CONFIG.YARD_MIN && y <= CONFIG.YARD_MAX;
+    };
+    let yard = 0;
+    for (let c = 0; c < CELL_COUNT; c++) {
+      expect(isYard(c)).toBe(old(c));
+      if (isYard(c)) yard++;
+    }
+    const side = CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1;
+    expect(yard).toBe(side * side);
+  });
+});
+
 describe('zones', () => {
   test('six zones clockwise from north', () => {
     [0, 60, 120, 180, 240, 300].forEach((deg, z) => expect(sectorOfCell(cellAtBearing(deg, 40))).toBe(z));

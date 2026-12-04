@@ -29,21 +29,32 @@ const LOOPS: readonly { cu: number; cv: number; ru: number; rv: number; w: numbe
 ];
 const PACE = 0.4;
 
+/** Where a goat is: its middle on the ground and the way it faces. */
+export interface GoatSpot {
+  x: number;
+  z: number;
+  yaw: number;
+}
+
 /**
  * Where goat `i` is `seconds` into the run, in pen `pen` (its footprint): its middle on the ground and the way it
  * faces, as the player's yaw (0 faces -z), always the way it is going. Pure.
  */
-export function goatSpot(i: number, seconds: number, pen: BaseBox): { x: number; z: number; yaw: number } {
+export function goatSpot(i: number, seconds: number, pen: BaseBox): GoatSpot {
+  return goatInto(i, seconds, pen, { x: 0, z: 0, yaw: 0 });
+}
+
+/** goatSpot, written into `out` and returned: it makes nothing, for what asks every frame (game/baseLife's hooves). */
+export function goatInto(i: number, seconds: number, pen: BaseBox, out: GoatSpot): GoatSpot {
   const L = LOOPS[((i % LOOPS.length) + LOOPS.length) % LOOPS.length];
   const hx = Math.max(0, (pen.maxX - pen.minX) / 2 - KEEP_IN), hz = Math.max(0, (pen.maxZ - pen.minZ) / 2 - KEEP_IN);
   const th = L.w * seconds + L.phase + ((0.9 * L.w) / PACE) * Math.sin(PACE * seconds + L.phase);
   // Along the loop the way it is gone round: the pace never falls to nothing, so it never turns back.
   const way = Math.sign(L.w), dx = -hx * L.ru * Math.sin(th) * way, dz = hz * L.rv * Math.cos(th) * way;
-  return {
-    x: (pen.minX + pen.maxX) / 2 + hx * (L.cu + L.ru * Math.cos(th)),
-    z: (pen.minZ + pen.maxZ) / 2 + hz * (L.cv + L.rv * Math.sin(th)),
-    yaw: Math.atan2(dx, -dz),
-  };
+  out.x = (pen.minX + pen.maxX) / 2 + hx * (L.cu + L.ru * Math.cos(th));
+  out.z = (pen.minZ + pen.maxZ) / 2 + hz * (L.cv + L.rv * Math.sin(th));
+  out.yaw = Math.atan2(dx, -dz);
+  return out;
 }
 
 const WHITE = 0xffffff;

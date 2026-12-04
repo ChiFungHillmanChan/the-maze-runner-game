@@ -52,9 +52,9 @@ const idle: Scene = {
 
 // --- Shelved: the ten freeze mid-motion at supper; you are the only thing still moving -------------------------------------
 
-/** At supper, each at their own work or their bowl: Tamsin at the hearth, pouring. */
+/** At supper, each at their own work or their bowl: Tamsin at the hearth, pouring. Pell walks (the carry clips are gone: base detail R40). */
 const SUPPER: readonly [NpcId, number, SceneMotion][] = [
-  ['tamsin', 0, 'tend'], ['rook', 1, 'talk'], ['mara', 2, 'sit'], ['pell', 3, 'carry'], ['kit', 4, 'talk'], ['hollis', 7, 'sit'],
+  ['tamsin', 0, 'tend'], ['rook', 1, 'talk'], ['mara', 2, 'sit'], ['pell', 3, 'walk'], ['kit', 4, 'talk'], ['hollis', 7, 'sit'],
   ['lio', 8, 'gather'], ['sol', 9, 'sit'], ['dace', 10, 'pickUp'], ['tove', 13, 'sit'],
 ];
 const supperCast = (): CastMember[] => SUPPER.filter(([who]) => TEN.includes(who)).map(([who, slot, motion]) => ({ who, at: { ref: arc(slot) }, motion }));

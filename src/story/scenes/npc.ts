@@ -30,7 +30,8 @@ const storyEwan: Scene = {
   id: 'storyEwan',
   length: EWAN_LENGTH,
   letterbox: true,
-  // His hands at the work as the scene opens (the bench motion: empty hands on a surface in front, clear of the head).
+  // His hands at the work as the scene opens (the bench motion: hands on a surface in front, clear of the head). Hands hold
+  // the tool of the job while working, and are empty otherwise: a motion a scene names is not the job's, so they are empty.
   cast: [{ who: 'ewan', at: { ref: { npc: 'ewan' } }, motion: 'bench' }],
   camera: [
     beside(0, 'ewan', 0.7, 1.3),

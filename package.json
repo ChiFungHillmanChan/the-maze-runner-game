@@ -7,9 +7,12 @@
   "scripts": {
     "dev": "vite",
     "dev:lan": "vite --host",
-    "bake": "npm run bake:people && npm run bake:kit",
+    "bake": "npm run bake:people && npm run bake:kit && npm run bake:props",
     "bake:people": "node scripts/bake-people.mjs",
     "bake:kit": "node scripts/bake-kit.mjs",
+    "bake:props": "node scripts/bake-props.mjs",
+    "props:generate": "node scripts/props/generate.mjs",
+    "props:clean": "node scripts/props/clean.mjs",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"

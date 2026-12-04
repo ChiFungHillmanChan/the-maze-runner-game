@@ -8,10 +8,11 @@ import { wayBetween } from './walkGraph';
 // at things that stand in the base already. A farmer weeds a stretch of the first row, moves along it and round the
 // plot's corner; the cook goes between her window sill and her stores; the builder fetches from the woodpile and fits
 // at the workshop's front; the lookout walks a beat between the tower and the east gate and rings the bell from the
-// tower's door. Hands are empty (nothing new stands in the base for this), so every step is one that reads bare-handed.
-// A round is fitted into the time the stop has, whole steps only, so it starts at the stop's slot and is back on it as
-// the stop ends; the routine (people/routine poseAt) asks where its person is at a second of it. All of it is a pure
-// function of the stop and the time, as the routine is.
+// tower's door. Hands hold the tool of the job while working, and are empty otherwise (people/held heldByPerson, by the
+// task and the place: a farmer's hoe, a builder's hammer), so every step reads with that tool or bare-handed. A round is
+// fitted into the time the stop has, whole steps only, so it starts at the stop's slot and is back on it as the stop
+// ends; the routine (people/routine poseAt) asks where its person is at a second of it. All of it is a pure function of
+// the stop and the time, as the routine is.
 
 /** What someone's hands are at, standing at work; the figures play the motion of the same name (render/people). */
 export type Task = 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart' | 'rest';
@@ -33,6 +34,17 @@ export const TASK_SECONDS: Readonly<Record<Task, number>> = Object.freeze({
 export const TASK_BEATS: Readonly<Record<Task, readonly number[]>> = Object.freeze({
   tend: [1.0125, 1.6375, 2.2625, 2.8875], gather: [], bench: [1, 1.8], pound: [0.792, 1.632], scan: [], ring: [0.72], chart: [], rest: [],
 });
+
+/**
+ * The motion a task is done with at a place (R14). The hoe at the fields and the axe at the forest's edge are swung
+ * standing, both hands on the haft, as pound is, so tend there is done with pound's motion, its beats and its go
+ * (TASK_BEATS, TASK_SECONDS); tend anywhere else stays the crouched hands' work, and every other task is its own. The
+ * routines are not changed by it: a step of tend still lasts whole goes of tend (a hoeing step can end part-way
+ * through a swing, which the motion's fade covers). It makes nothing: it is read for every figure, every frame.
+ */
+export function workMotion(task: Task, place: PlaceId): Task {
+  return task === 'tend' && (place === 'fields' || place === 'forestEdge') ? 'pound' : task;
+}
 
 /** Whether a beat of `task` falls after `from` s into a step of it and at or before `to` s. */
 export function beatIn(task: Task, from: number, to: number): boolean {
