@@ -548,3 +548,67 @@ The light count never changes (R12). Interiors use their own material family, un
 17. Before the props file arrives, rooms show as code-built shells with working doors and glass; furniture appears when it loads.
 18. The walls' far detail (part 7) reaches the corridors too, since it is the same stone. Part 7 ships before the parts that wait on Tripo.
 19. The whole job stays within about 150 Tripo generations; past that, the owner is asked.
+
+## Adapted to the beta world (2026-12-04)
+
+The beta (`feat/unsupervised`, PR #35) replaces main. Parts 5 and 6 are built on it, and where the beta's world differs from main's at e057f764, the beta wins. What changes from the sections above:
+
+### Who lives and works where
+
+- **The cast is ten:** Rook, Mara, Pell, Kit, Hollis, Lio, Tamsin, Sol, Dace and Tove. The others in `people/cast.ts` (Ivo, Oren, Ewan, Bram, Fen, and so on) are cut before the game starts, or are Husks.
+- **The board gives four duties:** farmer (Sol), cook (Tamsin), healer (Mara) and builder (Hollis). Woodcutting and herding are not on the board. Their tasks (`wood.*`, `herd.*`) are still defined and their stations still take work, so their tools and spots stay.
+- **The huts:**
+  - hut1: Rook, Pell and Kit.
+  - hut2: Mara.
+  - hut3: nobody of the ten. It was Ivo's, Oren's and Ewan's, and is left as they left it: furnished, beds made, no candle lit. *(my call: no new lore, the beds and belongings say it)*
+  - hut4: Tamsin.
+  - hut5: Sol and Tove.
+  - hut6: Lio and Dace.
+  - **Hollis sleeps in the workshop.** The workshop gets a cot in its back corner (6a builds it, 6b puts him in it).
+- **Each hut keeps three beds.** A bed nobody of the ten sleeps in is stripped to its straw mattress and folded blanket. *(my call)*
+- **The cage's arrival is gone.** Wrecks bring the stores in its place (`people/wrecks`, `story/truck`). The stores still stand at the store off the cookhouse, so part 5's baskets count them as they are, whatever brought them.
+- **The beta's lift** replaces main's lift. Neither part touches it.
+
+### Part 5 in the beta
+
+- **5.1 Crops:** unchanged. Sol works them; the farmer's duty is the player's most common one.
+  - **Harvested:** a bed shows stubble from its harvest until it is tilled again. That needs to know a bare bed was cut, so `Bed` gains an optional `cut` flag: harvest sets it, till clears it. Old saves lack it and read as uncut. No migration.
+  - **Before the props file arrives,** the cabbages, bean vines and squash are code-built placeholders. They are instanced and swaying, at the spec's density, and are swapped for the Tripo models when they come. Wheat is a shader of blades at every stage and needs no model.
+- **5.2 Food:** as written.
+  - The baskets stand at the store, one per crop in the stores, up to 8.
+  - The serve table shows a bowl per meal in the stores (`stores.meals`), up to 6.
+  - **People holding a meal already hold a bowl (part 4).**
+  - The cookhouse's pot, bread and vegetables come with part 6.
+- **5.3 Goats:** five goats stay in the pen, though no one has the herder's duty. Nobody in the ten speaks Fen's line about the grey goat's torn ear, but the grey goat keeps it. *(my call: it costs nothing and the line may come back)*
+  - **Until the rigged model is in,** the goats are code-built and animated in the vertex shader, one instanced draw (as today's 1 draw and 1 shadow call):
+    - the legs swing at the pace of the ground;
+    - grazing puts the head down and chews;
+    - an idle goat turns its head and flicks its tail and ears.
+  - **The rigged Tripo goat** needs its own bake: `scripts/props/clean.py` drops armatures. It is a skinned model with a rig and clips, baked like the people's kit. When it comes, the code goat stays as the Low preset's goat if the skinned five cost more than the spec's 5 draws on Low. *(my call)*
+  - **The bleat** is a rare positional sample, generated with ElevenLabs.
+
+### Part 6 in the beta
+
+- **The houses** are the same eleven. The beta changed no footprint.
+- **Doors that break** (the beta's `people/breakables`, `render/breakables`):
+  - An intact house door is the hinged leaf of §6.3 and swings as written. It is drawn by the doors' instanced mesh in place of the breakables' intact look.
+  - A broken or burnt door has no leaf: the breakables' broken or burnt look shows, and the doorway stays open.
+  - **A strike lands on a door whether the leaf is open or shut.** The breakable's box is the doorway's, not the leaf's.
+  - **For the owner to decide:** whether a door swings open for someone coming to strike it. Today it does: anyone heading for the doorway within 2.0 m opens it. *(my call until then: it does, as the rule is the same for everyone)*
+- **6.9 Indoor work** (6b), for the beta's four duties:
+  - The cook's hearth moves inside the cookhouse (Tamsin, and the player's `cook.meal`).
+  - The healer's spot moves to the healer's worktable, and the hurt person to an indoor cot (Mara, `heal.*`).
+  - The workbench moves inside the workshop (Hollis, `build.repair`).
+  - The bell ringer moves to the bell tower's ground room (Kit).
+  - **The chart work stays where the beta has it:** no runner duty is on the board, so nothing walks to the map table. The map table is furnished all the same.
+  - **Sleeping:** each of the ten sleeps in the hut above at bed time. Hollis sleeps in the workshop.
+- **The night** is the beta's and part 6 changes none of it.
+
+### Branches, budgets and models
+
+- **Branches:** `feat/farm-detail` (part 5) and `feat/house-detail` (part 6, possibly 6a and 6b), in place of the names under Delivery. Each starts from `feat/movement-fx` until the beta is on main, then from main.
+- **Frame time:** measured against the beta, not e057f764, with the same shares: farm 2%, houses 3%. GPU time comes from `EXT_disjoint_timer_query_webgl2`, A/B in alternated runs, not from the bench's mean alone.
+- **The models (Tripo, batch 2):**
+  - **35 objects:** 3 crops, the goat, 6 kinds of food and kitchenware, and 25 pieces of furniture and household things. They are in `scripts/props/prompts.json`.
+  - **The atlas has 43 free cells.** Only the goat and the workbench get 2 × 2 blocks; the other 33 get one cell each, 41 cells in all.
+  - **Every object has a code-built placeholder,** marked as one in the code, until its model is baked. The bake skips an object whose clean model is missing, so a placeholder is what shows.

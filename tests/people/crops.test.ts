@@ -125,4 +125,40 @@ describe('crops grow by dawns (spec §6.5)', () => {
     expect(farmTaskFor(at('sown', 4), 4)).toBeNull();
     expect(farmTaskFor(at('ripe'), 4)).toBe('farm.harvest');
   });
+
+  test("a harvest leaves the bed cut, its stubble standing until it is tilled again (base detail part 5)", () => {
+    const b: Bed = { stage: 'ripe', growth: GROW, wateredOn: 0 };
+    finishFarmTask(b, 'farm.harvest', 4);
+    expect(b).toEqual({ stage: 'bare', growth: 0, wateredOn: 0, cut: true });
+    expect(farmTaskFor(b, 5)).toBe('farm.till'); // a cut bed is bare: it is tilled next, as ever
+    growAtDawn([b], 4);
+    expect(b.cut).toBe(true); // a dawn leaves the stubble
+    finishFarmTask(b, 'farm.till', 5);
+    expect(b).toEqual({ stage: 'tilled', growth: 0, wateredOn: 0 }); // tilling clears it: no `cut` key left behind
+    expect('cut' in b).toBe(false);
+  });
+
+  test('a cut bed is saved, read back and copied cut; a save from before it, with no `cut`, reads as uncut (no migration)', () => {
+    const s = livePeople(newPeople());
+    expect(s.beds.every((b) => !('cut' in b))).toBe(true); // a new game's fields: none cut
+    finishFarmTask(s.beds[0], 'farm.harvest', 2);
+    const snap = snapshotPeople(s);
+    expect(snap.beds[0].cut).toBe(true);
+    expect(snap.beds[0]).not.toBe(s.beds[0]); // a copy
+    const back = livePeople(readPeople(JSON.parse(JSON.stringify(snap))));
+    expect(back.beds).toEqual(s.beds);
+    expect(back.beds[0].cut).toBe(true);
+    // An old save's beds: no `cut` anywhere, and they read as they were, uncut.
+    const old = JSON.parse(JSON.stringify(snap)) as { beds: Record<string, unknown>[] };
+    for (const b of old.beds) delete b.cut;
+    const read = readPeople(old);
+    expect(read.beds.map((b) => b.cut)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(read.beds.every((b) => !('cut' in b))).toBe(true);
+    // Anything but true reads as uncut, and the bed is still sound.
+    old.beds[0].cut = 'yes';
+    old.beds[1].cut = false;
+    const odd = readPeople(old);
+    expect(odd.beds[0]).toEqual({ stage: 'bare', growth: 0, wateredOn: 0 });
+    expect('cut' in odd.beds[1]).toBe(false);
+  });
 });

@@ -15,16 +15,25 @@ import { StoryPropsView } from '../../src/render/storyProps';
 
 const mesh = (root: THREE.Object3D, name: string): THREE.Mesh => root.getObjectByName(name) as THREE.Mesh;
 
-test('the beds: sown, ripe and the tilled stage wear the materials of meshes shown from the start', () => {
+test('the beds: the tilled, sown, ripe and cut looks wear the materials of meshes shown from the start', () => {
+  // Base detail part 5: the bare look shows the soil and its weeds; the ridges are the soil's material, every code-built
+  // plant (seedlings, crops, stubble) the weeds', and the wheat's three stages one program among them (made alike, one
+  // key), hidden from the start as the compile's walk reaches them.
   const beds = new BedsView();
-  const soil = mesh(beds, 'field1.bare').material, crops = mesh(beds, 'field3.poles').material;
-  expect(mesh(beds, 'field1.bare').visible && mesh(beds, 'field3.poles').visible).toBe(true);
+  const soil = mesh(beds, 'field1.soil').material, plants = mesh(beds, 'field2.weeds').material;
+  expect(mesh(beds, 'field1.soil').visible && mesh(beds, 'field2.weeds').visible && mesh(beds, 'field3.poles').visible).toBe(true);
+  const wheatKeys = new Set<string>();
   for (const id of ['field1', 'field2', 'field3', 'field4']) {
-    expect(mesh(beds, `${id}.tilled`).material).toBe(soil);
-    expect(mesh(beds, `${id}.sown`).material).toBe(crops);
-    expect(mesh(beds, `${id}.ripe`).material).toBe(crops);
-    expect(mesh(beds, `${id}.ripe`).visible).toBe(false); // built hidden: only the walk of the compile reaches it
+    expect(mesh(beds, `${id}.ridges`).material).toBe(soil);
+    expect(mesh(beds, `${id}.weeds`).material).toBe(plants);
+    for (const stage of ['sown', 'ripe', 'cut']) {
+      const m = mesh(beds, `${id}.${stage}`);
+      expect(m.visible, `${id}.${stage}`).toBe(false); // built hidden: only the walk of the compile reaches it
+      if (id === 'field1') wheatKeys.add((m.material as THREE.Material).customProgramCacheKey());
+      else expect(m.material, `${id}.${stage}`).toBe(plants);
+    }
   }
+  expect(wheatKeys.size).toBe(1);
   beds.dispose();
 });
 

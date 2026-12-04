@@ -25,10 +25,25 @@ export const PROPS_MAGIC = 0x52505753;
 export const PROPS_VERSION = 1;
 const HEADER = 20;
 
-/** The hand tools, in the order scripts/props/prompts.json lists them (a test keeps the two the same). */
-export const PROP_IDS = [
+/**
+ * The objects, in the order scripts/props/prompts.json lists them (a test keeps the two the same): part 4's hand tools,
+ * then part 5's crops, food and goat and part 6's furniture (batch 2). An object whose clean model is not baked yet is
+ * not in the file, and what draws it shows its code-built placeholder.
+ */
+export const TOOL_IDS = [
   'hoe', 'bowl', 'seedBag', 'wateringCan', 'bucket', 'sickle', 'basket', 'axe', 'knife', 'resinPot', 'ladle', 'mortar',
   'hammer', 'log',
+] as const;
+/** A thing a hand can hold or carry (render/held): part 4's tools, the first of PROP_IDS. */
+export type ToolId = (typeof TOOL_IDS)[number];
+/** Whether `id` is one of the tools in hand. */
+export const isTool = (id: string): id is ToolId => (TOOL_IDS as readonly string[]).includes(id);
+export const PROP_IDS = [
+  ...TOOL_IDS,
+  'cabbage', 'beanVine', 'squash', 'basketVeg', 'grainSack', 'cookPot', 'bread', 'vegPile', 'choppingBoard', 'pan',
+  'goat', 'tableLong', 'tableSmall', 'bench', 'stool', 'chair', 'cot', 'chest', 'shelfJars', 'barrel', 'hangingHerbs',
+  'herbRack', 'basinStand', 'lantern', 'workbench', 'toolWall', 'sawhorse', 'grindstone', 'ropeCoil', 'scrollRack',
+  'writingDesk', 'pegsClothes', 'waterJug', 'mug', 'book',
 ] as const;
 export type PropId = (typeof PROP_IDS)[number];
 

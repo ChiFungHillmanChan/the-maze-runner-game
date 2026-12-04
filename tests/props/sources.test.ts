@@ -15,13 +15,34 @@ interface Entry { id: string; prompt: string; negative?: string; size: number; a
 const entries: Entry[] = JSON.parse(readFileSync(join(PROPS, 'prompts.json'), 'utf8'));
 
 const PART_4 = ['hoe', 'bowl', 'seedBag', 'wateringCan', 'bucket', 'sickle', 'basket', 'axe', 'knife', 'resinPot', 'ladle', 'mortar', 'hammer', 'log'];
+/** Batch 2 (the spec's "Adapted to the beta world"): part 5's crops, food and goat, part 6's furniture and household things. */
+const BATCH_2 = [
+  'cabbage', 'beanVine', 'squash', 'basketVeg', 'grainSack', 'cookPot', 'bread', 'vegPile', 'choppingBoard', 'pan', 'goat',
+  'tableLong', 'tableSmall', 'bench', 'stool', 'chair', 'cot', 'chest', 'shelfJars', 'barrel', 'hangingHerbs', 'herbRack',
+  'basinStand', 'lantern', 'workbench', 'toolWall', 'sawhorse', 'grindstone', 'ropeCoil', 'scrollRack', 'writingDesk',
+  'pegsClothes', 'waterJug', 'mug', 'book',
+];
+/** The leafy crops, instanced by the hundred in the fields: the spec's ≤ 300 for a cabbage, a little more for a vine. */
+const CROPS: Readonly<Record<string, number>> = { cabbage: 300, beanVine: 600, squash: 400 };
 
-test('every prompt names a part-4 object once, within its budget', () => {
-  expect(entries.map((e) => e.id).sort()).toEqual([...PART_4].sort());
+/** An object's triangle budget: the crops' own, the goat's (one skinned body, five in the pen), furniture's, a hand tool's. */
+function budget(id: string): number {
+  if (id in CROPS) return CROPS[id];
+  if (id === 'goat') return 6000;
+  // The spec's small-thing budget, 1500; the basket's open weave is hundreds of closed strands, which the collapse
+  // cannot take under 7000 (2026-12-04): one basket in one hand at a time, so it is let through at that.
+  if (PART_4.includes(id)) return id === 'basket' ? 7000 : 1500;
+  return 2500; // furniture: all the rooms together stay within the spec's 150k (§6.8)
+}
+
+test('every prompt names a part-4 or batch-2 object once, in that order, within its budget', () => {
+  expect(entries.map((e) => e.id)).toEqual([...PART_4, ...BATCH_2]);
+  // The atlas's 63 free cells (8 x 8, less the rope's): a 2 x 2 block takes four.
+  expect(entries.reduce((n, e) => n + e.cell * e.cell, 0)).toBeLessThanOrEqual(63);
+  const total = BATCH_2.filter((id) => !(id in CROPS) && id !== 'goat').reduce((n, id) => n + entries.find((e) => e.id === id)!.tris, 0);
+  expect(total, 'all the furniture once').toBeLessThanOrEqual(60_000);
   for (const e of entries) {
-    // The spec's small-thing budget, 1500; the basket's open weave is hundreds of closed strands, which the collapse
-    // cannot take under 7000 (2026-12-04): one basket in one hand at a time, so it is let through at that.
-    expect(e.tris, `${e.id} tris`).toBeLessThanOrEqual(e.id === 'basket' ? 7000 : 1500);
+    expect(e.tris, `${e.id} tris`).toBeLessThanOrEqual(budget(e.id));
     expect(e.tris, `${e.id} tris`).toBeGreaterThan(0);
     expect(e.size, `${e.id} size`).toBeGreaterThanOrEqual(0.05);
     expect(e.size, `${e.id} size`).toBeLessThanOrEqual(2.5);

@@ -21,14 +21,15 @@ export function growAtDawn(beds: Bed[], cycle: number): void {
 }
 
 /**
- * What a finished farm task leaves in its bed, on `day`: till tills, plant sows afresh and waters it (its last step
- * fetches the water), water stamps the day, harvest clears.
+ * What a finished farm task leaves in its bed, on `day`: till tills (and clears the stubble), plant sows afresh and waters
+ * it (its last step fetches the water), water stamps the day, harvest clears, leaving the bed cut (its stubble shows
+ * until it is tilled again).
  */
 export function finishFarmTask(bed: Bed, task: TaskId, day: number): void {
   switch (task) {
-    case 'farm.till': bed.stage = 'tilled'; break;
+    case 'farm.till': bed.stage = 'tilled'; delete bed.cut; break;
     case 'farm.plant': bed.stage = 'sown'; bed.growth = 0; bed.wateredOn = day; break;
     case 'farm.water': bed.wateredOn = day; break;
-    case 'farm.harvest': bed.stage = 'bare'; bed.growth = 0; break;
+    case 'farm.harvest': bed.stage = 'bare'; bed.growth = 0; bed.cut = true; break;
   }
 }

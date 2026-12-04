@@ -16,7 +16,7 @@ import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_OUT, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
 import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
-import { ATLAS_GRID, PROP_IDS, ROPE_CELL, decodeProps, type PropId, type Props } from '../../src/render/propsFile';
+import { ATLAS_GRID, PROP_IDS, ROPE_CELL, TOOL_IDS, decodeProps, type PropId, type Props, type ToolId } from '../../src/render/propsFile';
 import { PropsAtlas } from '../../src/render/propsLoad';
 import { createScene } from '../../src/render/scene';
 import { codeOnly } from '../codeOnly';
@@ -59,7 +59,7 @@ const RING: Pose = { task: 'ring', place: 'bellTower', activity: 'ring', gait: '
 function sources() {
   const crowd = { hands: CAST.map((): PersonHand => ({ fist: null, pose: null })) };
   const you = { fist: null as THREE.Object3D | null, figure: null as THREE.Object3D | null, working: null as PlayerWork | null };
-  const duty = { workTask: null as TaskId | null, workStep: 0, carried: null as PropId | null };
+  const duty = { workTask: null as TaskId | null, workStep: 0, carried: null as ToolId | null };
   return { crowd, you, duty };
 }
 
@@ -175,7 +175,7 @@ test('first person shows no tool; a hidden figure shows none; a figure beyond th
   view.setKit(k);
   const fig = new PlayerFigure('man');
   fig.setKit(k);
-  const duty = { workTask: 'farm.till' as TaskId | null, workStep: 0, carried: null as PropId | null };
+  const duty = { workTask: 'farm.till' as TaskId | null, workStep: 0, carried: null as ToolId | null };
   const held = new HeldThings(view, fig, duty);
   held.arrive(lacking('seedBag'), new PropsAtlas(props(), 'high'));
   const mesh = held.mesh!, cam = camera();
@@ -330,7 +330,7 @@ test('a headed tool is held near the top of its haft, its head out of the thumb\
     expect(GRIP[id].turn, id).toEqual([Math.PI / 2, 0, 0]);
   }
   for (const id of ['seedBag', 'wateringCan', 'bucket', 'mortar', 'bowl', 'basket', 'resinPot'] as const) expect(GRIP[id].at, id).toBe(0.5);
-  for (const id of PROP_IDS) expect(GRIP[id], id).toBeDefined();
+  for (const id of TOOL_IDS) expect(GRIP[id], id).toBeDefined();
   // The hoe's own −Y (from its haft to its blade) is the fist's +Z, and its point GRIP.hoe.at up is at HAND.
   const g = gripMatrix(hoe, m4());
   const down = new THREE.Vector3(0, -1, 0).transformDirection(g);
@@ -513,7 +513,7 @@ test('nothing held before the props arrive, and a missing model id is skipped', 
 test('has(id) says whether a thing can be drawn in a hand: only once the props are in, and only for a model the file holds (R34)', () => {
   const s = sources();
   const held = new HeldThings(s.crowd, s.you, s.duty);
-  for (const id of PROP_IDS) expect(held.has(id), id).toBe(false); // before the props
+  for (const id of TOOL_IDS) expect(held.has(id), id).toBe(false); // before the props
   const p = only(props(), ['hoe']);
   expect(held.arrive(p, new PropsAtlas(p, 'high'))).toBe(true);
   expect(held.has('hoe')).toBe(true);

@@ -12,6 +12,7 @@ import { canEat, canTakeBowl, eat, sprintScaleOn, takeBowl, type PeopleState } f
 import { WRECK_AT, wreckArrive, wreckDay, wreckDays } from '../people/wrecks';
 import { BELL_TOLLS, beatIn, workMotion, type Task } from '../people/work';
 import { GOAT_COUNT, Goats, goatInto, type GoatSpot } from '../render/animals';
+import { FoodView } from '../render/food';
 import { CageView } from '../render/base';
 import { surfaceAt } from '../render/base/pure/surface';
 import type { FootRing } from '../render/footfall';
@@ -169,6 +170,8 @@ export interface BaseLifeHost {
 export class BaseLife implements RunSystem {
   readonly goats = new Goats(PEN);
   readonly cage = new CageView();
+  /** The harvest in baskets at the store and the meals in bowls on the serving table (base detail part 5). */
+  readonly food = new FoodView();
   /** Real seconds of play: the goats' clock and the tools' cadence. */
   private now = 0;
   /** The time at the last step: the wreck days' WRECK_AT are those passed since. */
@@ -199,7 +202,7 @@ export class BaseLife implements RunSystem {
 
   constructor(private readonly host: BaseLifeHost) {
     this.last = { ...host.timePoint() };
-    host.scene.add(this.goats, this.cage);
+    host.scene.add(this.goats, this.cage, this.food);
   }
 
   /** The serving table, while there is a meal to eat there now or a bowl to take; Eat when eating, at the built-in priority. */
@@ -287,6 +290,7 @@ export class BaseLife implements RunSystem {
       this.shownFelled = felled;
     }
     this.goats.update(this.now);
+    this.food.update(this.host.people.stores);
     const tp = this.host.timePoint();
     // Loaded onto the truck, or set down at the store from her (SP-7), they are gone from the yard's grass.
     this.cage.pose(null, storesAt(tp) && !cratesGone(this.host.people.story.flags, tp.day));
@@ -296,7 +300,7 @@ export class BaseLife implements RunSystem {
   dispose(): void {
     this.host.audio.cookhouse(0);
     // Out of the scene first, so the scene's own disposal never meets their freed buffers.
-    for (const o of [this.goats, this.cage]) {
+    for (const o of [this.goats, this.cage, this.food]) {
       o.removeFromParent();
       o.dispose();
     }
