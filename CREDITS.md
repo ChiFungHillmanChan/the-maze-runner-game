@@ -21,9 +21,17 @@ code from the pack's clips. CC0 asks for no credit; it is given here anyway, wit
 ## Models
 
 The hand tools and objects, in `assets/props/clean/`, were generated with Tripo AI's text-to-model
-service (AI-generated) for this game: the hoe and the stew bowl. Each was cleaned with Blender by
-`scripts/props/clean.mjs` (cut to its triangle budget, stood upright and sized in metres, its texture shrunk) and baked
-into `src/render/baked/props.bin` by `npm run bake:props`.
+service (AI-generated) for this game: the hand tools (the hoe, the stew bowl, the seed bag, the watering can, the bucket,
+the sickle, the basket, the axe, the knife, the resin pot, the ladle, the mortar, the hammer and the log), the crops in
+the fields (the cabbage, the runner bean on its pole and the squash), the food and kitchenware (the basket of
+vegetables, the grain sack, the cooking pot, the bread, the vegetables, the chopping board and the pan), the goat, and
+the rooms' furniture and household things (the tables, the bench, the stool, the chair, the cot, the chest, the shelf
+of jars, the barrel, the hanging herbs, the herb rack, the basin stand, the lantern, the workbench, the tool wall, the
+sawhorse, the grindstone, the coil of rope, the scroll rack, the writing desk, the pegs with clothes, the water jug, the
+mug and the book). The prompts are in `scripts/props/prompts.json`. Each was cleaned with Blender by
+`scripts/props/clean.mjs` (cut to its triangle budget, stood upright or turned and sized in metres, its texture shrunk,
+and a few rebuilt from voxels with their colour baked back on) and baked into `src/render/baked/props.bin` by
+`npm run bake:props`.
 
 ## Music
 

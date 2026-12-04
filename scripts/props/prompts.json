@@ -123,6 +123,7 @@
     "size": 0.4,
     "axis": "long",
     "tris": 300,
+    "remesh": 0.006,
     "cell": 1
   },
   {
@@ -131,6 +132,7 @@
     "size": 0.95,
     "axis": "height",
     "tris": 600,
+    "remesh": 0.005,
     "cell": 1
   },
   {
@@ -139,6 +141,7 @@
     "size": 1.0,
     "axis": "long",
     "tris": 400,
+    "remesh": 0.003,
     "cell": 1
   },
   {
@@ -171,6 +174,7 @@
     "size": 0.35,
     "axis": "long",
     "tris": 500,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -179,6 +183,7 @@
     "size": 0.35,
     "axis": "long",
     "tris": 600,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -187,6 +192,7 @@
     "size": 0.45,
     "axis": "long",
     "tris": 800,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -195,6 +201,7 @@
     "size": 0.45,
     "axis": "long",
     "tris": 400,
+    "turn": -45,
     "cell": 1
   },
   {
@@ -203,6 +210,7 @@
     "size": 0.75,
     "axis": "height",
     "tris": 6000,
+    "turn": 180,
     "cell": 2
   },
   {
@@ -227,6 +235,7 @@
     "size": 1.8,
     "axis": "long",
     "tris": 700,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -243,6 +252,7 @@
     "size": 0.9,
     "axis": "height",
     "tris": 900,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -251,6 +261,7 @@
     "size": 2.0,
     "axis": "long",
     "tris": 1500,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -267,6 +278,7 @@
     "size": 1.8,
     "axis": "height",
     "tris": 2500,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -283,6 +295,8 @@
     "size": 1.0,
     "axis": "long",
     "tris": 1200,
+    "remesh": 0.005,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -291,6 +305,7 @@
     "size": 1.4,
     "axis": "height",
     "tris": 1500,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -299,6 +314,7 @@
     "size": 0.8,
     "axis": "height",
     "tris": 1000,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -315,6 +331,7 @@
     "size": 2.0,
     "axis": "long",
     "tris": 2500,
+    "turn": -90,
     "cell": 2
   },
   {
@@ -323,6 +340,7 @@
     "size": 1.6,
     "axis": "long",
     "tris": 2500,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -339,6 +357,7 @@
     "size": 1.0,
     "axis": "long",
     "tris": 1500,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -347,6 +366,7 @@
     "size": 0.5,
     "axis": "long",
     "tris": 600,
+    "remesh": 0.01,
     "cell": 1
   },
   {
@@ -355,6 +375,7 @@
     "size": 1.2,
     "axis": "long",
     "tris": 2000,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -363,6 +384,7 @@
     "size": 1.0,
     "axis": "long",
     "tris": 2000,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -371,6 +393,7 @@
     "size": 1.2,
     "axis": "long",
     "tris": 1500,
+    "turn": -90,
     "cell": 1
   },
   {

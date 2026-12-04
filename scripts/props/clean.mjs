@@ -42,6 +42,8 @@ let failed = 0;
 for (const e of todo) {
   const argv = ['-b', '-P', join(here, 'clean.py'), '--', join(rawDir, `${e.id}.glb`), join(cleanDir, `${e.id}.glb`), String(e.tris), String(e.size), e.axis, '512'];
   if (e.upright) argv.push('--upright');
+  if (e.turn) argv.push('--turn', String(e.turn));
+  if (e.remesh) argv.push('--remesh', String(e.remesh));
   const run = spawnSync(blender, argv, { encoding: 'utf8' });
   const line = (run.stdout ?? '').split('\n').find((l) => l.startsWith('CLEAN '));
   if (run.status === 0 && line) console.log(line);
