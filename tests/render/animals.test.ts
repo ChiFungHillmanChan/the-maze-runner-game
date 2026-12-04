@@ -6,8 +6,12 @@ import {
   COATS, GOAT_COUNT, GOAT_KEY, GREY_GOAT, Goats, PART, SPEED_SPAN, STRIDE, TURN_RATE, WALK_FROM, WALK_TO, goatGeometry, goatLife,
   goatMood, goatSpeed, goatSpot, smoothYaw, strideStep, turnBetween, type GoatLife, type GoatMood,
 } from '../../src/render/animals';
+import { readFileSync } from 'node:fs';
 import type { Aware } from '../../src/render/gfx/aware';
 import { presetValues } from '../../src/render/gfx/settings';
+import { GOAT_SKIN_KEY, GRAZE_DOWN, GoatRig, type GoatPoseIn } from '../../src/render/goatRig';
+import { decodeProps } from '../../src/render/propsFile';
+import { PropsAtlas } from '../../src/render/propsLoad';
 
 const DEVICE = { touch: false, shortSide: 1080 };
 
@@ -329,4 +333,136 @@ describe("the goats' pose, pure", () => {
     expect(high.filter(Boolean).length).toBeGreaterThan(low.filter(Boolean).length);
     goats.dispose();
   });
+
+  // ---- the model (base detail batch 2): the props file's rigged goat, posed in code and skinned on the GPU
+
+  const file = readFileSync('src/render/baked/props.bin');
+  const props = () => decodeProps(new Uint8Array(file.buffer, file.byteOffset, file.byteLength));
+  const still: GoatPoseIn = { clip: 0, walk: 0, down: 0, turn: 0, chew: 0.5, seconds: 0 };
+  /** Rig `r`'s skin matrices for pose `p`. */
+  const posed = (r: GoatRig, p: Partial<GoatPoseIn>): Float32Array => {
+    const out = new Float32Array(r.joints * 16);
+    r.pose({ ...still, ...p }, out, 0);
+    return out;
+  };
+  const near = (a: Float32Array, b: Float32Array, eps = 1e-5): boolean => a.every((x, i) => Math.abs(x - b[i]) <= eps);
+
+  test('the props file has the goat rigged: its skin, 33 joints and a looping walk of a stride a loop', () => {
+    const p = props(), g = p.geometry.get('goat')!, rig = p.rigs!.get('goat')!;
+    expect(g.getIndex()!.count / 3).toBeLessThanOrEqual(6000);
+    expect(g.getAttribute('skinIndex').itemSize).toBe(4);
+    expect(rig.names).toHaveLength(33);
+    for (const n of ['Root', 'Spine_0', 'Spine_1', 'bone_4', 'bone_6', 'bone_8']) expect(rig.names, n).toContain(n);
+    expect(rig.names.filter((n) => /Limb_3$/.test(n))).toHaveLength(4); // a hoof a leg
+    // the clip: from 0, rising, its last key its first (a loop); a stride of a goat's walk
+    expect(rig.times[0]).toBe(0);
+    expect(rig.stride).toBeGreaterThan(0.2);
+    expect(rig.stride).toBeLessThan(0.8);
+    // it loops: its last key comes back to within about a frame's turn of its first, at every joint
+    const J = rig.names.length, K = rig.times.length;
+    let gap = 0;
+    for (let i = 0; i < J * 4; i++) {
+      const a = rig.rotations[i], b = rig.rotations[(K - 1) * J * 4 + i];
+      gap = Math.max(gap, Math.min(Math.abs(a - b), Math.abs(a + b)));
+    }
+    expect(gap).toBeLessThan(0.05);
+  });
+
+  test('a still goat stands in the walk\'s first frame wherever its clip is, and a walking one moves its legs', () => {
+    const r = new GoatRig(props().rigs!.get('goat')!);
+    const first = posed(r, { clip: 0, walk: 1 });
+    expect(near(posed(r, { clip: 1.1 }), first)).toBe(true);
+    expect(near(posed(r, { clip: 1.1, walk: 1 }), first, 1e-3)).toBe(false);
+    // stood on its hooves: none far below the ground, and its top at its size
+    const rig = props().rigs!.get('goat')!, g = props().geometry.get('goat')!;
+    expect(props().entries.find((e) => e.id === 'goat')!.bounds.min[1]).toBeCloseTo(0, 3);
+    expect(props().entries.find((e) => e.id === 'goat')!.bounds.max[1]).toBeCloseTo(0.95, 2);
+    expect(rig.root.length).toBe(16);
+    expect(g.getAttribute('position').count).toBeGreaterThan(0);
+  });
+
+  test('grazing bends its neck and head down by GRAZE_DOWN; idling turns its head; the breath scales the barrel alone', () => {
+    const r = new GoatRig(props().rigs!.get('goat')!);
+    const head = r.rig.names.indexOf('bone_8'), base = r.rig.names.indexOf('bone_4'), muzzle = r.rig.names.indexOf('bone_9');
+    const up = new THREE.Vector3(), down = new THREE.Vector3(), b = new THREE.Vector3();
+    posed(r, {});
+    r.jointAt(head, up);
+    r.jointAt(base, b);
+    posed(r, { down: 1 });
+    r.jointAt(head, down);
+    expect(down.y).toBeLessThan(up.y - 0.05);
+    // the head turns about the neck's base, a share of GRAZE_DOWN there (the rest further up): at least that much
+    const a = Math.atan2(up.y - b.y, up.z - b.z) - Math.atan2(down.y - b.y, down.z - b.z);
+    expect(a).toBeGreaterThan(GRAZE_DOWN * 0.45 - 0.01);
+    expect(a).toBeLessThan(GRAZE_DOWN + 0.01);
+    // idle: + turns it to its left (+x, facing +z): its muzzle's joint swings that way
+    posed(r, {});
+    const ahead = r.jointAt(muzzle, new THREE.Vector3());
+    posed(r, { turn: 0.5 });
+    expect(r.jointAt(muzzle, new THREE.Vector3()).x).toBeGreaterThan(ahead.x + 0.01);
+    // breath: the barrel's skin changes over a breath, a hoof's not
+    const hoof = r.rig.names.indexOf('0_Left_Limb_3'), spine = r.rig.names.indexOf('Spine_1');
+    const s0 = posed(r, { seconds: 0 }), s1 = posed(r, { seconds: 0.9 });
+    expect(near(s0.subarray(spine * 16, spine * 16 + 16), s1.subarray(spine * 16, spine * 16 + 16))).toBe(false);
+    expect(near(s0.subarray(hoof * 16, hoof * 16 + 16), s1.subarray(hoof * 16, hoof * 16 + 16))).toBe(true);
+  });
+
+  test('once the props file is in, the goats are its model: still one instanced draw of five, skinned from a bones texture', () => {
+    const goats = new Goats(PEN), p = props(), atlas = new PropsAtlas(p);
+    const aware = goats.userData.aware as Aware;
+    aware.graphics!(presetValues('high', DEVICE));
+    goats.update(42);
+    goats.useProps(p, atlas);
+    expect(goats.modelled).toBe(true);
+    expect(goats).toBeInstanceOf(THREE.InstancedMesh);
+    expect(goats.count).toBe(GOAT_COUNT);
+    expect(goats.geometry.getIndex()!.count / 3).toBe(p.entries.find((e) => e.id === 'goat')!.tris);
+    expect(goats.geometry.getAttribute('aRow').count).toBe(GOAT_COUNT);
+    expect(goats.geometry).not.toBe(p.geometry.get('goat')); // a copy: the file's own is left as it is
+    const m = goats.material as THREE.MeshStandardMaterial;
+    expect(m.customProgramCacheKey()).toBe(GOAT_SKIN_KEY);
+    expect(m.map).toBe(atlas.material.map);
+    expect(goats.customDepthMaterial!.customProgramCacheKey()).toBe(`${GOAT_SKIN_KEY}:depth`);
+    // every goat's row written, its place still goatSpot's
+    const bones = goats.bones!, data = bones.image.data as Float32Array, row = goats.rig!.joints * 16;
+    expect([bones.image.width, bones.image.height]).toEqual([goats.rig!.joints * 4, GOAT_COUNT]);
+    for (let i = 0; i < GOAT_COUNT; i++) expect(data.subarray(i * row, (i + 1) * row).some((x) => x !== 0), `goat ${i}`).toBe(true);
+    // a second arrival changes nothing
+    const geo = goats.geometry;
+    goats.useProps(p, atlas);
+    expect(goats.geometry).toBe(geo);
+    // casting on High, not on Low (as the ripe crops)
+    expect(goats.castShadow).toBe(true);
+    aware.graphics!(presetValues('low', DEVICE));
+    expect(goats.castShadow).toBe(false);
+    goats.dispose();
+    atlas.dispose();
+  });
+
+  test('a modelled goat that starts to graze puts its head down over GRAZE_TIME s, not at once', () => {
+    const goats = new Goats(PEN), p = props(), atlas = new PropsAtlas(p);
+    goats.useProps(p, atlas);
+    const mood = { walk: 0, graze: 0, idle: 0 };
+    // the last goat's first start of a graze bout past a minute (the rig's joints are left as the last goat posed has them)
+    const i = GOAT_COUNT - 1;
+    let at = 60, was = 1; // a rise through 0.5 from below, not a bout already on
+    for (; at < 3600; at += 0.05) {
+      goatMood(i, at, goatSpeed(i, at, PEN), mood);
+      if (was <= 0.5 && mood.graze > 0.5) break;
+      was = mood.graze;
+    }
+    const head = goats.rig!.rig.names.indexOf('bone_8'), y = (): number => goats.rig!.jointAt(head, new THREE.Vector3()).y;
+    goats.update(at - 2);
+    for (let t = at - 2; t < at - 0.05; t += 0.05) goats.update(t);
+    const top = y();
+    goats.update(at + 0.25);
+    const mid = y();
+    for (let t = at + 0.25; t <= at + 1; t += 0.05) goats.update(t);
+    const low = y();
+    expect(mid).toBeLessThan(top - 0.01);
+    expect(low).toBeLessThan(mid - 0.01);
+    goats.dispose();
+    atlas.dispose();
+  });
 });
+

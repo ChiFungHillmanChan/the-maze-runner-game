@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import { BASE_PROPS, WALKIN_HOUSES, footprint, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
+import { GOAT_COUNT, Goats, goatMood, goatSpeed, goatSpot } from '../render/animals';
 import type { TimePoint } from '../core/clock';
 import { GLOW } from '../core/glow';
 import type { ViewSetting } from '../core/save';
@@ -122,7 +123,7 @@ export type ShotName =
   | 'board-near' | 'board-far' | 'chart-map'
   | 'held-farmer' | 'held-ringer'
   | 'held-cook' | 'carry-you' | 'dust-run'
-  | 'crops-ripe' | 'crops-sown' | 'crops-cut' | 'goats' | 'store-food'
+  | 'crops-ripe' | 'crops-sown' | 'crops-cut' | 'goats' | 'goat-walk' | 'goat-graze' | 'goat-idle' | 'store-food'
   | 'house-day' | 'house-night' | 'house-bed' | 'room-hut' | 'room-hut-dusk' | 'room-cook' | 'room-workshop' | 'room-healer' | 'room-chart' | 'room-tower' | 'door-third'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
@@ -485,11 +486,12 @@ export const MOVE_VIEWS = ['held-cook', 'carry-you', 'dust-run'] as const satisf
  * afternoon, from a standing eye. crops-ripe, crops-sown and crops-cut are the four fields at once, every bed ripe, sown
  * or harvested (bare and cut: its stubble), from the track between the pen and the fields, field1's wheat and field2's
  * cabbages near, field3's beans and field4's squash beyond; goats is the pen from outside its fence, the goats walking,
- * grazing and idle about it; store-food is the cookhouse's east end with the store's baskets of the harvest against its
+ * grazing and idle about it; goat-walk, goat-graze and goat-idle are one goat close, side on, walking, putting its head
+ * down to graze and standing about (goatMoment; ?goatStep=k shoots k × GOAT_STEP s on, for a series); store-food is the cookhouse's east end with the store's baskets of the harvest against its
  * wall (the stores' crops, up to 8) and the serving table's bowls at its front corner beyond (the stores' meals, up to 6),
  * the stores set full. Each puts what it set back after.
  */
-export const FARM_VIEWS = ['crops-ripe', 'crops-sown', 'crops-cut', 'goats', 'store-food'] as const satisfies readonly ShotName[];
+export const FARM_VIEWS = ['crops-ripe', 'crops-sown', 'crops-cut', 'goats', 'goat-walk', 'goat-graze', 'goat-idle', 'store-food'] as const satisfies readonly ShotName[];
 /**
  * Base detail part 6a's walk-in houses: a hut from outside by day, at night as its lamp is lit and after bed time with its
  * curtains drawn; inside a hut (and at dusk, its lamp lit), the cookhouse, the workshop, the healer's and the Chart House
@@ -849,10 +851,11 @@ export function centreLuma(rgba: Uint8ClampedArray, width: number, height: numbe
   return n === 0 ? 0 : round4(sum / n);
 }
 
-/** What a SHOT line carries: the frame's luma, its centre half's mean (centreLuma), and the draw calls it took. */
+/** What a SHOT line carries: the frame's luma, its centre half's mean (centreLuma), and the draw calls and triangles it took (its shadow passes too). */
 export interface ShotReading extends Luma {
   centre: number;
   calls: number;
+  tris?: number;
   /**
    * A compile check (T14_VIEWS): the renderer's program count with the base as it stood just before the view's change
    * and with the change drawn. Absent for every other view.
@@ -2089,6 +2092,63 @@ const goatsView: View = async (game) => {
   await jump(game, AFTERNOON_POINT);
   stand(game, GOATS_AT.x, GOATS_AT.z, yawToward(GOATS_AT.x, GOATS_AT.z, GOATS_AT.toX, GOATS_AT.toZ), GOATS_AT.pitch);
   await frames(PROGRAM_FRAMES);
+};
+
+/** A goat series' step (s): ?goatStep=k shoots the moment k steps on. */
+export const GOAT_STEP = 0.2;
+/**
+ * The first moment past a minute in (s) that goat `i` does `what`, by the pure clock (goatSpeed, goatMood): walking
+ * (its walk weight past 0.95), starting to graze (its graze weight rising through 0.5: its head goes down from there),
+ * or idling (its idle weight past 0.9).
+ */
+export function goatMoment(i: number, what: 'walk' | 'graze' | 'idle'): number {
+  const mood = { walk: 0, graze: 0, idle: 0 }, PEN = footprint(BASE_PROPS.find((p) => p.kind === 'pen')!);
+  let was = 1; // a rise through 0.5 from below, not a bout already on at the minute
+  for (let t = 60; t < 3600; t += 0.05) {
+    goatMood(i, t, goatSpeed(i, t, PEN), mood);
+    if (what === 'walk' && mood.walk > 0.95) return t;
+    if (what === 'graze' && was <= 0.5 && mood.graze > 0.5) return t;
+    if (what === 'idle' && mood.idle > 0.9) return t;
+    was = mood.graze;
+  }
+  throw new Error(`goat ${i} never does ${what} in an hour`);
+}
+
+/**
+ * goat-walk, goat-graze, goat-idle: a goat close, from outside the pen's north fence (as GOATS_AT; the fence keeps you out),
+ * at its goatMoment (+ ?goatStep × GOAT_STEP): of the five, the one nearest that fence then. The goats' clock is held there
+ * (Goats.devClock) and run up to it from three seconds before in thirtieths, so its stride and its head are as play would
+ * have them; the clock given back after.
+ */
+const goatClose = (what: 'walk' | 'graze' | 'idle'): View => async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  const goats = game.view.scene.getObjectByName('goats') as Goats | undefined;
+  if (!goats) throw new Error('no goats in the scene');
+  await until(() => goats.modelled, HELD_WAIT_MS, 'the props file never came in, so the goats were never modelled');
+  const step = Number(new URLSearchParams(location.search).get('goatStep') ?? 0) || 0;
+  const PEN = footprint(BASE_PROPS.find((p) => p.kind === 'pen')!);
+  let at = 0, best = Infinity;
+  for (let i = 0; i < GOAT_COUNT; i++) {
+    const t = goatMoment(i, what) + step * GOAT_STEP, g = goatSpot(i, t, PEN);
+    if (g.z - PEN.minZ < best) [best, at] = [g.z - PEN.minZ, t];
+  }
+  for (let t = at - 3; t < at; t += 1 / 30) {
+    goats.devClock = t;
+    goats.update(t);
+  }
+  goats.devClock = at;
+  goats.update(at);
+  let gx = 0, gz = 0;
+  for (let i = 0; i < GOAT_COUNT; i++) {
+    const g = goatSpot(i, at, PEN);
+    if (Math.abs(g.z - PEN.minZ - best) < 1e-9) [gx, gz] = [g.x, g.z];
+  }
+  const ex = gx + 0.8, ez = PEN.minZ - 0.9, d = Math.hypot(gx - ex, gz - ez);
+  stand(game, ex, ez, yawToward(ex, ez, gx, gz), -Math.min(0.7, Math.atan2(1.15, d)));
+  await frames(PROGRAM_FRAMES);
+  return async () => {
+    goats.devClock = null;
+  };
 };
 
 /** store-food: the stores full of crops and meals (eight baskets at the store, six bowls on the serving table), from FOOD_AT, on the baskets; put back after. */
@@ -4469,6 +4529,9 @@ function views(): Record<ShotName, View> {
     'crops-sown': cropsAs('sown'),
     'crops-cut': cropsAs('cut'),
     goats: goatsView,
+    'goat-walk': goatClose('walk'),
+    'goat-graze': goatClose('graze'),
+    'goat-idle': goatClose('idle'),
     'store-food': storeFood,
     // Part 6a's houses (HOUSE_VIEWS).
     'house-day': houseOut(AFTERNOON_POINT),
@@ -4603,7 +4666,7 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
     ctx.drawImage(canvas, 0, 0, LUMA_W, LUMA_H);
     const { data } = ctx.getImageData(0, 0, LUMA_W, LUMA_H);
     const luma = lumaOf(data);
-    const reading: ShotReading = { ...luma, centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls, reads: reads(luma) };
+    const reading: ShotReading = { ...luma, centre: centreLuma(data, LUMA_W, LUMA_H), calls: game.view.renderer.info.render.calls, tris: game.view.renderer.info.render.triangles, reads: reads(luma) };
     if (programsBefore !== null) reading.programs = { before: programsBefore, after: programCount(game) };
     if (reading.programs && programsSeen) {
       reading.programs.drawn = programsSeen.drawn;

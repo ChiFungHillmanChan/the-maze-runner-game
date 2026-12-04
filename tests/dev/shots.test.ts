@@ -39,7 +39,8 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import { HELD_AT, HELD_VIEWS, heldEye, workMoment } from '../../src/dev/shots';
-import { CARRY_AT, CROPS_AT, DUST_AT, FARM_VIEWS, FOOD_AT, GOATS_AT, GO_BEFORE_MS, HOUSE_VIEWS, MOVE_VIEWS, holdMove } from '../../src/dev/shots';
+import { CARRY_AT, CROPS_AT, DUST_AT, FARM_VIEWS, FOOD_AT, GOATS_AT, GOAT_STEP, GO_BEFORE_MS, HOUSE_VIEWS, MOVE_VIEWS, goatMoment, holdMove } from '../../src/dev/shots';
+import { goatMood, goatSpeed } from '../../src/render/animals';
 import { PeopleSim } from '../../src/people/sim';
 import { TASK_SECONDS, workMotion } from '../../src/people/work';
 import { BELL_ROPE } from '../../src/render/held';
@@ -2622,7 +2623,8 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
   });
 
   test('the farm views (base detail part 5): after the movement views and before the sights, once each, before the ending\'s light; each eye out in the yard, the beds and stores put back', () => {
-    expect(FARM_VIEWS).toEqual(['crops-ripe', 'crops-sown', 'crops-cut', 'goats', 'store-food']);
+    // goat-walk, goat-graze, goat-idle: the model goat close (batch 2), its clock held at a moment of each
+    expect(FARM_VIEWS).toEqual(['crops-ripe', 'crops-sown', 'crops-cut', 'goats', 'goat-walk', 'goat-graze', 'goat-idle', 'store-food']);
     expect(SHOTS.slice(-farm() - house() - sights(), -house() - sights())).toEqual(FARM_VIEWS);
     for (const v of FARM_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     const order = shotOrder(SHOTS), at = order.indexOf(FARM_VIEWS[0]);
@@ -2637,6 +2639,7 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     const body = text.slice(text.indexOf('function views('), text.indexOf('function frameReader('));
     for (const look of ['ripe', 'sown', 'cut']) expect(body).toContain(`'crops-${look}': cropsAs('${look}'),`);
     expect(body).toContain('goats: goatsView,');
+    for (const what of ['walk', 'graze', 'idle']) expect(body).toContain(`'goat-${what}': goatClose('${what}'),`);
     expect(body).toContain("'store-food': storeFood,");
     // Each view that changes the game puts it back.
     const crops = text.slice(text.indexOf('const cropsAs ='), text.indexOf('const goatsView'));
@@ -2829,4 +2832,15 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     expect(carry).toContain('await until(() => held.mesh !== null && !held.holding, HELD_WAIT_MS,');
     expect(carry.indexOf('!held.holding')).toBeLessThan(carry.indexOf('held.has(thing)'));
   });
+});
+
+test('goatMoment finds each mood of the watched goat by the pure clock: walking, a graze starting, idling', () => {
+  const PEN = footprint(BASE_PROPS.find((p) => p.kind === 'pen')!), mood = { walk: 0, graze: 0, idle: 0 };
+  const at = (t: number) => goatMood(0, t, goatSpeed(0, t, PEN), mood);
+  expect(at(goatMoment(0, 'walk')).walk).toBeGreaterThan(0.95);
+  expect(at(goatMoment(0, 'idle')).idle).toBeGreaterThan(0.9);
+  const g = goatMoment(0, 'graze');
+  expect(at(g).graze).toBeGreaterThan(0.5);
+  expect(at(g - 0.05).graze).toBeLessThanOrEqual(0.5);
+  expect(GOAT_STEP).toBeGreaterThan(0);
 });

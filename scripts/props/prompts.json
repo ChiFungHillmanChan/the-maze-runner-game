@@ -158,6 +158,7 @@
     "size": 0.7,
     "axis": "height",
     "tris": 600,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -207,10 +208,11 @@
   {
     "id": "goat",
     "prompt": "A single domestic goat standing on four legs, about 75 cm tall at the shoulder: short coarse grey-brown coat, curved swept-back horns, a small beard, floppy ears, cloven hooves, a short upturned tail, natural proportions. Hand-crafted rustic village farm animal, grounded realistic, matte materials, softly weathered, game-ready asset, the whole animal shown, no background.",
-    "size": 0.75,
+    "size": 0.95,
     "axis": "height",
     "tris": 6000,
-    "turn": 180,
+    "turn": -90,
+    "rig": "goat_rigged",
     "cell": 2
   },
   {

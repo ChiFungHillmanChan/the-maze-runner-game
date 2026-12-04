@@ -55,13 +55,14 @@ test('encoding twice gives the same bytes, and the decoded arrays do not hold th
   expect(back.geometry.get('hoe')!.getAttribute('position').array[0]).toBeCloseTo(-0.1);
 });
 
-test('the file starts SWPR, version 1, and a bad checksum is a PropsError', () => {
+// Version 2: an object may carry a rig (the goat's skin, joints and clip, batch 2).
+test('the file starts SWPR, version 2, and a bad checksum is a PropsError', () => {
   const bytes = encodeProps(sample());
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   expect(PROPS_MAGIC).toBe(0x52505753);
   expect(String.fromCharCode(...bytes.subarray(0, 4))).toBe('SWPR');
-  expect(PROPS_VERSION).toBe(1);
-  expect(view.getUint32(4, true)).toBe(1);
+  expect(PROPS_VERSION).toBe(2);
+  expect(view.getUint32(4, true)).toBe(2);
   expect(20 + view.getUint32(8, true) + view.getUint32(12, true)).toBe(bytes.length);
   expect(view.getUint32(8, true) % 8).toBe(0);
 
@@ -77,9 +78,9 @@ test('the file starts SWPR, version 1, and a bad checksum is a PropsError', () =
   const other = bytes.slice();
   other[0] = 0x41;
   expect(() => decodeProps(other)).toThrow(/not a props file/);
-  const v2 = bytes.slice();
-  new DataView(v2.buffer).setUint32(4, 2, true);
-  expect(() => decodeProps(v2)).toThrow(/version 2/);
+  const v3 = bytes.slice();
+  new DataView(v3.buffer).setUint32(4, 3, true);
+  expect(() => decodeProps(v3)).toThrow(/version 3/);
   expect(() => decodeProps(bytes.slice(0, bytes.length - 8))).toThrow(/cut short/);
   expect(() => decodeProps(new Uint8Array(3))).toThrow(PropsError);
   expect(() => decodeProps(new Uint8Array(0))).toThrow(PropsError);
@@ -227,4 +228,50 @@ test('a Node Buffer is read the same as a Uint8Array', () => {
   const back = decodeProps(Buffer.from(bytes));
   expect(Array.from(back.images.get('hoe')!)).toEqual(Array.from(sample()[0].jpeg));
   expect(back.geometry.get('hoe')!.getAttribute('position').array.length).toBe(12);
+});
+
+/** A 2-joint rig on quad(): its vertices split between the joints, a clip of three keys. */
+function rigged(): BakedProp {
+  const p = quad('goat', [4, 0, 2], [4, 4]);
+  const J = 2, K = 3;
+  p.rig = {
+    names: ['Root', 'Neck'], parents: [-1, 0],
+    rest: Float32Array.from([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 1, 1, 1, 1]),
+    ibm: Float32Array.from({ length: J * 16 }, (_, i) => (i % 16 % 5 === 0 ? 1 : 0)),
+    root: Float32Array.from({ length: 16 }, (_, i) => (i % 5 === 0 ? 0.5 : 0)),
+    times: Float32Array.from([0, 0.5, 1]),
+    rotations: Float32Array.from({ length: K * J * 4 }, (_, i) => (i % 4 === 3 ? 1 : 0)),
+    translations: Float32Array.from({ length: K * J * 3 }, (_, i) => i / 10),
+    stride: 0.37,
+    skinJoints: Uint8Array.from([0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]),
+    skinWeights: Uint8Array.from([255, 0, 0, 0, 128, 127, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]),
+  };
+  return p;
+}
+
+test('a rigged object comes back with its skin as attributes and its joints and clip as Props.rigs, exactly', () => {
+  const src = rigged(), back = decodeProps(encodeProps([...sample(), src]));
+  const g = back.geometry.get('goat')!, r = back.rigs!.get('goat')!, want = src.rig!;
+  expect(Array.from(g.getAttribute('skinIndex').array)).toEqual(Array.from(want.skinJoints));
+  expect(Array.from(g.getAttribute('skinWeight').array)).toEqual(Array.from(want.skinWeights));
+  expect(g.getAttribute('skinWeight').normalized).toBe(true);
+  expect([r.names, r.parents, r.stride]).toEqual([want.names, want.parents, 0.37]);
+  for (const k of ['rest', 'ibm', 'root', 'times', 'rotations', 'translations'] as const) expect(Array.from(r[k]), k).toEqual(Array.from(want[k]));
+  // the unrigged keep no skin, and no rig
+  expect(back.geometry.get('hoe')!.getAttribute('skinIndex')).toBeUndefined();
+  expect(back.rigs!.has('hoe')).toBe(false);
+});
+
+test('a rig that does not fit its object is refused as the file is made', () => {
+  const bad = (edit: (r: NonNullable<BakedProp['rig']>) => void, why: RegExp): void => {
+    const p = rigged();
+    edit(p.rig!);
+    expect(() => encodeProps([p]), String(why)).toThrow(why);
+  };
+  bad((r) => { r.parents = [1, 0]; }, /parents are not a tree/);
+  bad((r) => { r.skinJoints[0] = 2; }, /skinned to joint 2 of 2/);
+  bad((r) => { r.times = Float32Array.from([0, 1, 1]); }, /times do not rise/);
+  bad((r) => { r.ibm = new Float32Array(16); }, /wrong size/);
+  bad((r) => { r.skinWeights = new Uint8Array(4); }, /four joints a vertex/);
+  bad((r) => { r.stride = 0; }, /stride/);
 });
