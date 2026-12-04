@@ -708,3 +708,15 @@ html.gfx-testing .menu-settings {
   align-self: center;
   margin-top: 6px;
 }
+
+/* Settings › Game: the language, three buttons each in its own script; the row's buttons span the slider and value. */
+.menu-setting-lang .menu-lang {
+  grid-column: 2 / 4;
+  justify-self: start;
+}
+.menu-lang button:lang(zh-Hant) {
+  font-family: 'Figtree', system-ui, 'PingFang TC', 'Hiragino Sans TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Noto Sans TC', sans-serif;
+}
+.menu-lang button:lang(zh-Hans) {
+  font-family: 'Figtree', system-ui, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
+}

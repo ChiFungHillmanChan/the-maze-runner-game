@@ -1,6 +1,7 @@
 // Every key the game answers to, in one place: the Settings panel lists them all, the menus' one-line reminder is
 // built from the same list, and the debug overlay takes its labels from here.
 
+import { hasWide, tr } from '../i18n';
 import { CONFIG } from '../config';
 import { TOOL_UI } from '../story/script/s18tools';
 
@@ -403,10 +404,12 @@ export function groupOf(title: string, list: readonly Control[]): KeyGroup {
       const keys = c.keys.replace(/\s*\([^)]+\)\s*$/, '');
       const plus = /^[A-Za-z]+\+./.test(keys);
       const caps = plus ? keys.split('+') : keys.split(/\s*(?:\/|,|\bor\b)\s*/).filter(Boolean);
-      const cut = /[:.] /.exec(c.action);
-      const title = cut ? c.action.slice(0, cut.index) : c.action;
-      const rest = cut ? c.action.slice(cut.index + 2) : '';
-      const detail = rest && `${rest[0].toUpperCase()}${rest.slice(1)}${/[.!?]$/.test(rest) ? '' : '.'}`;
+      // The words in the language on now, cut where a translation cuts them too (a full-width colon or stop).
+      const action = tr(c.action);
+      const cut = /[:.] |[：。](?=.)/.exec(action);
+      const title = cut ? action.slice(0, cut.index) : action;
+      const rest = cut ? action.slice(cut.index + cut[0].length) : '';
+      const detail = rest && `${rest[0]!.toUpperCase()}${rest.slice(1)}${/[.!?。！？]$/.test(rest) ? '' : hasWide(rest) ? '。' : '.'}`;
       return {
         caps, title: `${title[0].toUpperCase()}${title.slice(1)}`, of: [c.keys],
         ...(caps.length > 1 ? { join: plus ? '+' : 'or' } : {}), ...(how ? { how } : {}), ...(detail ? { detail } : {}),

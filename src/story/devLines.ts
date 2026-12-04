@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { Phase, TimePoint } from '../core/clock';
 import { clockLabel } from '../core/hours';
 import { rngFor } from '../core/rng';
@@ -315,7 +316,7 @@ function rowOf(e: LogEntry): LogRow | null {
   fillMarks(template).forEach((k, i) => {
     if (parts[i] !== undefined) fills[k] = parts[i]!;
   });
-  return { day: e.day, time: clockLabel(tpOf(e.day, e.tp)), text: finalText(template, fills), glyph: GLYPH_OF.find(([re]) => re.test(e.subject!))?.[1] ?? null };
+  return { day: e.day, time: clockLabel(tpOf(e.day, e.tp)), text: finalText(tr(template), Object.fromEntries(Object.entries(fills).map(([k, v]) => [k, tr(v)]))), glyph: GLYPH_OF.find(([re]) => re.test(e.subject!))?.[1] ?? null };
 }
 
 /** Everything the dev has said this run (every pass), oldest first: the journal's Log tab (§17.1). */

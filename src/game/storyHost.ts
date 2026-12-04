@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { RosterWho } from '../people/roster';
 import type { DevSave, LogKind } from '../story/devlog';
 import type { AudioEngine } from '../audio/audio';
@@ -160,7 +161,7 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'say':
       if (cue.who === 'dev') {
         if (p.voice) p.voice.sayCue(cue.id, cue.text, cue.fills);
-        else p.cutscene.say(null, finalText(cue.text, cue.fills));
+        else p.cutscene.say(null, finalText(tr(cue.text), cue.fills));
       } else p.cutscene.say(cue.who, cue.text);
       return;
     case 'toast':

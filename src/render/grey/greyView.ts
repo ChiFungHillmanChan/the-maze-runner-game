@@ -1,3 +1,4 @@
+import { lang, tr } from '../../i18n';
 import * as THREE from 'three';
 import { CONFIG } from '../../config';
 import { GREY_OPENING, GREY_ORIGIN, GREY_SPAN, GREY_WORLDS, isGray, type GreyShape, type GreyWay, type GreyWorldId } from '../../story/grey';
@@ -254,19 +255,20 @@ export class GreyView {
     g.textBaseline = 'middle';
     const pos: number[] = [], uv: number[] = [], H = canvas.height;
     shown.forEach((w, row) => {
-      const t = GREY_TEXT[w.id], top = row * ROW_H;
-      g.font = `600 ${NAME_PX}px ui-monospace, Menlo, Consolas, monospace`;
+      const raw = GREY_TEXT[w.id], top = row * ROW_H;
+      const t = { name: tr(raw.name), modified: tr(raw.modified) };
+      g.font = `600 ${NAME_PX}px ui-monospace, Menlo, Consolas, ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, monospace`;
       const nameW = g.measureText(t.name).width;
-      g.font = `${DATE_PX}px ui-monospace, Menlo, Consolas, monospace`;
+      g.font = `${DATE_PX}px ui-monospace, Menlo, Consolas, ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, monospace`;
       const dateW = g.measureText(t.modified).width;
       const wide = Math.min(ATLAS_W, Math.ceil(Math.max(nameW, dateW)) + PAD * 2);
       g.fillStyle = 'rgba(28, 30, 34, 0.55)';
       g.fillRect(0, top, wide, ROW_H);
       g.fillStyle = '#f4f4f6';
-      g.font = `600 ${NAME_PX}px ui-monospace, Menlo, Consolas, monospace`;
+      g.font = `600 ${NAME_PX}px ui-monospace, Menlo, Consolas, ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, monospace`;
       g.fillText(t.name, PAD, top + ROW_H * 0.36);
       g.fillStyle = '#c9cbd0';
-      g.font = `${DATE_PX}px ui-monospace, Menlo, Consolas, monospace`;
+      g.font = `${DATE_PX}px ui-monospace, Menlo, Consolas, ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, monospace`;
       g.fillText(t.modified, PAD, top + ROW_H * 0.76);
       // Facing south (+z), the way you come, over the cube's top.
       const hh = (LABEL_H * (w.size / 12)) / 2, hw = hh * (wide / ROW_H), y = w.size + 0.6 + hh;

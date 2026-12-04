@@ -32,9 +32,12 @@ export class DevCaption {
     this.glyphs = { lunch: this.glyph(doc, 'lunch'), editor: this.glyph(doc, 'editor') };
     head.append(this.glyphs.lunch, this.glyphs.editor, span(doc, 'dev-caption-prefix', `${S18V['dev.prefix']} `));
     this.textEl = span(doc, 'dev-caption-text');
+    // Typed letter by letter, already in the language (game/devVoice): the page translator leaves it alone.
+    this.textEl.setAttribute('translate', 'no');
     this.root.append(head, this.textEl, span(doc, 'dev-caret'));
     this.system = Object.assign(doc.createElement('div'), { className: 'dev-system', hidden: true });
     this.systemText = span(doc, 'dev-system-text');
+    this.systemText.setAttribute('translate', 'no');
     this.system.append(this.systemText, span(doc, 'dev-caret'));
     uiRoot.append(this.root, this.system);
   }
