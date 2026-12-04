@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
 import {
-  COATS, GOAT_COUNT, GOAT_KEY, GREY_GOAT, Goats, PART, SPEED_SPAN, STRIDE, TURN_RATE, WALK_FROM, WALK_TO, goatGeometry, goatLife,
+  COATS, GOAT_COUNT, GOAT_KEY, GREY_GOAT, Goats, MODEL_TINTS, PART, SPEED_SPAN, STRIDE, TURN_RATE, WALK_FROM, WALK_TO, goatGeometry, goatLife,
   goatMood, goatSpeed, goatSpot, smoothYaw, strideStep, turnBetween, type GoatLife, type GoatMood,
 } from '../../src/render/animals';
 import { readFileSync } from 'node:fs';
@@ -437,6 +437,12 @@ describe("the goats' pose, pure", () => {
     expect(goats.castShadow).toBe(false);
     goats.dispose();
     atlas.dispose();
+  });
+
+  test('the modelled goats are tinted near white, so the texture shows, each a little warmer or cooler', () => {
+    expect(MODEL_TINTS.length).toBe(GOAT_COUNT);
+    for (const t of MODEL_TINTS) for (const c of t) expect(c >= 0.85 && c <= 1).toBe(true);
+    expect(new Set(MODEL_TINTS.map((t) => t.join())).size).toBe(GOAT_COUNT);
   });
 
   test('a modelled goat that starts to graze puts its head down over GRAZE_TIME s, not at once', () => {

@@ -192,11 +192,11 @@ export const COATS = [0xe8e2d4, 0x8a6a4a, 0xd8c8a8, 0x5a4a40, 0xa9a59e] as const
 /** Which goat is the grey one, its left ear torn. */
 export const GREY_GOAT = 4;
 /**
- * The modelled goats' tints over its texture (a dark grey-brown, so most lift it): greyer and lighter, brown, pale,
- * as it is, grey. Linear multipliers, over 1 to lighten.
+ * The modelled goats' tints over its texture: each near white, so its own grey-brown shows, with a slight shift a goat
+ * (warm, cool, neutral, warmer, cooler). Linear multipliers.
  */
 export const MODEL_TINTS: readonly (readonly [number, number, number])[] = [
-  [1.3, 1.28, 1.25], [1.35, 1.05, 0.8], [1.75, 1.68, 1.55], [1, 0.97, 0.94], [1.45, 1.45, 1.48],
+  [1, 0.96, 0.9], [0.9, 0.94, 1], [0.97, 0.97, 0.97], [1, 0.92, 0.85], [0.88, 0.92, 0.96],
 ];
 
 const M = new THREE.Matrix4();
