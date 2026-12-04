@@ -4,6 +4,7 @@ import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT, MID, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { stationSpot } from '../../src/people/duties';
+import { segmentClear } from '../../src/people/walkGraph';
 import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
 import {
   ARROWS, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask,
@@ -307,6 +308,14 @@ test('the trail: the walk graph in the Yard; through the maze, the cells A* find
   expect(guidePath({ x: 1e6, z: 0 }, pile, open)).toBeNull();
 });
 
+test('the trail to a station indoors goes in by its door, clear of every wall and thing (part 6b)', () => {
+  for (const id of ['hearth', 'pantry', 'chopTable', 'healerDoor', 'workbench'] as const) {
+    const at = stationSpot(id, DAY.day, 1, 0), way = guidePath(BOARD, at, null)!;
+    expect(way.at(-1), id).toEqual(at);
+    for (let i = 1; i < way.length; i++) expect(segmentClear(way[i - 1].x, way[i - 1].z, way[i].x, way[i].z), `${id} leg ${i}`).toBe(true);
+  }
+});
+
 test("a mission's place can carry its own step: the card says it in place of the objective (Earn your place: who and what)", () => {
   const tamsin = { x: 4, z: 6, label: 'Tamsin', mission: 'place' as const, step: 'Work beside Tamsin: cook at the cookhouse (1 / 3 people)' };
   const g = guideFor(input({ story: story(null, tamsin), flags: doneThrough('arrival'), tp: { day: 1, phase: 'day', t: 400 } }));
@@ -336,7 +345,7 @@ describe('free time says what there is to do now', () => {
     expect(later.steps.map((s) => s.text)).toEqual([
       "Bandage Sol at the healer's", "Talk to someone you haven't today (1 left)", 'Supper at the cookhouse in 2 min',
     ]);
-    expect(later.target).toEqual({ x: 5, z: 6, label: "healer's door" });
+    expect(later.target).toEqual({ x: 5, z: 6, label: "healer's worktable" });
     expect(free({ meal: { in: 400, x: 1, z: 2 } }).steps.map((s) => s.text)).toEqual(['Explore the base, or rest']); // too far off to wait for
     const dusk = free({ untalked: 2 }, { day: LATE, phase: 'dusk', t: 10 });
     expect(dusk.steps.map((s) => s.text)).toEqual(['Sit by the campfire with the others', "Talk to someone you haven't today (2 left)"]);

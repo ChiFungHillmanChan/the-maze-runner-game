@@ -3,7 +3,8 @@ import { newStory } from '../../src/story/state';
 import { describe, expect, test, vi } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
-import { BASE_PROPS, BASE_SOLIDS, footprint } from '../../src/core/baseLayout';
+import { BASE_PROPS, BASE_SOLIDS, WALKIN_HOUSES, footprint, roomAt, toWorld } from '../../src/core/baseLayout';
+import { BOARDS, POT } from '../../src/core/houseRooms';
 import { CONFIG } from '../../src/config';
 import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, cellXY, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
@@ -39,9 +40,9 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import { HELD_AT, HELD_VIEWS, heldEye, workMoment } from '../../src/dev/shots';
-import { CARRY_AT, CROPS_AT, DUST_AT, FARM_VIEWS, FOOD_AT, GOATS_AT, GO_BEFORE_MS, HOUSE_VIEWS, MOVE_VIEWS, holdMove } from '../../src/dev/shots';
+import { CARRY_AT, CROPS_AT, DUST_AT, FARM_VIEWS, FOOD_AT, GOATS_AT, GO_BEFORE_MS, HOUSE_VIEWS, LIFE_VIEWS, MOVE_VIEWS, holdMove } from '../../src/dev/shots';
 import { PeopleSim } from '../../src/people/sim';
-import { TASK_SECONDS, workMotion } from '../../src/people/work';
+import { TASK_BEATS, TASK_SECONDS, workMotion } from '../../src/people/work';
 import { BELL_ROPE } from '../../src/render/held';
 import {
   BEYOND_VIEWS, GREY_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_BACK, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
@@ -447,10 +448,12 @@ const move = (): number => MOVE_VIEWS.length;
 const farm = (): number => FARM_VIEWS.length;
 /** Part 6a's houses, after the farm views, before the sights (HOUSE_VIEWS). */
 const house = (): number => HOUSE_VIEWS.length;
+/** Part 6b's people in the houses, after the houses, before the sights (LIFE_VIEWS). */
+const life = (): number => LIFE_VIEWS.length;
 /** The movement views of you, in third person (behind thirdOnly). */
 const MOVE_THIRD = ['carry-you', 'dust-run'] as const;
 /** What Part B's blocks count their places from the end past: Part C's views, then the guide's, the third-person views, the board's, the sights, the held views and the movement views. */
-const afterB = (): number => partC() + guide() + tp() + sights() + board() + held() + move() + farm() + house();
+const afterB = (): number => partC() + guide() + tp() + sights() + board() + held() + move() + farm() + house() + life();
 /** What every block before Part B's counts its place from the end past. */
 const tail = (): number => partB() + afterB();
 const endingViews = ENDING_VIEWS as readonly ShotName[];
@@ -908,7 +911,7 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     const order = shotOrder(SHOTS);
     // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the third-person views, the sights, the ending's views, the sights beyond the door
     expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([
-      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...BOARD_VIEWS, ...HELD_VIEWS, ...MOVE_VIEWS, ...FARM_VIEWS, ...HOUSE_VIEWS, ...SIGHT_VIEWS, ...ENDING_VIEWS, ...BEYOND_VIEWS,
+      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...TP_VIEWS, ...BOARD_VIEWS, ...HELD_VIEWS, ...MOVE_VIEWS, ...FARM_VIEWS, ...HOUSE_VIEWS, ...LIFE_VIEWS, ...SIGHT_VIEWS, ...ENDING_VIEWS, ...BEYOND_VIEWS,
     ]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
@@ -1580,7 +1583,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
       'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
       'ending-out', 'ending-back', 'ending-sky', 'story-programs',
     ]);
-    expect(SHOTS.slice(-afterB(), -guide() - tp() - sights() - board() - held() - move() - farm() - house())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-afterB(), -guide() - tp() - sights() - board() - held() - move() - farm() - house() - life())).toEqual(PART_C_VIEWS);
     expect(SHOTS.slice(-afterB() - WIND_VIEWS.length, -afterB())).toEqual(WIND_VIEWS); // Part B's last block just before
   });
 
@@ -1806,7 +1809,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
 
   test("they come after Part C's in SHOTS (the third-person views and the sights after them), are shot before the ending's views, and --only names the three alone", () => {
     expect(GUIDE_VIEWS).toEqual(['guide-day', 'guide-dusk', 'guide-night']);
-    expect(SHOTS.slice(-guide() - tp() - sights() - board() - held() - move() - farm() - house(), -tp() - sights() - board() - held() - move() - farm() - house())).toEqual(GUIDE_VIEWS);
+    expect(SHOTS.slice(-guide() - tp() - sights() - board() - held() - move() - farm() - house() - life(), -tp() - sights() - board() - held() - move() - farm() - house() - life())).toEqual(GUIDE_VIEWS);
     for (const v of GUIDE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     // scripts/shots.mjs --only guide-day,guide-dusk,guide-night: three planned (no leader, no ending view), in this order
     expect(shotOrder(shotsWanted('?shots=1&only=guide-day,guide-dusk,guide-night')!)).toEqual(GUIDE_VIEWS);
@@ -2315,7 +2318,7 @@ describe('the third-person views (?view=third): your body on screen, shot only w
     // The cage arrival's three (tp-arrival, tp-trailer, tp-climb) went with it: Found has no third track (R29).
     const names = ['tp-wall', 'tp-orbit'];
     expect(TP_VIEWS).toEqual(names);
-    expect(SHOTS.slice(-tp() - sights() - board() - held() - move() - farm() - house(), -sights() - board() - held() - move() - farm() - house())).toEqual(names);
+    expect(SHOTS.slice(-tp() - sights() - board() - held() - move() - farm() - house() - life(), -sights() - board() - held() - move() - farm() - house() - life())).toEqual(names);
     for (const v of TP_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     const order = shotOrder(SHOTS), at = order.indexOf(TP_VIEWS[0]);
     expect(order.slice(at, at + tp())).toEqual(TP_VIEWS);
@@ -2479,7 +2482,7 @@ test('beta stage 09: the grey zone\'s views are sights, shot before the glow\'s 
 // Main's base detail part 2 (BOARD_VIEWS). Main's lift close-ups (LIFT_VIEWS) are not in the beta: no headframe, winch or rising car.
 test("the board's views come after the third-person views and before the beta's sights, once each, shot before the ending's light (BOARD_VIEWS)", () => {
   expect(BOARD_VIEWS).toEqual(['board-near', 'board-far', 'chart-map']);
-  expect(SHOTS.slice(-board() - sights() - held() - move() - farm() - house(), -sights() - held() - move() - farm() - house())).toEqual([...BOARD_VIEWS]);
+  expect(SHOTS.slice(-board() - sights() - held() - move() - farm() - house() - life(), -sights() - held() - move() - farm() - house() - life())).toEqual([...BOARD_VIEWS]);
   expect(new Set(SHOTS).size).toBe(SHOTS.length);
   const order = shotOrder(SHOTS), at = order.indexOf(BOARD_VIEWS[0]);
   expect(order.slice(at - tp(), at)).toEqual(TP_VIEWS);
@@ -2493,7 +2496,7 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
 
   test('the held views: after the board\'s and before the sights, once each, shot in first person on any page, before the ending\'s light', () => {
     expect(HELD_VIEWS).toEqual(['held-farmer', 'held-ringer']);
-    expect(SHOTS.slice(-held() - move() - farm() - house() - sights(), -move() - farm() - house() - sights())).toEqual(HELD_VIEWS);
+    expect(SHOTS.slice(-held() - move() - farm() - house() - life() - sights(), -move() - farm() - house() - life() - sights())).toEqual(HELD_VIEWS);
     for (const v of HELD_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     const order = shotOrder(SHOTS), at = order.indexOf(HELD_VIEWS[0]);
     expect(order.slice(at, at + held())).toEqual([...HELD_VIEWS]);
@@ -2549,14 +2552,16 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
     expect(Math.abs(seen.ny)).toBeLessThan(0.1);
   });
 
-  test('held-ringer: her hands and the rope above them both in the frame, from open ground beside her', () => {
+  test("held-ringer: her hands and the rope above them both in the frame, from beside her in the tower's ground room (part 6b)", () => {
     const at = HELD_AT['held-ringer'];
     const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
     const eye = heldEye('held-ringer', p);
     expect(at.crouch).toBe(false);
     const dist = Math.hypot(eye.x - p.x, eye.z - p.z);
-    expect(dist).toBeGreaterThanOrEqual(2);
-    expect(dist).toBeLessThanOrEqual(3.5);
+    expect(dist).toBeCloseTo(1.3, 6);
+    const tower = WALKIN_HOUSES.findIndex((h) => h.kind === 'bellTower');
+    expect(roomAt(p.x, p.z)).toBe(tower);
+    expect(roomAt(eye.x, eye.z)).toBe(tower);
     const hands = { x: p.x + Math.sin(p.yaw) * at.reach, y: at.hands, z: p.z - Math.cos(p.yaw) * at.reach };
     const inFrame = (x: number, y: number, z: number): boolean => {
       const q = project(eye, ASPECT, x, z, y);
@@ -2569,12 +2574,15 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
     }
   });
 
-  test('both eyes stand on open ground, clear of every prop of the base', () => {
+  test('both eyes stand clear of every solid: on open ground outside, or inside the room their person works in', () => {
     for (const name of HELD_VIEWS) {
       const at = HELD_AT[name];
       const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
       const eye = heldEye(name, p);
       for (const b of BASE_SOLIDS) expect(eye.x >= b.minX && eye.x <= b.maxX && eye.z >= b.minZ && eye.z <= b.maxZ, `${name} in a solid`).toBe(false);
+      const room = roomAt(p.x, p.z);
+      expect(roomAt(eye.x, eye.z), name).toBe(room);
+      if (room >= 0) continue;
       for (const prop of BASE_PROPS) {
         const f = footprint(prop);
         expect(eye.x >= f.minX && eye.x <= f.maxX && eye.z >= f.minZ && eye.z <= f.maxZ, `${name} in ${prop.id}`).toBe(false);
@@ -2583,7 +2591,7 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
   });
 });
 
-describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by the serving spot, you carrying a bowl, and the dust of your run", () => {
+describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her pot inside, you carrying a bowl, and the dust of your run", () => {
   /** scripts/shots.mjs's picture, by default 1512 x 945. */
   const ASPECT = 1512 / 945;
   /** The angle `a` wrapped to (−π, π]. */
@@ -2608,7 +2616,18 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
 
   test('the movement views: after the held views and before the sights, once each, before the ending\'s light; the cook\'s on any page, yours only on a page that asked for third person', () => {
     expect(MOVE_VIEWS).toEqual(['held-cook', 'carry-you', 'dust-run']);
-    expect(SHOTS.slice(-move() - farm() - house() - sights(), -farm() - house() - sights())).toEqual(MOVE_VIEWS);
+    expect(SHOTS.slice(-move() - farm() - house() - life() - sights(), -farm() - house() - life() - sights())).toEqual(MOVE_VIEWS);
+    expect(SHOTS.slice(-house() - life() - sights(), -life() - sights())).toEqual(HOUSE_VIEWS);
+    expect(SHOTS.slice(-life() - sights(), -sights())).toEqual([...LIFE_VIEWS]);
+    // life-cook's moment (dev/shots lifeCook): Tamsin at her board inside, chopping, in the morning.
+    const tp = workMoment(BENCH_SEED, 'tamsin', 'pound', 'cookhouse', { day: 1, phase: 'day', t: 200 }, 240, TASK_BEATS.pound[0]);
+    expect(tp).not.toBeNull();
+    const sim = new PeopleSim(BENCH_SEED);
+    sim.step(tp!, 0, { x: 1e6, z: 1e6 });
+    const tamsin = sim.poses.find((q) => q.id === 'tamsin')!, cook = BASE_PROPS.find((q) => q.id === 'cookhouse')!;
+    const board = toWorld(cook, BOARDS[1].x, BOARDS[1].z);
+    expect(roomAt(tamsin.x, tamsin.z)).toBe(WALKIN_HOUSES.findIndex((h) => h.id === 'cookhouse'));
+    expect(Math.hypot(tamsin.x - board.x, tamsin.z - board.z)).toBeLessThan(1.2);
     for (const v of MOVE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     const order = shotOrder(SHOTS), at = order.indexOf(MOVE_VIEWS[0]);
     expect(order.slice(at, at + move())).toEqual([...MOVE_VIEWS]);
@@ -2623,7 +2642,7 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
 
   test('the farm views (base detail part 5): after the movement views and before the sights, once each, before the ending\'s light; each eye out in the yard, the beds and stores put back', () => {
     expect(FARM_VIEWS).toEqual(['crops-ripe', 'crops-sown', 'crops-cut', 'goats', 'store-food']);
-    expect(SHOTS.slice(-farm() - house() - sights(), -house() - sights())).toEqual(FARM_VIEWS);
+    expect(SHOTS.slice(-farm() - house() - life() - sights(), -house() - life() - sights())).toEqual(FARM_VIEWS);
     for (const v of FARM_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     const order = shotOrder(SHOTS), at = order.indexOf(FARM_VIEWS[0]);
     expect(order.slice(at, at + farm())).toEqual([...FARM_VIEWS]);
@@ -2645,7 +2664,7 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     expect(food).toContain('Object.assign(stores, was)');
   });
 
-  test("held-cook's moment: Tamsin, the cook, at the box under her window on the cookhouse's front, a stroke of her hands on the sill landing; her tool there the ladle", () => {
+  test("held-cook's moment: Tamsin, the cook, at her pot on the hearth inside the cookhouse, a stroke of the ladle landing (part 6b)", () => {
     const at = HELD_AT['held-cook'];
     expect(CAST.find((c) => c.id === at.who)!.duty).toBe('cook');
     expect(at).toMatchObject({ who: 'tamsin', task: 'bench', place: 'cookhouse', from: { day: 1, phase: 'day' }, crouch: false });
@@ -2658,12 +2677,11 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     expect(p).toMatchObject({ onStage: true, gait: 'still', activity: 'work', task: 'bench', place: 'cookhouse' });
     const loop = TASK_SECONDS[workMotion(at.task, at.place)], into = ((p.since! % loop) + loop) % loop;
     expect(Math.abs(into - at.beat), `${into} s into the loop`).toBeLessThanOrEqual(0.125);
-    // At the cookhouse's front (its north face, toward the cross path), within its length, facing its wall.
-    expect(p.z).toBeLessThan(cookhouse.minZ);
-    expect(p.z).toBeGreaterThan(cookhouse.minZ - 1.2);
-    expect(p.x).toBeGreaterThan(cookhouse.minX);
-    expect(p.x).toBeLessThan(cookhouse.maxX);
-    expect(off(p.yaw - Math.PI)).toBeCloseTo(0, 6);
+    // Inside the cookhouse, by the pot, facing it (people/work kitchen).
+    const cook = BASE_PROPS.find((q) => q.id === 'cookhouse')!, pot = toWorld(cook, POT.x, POT.z);
+    expect(roomAt(p.x, p.z)).toBe(WALKIN_HOUSES.findIndex((h) => h.id === 'cookhouse'));
+    expect(Math.hypot(p.x - pot.x, p.z - pot.z)).toBeLessThan(1.6);
+    expect(off(p.yaw - Math.atan2(pot.x - p.x, -(pot.z - p.z)))).toBeCloseTo(0, 6);
     // The ladle at the bench (people/held): no model of it in the props file yet, so the view does not wait for it.
     expect(heldByPerson(p)).toBe('ladle');
     const text = source('dev/shots.ts');
@@ -2674,28 +2692,19 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     expect(held.indexOf('!held.holding')).toBeLessThan(held.indexOf('held.has(tool)'));
   });
 
-  test("held-cook's eye: on open ground beside her and a little behind, at a standing eye, her hands in the middle of the frame, the serving spot in it beyond her", () => {
+  test("held-cook's eye: inside the cookhouse beside her and a little behind, at a standing eye, her hands in the middle of the frame", () => {
     const at = HELD_AT['held-cook'];
     const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
     const eye = heldEye('held-cook', p);
     const dx = eye.x - p.x, dz = eye.z - p.z;
     expect(Math.hypot(dx, dz)).toBeCloseTo(2.2, 6);
-    expect(ahead(dx, dz, p.yaw)).toBeLessThan(0); // her front is the wall
-    expect(rightOf(dx, dz, p.yaw)).toBeLessThan(0); // her left: east, the serving spot (west) on her right, beyond her
+    expect(ahead(dx, dz, p.yaw)).toBeLessThan(0); // behind her: her front is the pot
     expect(inSolid(eye.x, eye.z)).toBe(false);
-    for (const prop of BASE_PROPS) {
-      const f = footprint(prop);
-      expect(eye.x >= f.minX && eye.x <= f.maxX && eye.z >= f.minZ && eye.z <= f.maxZ, prop.id).toBe(false);
-    }
+    expect(roomAt(eye.x, eye.z)).toBe(WALKIN_HOUSES.findIndex((h) => h.id === 'cookhouse'));
     const hands = { x: p.x + Math.sin(p.yaw) * at.reach, z: p.z - Math.cos(p.yaw) * at.reach };
     const seen = project(eye, ASPECT, hands.x, hands.z, at.hands)!;
     expect(Math.abs(seen.nx)).toBeLessThan(0.1);
     expect(Math.abs(seen.ny)).toBeLessThan(0.1);
-    const serve = stationSpot('serve', 1, BENCH_SEED, 0), there = project(eye, ASPECT, serve.x, serve.z, 0.9)!;
-    expect(there).not.toBeNull();
-    expect(Math.abs(there.nx)).toBeLessThan(0.9);
-    expect(Math.abs(there.ny)).toBeLessThan(0.9);
-    expect(there.depth).toBeGreaterThan(seen.depth + 5);
   });
 
   test('holdMove: each frame the page\'s own input with the walk laid over it (W, and Shift for a sprint); let go, the run\'s own poll again', async () => {

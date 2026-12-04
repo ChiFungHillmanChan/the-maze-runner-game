@@ -8,11 +8,13 @@ import { curtainsDrawn, fireLevel, flicker, lampLevel } from './pure/roomLight';
 import type { HouseDoors, Comer } from './doors';
 import type { HouseGlass } from './glass';
 import { HOUSES, LIGHTS_PER_HOUSE, interiorDay, type InteriorShared } from './interior';
+import { lifeOfBeds, lifeOfKitchen, type LifePose } from './life';
 import { ROOM_FORMS, lightsOf } from './rooms';
 
 // The walk-in houses' life each frame (base detail parts 6.3, 6.4, 6.6 and 6.8): which rooms are drawn (in the camera's
 // view and within 30 m on High, 20 m on Medium, 15 m on Low), their fires and lamps by the cycle's time (flickering), the
-// huts' curtains, the glass's glow by each room's light, the day's light inside from the sky, and the doors' swing. It
+// huts' curtains, the glass's glow by each room's light, the day's light inside from the sky, the doors' swing, and the
+// rooms' life (part 6b: render/base/life, the blankets over whoever lies in bed and the bell rope's hanging). It
 // writes numbers into uniforms and instance matrices it was given: nothing per frame is made.
 
 /** How far a room is drawn from the camera, by the graphics' detail (High far, Medium medium, Low near). */
@@ -33,6 +35,10 @@ export interface HouseFrame {
   /** Who may open a door: the first `n` of `comers`. */
   readonly comers: readonly Comer[];
   readonly n: number;
+  /** The people as the sim poses them: who lies in which bed, who pulls the bell rope, who chops (render/base/life). */
+  readonly people: readonly LifePose[];
+  /** Your meal's vegetables are on your board: past its first chop (game/duties). False by default. */
+  readonly yourBoard?: boolean;
 }
 
 const _frustum = new THREE.Frustum();
@@ -115,6 +121,8 @@ export class HouseLife implements Aware {
       lit[h] = 0.22 * this.lit[h] * (p.kind === 'hut' ? 1 - 0.5 * curtains : 1);
     }
     this.anyShown = any;
+    lifeOfBeds(f.people, this.shared.uLife.value);
+    lifeOfKitchen(f.people, f.cycle, f.yourBoard === true, this.shared.uLife.value);
     this.doors.step(f.dt, f.comers, f.n);
   }
 }

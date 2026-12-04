@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, BASE_SOLIDS, doorStep, frontOf, hasFront, type BaseBox } from '../core/baseLayout';
+import { BASE_PROPS, BASE_SOLIDS, WALKIN_HOUSES, doorStep, frontOf, hasFront, toWorld, type BaseBox } from '../core/baseLayout';
+import { ROOM_WAYS } from '../core/houseRooms';
 import { DIRS, SIDE_UNIT } from '../core/grid';
 import baked from './baked/walkGraph.json';
 import { PLACE_IDS, buildSpotTable, placeSpot, type PlaceId, type Spot } from './places';
@@ -114,8 +115,10 @@ function along(a: Pt, b: Pt): Pt[] {
 
 /**
  * The way nodes: out along each arm of the cross paths from the hatch, every STEP m to the gate (the node at the hatch
- * itself is inside the cage, so the four ring nodes stand in for it); the hatch ring; and each spur's centre line, from
- * its door step to where it meets the centre line of the cross path it faces.
+ * itself is inside the cage, so the four ring nodes stand in for it); the hatch ring; each spur's centre line, from
+ * its door step to where it meets the centre line of the cross path it faces; and inside each walk-in house (part 6b),
+ * one just inside its door, whose pair outside is the door step, and a few on its room's floor (core/houseRooms
+ * ROOM_WAYS), so people go in and out by the door.
  */
 function wayPoints(): Pt[] {
   const out: Pt[] = [];
@@ -129,6 +132,7 @@ function wayPoints(): Pt[] {
     const from = doorStep(p), f = frontOf(p);
     out.push(...along(from, f === 'N' || f === 'S' ? { x: from.x, z: HATCH.z } : { x: HATCH.x, z: from.z }));
   }
+  for (const h of WALKIN_HOUSES) for (const [x, z] of ROOM_WAYS[h.kind]) out.push(toWorld(h, x, z));
   return out;
 }
 

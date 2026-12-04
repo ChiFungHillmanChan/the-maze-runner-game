@@ -11,8 +11,11 @@ export const CYCLE_END = 825;
 /** Supper's end (people/mealTimes SUPPER_TO) and how long the fire is kept up after it. */
 export const SUPPER_END = 610;
 const AFTER_SUPPER = 40;
-/** How long after bed time a hut's lamp is put out. */
-export const HUT_LATE = 30;
+/**
+ * How long after bed time a hut's lamp is put out: once its people are all in bed (part 6b: people/routine's BED_BY,
+ * 100 s into the night, is 70 s after bed time), and a few seconds more.
+ */
+export const HUT_LATE = 76;
 /** How long a lamp or a fire takes to come up or die down, in seconds of the cycle. */
 const FADE = 6;
 /** The hearth's embers when it is not kept up: a glow, no blaze. */

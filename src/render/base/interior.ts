@@ -7,12 +7,15 @@ import type { Sky } from '../sky';
 // corners' shade baked into its colour) and the warm light of the room's fire and lamp (two per house, uniforms; the fire
 // flickers). No sun and no environment light reach in, so a room is never lit through its own roof. The light count never
 // changes: a lamp lit or out is a number. Each house's room is drawn only when shown (uShow, by the view and the distance:
-// render/base/houseLife), its vertices otherwise folded to a point off screen; a hut's curtains are drawn by uDrawn.
+// render/base/houseLife), its vertices otherwise folded to a point off screen; a hut's curtains are drawn by uDrawn; and
+// the things that come and go with the people's life (a sleeper's blanket, chopped vegetables) by uLife.
 
 /** The walk-in houses, as many as core/baseLayout WALKIN_HOUSES holds. */
 export const HOUSES = 11;
 /** Warm lights per house: slot 0 its fire (or its lamp, with no fire), slot 1 its lamp. */
 export const LIGHTS_PER_HOUSE = 2;
+/** The rooms' things that come and go with the people's life (render/base/life): each drawn while its uLife is 1. */
+export const LIFE_SLOTS = 28;
 
 /** The uniforms every interior material shares (one object: each material's uniforms point at the same values). */
 export interface InteriorShared {
@@ -26,6 +29,8 @@ export interface InteriorShared {
   readonly uShow: { value: number[] };
   /** Each house's curtains drawn (1) or open (0), or in between. */
   readonly uDrawn: { value: number[] };
+  /** Each life slot's thing drawn (1) or folded away (0): a vertex's aLife is its slot + 1, 0 for one always drawn. */
+  readonly uLife: { value: number[] };
 }
 
 export function interiorShared(): InteriorShared {
@@ -35,6 +40,7 @@ export function interiorShared(): InteriorShared {
     uWarm: { value: new THREE.Color(1.0, 0.62, 0.32) },
     uShow: { value: new Array<number>(HOUSES).fill(0) },
     uDrawn: { value: new Array<number>(HOUSES).fill(0) },
+    uLife: { value: new Array<number>(LIFE_SLOTS).fill(0) },
   };
 }
 
@@ -46,7 +52,9 @@ attribute float aDay;
 attribute float aGlow;
 attribute float aTex;
 attribute vec3 aPull;
+attribute float aLife;
 uniform float uShow[${HOUSES}];
+uniform float uLife[${LIFE_SLOTS}];
 uniform float uDrawn[${HOUSES}];
 uniform float uTile;
 varying vec2 vUv;
@@ -64,6 +72,7 @@ void main() {
   vec4 mvPosition = viewMatrix * w;
   gl_Position = projectionMatrix * mvPosition;
   if (uShow[h] < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  if (aLife > 0.5 && uLife[int(aLife - 0.5)] < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vUv = uv * uTile;
   vCol = color;
   vN = normalize(mat3(modelMatrix) * normal);

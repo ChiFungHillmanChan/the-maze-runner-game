@@ -10,7 +10,7 @@ import type { StrokeTask } from './work';
 // at the step's source and takes the tool's place in the hand while it is carried.
 
 /** A tool a hand holds at its work: one of the props file's ids (render/propsFile ToolId). */
-export type HeldId = 'hoe' | 'axe' | 'hammer' | 'ladle' | 'mortar' | 'bucket' | 'seedBag' | 'wateringCan' | 'sickle' | 'knife';
+export type HeldId = 'hoe' | 'axe' | 'hammer' | 'ladle' | 'mortar' | 'bucket' | 'seedBag' | 'wateringCan' | 'sickle' | 'knife' | 'bowl';
 /** A thing you carry: one of the props file's ids too. */
 export type CarriedId = 'bowl' | 'seedBag' | 'basket' | 'bucket' | 'wateringCan' | 'log' | 'resinPot';
 
@@ -42,17 +42,20 @@ const PLAYER: Readonly<Record<TaskId, readonly (HeldId | null)[]>> = Object.free
 
 /**
  * What a person's hand holds: the tool of the task their hands are at (tend at the fields a hoe, at the forest's edge an
- * axe; pound at the workshop or the pen a hammer; bench by its place, BENCH), standing at a step of their work, and
+ * axe; pound at the workshop or the pen a hammer, at the cookhouse a knife; bench by its place, BENCH), standing at a step of their work, and
  * nothing walking, at rest, or at anything but their work (asleep, away, eating, at the bell). It makes nothing: it is
- * read for every figure, every frame.
+ * read for every figure, every frame. Eating, standing still, they hold a bowl.
  */
 export function heldByPerson(pose: Pick<NpcPose, 'task' | 'place' | 'activity' | 'gait'>): HeldId | null {
+  // Eating, standing where they eat (the cookhouse's arc, the fire's seats), a bowl in hand (part 6b).
+  if (pose.activity === 'eat' && pose.gait === 'still') return 'bowl';
   if (pose.gait !== 'still' || pose.activity !== 'work') return null;
   switch (pose.task) {
     case 'tend':
       return pose.place === 'fields' ? 'hoe' : pose.place === 'forestEdge' ? 'axe' : null;
     case 'pound':
-      return pose.place === 'workshop' || pose.place === 'pen' ? 'hammer' : null;
+      // The cook chops at her board inside (part 6b): a knife's strokes are the fist's, coming down.
+      return pose.place === 'workshop' || pose.place === 'pen' ? 'hammer' : pose.place === 'cookhouse' ? 'knife' : null;
     case 'bench':
       return BENCH[pose.place] ?? null;
     default:

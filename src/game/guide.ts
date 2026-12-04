@@ -99,7 +99,7 @@ export interface DutyGuideView {
 export interface FreeView {
   /** The next meal still to eat today: on now (`in` 0) or `in` seconds away, at the serving table; null for none. */
   meal: { in: number; x: number; z: number } | null;
-  /** Someone lying hurt at the healer's, to bandage: their name and the healer's door; null for nobody. */
+  /** Someone lying hurt at the healer's, to bandage: their name and the healer's worktable; null for nobody. */
   hurt: { name: string; x: number; z: number } | null;
   /** People already met, about in the Yard, not yet talked to today. */
   untalked: number;
@@ -354,7 +354,7 @@ function freeTime(i: GuideInput): Guide {
     if (at && target === null) target = { x: at.x, z: at.z, label: at.label };
   };
   if (f.meal && f.meal.in <= 0) add(MEAL_NOW, { ...f.meal, label: 'serving table' });
-  if (f.hurt) add(`Bandage ${f.hurt.name} at the healer's`, { ...f.hurt, label: "healer's door" });
+  if (f.hurt) add(`Bandage ${f.hurt.name} at the healer's`, { ...f.hurt, label: "healer's worktable" });
   if (phase === 'dusk') add(FIRE_STEP);
   if (f.untalked > 0) add(`Talk to someone you haven't today (${f.untalked} left)`);
   if (f.meal && f.meal.in > 0 && f.meal.in <= MEAL_SOON) add(`Supper at the cookhouse in ${Math.max(1, Math.round(f.meal.in / 60))} min`);

@@ -68,14 +68,14 @@ const ROWS: readonly Row[] = [
   { name: 'Wren', body: 'OldClassy_Female', duty: 'hand', dutyLabel: "Farmer's hand", work: 'fields', workSlot: 1, hut: 'hut6', whisperer: true, trustStart: 10 },
   { name: 'Tove', body: 'Casual3_Female', duty: 'hand', dutyLabel: 'Undecided', work: 'cookhouse', hut: 'hut5', arrivesOn: 2, trustStart: 20 },
   { name: 'Arlo', body: 'Chef_Male', duty: 'hand', dutyLabel: "Herder's hand", work: 'pen', workSlot: 1, hut: 'hut5', arrivesOn: 34, trustStart: 20 },
-  // The six huts are full, so the builder sleeps at his bench.
-  { name: 'Hollis', body: 'OldClassy_Male', duty: 'builder', dutyLabel: 'Builder and mender', work: 'workshop', workSlot: 2, hut: 'workshop', trustStart: 10 },
+  // The six huts are full, so the builder sleeps in the workshop, on the cot in its back corner (part 6b).
+  { name: 'Hollis', body: 'OldClassy_Male', duty: 'builder', dutyLabel: 'Builder and mender', work: 'workshop', workSlot: 2, hut: 'workshopCot', trustStart: 10 },
 ];
 
 /** At the cookhouse and the campfire everyone has a slot of their own, their place in the cast, for meals, the fire and work. */
 const SHARED_PLACES: ReadonlySet<PlaceId> = new Set(['cookhouse', 'campfire']);
 
-/** Everyone, in order. Each hut sleeps three, in that order (Hollis, at the workshop, alone); elsewhere a work slot is 0 unless the row gives one. */
+/** Everyone, in order. Each hut sleeps three, in that order (Hollis, on the workshop's cot, alone); elsewhere a work slot is 0 unless the row gives one. */
 export const CAST: readonly NpcDef[] = Object.freeze(ROWS.map((r, i) => Object.freeze({
   ...r,
   id: r.name.toLowerCase() as NpcId,

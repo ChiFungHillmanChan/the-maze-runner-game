@@ -1932,7 +1932,10 @@ export class Game {
       k.x = q.x; k.z = q.z;
       k.dx = going ? Math.sin(q.yaw) : 0; k.dz = going ? -Math.cos(q.yaw) : 0;
     }
-    this.base.houses.update({ camera: this.view.camera, cycle: cycleSeconds(tp), seconds: this.windSeconds, dt, comers: c, n });
+    // Your meal's vegetables lie on your board from the first chop to the meal's end (render/base/life).
+    const run = this.duties.runner.run;
+    const yourBoard = run !== null && run.def.id === 'cook.meal' && (run.stepIndex > 1 || (run.stepIndex === 1 && run.progress > 0));
+    this.base.houses.update({ camera: this.view.camera, cycle: cycleSeconds(tp), seconds: this.windSeconds, dt, comers: c, n, people: poses, yourBoard });
   }
 
   private draw(dt: number, realDt: number, paused: boolean): void {

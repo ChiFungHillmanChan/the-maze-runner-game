@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, WALKIN_HOUSES, footprint, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
+import { BASE_PROPS, WALKIN_HOUSES, footprint, roomAt, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import { GLOW } from '../core/glow';
 import type { ViewSetting } from '../core/save';
@@ -30,6 +30,7 @@ import { placeSpot, type Spot } from '../people/places';
 import { PeopleSim } from '../people/sim';
 import { newPeople, setFlag, type PeopleState } from '../people/state';
 import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/tasks';
+import { segmentClear } from '../people/walkGraph';
 import type { PlaceId } from '../people/places';
 import { TASK_BEATS, TASK_SECONDS, workMotion, type Task } from '../people/work';
 import { EYE_LINE } from '../render/characters';
@@ -124,6 +125,7 @@ export type ShotName =
   | 'held-cook' | 'carry-you' | 'dust-run'
   | 'crops-ripe' | 'crops-sown' | 'crops-cut' | 'goats' | 'store-food'
   | 'house-day' | 'house-night' | 'house-bed' | 'room-hut' | 'room-hut-dusk' | 'room-cook' | 'room-workshop' | 'room-healer' | 'room-chart' | 'room-tower' | 'door-third'
+  | (typeof LIFE_VIEWS)[number]
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
@@ -469,9 +471,8 @@ export type HeldView = (typeof HELD_VIEWS)[number];
 
 /**
  * Part 4's movement in pictures (base detail part 4, Task 11's views), appended after HELD_VIEWS. held-cook is Tamsin,
- * the cook, at the box under her window on the cookhouse's front (her bench step, people/work cook), seen from her east
- * side with the front's west corner beyond her, where the serving spot is (people/duties `serve`): shot as the held
- * views are (heldView), in first person on any page. carry-you is you, in third person, walking west away from the
+ * the cook, at her pot on the hearth inside the cookhouse (her bench step, people/work kitchen, since part 6b), seen
+ * from beside her in the room: shot as the held views are (heldView), in first person on any page. carry-you is you, in third person, walking west away from the
  * serving spot with a meal's bowl hanging in your hand (CARRY_AT); dust-run is you sprinting south down the
  * north-south cross path, the dust your feet kick up on its dirt trailing behind you (DUST_AT). Those two are
  * third-person views (thirdOnly: skipped without ?view=third), each with the orbit held ahead of you to your right
@@ -500,6 +501,14 @@ export const FARM_VIEWS = ['crops-ripe', 'crops-sown', 'crops-cut', 'goats', 'st
 export const HOUSE_VIEWS = [
   'house-day', 'house-night', 'house-bed', 'room-hut', 'room-hut-dusk', 'room-cook', 'room-workshop', 'room-healer', 'room-chart', 'room-tower', 'door-third',
 ] as const satisfies readonly ShotName[];
+
+/**
+ * Base detail part 6b's people living in the houses: hut 1 at night with Rook, Pell and Kit asleep in their beds;
+ * inside the cookhouse as Tamsin cooks; Mara at her worktable; Hollis at his bench; and Kit by the rope in the bell
+ * tower's ground room. Each waits for the props file (the rooms' furniture) and for its people to be where the routine
+ * puts them. After the houses, before the sights.
+ */
+export const LIFE_VIEWS = ['life-sleep', 'life-cook', 'life-healer', 'life-workshop', 'life-bell'] as const;
 
 /** A view of someone at a step of their work, by HELD_AT: the held views, and the cook's. */
 export type WorkView = HeldView | 'held-cook';
@@ -536,6 +545,7 @@ export const SHOTS: readonly ShotName[] = [
   ...MOVE_VIEWS,
   ...FARM_VIEWS,
   ...HOUSE_VIEWS,
+  ...LIFE_VIEWS,
   ...SIGHT_VIEWS,
   ...BEYOND_VIEWS,
 ];
@@ -1980,14 +1990,12 @@ export interface HeldAt {
  * hoe's blade in the ground at the first beat of the stroke it is swung with (pound's, people/work workMotion), the eye
  * 2 m off, from his side (his front is the bed), on the middle of the haft between his hands and the blade.
  * held-ringer: Kit, the lookout, pulls the dusk bell's rope from dusk's first second (people/work ring), at the bottom
- * of a pull; the eye 3.2 m to her left along the tower's face (her front is the tower's door), its back to the low dusk
- * sun in the west, looking above her hands so the rope's first metres show.
- * held-cook: Tamsin, the cook, at work at the cookhouse all day; from the afternoon's start (as the farmer's), at the box
- * under her window, a stroke of her hands on the sill landing (bench's first beat). Her front is the cookhouse's wall, so
- * the eye stands 2.2 m out on her east side, a little behind her (the first turn on open ground), at a standing eye,
- * looking at her hands just over the sill: the front's west corner, the serving spot, beyond her. The cook's tools have
- * no models in the props file yet (the bench's ladle, the task's knife: Tripo makes them in a later task), so her hands
- * show empty for now; the view waits for the ladle only once the file holds it (heldView).
+ * of a pull, inside the tower's ground room by the rope (part 6b); the eye 1.3 m to her side inside the room (heldEye:
+ * the first turn clear in it), looking above her hands so the rope's lowest part shows.
+ * held-cook: Tamsin, the cook, at work in her kitchen all day (part 6b: people/work kitchen); from the afternoon's start
+ * (as the farmer's), at her pot on the hearth, a stroke of the ladle landing (bench's first beat). The eye stands 2.2 m
+ * off inside the cookhouse, beside her and a little behind (the first turn clear in the room), at a standing eye,
+ * looking at her hands over the pot. The view waits for the ladle once the props file holds it (heldView).
  */
 export const HELD_AT: Readonly<Record<WorkView, HeldAt>> = {
   'held-farmer': {
@@ -1996,11 +2004,11 @@ export const HELD_AT: Readonly<Record<WorkView, HeldAt>> = {
   },
   'held-ringer': {
     who: 'kit', task: 'ring', place: 'bellTower', from: { day: 1, phase: 'dusk', t: 0 }, span: 7, beat: TASK_BEATS.ring[0],
-    dist: 3.2, turns: [-Math.PI / 2, Math.PI / 2, -1.9, 1.9, -2.3, 2.3], crouch: false, reach: 0.3, hands: 1.3, look: 2.1,
+    dist: 1.3, turns: [Math.PI / 2, -Math.PI / 2, 2.0, -2.0, 2.4, -2.4, 1.2, -1.2], crouch: false, reach: 0.3, hands: 1.3, look: 1.9,
   },
   'held-cook': {
-    who: 'tamsin', task: 'bench', place: 'cookhouse', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 60, beat: TASK_BEATS.bench[0],
-    dist: 2.2, turns: [-1.9, -1.6, -2.2, 1.9, 1.6, 2.2], crouch: false, reach: 0.55, hands: 1.05, look: 1.15,
+    who: 'tamsin', task: 'bench', place: 'cookhouse', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 90, beat: TASK_BEATS.bench[0],
+    dist: 2.2, turns: [-1.9, -1.6, -2.2, 1.9, 1.6, 2.2, -2.6, 2.6], crouch: false, reach: 0.55, hands: 1.05, look: 1.15,
   },
 };
 
@@ -2031,9 +2039,12 @@ export function workMoment(seed: number, who: NpcId, task: Task, place: PlaceId,
 export function heldEye(name: WorkView, who: { x: number; z: number; yaw: number }): Eye {
   const at = HELD_AT[name], eyeY = at.crouch ? CONFIG.CROUCH.eye : CONFIG.PLAYER.eye;
   const hx = who.x + Math.sin(who.yaw) * at.reach, hz = who.z - Math.cos(who.yaw) * at.reach;
+  // Someone at work inside a walk-in house (part 6b) is seen from inside the same room, clear of its walls and things.
+  const room = roomAt(who.x, who.z);
+  const open = (x: number, z: number): boolean => (room < 0 ? openGround(x, z) : roomAt(x, z) === room && segmentClear(x, z, x, z));
   for (const turn of at.turns) {
     const a = who.yaw + turn, x = who.x + Math.sin(a) * at.dist, z = who.z - Math.cos(a) * at.dist;
-    if (!openGround(x, z)) continue;
+    if (!open(x, z)) continue;
     return { x, z, yaw: yawToward(x, z, hx, hz), pitch: Math.atan2(at.look - eyeY, Math.hypot(hx - x, hz - z)) };
   }
   throw new Error(`no open ground ${at.dist} m from ${at.who} for ${name}`);
@@ -4482,6 +4493,12 @@ function views(): Record<ShotName, View> {
     'room-chart': roomView('chartHouse', [4.0, 2.4], [-3.6, -0.3], -0.12, AFTERNOON_POINT),
     'room-tower': roomView('bellTower', [1.3, 1.35], [0.2, -1.1], 0.3, AFTERNOON_POINT),
     'door-third': thirdOnly(asked, doorThird),
+    // Part 6b's people in the houses (LIFE_VIEWS).
+    'life-sleep': lifeView('hut1', [0.75, 1.65], [-0.5, -0.9], -0.42, () => LIFE_SLEEP, ['rook', 'pell', 'kit']),
+    'life-cook': lifeView('cookhouse', [0.1, 1.5], [3.1, -1.4], -0.3, lifeCook, ['tamsin']),
+    'life-healer': lifeView('healer', [0.6, 2.2], [-2.4, -0.8], -0.22, () => LIFE_HEALER, ['mara']),
+    'life-workshop': lifeView('workshop', [4.2, 2.9], [-1.2, -1.2], -0.2, () => LIFE_WORKSHOP, ['hollis']),
+    'life-bell': lifeView('bellTower', [1.2, 1.4], [-0.3, -0.5], 0.05, () => LIFE_BELL, ['kit']),
   };
 }
 
@@ -4513,6 +4530,43 @@ const roomView = (id: string, from: readonly [number, number], to: readonly [num
   const p = propById(id), at = toWorld(p, from[0], from[1]), look = toWorld(p, to[0], to[1]);
   stand(game, at.x, at.z, yawToward(at.x, at.z, look.x, look.z), pitch);
   await until(() => game.houses.placeholders !== null, HELD_WAIT_MS, 'the props file never came in, so the rooms were never furnished');
+};
+
+// --- Part 6b's people in the houses (LIFE_VIEWS) ------------------------------------------------------------------
+
+/** At people/routine's BED_BY, 100 s into the night: everyone asleep, the hut's lamp not yet out (render/base/pure/roomLight HUT_LATE). */
+const LIFE_SLEEP: TimePoint = { day: DAY, phase: 'night', t: 100 };
+/** Mid-morning, everyone at their work: Mara's round at the healer's, Hollis's in the workshop. */
+const LIFE_HEALER: TimePoint = { day: DAY, phase: 'day', t: 250 };
+const LIFE_WORKSHOP: TimePoint = { day: DAY, phase: 'day', t: 255 };
+/** Dusk's second toll: Kit at the rope in the tower's ground room (people/work BELL_TOLLS). */
+const LIFE_BELL: TimePoint = { day: DAY, phase: 'dusk', t: 3 };
+
+/** The cook chopping at her board, mid-morning (people/work kitchen): her first knife stroke landing on a held clock. */
+const lifeCook = (seed: number): TimePoint => {
+  const tp = workMoment(seed, 'tamsin', 'pound', 'cookhouse', { day: DAY, phase: 'day', t: 200 }, 240, TASK_BEATS.pound[0]);
+  if (tp === null) throw new Error('Tamsin never chops at her board in the morning');
+  return tp;
+};
+
+/**
+ * Inside house `id` at the moment `when` gives for the run's seed, on a held clock (heldAt), as roomView stands you,
+ * once each of `who` is in that house's room where the routine puts them (core/baseLayout roomAt), so a picture never
+ * shows an empty room by mistake.
+ */
+const lifeView = (
+  id: string, from: readonly [number, number], to: readonly [number, number], pitch: number, when: (seed: number) => TimePoint, who: readonly NpcId[],
+): View => async (game) => {
+  const tp = when(game.seed);
+  return heldAt(tp, () => async (g) => {
+    await roomView(id, from, to, pitch, tp)(g);
+    const house = WALKIN_HOUSES.findIndex((h) => h.id === id);
+    await until(() => who.every((w) => {
+      const p = g.peopleSystem.poses.find((q) => q.id === w);
+      return p !== undefined && roomAt(p.x, p.z) === house;
+    }), HELD_WAIT_MS, `${who.join(', ')} not all in ${id}`);
+    await frames(PROGRAM_FRAMES);
+  })(game);
 };
 
 /**

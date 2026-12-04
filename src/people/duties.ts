@@ -1,4 +1,5 @@
 import { BASE_PROPS, TREES, doorStep, toWorld, type BaseProp } from '../core/baseLayout';
+import { BOARDS, POT } from '../core/houseRooms';
 import { rngFor } from '../core/rng';
 import type { NpcId } from './cast';
 import { placeSpot } from './places';
@@ -62,14 +63,14 @@ export function boardDuty(seed: number, day: number): DutyId | null {
 
 export type StationId =
   | 'bed1' | 'bed2' | 'bed3' | 'bed4' | 'board' | 'trough' | 'store' | 'hearth' | 'serve' | 'woodpile' | 'fellTree' | 'resin'
-  | 'herbBed' | 'healerDoor' | 'workbench' | 'repair' | 'penFeed' | 'penFence';
+  | 'herbBed' | 'healerDoor' | 'workbench' | 'repair' | 'penFeed' | 'penFence' | 'pantry' | 'chopTable';
 
 /** The stations that stand in one place for ever, as stationSpot lays them out: every one but the three that move. */
 export type FixedStation = Exclude<StationId, 'fellTree' | 'resin' | 'repair'>;
 
 export const FIXED_STATIONS: readonly FixedStation[] = [
   'bed1', 'bed2', 'bed3', 'bed4', 'board', 'trough', 'store', 'hearth', 'serve', 'woodpile',
-  'herbBed', 'healerDoor', 'workbench', 'penFeed', 'penFence',
+  'herbBed', 'healerDoor', 'workbench', 'penFeed', 'penFence', 'pantry', 'chopTable',
 ];
 
 type Pt = { x: number; z: number };
@@ -90,6 +91,29 @@ const FRONT_OUT = 1.2;
 const FEED_IN = 1.5;
 const FENCE_OFF = 1;
 
+/**
+ * The indoor stations (part 6b), in their house's frame (x along its front, z out of it; core/houseRooms): where you
+ * stand, and what you work at. The cookhouse's hearth by the pot, a step back from the slab; the pantry in its back-left
+ * corner by the barrels and baskets, where the crops from the store go; the chopping table's near board (BOARDS[0]); the
+ * healer's worktable from its front, the mortar on it; and the workshop's workbench on the back wall.
+ */
+const INDOOR = {
+  hearth: { house: 'cookhouse', at: { x: 3.2, z: 0.5 }, work: POT },
+  pantry: { house: 'cookhouse', at: { x: -4.0, z: -1.9 }, work: { x: -5.0, z: -2.9 } },
+  chopTable: { house: 'cookhouse', at: { x: BOARDS[0].x, z: -1.4 }, work: BOARDS[0] },
+  healerDoor: { house: 'healer', at: { x: -1.9, z: 0.45 }, work: { x: -2.1, z: -0.55 } },
+  workbench: { house: 'workshop', at: { x: -0.5, z: -2.62 }, work: { x: -0.5, z: -3.62 } },
+} as const satisfies Partial<Record<FixedStation, { house: string; at: Pt; work: Pt }>>;
+
+/** The indoor stations, each with the walk-in house it is in (core/baseLayout WALKIN_HOUSES): used only from inside it. */
+export const INDOOR_STATIONS: Readonly<Partial<Record<StationId, string>>> = Object.freeze(
+  Object.fromEntries(Object.entries(INDOOR).map(([k, v]) => [k, v.house])),
+);
+const inside = (id: keyof typeof INDOOR, which: 'at' | 'work'): Pt => {
+  const s = INDOOR[id];
+  return toWorld(prop(s.house), s[which].x, s[which].z);
+};
+
 function layOut(): Readonly<Record<FixedStation, Pt>> {
   const cook = prop('cookhouse'), pen = prop('pen'), healer = prop('healer'), workshop = prop('workshop');
   const board = prop('dutyBoard'), pile = prop('woodpile'), herbs = prop('herbBed');
@@ -101,15 +125,17 @@ function layOut(): Readonly<Record<FixedStation, Pt>> {
     bed1: bed(1), bed2: bed(2), bed3: bed(3), bed4: bed(4),
     board: toWorld(board, 0, board.d / 2 + FRONT_OUT),
     trough: doorStep(pen),
-    // The cookhouse's three: the hearth at the door step, the store off the east side wall (the side nearer the hatch,
-    // where the stores come in) and the serving spot at the other, west, front corner.
-    hearth: doorStep(cook),
+    // The cookhouse's: the hearth, the pantry and the chopping table inside (part 6b: INDOOR), the store off the east
+    // side wall (the side nearer the hatch, where the stores come in) and the serving spot at the other, west, front corner.
+    hearth: inside('hearth', 'at'),
+    pantry: inside('pantry', 'at'),
+    chopTable: inside('chopTable', 'at'),
     store: toWorld(cook, -(cook.w / 2 + STORE_OFF), 0),
     serve: toWorld(cook, cook.w / 2, cook.d / 2 + FRONT_OUT),
     woodpile: toWorld(pile, 0, pile.d / 2 + FRONT_OUT),
     herbBed: toWorld(herbs, 0, herbs.d / 2 - EDGE_IN),
-    healerDoor: doorStep(healer),
-    workbench: doorStep(workshop),
+    healerDoor: inside('healerDoor', 'at'),
+    workbench: inside('workbench', 'at'),
     penFeed: toWorld(pen, pen.w / 2 - FEED_IN, pen.d / 2 + FRONT_OUT),
     penFence: toWorld(pen, pen.w / 2 + FENCE_OFF, 0),
   };
@@ -130,13 +156,15 @@ function workOut(): Readonly<Record<FixedStation, Pt>> {
     bed1: mid('field1'), bed2: mid('field2'), bed3: mid('field3'), bed4: mid('field4'),
     board: front(prop('dutyBoard')),
     trough: front(pen),
-    hearth: front(cook),
+    hearth: inside('hearth', 'work'),
+    pantry: inside('pantry', 'work'),
+    chopTable: inside('chopTable', 'work'),
     store: toWorld(cook, -cook.w / 2, 0),
     serve: front(cook, cook.w / 2),
     woodpile: mid('woodpile'),
     herbBed: mid('herbBed'),
-    healerDoor: front(healer),
-    workbench: front(workshop),
+    healerDoor: inside('healerDoor', 'work'),
+    workbench: inside('workbench', 'work'),
     penFeed: front(pen, pen.w / 2 - FEED_IN),
     penFence: toWorld(pen, pen.w / 2, 0),
   };

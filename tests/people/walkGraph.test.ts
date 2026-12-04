@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { BASE_PROPS, BASE_SOLIDS, SPAWN, TREES, doorStep, footprint, toWorld, type BaseBox, type BaseProp } from '../../src/core/baseLayout';
+import { BASE_PROPS, BASE_SOLIDS, SPAWN, TREES, WALKIN_HOUSES, doorStep, footprint, roomAt, toWorld, type BaseBox, type BaseProp } from '../../src/core/baseLayout';
+import { roomItems } from '../../src/core/houseRooms';
 import { DIRS, SIDE_UNIT, edgeOfSide, worldToCell, type Dir } from '../../src/core/grid';
 import { generateBaseMaze } from '../../src/core/mazeGen';
 import { isYard } from '../../src/core/sectors';
@@ -26,10 +27,10 @@ const SLOTS: Slot[] = PLACES.flatMap((place) =>
   Array.from({ length: PLACE_SLOTS[place] }, (_, slot) => ({ place, slot, spot: placeSpot(place, slot) })));
 const slotsOf = (place: PlaceId) => SLOTS.filter((s) => s.place === place).map((s) => s.spot);
 
-/** The pinned hash of the built graph (see its test). */
-const PINNED = 3689062292;
-/** The pinned hash of the routes (see its test). */
-const PINNED_ROUTES = 512558868;
+/** The pinned hash of the built graph (see its test). Part 6b: nodes inside every walk-in house, and the places by the beds. */
+const PINNED = 323244934;
+/** The pinned hash of the routes (see its test). Part 6b: the beds' places, and the bell tower's slot inside by the rope. */
+const PINNED_ROUTES = 955804800;
 
 const prop = (id: string): BaseProp => BASE_PROPS.find((p) => p.id === id)!;
 const CAGE = BASE_PROPS.find((p) => p.kind === 'cage')!;
@@ -104,6 +105,7 @@ describe('places (spec §6)', () => {
       gateN: 2, gateE: 2, gateS: 2, gateW: 2, outN: 2, outE: 2, outS: 2, outW: 2,
       chartHouse: 3, bellTower: 1, healer: 3, workshop: 4, pen: 3, fields: 4, forestEdge: 3, cage: 3,
       meetForest: 3, meetWorkshop: 3, meetCrops: 3,
+      hut1Beds: 3, hut2Beds: 3, hut3Beds: 3, hut4Beds: 3, hut5Beds: 3, hut6Beds: 3, workshopCot: 1, healerCots: 2,
     });
     for (const place of PLACES) {
       for (const bad of [-1, PLACE_SLOTS[place], 0.5, NaN]) expect(() => placeSpot(place, bad)).toThrow();
@@ -169,8 +171,25 @@ describe('places (spec §6)', () => {
         expect(forward(s).x * ux + forward(s).z * uz).toBeGreaterThan(0.999);
       }
     }
-    const bell = prop('bellTower');
-    expect(dist(placeSpot('bellTower', 0), doorStep(bell))).toBeLessThan(EPS);
+    // The bell tower's one: in its ground room (part 6b), half a metre from the rope's foot, facing it.
+    const bell = prop('bellTower'), rope = roomItems('bellTower', 'bellTower').find((i) => i.spot === 'rope')!;
+    const ropeAt = toWorld(bell, rope.x, rope.z), ringer = placeSpot('bellTower', 0);
+    expect(roomAt(ringer.x, ringer.z)).toBe(WALKIN_HOUSES.indexOf(bell as (typeof WALKIN_HOUSES)[number]));
+    expect(dist(ringer, ropeAt)).toBeCloseTo(0.5, 9);
+    expect(facing(ringer, ropeAt)).toBeGreaterThan(0.999);
+    // Beside each bed (part 6b): in its house's room, facing the bed, within a metre and a half of its middle.
+    for (const [place, id, spots] of [
+      ...['hut1', 'hut2', 'hut3', 'hut4', 'hut5', 'hut6'].map((h) => [`${h}Beds`, h, ['bed.0', 'bed.1', 'bed.2']] as const),
+      ['workshopCot', 'workshop', ['cot.hollis']] as const, ['healerCots', 'healer', ['cot.0', 'cot.1']] as const,
+    ]) {
+      const p = prop(id), items = roomItems(id, (p as (typeof WALKIN_HOUSES)[number]).kind);
+      slotsOf(place as PlaceId).forEach((s, k) => {
+        const bed = items.find((i) => i.spot === spots[k])!, mid = toWorld(p, bed.x, bed.z);
+        expect(roomAt(s.x, s.z), `${place} ${k}`).toBe(WALKIN_HOUSES.indexOf(p as (typeof WALKIN_HOUSES)[number]));
+        expect(dist(s, mid), `${place} ${k}`).toBeLessThan(1.5);
+        expect(facing(s, mid), `${place} ${k}`).toBeGreaterThan(0.9);
+      });
+    }
     // Where a door step will hold a duty station, no one stands within 2.5 m of it (Review Focus 5).
     for (const id of ['cookhouse', 'healer', 'workshop', 'pen'] as const) {
       for (const s of slotsOf(id)) expect(dist(s, doorStep(prop(id)))).toBeGreaterThanOrEqual(2.5);

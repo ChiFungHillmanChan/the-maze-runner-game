@@ -4,7 +4,7 @@ import { rngFor } from '../core/rng';
 import { CAST, castIndex, type NpcDef, type NpcId } from './cast';
 import { FLYING_END, FLYING_START, RUN_FROM, ownPace, paceFor, strideAt, topPace, walkSeconds, type Stride } from './gait';
 import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from './mealTimes';
-import { MEETING_PLACES, sharedSpot, type PlaceId } from './places';
+import { MEETING_PLACES, bedOf, lieSpot, sharedSpot, type PlaceId } from './places';
 import { routeBetween } from './walkGraph';
 import { jobFor, layOut, momentAt, type Job, type Moment, type Task, type Timeline } from './work';
 import { wreckDay } from './wrecks';
@@ -55,7 +55,12 @@ export interface NpcPose {
   activity: Activity;
   /** The current stop's place, whether they are there yet or on the way (or about it, on its job's round). */
   place: PlaceId;
+  /** On stage: seen, met and talked to. Asleep in bed (`asleep`) they are not, though their figure is drawn there. */
   onStage: boolean;
+  /** Lying in their bed asleep (part 6b): off stage, nobody talks to them, but drawn lying there under the blanket. */
+  asleep?: true;
+  /** Metres their feet are up off the ground: on a bed's mattress, asleep or hurt (part 6b). None on the ground. */
+  lift?: number;
   /** What their hands are at, standing at a step of their job (people/work); not there on the way or at no job. */
   task?: Task;
   /**
@@ -109,7 +114,7 @@ interface Draft extends Stop {
 
 /** `def`'s stops on `day`, before jitter. A newcomer's are planned every day; whether they are there is people/lives absentAt's. */
 function drafts(def: NpcDef, day: number, seed: number, home: boolean): Draft[] {
-  const me = castIndex(def.id);
+  const me = castIndex(def.id), bed = bedOf(def.hut, def.hutSlot);
   const out: Draft[] = [];
   const stop = (from: number, place: PlaceId, slot: number, activity: Activity, fixed = false) =>
     out.push({ from, place, slot, activity, fixed });
@@ -140,11 +145,11 @@ function drafts(def: NpcDef, day: number, seed: number, home: boolean): Draft[] 
     stop(AT.watch, def.work, def.workSlot, 'watch', true);
     stop(AT.ring, def.work, def.workSlot, 'ring', true);
     stop(AT.lookoutFire, 'campfire', me, 'fire', true);
-    stop(AT.lookoutBed, def.hut, def.hutSlot, 'sleep', true);
+    stop(AT.lookoutBed, bed.place, bed.slot, 'sleep', true);
   } else {
     stop(AT.supper, 'cookhouse', me, 'eat');
     stop(AT.fire, 'campfire', me, 'fire');
-    stop(AT.bed, def.hut, def.hutSlot, 'sleep');
+    stop(AT.bed, bed.place, bed.slot, 'sleep');
   }
   stop(AT.wake, def.hut, def.hutSlot, 'idle', true);
   return out;
@@ -220,8 +225,8 @@ export function plannedStops(def: NpcDef, day: number, seed: number, home = fals
   }));
 }
 
-/** Where the hurt lie at the healer's: its second slot, Mara at work at its first. */
-const HURT_SLOT = 1;
+/** Where the hurt lie at the healer's (part 6b): the second of its cots, the one at the room's end. */
+const HURT_AT: { readonly place: PlaceId; readonly slot: number } = { place: 'healerCots', slot: 1 };
 
 /**
  * Who is hurt on `day` of world `seed`, or null: on every third day from day 2 (day % 3 === 2), one person picked by
@@ -251,7 +256,7 @@ export function stopsFor(def: NpcDef, day: number, seed: number, home = false): 
     if (hurtToday(seed, day) !== def.id || first < 0) return [...plan];
     let end = first;
     while (end < plan.length && plan[end].activity === 'work') end++;
-    return [...plan.slice(0, first), { from: plan[first].from, place: 'healer', slot: HURT_SLOT, activity: 'hurt' }, ...plan.slice(end)];
+    return [...plan.slice(0, first), { from: plan[first].from, place: HURT_AT.place, slot: HURT_AT.slot, activity: 'hurt' }, ...plan.slice(end)];
   }));
 }
 
@@ -263,14 +268,24 @@ export function meetingPlace(seed: number, day: number): PlaceId {
 type Pt = { readonly x: number; readonly z: number };
 type At = { place: PlaceId; slot: number; activity: Activity };
 
-/** Asleep in their hut and out past the gate are off stage, once there. */
+/** Asleep in their bed and out past the gate are off stage, once there. */
 const OFF_STAGE: ReadonlySet<Activity> = new Set(['sleep', 'away']);
 
 /**
- * Standing at a stop's slot, facing the way it faces; the hurt face the other way, out from the place, since they lie
- * along the way they face (render/characters 'lie') and the slot faces the building.
+ * Standing at a stop's slot, facing the way it faces. Asleep or hurt at a slot beside a bed (part 6b: places lieSpot),
+ * they lie on it instead, feet at its foot and up on its mattress, facing the pillow (render/characters 'lie' ends a
+ * body's length forward); asleep, off stage but drawn. The hurt anywhere else face the other way, out from the place,
+ * since they lie along the way they face and the slot faces the building.
  */
 function standing(id: NpcId, at: At, onStage = !OFF_STAGE.has(at.activity)): NpcPose {
+  if (at.activity === 'sleep' || at.activity === 'hurt') {
+    const l = lieSpot(at.place, at.slot);
+    if (l !== null) {
+      const pose: NpcPose = { id, x: l.x, z: l.z, yaw: l.yaw, gait: 'still', speed: 0, activity: at.activity, place: at.place, onStage, lift: l.y };
+      if (at.activity === 'sleep') pose.asleep = true;
+      return pose;
+    }
+  }
   const s = sharedSpot(at.place, at.slot);
   const yaw = at.activity === 'hurt' ? s.yaw + (s.yaw > 0 ? -Math.PI : Math.PI) : s.yaw;
   return { id, x: s.x, z: s.z, yaw, gait: 'still', speed: 0, activity: at.activity, place: at.place, onStage };

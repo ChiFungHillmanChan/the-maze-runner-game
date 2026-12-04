@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BASE_PROPS, toWorld } from '../core/baseLayout';
+import { roomItems } from '../core/houseRooms';
 import { heldByPerson, heldByPlayer } from '../people/held';
 import type { TaskId } from '../people/tasks';
 import { makeAware } from './gfx/aware';
@@ -131,15 +132,15 @@ export function gripMatrix(e: PropEntry, out: THREE.Matrix4): THREE.Matrix4 {
 }
 
 /**
- * Where the bell rope comes from, in world metres: over the bell tower's door, at the belfry's floor (9.9 m, where its
- * stone shaft and cornice end: render/base/houses bellTower), just out past the cornice (the wall's face is the tower's
- * half depth less 0.1 m, the cornice stands 0.2 m proud of it, and the rope 3 cm clear). The ringer stands at the door
- * step, 1.2 m out from the wall, so the rope comes down the tower's face to her, slanting out, clear of the wall.
+ * Where the bell rope comes from, in world metres: the hole in the bell tower's ground-room ceiling it hangs through
+ * (core/houseRooms: the rope's own top, TOWER_CEILING up). The ringer stands inside by it (people/places byRope, half a
+ * metre off), so it comes down to her fists near straight, a little slanted.
  */
 export const BELL_ROPE: Readonly<{ x: number; y: number; z: number }> = (() => {
   const tower = BASE_PROPS.find((p) => p.kind === 'bellTower')!;
-  const at = toWorld(tower, 0, tower.d / 2 - 0.1 + 0.2 + 0.03);
-  return Object.freeze({ x: at.x, y: 9.9, z: at.z });
+  const rope = roomItems(tower.id, 'bellTower').find((i) => i.spot === 'rope')!;
+  const at = toWorld(tower, rope.x, rope.z);
+  return Object.freeze({ x: at.x, y: rope.y + rope.size[2], z: at.z });
 })();
 
 /** The bell rope's radius (m): a hand's grip of hemp. */

@@ -1,9 +1,11 @@
 import { CONFIG } from '../config';
+import { roomAt } from '../core/baseLayout';
 import type { ClockEvent } from '../core/clock';
 import type { NpcId } from './cast';
 import { finishFarmTask } from './crops';
 import { DUTY_WITH, FELL_ORDER, stationSpot, type DutyId, type StationId } from './duties';
 import { perkGives } from './perks';
+import { wayBetween } from './walkGraph';
 import { MAX_STORE, applyTrust, setFlag, type Bed, type PeopleState, type Stores, type TrustChange } from './state';
 
 // The mini-tasks (spec §6.5; rulings C13): a duty is a few tasks, each a few steps of tactile work, counted against the
@@ -80,14 +82,17 @@ export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.freeze({
     step('carry', 2, 'workbench', 'Take resin', 'Take up the resin', 'resin'),
   ], {}, { resin: 1 }, 'resin'),
   'cook.meal': def('cook.meal', 'cook', [
-    step('carry', 1, 'hearth', 'Fetch crops', 'Fetch the crops from the store', 'store'),
-    step('tap', 24, 'hearth', 'Chop', 'Chop the vegetables'),
+    // Part 6b: the crops go from the store to the pantry and are chopped at the chopping table, inside; the pot is on the
+    // hearth inside. The same four steps, counts, needs and gives.
+    step('carry', 1, 'pantry', 'Fetch crops', 'Fetch the crops from the store', 'store'),
+    step('tap', 24, 'chopTable', 'Chop', 'Chop the vegetables'),
     step('carry', 2, 'hearth', 'Fetch water', 'Fetch water from the trough', 'trough'),
     step('hold', 6, 'hearth', 'Stir', 'Hold to stir the pot'),
   ], { crops: 2 }, { meals: 4 }, 'hearth'),
   'heal.herbs': def('heal.herbs', 'healer', [
     step('hold', 32, 'herbBed', 'Pick', 'Hold to pick the herbs'),
-    step('carry', 6, 'healerDoor', 'Take herbs', 'Take up the herbs', 'herbBed'),
+    // Four loads, not six (part 6b): the worktable is inside now, through the front door from the herb bed behind.
+    step('carry', 4, 'healerDoor', 'Take herbs', 'Take up the herbs', 'herbBed'),
   ], {}, { herbs: 3 }, 'herbBed'),
   'heal.bandage': def('heal.bandage', 'healer', [
     step('rhythm', 100, 'healerDoor', 'Grind', 'Grind the herbs to the beat'),
@@ -110,6 +115,20 @@ export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.freeze({
   ], { logs: 1 }, {}, 'penFence'),
 });
 
+/**
+ * The metres walked from `a` to `b`: with either inside a walk-in house (core/baseLayout roomAt), the walk graph's way
+ * through the door (part 6b), else the straight line, as the tasks were tuned on (the yard's ways go round the fields'
+ * beds, which a player crosses).
+ */
+function wayLength(a: { x: number; z: number }, b: { x: number; z: number }): number {
+  const indoors = roomAt(a.x, a.z) >= 0 || roomAt(b.x, b.z) >= 0;
+  const way = !indoors || (a.x === b.x && a.z === b.z) ? null : wayBetween(a, b);
+  if (!way) return Math.hypot(a.x - b.x, a.z - b.z);
+  let m = 0;
+  for (let i = 1; i < way.length; i++) m += Math.hypot(way[i].x - way[i - 1].x, way[i].z - way[i - 1].z);
+  return m;
+}
+
 /** A step's count at `scale` (Ewan's sharp tools make it less): never below one. Shared by TaskRun and minSeconds. */
 const scaled = (count: number, scale: number): number => Math.max(1, Math.round(count * scale));
 
@@ -130,13 +149,14 @@ export interface TaskWhere {
 /**
  * The shortest the task can take at `scale` on bed `bed`, with its moving stations where `where` puts them (day 1 of
  * seed 1 with nothing felled, unless it says): a count of hold is hold + holdRest s (held on, one count after another), of tap
- * 0.25 s, of rhythm one beat, of carry twice the straight-line distance at `walkFor` m/s; and the walk from the start
- * to the first station.
+ * 0.25 s, of rhythm one beat, of carry twice the walk between its two stations at `walkFor` m/s; and the walk from the
+ * start to the first station. A walk to or from a station indoors is the walk graph's way through the door (people/
+ * walkGraph wayBetween, part 6b); every other the straight line (wayLength).
  */
 export function minSeconds(d: TaskDef, scale = 1, bed = 1, where: TaskWhere = {}): number {
   const { day = 1, seed = 1, felled = 0 } = where;
   const spot = (at: StepAt) => stationSpot(resolve(at, bed), day, seed, felled);
-  const walk = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z) / D.walkFor;
+  const walk = (a: { x: number; z: number }, b: { x: number; z: number }) => wayLength(a, b) / D.walkFor;
   const first = d.steps[0];
   let total = walk(spot(d.start), spot(first.gesture === 'carry' ? first.from! : first.at));
   for (const s of d.steps) {

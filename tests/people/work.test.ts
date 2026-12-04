@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { BASE_PROPS, BASE_SOLIDS, TREES, footprint, type BaseBox } from '../../src/core/baseLayout';
+import { BASE_PROPS, BASE_SOLIDS, TREES, WALKIN_HOUSES, footprint, roomAt, type BaseBox } from '../../src/core/baseLayout';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { CAST, type NpcDef } from '../../src/people/cast';
 import { DUTY_WITH, FIXED_STATIONS, REPAIRS, RESIN_TREES, stationSpot, type StationId } from '../../src/people/duties';
@@ -63,6 +63,24 @@ const NEWCOMER: Pt[] = [
 ];
 
 describe('the jobs', () => {
+  test('the cook, the healer and the mender work inside, in through the door from their slots (part 6b)', () => {
+    for (const [id, place, house] of [['tamsin', 'cookhouse', 'cookhouse'], ['mara', 'healer', 'healer'], ['hollis', 'workshop', 'workshop']] as const) {
+      const job = jobOf(id, place), room = WALKIN_HOUSES.findIndex((h) => h.id === house);
+      expect(roomAt(job.slot.x, job.slot.z), `${id}'s slot`).toBe(-1);
+      for (const round of job.rounds) {
+        for (const st of round.stations) expect(roomAt(st.x, st.z), `${id}'s step`).toBe(room);
+        // Every walk clear of the walls and the furniture: in and out by the door.
+        for (const leg of legsOf(round)) for (let i = 1; i < leg.points.length; i++) {
+          const a = leg.points[i - 1], b = leg.points[i];
+          expect(segmentClear(a.x, a.z, b.x, b.z), `${id}'s walk`).toBe(true);
+        }
+      }
+    }
+    // The cook's hands at her pot and her table hold the ladle; at her board, the knife (people/held).
+    const tamsin = jobOf('tamsin', 'cookhouse').rounds[0].stations.map((st) => st.task);
+    expect(tamsin).toEqual(['gather', 'pound', 'bench', 'bench']);
+  });
+
   test('everyone with a duty in the base has a job at their work, and nobody else is given one', () => {
     const has = (id: string, place: PlaceId) => JOBS.some((j) => j.def.id === id && j.stop.place === place && j.stop.activity === 'work');
     for (const [id, place] of [
