@@ -759,14 +759,15 @@ export class Game {
       // it; it is held before it joins, so a compile that throws leaves it held (the throw is the listener's, and logged),
       // and nothing shows that no compile built. The renderer uploads the atlas at the arrival, not at a tool's first frame.
       this.heldThings = new HeldThings(this.peopleSystem.view, this.you, this.duties, this.view.renderer);
-      // The session's listener list holds the run only weakly (Game.propsTo): a run that is never disposed (a test's, a
-      // failed start's) is not kept alive by the props file it waited for.
-      this.dropProps = onProps(Game.propsTo(new WeakRef(this)));
       const life = (this.life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
         inBase: (id) => this.cast.inBase(id), // beta 15a: the wreck's toast names Ewan, a Husk
       }));
+      // The session's listener list holds the run only weakly (Game.propsTo): a run that is never disposed (a test's, a
+      // failed start's) is not kept alive by the props file it waited for. After the beds (duties) and the food (life),
+      // which take their models from it too: a file already in calls back at once.
+      this.dropProps = onProps(Game.propsTo(new WeakRef(this)));
       // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
       const runnerSys = (this.runnerSystem = new RunnerSystem({
         seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
@@ -1203,11 +1204,20 @@ export class Game {
     return (props, atlas) => run.deref()?.propsArrived(props, atlas);
   }
 
-  /** The props file is in (onProps): the tools in hand are built on it, held until the compile it asks for has run. */
+  /**
+   * The props file is in (onProps): the fields' crops and the food swap their placeholders for the models it holds
+   * (base detail part 5), and the tools in hand are built on it, held until the compile it asks for has run. The one
+   * compile builds the programs of all of it.
+   */
   private propsArrived(props: Props, atlas: PropsAtlas): void {
     // The rooms' things: the file's models where it has them, else their code-built placeholders (render/base/houseView).
     this.base.houses.furnish(props.geometry, atlas.material);
-    if (!this.heldThings.arrive(props, atlas)) return;
+    this.duties.beds.useProps(props, atlas);
+    this.life.food.useProps(props, atlas);
+    if (!this.heldThings.arrive(props, atlas)) {
+      void this.compileAll(); // the crops' and the food's models, if any came
+      return;
+    }
     let compiled!: (done: PromiseLike<unknown>) => void;
     this.heldThings.holdUntil(new Promise<unknown>((settle) => (compiled = settle)));
     this.view.scene.add(this.heldThings.root);
