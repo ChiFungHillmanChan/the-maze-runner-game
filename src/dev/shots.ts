@@ -122,6 +122,7 @@ export type ShotName =
   | 'board-near' | 'board-far' | 'chart-map'
   | 'held-farmer' | 'held-ringer'
   | 'held-cook' | 'carry-you' | 'dust-run'
+  | 'crops-ripe' | 'crops-sown' | 'crops-cut' | 'goats' | 'store-food'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
@@ -478,6 +479,17 @@ export type HeldView = (typeof HELD_VIEWS)[number];
  * view is (shotOrder).
  */
 export const MOVE_VIEWS = ['held-cook', 'carry-you', 'dust-run'] as const satisfies readonly ShotName[];
+/**
+ * Part 5's farm in pictures (base detail part 5), appended after MOVE_VIEWS, before the beta's sights: each by day 1's
+ * afternoon, from a standing eye. crops-ripe, crops-sown and crops-cut are the four fields at once, every bed ripe, sown
+ * or harvested (bare and cut: its stubble), from the track between the pen and the fields, field1's wheat and field2's
+ * cabbages near, field3's beans and field4's squash beyond; goats is the pen from outside its fence, the goats walking,
+ * grazing and idle about it; store-food is the cookhouse's east end with the store's baskets of the harvest against its
+ * wall (the stores' crops, up to 8) and the serving table's bowls at its front corner beyond (the stores' meals, up to 6),
+ * the stores set full. Each puts what it set back after.
+ */
+export const FARM_VIEWS = ['crops-ripe', 'crops-sown', 'crops-cut', 'goats', 'store-food'] as const satisfies readonly ShotName[];
+
 /** A view of someone at a step of their work, by HELD_AT: the held views, and the cook's. */
 export type WorkView = HeldView | 'held-cook';
 
@@ -511,6 +523,7 @@ export const SHOTS: readonly ShotName[] = [
   ...BOARD_VIEWS,
   ...HELD_VIEWS,
   ...MOVE_VIEWS,
+  ...FARM_VIEWS,
   ...SIGHT_VIEWS,
   ...BEYOND_VIEWS,
 ];
@@ -2025,6 +2038,57 @@ const fieldsAs = (stage: 'sown' | 'ripe'): View => async (game) => {
   for (const b of game.people.beds) b.stage = stage;
   return async () => {
     for (const b of game.people.beds) b.stage = 'bare';
+  };
+};
+
+// --- Part 5's farm (FARM_VIEWS) ------------------------------------------------------------------------------------
+
+/** The crops' eye: on the track between the pen and the fields, looking north-west over field1's wheat and field2's cabbages to field3 and field4. */
+export const CROPS_AT = { x: 36.5, z: -24.4, toX: 31, toZ: -36, pitch: -0.3 };
+/** The goats' eye: outside the pen's north fence, looking south into it. */
+export const GOATS_AT = { x: 36, z: -22.6, toX: 37.5, toZ: -16, pitch: -0.32 };
+/** The store's eye: north-east of the cookhouse, close on its east end and the store's baskets at its foot (the serving table is round at its front's west corner, out of this view). */
+export const FOOD_AT = { x: -10.8, z: 11.4, toX: -14.2, toZ: 16, pitch: -0.32 };
+
+/**
+ * Every bed `look`: ripe, sown, or harvested (bare, its stubble standing: Bed.cut), from CROPS_AT. The beds are put
+ * back as they were after.
+ */
+const cropsAs = (look: 'ripe' | 'sown' | 'cut'): View => async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  const beds = game.people.beds, was = beds.map((b) => ({ ...b }));
+  for (const b of beds) {
+    b.stage = look === 'cut' ? 'bare' : look;
+    if (look === 'cut') b.cut = true;
+    else delete b.cut;
+  }
+  stand(game, CROPS_AT.x, CROPS_AT.z, yawToward(CROPS_AT.x, CROPS_AT.z, CROPS_AT.toX, CROPS_AT.toZ), CROPS_AT.pitch);
+  await frames(PROGRAM_FRAMES);
+  return async () => {
+    beds.forEach((b, i) => {
+      delete b.cut;
+      Object.assign(b, was[i]);
+    });
+  };
+};
+
+/** goats: the pen from GOATS_AT by afternoon, the goats about it. */
+const goatsView: View = async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  stand(game, GOATS_AT.x, GOATS_AT.z, yawToward(GOATS_AT.x, GOATS_AT.z, GOATS_AT.toX, GOATS_AT.toZ), GOATS_AT.pitch);
+  await frames(PROGRAM_FRAMES);
+};
+
+/** store-food: the stores full of crops and meals (eight baskets at the store, six bowls on the serving table), from FOOD_AT, on the baskets; put back after. */
+const storeFood: View = async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  const stores = game.people.stores, was = { crops: stores.crops, meals: stores.meals };
+  stores.crops = 8;
+  stores.meals = 6;
+  stand(game, FOOD_AT.x, FOOD_AT.z, yawToward(FOOD_AT.x, FOOD_AT.z, FOOD_AT.toX, FOOD_AT.toZ), FOOD_AT.pitch);
+  await frames(PROGRAM_FRAMES);
+  return async () => {
+    Object.assign(stores, was);
   };
 };
 
@@ -4388,6 +4452,12 @@ function views(): Record<ShotName, View> {
     'held-cook': heldView('held-cook'),
     'carry-you': thirdOnly(asked, carryYou),
     'dust-run': thirdOnly(asked, dustRun),
+    // Part 5's farm (FARM_VIEWS): the fields at each stage, the goats, the store's baskets and the serving table's bowls.
+    'crops-ripe': cropsAs('ripe'),
+    'crops-sown': cropsAs('sown'),
+    'crops-cut': cropsAs('cut'),
+    goats: goatsView,
+    'store-food': storeFood,
   };
 }
 
