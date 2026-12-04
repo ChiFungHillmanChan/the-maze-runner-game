@@ -1,3 +1,4 @@
+import { LANGS, LANG_NAMES, onLangChange } from '../i18n';
 import { CONFIG } from '../config';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
@@ -843,6 +844,27 @@ export class SettingsPanel extends Layer {
     const instantRow = el(doc, 'label', 'menu-setting', S18V['settings.instant']);
     instantRow.append(instant);
     panes.game.append(instantRow);
+    // The language, first in the Game tab: each choice in its own words (translate="no"), the one on lit.
+    const langs = el(doc, 'div', 'gfx-seg menu-lang');
+    langs.setAttribute('role', 'group');
+    langs.setAttribute('aria-label', 'Language');
+    const langButtons = LANGS.map((l) => {
+      const b = button(doc, LANG_NAMES[l], () => {
+        settings.language = l;
+        for (const o of langButtons) o.b.setAttribute('aria-pressed', String(o.l === l));
+        onChange(settings);
+      }, '');
+      b.setAttribute('translate', 'no');
+      b.lang = l;
+      langs.append(b);
+      return { l, b };
+    });
+    this.sync.push(() => {
+      for (const o of langButtons) o.b.setAttribute('aria-pressed', String(o.l === settings.language));
+    });
+    const langRow = el(doc, 'div', 'menu-setting menu-setting-lang');
+    langRow.append(el(doc, 'span', '', 'Language'), langs);
+    panes.game.prepend(langRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
     const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
@@ -892,6 +914,8 @@ export class SettingsPanel extends Layer {
     this.root.append(this.box);
     this.showControls();
     this.select('game');
+    // The key tables cut each control's words into a title and the rest: they are drawn again in a new language.
+    onLangChange(() => this.showControls());
   }
 
   /** Touch mode: the slider is "Look sensitivity", and the lists name the thumbs and buttons, not the keys. */

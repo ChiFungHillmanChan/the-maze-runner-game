@@ -623,7 +623,7 @@ vi.mock('../../src/render/gfx/envLight', async (orig) => {
   return { ...real, pmremBaker: () => ({ bake: () => ({ texture: new THREE.Texture(), dispose() {} }), timeBake: () => 1 }) };
 });
 
-const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first', instantText: false };
+const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first', instantText: false, language: 'en' };
 const LOW = presetValues('low', { touch: false, shortSide: 1080 });
 
 /**

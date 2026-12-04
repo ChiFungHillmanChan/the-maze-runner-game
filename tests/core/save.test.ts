@@ -684,12 +684,12 @@ test('legacy v1 save is noticed, not loaded or removed', () => {
 const DEFAULTS = {
   sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality,
   guideTrail: CONFIG.SETTINGS.guideTrail, musicOn: CONFIG.SETTINGS.musicOn, music: CONFIG.SETTINGS.music, view: 'third' as const,
-  instantText: CONFIG.SETTINGS.instantText,
+  instantText: CONFIG.SETTINGS.instantText, language: 'en' as const,
 };
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, view: 'third', instantText: true };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, view: 'third', instantText: true, language: 'zh-Hant' };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -726,10 +726,10 @@ test('graphics setting defaults to auto and round-trips', () => {
   }
   for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
-    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false }); // only that field defaults
+    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false, language: 'en' }); // only that field defaults
   }
   kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
-  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false });
+  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false, language: 'en' });
 });
 
 test("instant text (beta §17.1) defaults to off and round-trips; anything not a boolean is off; older settings load it off", () => {
@@ -748,6 +748,27 @@ test("instant text (beta §17.1) defaults to off and round-trips; anything not a
   const { instantText: _, ...before } = DEFAULTS;
   kv.setItem(SETTINGS_KEY, JSON.stringify(before));
   expect(loadSettings(kv)).toEqual(DEFAULTS);
+});
+
+test('the language round-trips; with none stored a first start takes the browser\'s, else English; a bad value is ignored', () => {
+  expect(defaultSettings().language).toBe('en');
+  const kv = mem();
+  expect(loadSettings(kv).language).toBe('en');
+  expect(loadSettings(kv, ['zh-TW', 'en']).language).toBe('zh-Hant');
+  expect(loadSettings(kv, ['zh-CN']).language).toBe('zh-Hans');
+  expect(loadSettings(kv, ['fr-FR', 'de']).language).toBe('en');
+  for (const language of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+    expect(saveSettings(kv, { ...DEFAULTS, language })).toBe(true);
+    expect(JSON.parse(kv.getItem(SETTINGS_KEY)!).language).toBe(language);
+    expect(loadSettings(kv, ['zh-HK']).language).toBe(language); // a stored choice beats the browser
+  }
+  const { language: _, ...before } = DEFAULTS; // settings saved before languages
+  kv.setItem(SETTINGS_KEY, JSON.stringify(before));
+  expect(loadSettings(kv, ['zh-Hans-CN']).language).toBe('zh-Hans');
+  for (const language of ['zh', 'fr', 1, null]) {
+    kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, language }));
+    expect(loadSettings(kv).language).toBe('en');
+  }
 });
 
 test('the guide trail setting defaults to on and round-trips; anything not a boolean is on', () => {

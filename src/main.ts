@@ -60,6 +60,8 @@ import { menuStarts } from './ui/menuStarts';
 import { StartPick, type PickDeps } from './ui/startPick';
 import { runCredits } from './story/runCredits';
 import { titleLookOf } from './story/titleLook';
+import { setLang } from './i18n';
+import { installDomTranslator } from './i18n/dom';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, quitting to the title; a death or an ending
@@ -83,7 +85,11 @@ const randomSeed = (): number => crypto.getRandomValues(new Uint32Array(1))[0];
 const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
 const kv = storage();
-const settings = loadSettings(kv);
+const settings = loadSettings(kv, navigator.languages ?? [navigator.language]);
+// The language: the page's text is translated as it lands (i18n/dom), and the catalog comes in its own chunk; anything
+// shown before it arrives is put into the language the moment it does.
+installDomTranslator(document);
+void setLang(settings.language);
 /**
  * Touch controls: on a finger-first device or with ?touch=1 for the session; otherwise from a first touch, until a
  * mouse press turns them off again (touch.ts pressEndsTouch).
@@ -219,6 +225,7 @@ const settingsPanel = new SettingsPanel(
   settings,
   (s) => {
     saveSettings(kv, s);
+    void setLang(s.language);
     viewWatch.saw(s.view, game?.betaLog ?? null);
     audio.setMaster(s.volume);
     audio.setMusic(s.musicOn, s.music);

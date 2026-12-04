@@ -399,7 +399,7 @@ vi.stubGlobal('location', { search: '' });
 
 export { fakes };
 
-export const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first', instantText: false };
+export const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first', instantText: false, language: 'en' };
 const LOW = presetValues('low', { touch: false, shortSide: 1080 });
 
 /** An endings book holding `ids`, each seen once: reaching one of them again plays no movie, the black comes at once. */

@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { detectLang, isLang, type Lang } from '../i18n';
 // Deliberate: a save holds the people and runner blocks, so core/save reads them through people/state and
 // people/runner (both are pure layers).
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';
@@ -134,6 +135,8 @@ export interface Settings {
   view: ViewSetting;
   /** The dev's captions shown whole at once, not typed (beta §17.1, accessibility). Off by default. */
   instantText: boolean;
+  /** The language the game shows: English, 繁體中文 or 简体中文. */
+  language: Lang;
 }
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -386,14 +389,20 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[]; boo
 
 export function defaultSettings(): Settings {
   const d = CONFIG.SETTINGS;
-  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music, view: d.view, instantText: d.instantText };
+  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music, view: d.view, instantText: d.instantText, language: d.language };
 }
 
-/** The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. */
-export function loadSettings(kv: KV | null): Settings {
+/**
+ * The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. With
+ * no language stored (a first start, or settings from before languages), the language is the first of the browser's
+ * `languages` (navigator.languages) the game has, else English.
+ */
+export function loadSettings(kv: KV | null, languages: readonly string[] = []): Settings {
   const s = read(kv, SETTINGS_KEY) as Partial<Record<keyof Settings, unknown>> | null;
   const out = defaultSettings();
+  if (languages.length > 0) out.language = detectLang(languages);
   if (typeof s !== 'object' || s === null) return out;
+  if (isLang(s.language)) out.language = s.language;
   const [lo, hi] = CONFIG.SETTINGS.sensitivityRange;
   const inRange = (x: unknown, min: number, max: number): x is number => typeof x === 'number' && x >= min && x <= max;
   if (inRange(s.sensitivity, lo, hi)) out.sensitivity = s.sensitivity;
@@ -409,7 +418,7 @@ export function loadSettings(kv: KV | null): Settings {
 }
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
-  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music, view: s.view, instantText: s.instantText });
+  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music, view: s.view, instantText: s.instantText, language: s.language });
 }
 
 /** The stored endings book, read leniently (readBook); empty with no storage, blocked storage or bad JSON. */
