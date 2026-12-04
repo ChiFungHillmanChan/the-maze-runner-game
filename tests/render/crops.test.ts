@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { footprint } from '../../src/core/baseLayout';
+import { CONFIG } from '../../src/config';
+import { BASE_WALL_FACE, footprint } from '../../src/core/baseLayout';
 import type { Bed, BedStage } from '../../src/people/state';
 import {
   CROPS, DENSITY, FIELDS, POLE_TOP, RIDGE_TOP, TUFT_TOP, WHEAT_CLUMPS, densityCount, plantsOf, polesOf, wheatStalks, wheatTop,
 } from '../../src/render/cropLayout';
-import { BED_LOOKS, BED_STAGES, BedsView, CASTS, FIELD_PARTS, RIPE_PROPS, SHOWS, bedLook, type BedLook, type FieldPart } from '../../src/render/crops';
+import { BED_LOOKS, BED_STAGES, BedsView, CASTS, FIELD_PARTS, RIPE_PROPS, FAR_OUT, FAR_SHARE, NEAR, fieldInSight, fieldSeen, SHOWS, WHEAT_LOW, bedLook, farShare, ripeCasts, type BedLook, type FieldPart } from '../../src/render/crops';
 import { WHEAT_KEY } from '../../src/render/wheat';
 import { SWAY_KEY } from '../../src/render/cropSway';
 import type { Aware } from '../../src/render/gfx/aware';
@@ -191,18 +192,30 @@ describe('the beds, drawn by look (render/crops)', () => {
     expect(densityCount(100, 'medium')).toBe(75);
     const v = new BedsView();
     const aware = v.userData.aware as Aware;
+    const trisBy: Record<'low' | 'medium' | 'high', number[]> = { low: [], medium: [], high: [] };
     for (const tier of ['low', 'medium', 'high', 'low'] as const) {
       aware.graphics!(presetValues(tier, DEVICE));
       FIELDS.forEach((_, f) => {
         for (const part of ['weeds', 'sown', 'ripe', 'cut'] as const) {
           const d = v.drawn(f, part)!;
-          expect(d.now, `${tier} field ${f} ${part}`).toBe(densityCount(d.full, tier));
+          // The ripe wheat on Low draws WHEAT_LOW of its stalks, under the half (its triangles, seen from the corridors).
+          const want = tier === 'low' && part === 'ripe' && CROPS[f] === 'wheat' ? Math.ceil(d.full * WHEAT_LOW) : densityCount(d.full, tier);
+          expect(d.now, `${tier} field ${f} ${part}`).toBe(want);
           const m = v.mesh(f, part);
           const count = m instanceof THREE.InstancedMesh ? m.count : (m.geometry as THREE.InstancedBufferGeometry).instanceCount;
           expect(count, `${tier} field ${f} ${part}`).toBe(d.now);
         }
+        // The ripe crops cast from Medium up; a leafy placeholder draws its Low build on Low, three fifths of the triangles or fewer.
+        const ripe = v.mesh(f, 'ripe');
+        expect(ripe.castShadow, `${tier} field ${f} casts`).toBe(tier !== 'low');
+        expect(ripeCasts(tier)).toBe(tier !== 'low');
+        if (CROPS[f] !== 'wheat') {
+          const tris = (ripe.geometry.index?.count ?? ripe.geometry.getAttribute('position').count) / 3;
+          trisBy[tier][f] = tris;
+        }
       });
     }
+    for (let f = 1; f < FIELDS.length; f++) expect(trisBy.low[f], `field ${f} Low build`).toBeLessThanOrEqual(trisBy.high[f] * 0.6);
     v.dispose();
   });
 
@@ -364,4 +377,101 @@ test('every part is shown by some look', () => {
   const used = new Set<FieldPart>(Object.values(SHOWS).flat());
   expect([...used].sort()).toEqual([...FIELD_PARTS].sort());
   expect(RIDGE_TOP).toBeGreaterThan(0.1);
+});
+
+describe('a field far from the camera draws fewer of its plants (farShare)', () => {
+  test('all near, FAR_SHARE far, easing down between, never rising', () => {
+    for (const tier of ['low', 'medium', 'high'] as const) {
+      expect(farShare(0, tier)).toBe(1);
+      expect(farShare(NEAR[tier], tier)).toBe(1);
+      expect(farShare(NEAR[tier] * FAR_OUT, tier)).toBeCloseTo(FAR_SHARE, 9);
+      expect(farShare(1000, tier)).toBeCloseTo(FAR_SHARE, 9);
+      let last = 1;
+      for (let d = 0; d < NEAR[tier] * 3; d += 0.5) {
+        const s = farShare(d, tier);
+        expect(s).toBeLessThanOrEqual(last + 1e-12);
+        last = s;
+      }
+    }
+    expect(NEAR.low).toBeLessThan(NEAR.medium);
+    expect(NEAR.medium).toBeLessThan(NEAR.high);
+  });
+
+  test("each draw sets the count from the camera: its tier's share near, thinned far, and back when near again", () => {
+    const v = new BedsView();
+    const aware = v.userData.aware as Aware;
+    aware.graphics!(presetValues('medium', DEVICE));
+    const field = FIELDS[1], m = v.mesh(1, 'ripe') as THREE.InstancedMesh, cam = new THREE.PerspectiveCamera();
+    const tierCount = v.drawn(1, 'ripe')!.now;
+    const draw = (x: number, z: number) => {
+      cam.position.set(x, 1.6, z);
+      cam.updateMatrixWorld();
+      m.onBeforeRender(null as never, null as never, cam, null as never, null as never, null as never);
+      return m.count;
+    };
+    expect(draw(field.x, field.z)).toBe(tierCount);
+    const far = draw(field.x * 0.2, (BASE_WALL_FACE - 1) * Math.sign(field.z || 1) * -1); // far across the base, inside its walls
+    expect(far).toBe(Math.ceil(tierCount * FAR_SHARE));
+    expect(draw(field.x, field.z)).toBe(tierCount);
+    v.dispose();
+  });
+});
+
+describe("the fields are drawn only where they can be seen: the base's walls hide them from the maze (fieldInSight)", () => {
+  test('always from inside; from outside only through a gate, by the lines to the field', () => {
+    const out = BASE_WALL_FACE + CONFIG.WALL_T, gate = CONFIG.CELL / 2;
+    const box = { minX: out * 0.3, maxX: out * 0.6, minZ: -out * 0.7, maxZ: -out * 0.3 }; // north of the middle, east of the cross path
+    expect(fieldInSight(box, 0, 0)).toBe(true);
+    expect(fieldInSight(box, out - 0.1, -(out - 0.1))).toBe(true);
+    expect(fieldInSight(box, out + 8, 30)).toBe(false); // out in the maze, off the gates' lines
+    expect(fieldInSight(box, 0, -(out + 10))).toBe(false); // 10 m out down the north gate's channel: the gap shows the path, not the field
+    expect(fieldInSight(box, 0, -(out + 1))).toBe(true); // a metre out of it, the field's near corner shows at a slant
+    expect(fieldInSight(box, -5, -(out + 3))).toBe(true); // west of the gap, looking in through it at a slant
+    expect(fieldInSight(box, 0, -(out + 200))).toBe(false); // straight back down the channel: only the path in line
+    expect(fieldInSight({ minX: -gate, maxX: gate, minZ: -out * 0.7, maxZ: -out * 0.3 }, 0, -(out + 50))).toBe(true); // in line with the gap
+  });
+
+  test('from out of sight every field draws nothing (no draw call), and all again from inside', () => {
+    const v = new BedsView(), cam = new THREE.PerspectiveCamera();
+    const at = (x: number, z: number) => {
+      cam.position.set(x, 1.6, z);
+      cam.updateMatrixWorld();
+      v.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.onBeforeRender(null as never, null as never, cam, null as never, null as never, null as never);
+      });
+    };
+    const out = BASE_WALL_FACE + CONFIG.WALL_T + 8;
+    at(out, 30); // off every gate's line
+    v.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const n = o instanceof THREE.InstancedMesh ? o.count : o.geometry instanceof THREE.InstancedBufferGeometry ? o.geometry.instanceCount : o.geometry.drawRange.count;
+      expect(n, o.name).toBe(0);
+    });
+    at(0, 0);
+    v.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const n = o instanceof THREE.InstancedMesh ? o.count : o.geometry instanceof THREE.InstancedBufferGeometry ? o.geometry.instanceCount : o.geometry.drawRange.count;
+      expect(n, o.name).toBeGreaterThan(0);
+    });
+    v.dispose();
+  });
+});
+
+test('from outside, a field shows only with a gate in view: a metre out of the north gate, looking in shows it, looking away does not', () => {
+  const out = BASE_WALL_FACE + CONFIG.WALL_T;
+  const box = { minX: out * 0.3, maxX: out * 0.6, minZ: -out * 0.7, maxZ: -out * 0.3 };
+  const cam = new THREE.PerspectiveCamera(70, 1.6, 0.1, 500);
+  const look = (tx: number, tz: number) => {
+    cam.position.set(0, 1.6, -(out + 1));
+    cam.lookAt(tx, 1.6, tz);
+    cam.updateMatrixWorld();
+    return fieldSeen(box, cam);
+  };
+  expect(look(0, 0)).toBe(true); // in through the gate
+  expect(look(0, -(out + 100))).toBe(false); // away, down the corridor
+  expect(look(100, -(out + 60))).toBe(false); // off to the north-east, the gate behind the shoulder
+  cam.position.set(0, 1.6, 0);
+  cam.lookAt(0, 1.6, out);
+  cam.updateMatrixWorld();
+  expect(fieldSeen(box, cam)).toBe(true); // inside, any way (the frustum culls the rest)
 });

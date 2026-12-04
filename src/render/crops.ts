@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { BaseProp } from '../core/baseLayout';
+import { CONFIG } from '../config';
+import { BASE_WALL_FACE, footprint, type BaseProp } from '../core/baseLayout';
 import type { Bed, BedStage } from '../people/state';
 import { TIMBER_LIGHT, frameMatrix, jitter } from './base';
 import { smoothed } from './base/smooth';
@@ -84,6 +85,89 @@ const SHAPES: Readonly<Record<Exclude<PlantStage, 'weeds'>, readonly ((() => THR
   ripe: [null, cabbage, beanTuft, squashPlant],
   cut: [null, cabbageStump, beanStubble, squashVinesDead],
 };
+/** The ripe leafy crops' Low builds (about half the triangles), swapped in on Low while no model draws them. */
+const RIPE_LITE: readonly ((() => THREE.BufferGeometry) | null)[] = [null, () => cabbage(true), () => beanTuft(true), () => squashPlant(true)];
+/**
+ * Low's share of the ripe wheat's stalks, under DENSITY's half: the ripe fields drew 230k triangles on Low, and twice
+ * that with their shadows, seen from as far as the corridors (2026-12-04 GPU timing: +17% there). Still a full field.
+ */
+export const WHEAT_LOW = 0.35;
+/**
+ * Metres from the camera to a field's edge within which it draws its preset's full share, by tier. Past it the share
+ * eases down to FAR_SHARE at FAR_OUT times the distance: the fog has the far rows, and a field seen from the corridors,
+ * behind walls, cost Low 0.4 ms of GPU time at its full share (2026-12-04).
+ */
+export const NEAR: Readonly<Record<Tier, number>> = { low: 20, medium: 30, high: 45 };
+export const FAR_OUT = 2.5;
+export const FAR_SHARE = 0.2;
+
+/** The share of its preset's plants a field draws `d` metres from the camera (to its edge) on `tier`: 1 near, FAR_SHARE far. Pure. */
+export function farShare(d: number, tier: Tier): number {
+  const near = NEAR[tier], t = Math.min(1, Math.max(0, (d - near) / (near * (FAR_OUT - 1))));
+  return 1 - (1 - FAR_SHARE) * t * t * (3 - 2 * t);
+}
+
+/** A field's footprint on the ground, for fieldInSight. */
+export interface FieldBox { minX: number; maxX: number; minZ: number; maxZ: number }
+
+/**
+ * Whether field `b` can be seen from a camera at (x, z): always from inside the base's walls; from out in the maze only
+ * through a gate (the gates stand on the cross paths, x = 0 and z = 0, a cell wide). The walls stand far taller than
+ * anything in a field, so from outside a field shows only if a straight line from the camera to it can pass the wall
+ * the camera is beyond within its gate: the field's corners, seen from the camera, span the wall's line over an
+ * interval that must reach into the gate's. Pure; makes nothing.
+ */
+export function fieldInSight(b: FieldBox, x: number, z: number): boolean {
+  const out = BASE_WALL_FACE + CONFIG.WALL_T, gate = CONFIG.CELL / 2;
+  const beyondX = Math.abs(x) > out, beyondZ = Math.abs(z) > out;
+  if (!beyondX && !beyondZ) return true;
+  return (beyondZ && throughGate(z, x, Math.sign(z) * out, b.minZ, b.maxZ, b.minX, b.maxX, gate))
+    || (beyondX && throughGate(x, z, Math.sign(x) * out, b.minX, b.maxX, b.minZ, b.maxZ, gate));
+}
+
+/** The four gates' openings, a cell wide and as tall as anything a field could show through them. */
+const GATES: readonly THREE.Box3[] = (() => {
+  const out = BASE_WALL_FACE + CONFIG.WALL_T, inner = BASE_WALL_FACE, g = CONFIG.CELL / 2, h = 12;
+  return [
+    new THREE.Box3(new THREE.Vector3(-g, 0, -out), new THREE.Vector3(g, h, -inner)),
+    new THREE.Box3(new THREE.Vector3(-g, 0, inner), new THREE.Vector3(g, h, out)),
+    new THREE.Box3(new THREE.Vector3(-out, 0, -g), new THREE.Vector3(-inner, h, g)),
+    new THREE.Box3(new THREE.Vector3(inner, 0, -g), new THREE.Vector3(out, h, g)),
+  ];
+})();
+
+/** Scratch for fieldSeen: one frustum, one matrix, never handed out. */
+const SEEN_FRUSTUM = new THREE.Frustum();
+const SEEN_M = new THREE.Matrix4();
+
+/**
+ * Whether field `b` shows to `camera`: fieldInSight from where it stands, and, from outside the base's walls, a gate's
+ * opening in its view (nothing inside the walls shows from out there through anything else). Makes nothing.
+ */
+export function fieldSeen(b: FieldBox, camera: THREE.Camera): boolean {
+  const e = camera.matrixWorld.elements, x = e[12], z = e[14], out = BASE_WALL_FACE + CONFIG.WALL_T;
+  if (Math.abs(x) <= out && Math.abs(z) <= out) return true;
+  if (!fieldInSight(b, x, z)) return false;
+  SEEN_FRUSTUM.setFromProjectionMatrix(SEEN_M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  for (const gate of GATES) if (SEEN_FRUSTUM.intersectsBox(gate)) return true;
+  return false;
+}
+
+/**
+ * From a camera at depth `c` and across-position `a`, beyond a wall whose line is at depth `wall`: whether the lines to
+ * the corners of a box (depths d0..d1, across a0..a1) cross the wall's line over an interval that meets the gate's,
+ * -gate..gate across. A box not wholly past the wall from the camera is taken as seen.
+ */
+function throughGate(c: number, a: number, wall: number, d0: number, d1: number, a0: number, a1: number, gate: number): boolean {
+  const t0 = (wall - c) / (d0 - c), t1 = (wall - c) / (d1 - c);
+  if (!(t0 > 0 && t0 < 1 && t1 > 0 && t1 < 1)) return true;
+  // Each line crosses where it is a share t of the way: the nearer depth's crossing spreads the box widest.
+  const lo = Math.min(a + t0 * (a0 - a), a + t1 * (a0 - a)), hi = Math.max(a + t0 * (a1 - a), a + t1 * (a1 - a));
+  return lo <= gate && hi >= -gate;
+}
+
+/** Whether a ripe crop casts on `tier`: not on Low, as the people cast only from Medium up (render/people tierCasts). */
+export const ripeCasts = (tier: Tier): boolean => tier !== 'low';
 
 /** A clod's and a stone's shape, a unit across, smoothed once (smoothing is the slow part) and copied for each. */
 let clod: THREE.BufferGeometry | null = null, stone: THREE.BufferGeometry | null = null;
@@ -224,6 +308,20 @@ function plantMesh(name: string, geo: THREE.BufferGeometry, material: THREE.Mate
   return mesh;
 }
 
+/**
+ * At each draw of a field's plain mesh (its soil, its ridges, the bean poles): all of it, or nothing when the base's
+ * walls hide the fields from the camera (fieldSeen; an empty draw range issues no draw call). Makes nothing.
+ */
+function drawnIf(m: THREE.Mesh, box: FieldBox, camera: THREE.Camera): void {
+  m.geometry.drawRange.count = fieldSeen(box, camera) ? Infinity : 0;
+}
+
+/** Sets how many of instanced `m`'s plants (or wheat's stalks) draw. */
+function setCount(m: THREE.Mesh, n: number): void {
+  if (m instanceof THREE.InstancedMesh) m.count = n;
+  else (m.geometry as THREE.InstancedBufferGeometry).instanceCount = n;
+}
+
 /** `mesh`'s instances set to `plants` (as many as it has room for), its count all of them, its bounds made again. */
 function fill(mesh: THREE.InstancedMesh, plants: readonly Plant[]): void {
   const n = Math.min(plants.length, mesh.instanceMatrix.count);
@@ -289,6 +387,10 @@ export class BedsView extends THREE.Group {
   /** fields[i] is field i's meshes. */
   private readonly fields: FieldMeshes[] = [];
   private readonly poles: THREE.Mesh;
+  /** Each leafy field's ripe placeholder, full and Low's (RIPE_LITE): the mesh draws one, by the tier, until a model takes over. */
+  private readonly ripeBuilds = new Map<number, { full: THREE.BufferGeometry; lite: THREE.BufferGeometry }>();
+  /** Each instanced part's count on its tier (applyDensity), which byDistance thins at each draw. */
+  private readonly tierCount = new Map<THREE.Mesh, number>();
   /** The fields whose ripe crop is drawn from the props file. */
   private readonly modelled = new Set<number>();
   /** The preset's tier, as the graphics values last told: High's until told. */
@@ -317,8 +419,11 @@ export class BedsView extends THREE.Group {
           full.set(mesh, stalks.length);
           grow[stage] = mesh;
         } else {
-          const mesh = plantMesh(`${p.id}.${stage}`, SHAPES[stage][f]!(), this.plants, plantsOf(f, stage));
-          if (stage === 'ripe') mesh.customDepthMaterial = this.plantDepth;
+          const geo = SHAPES[stage][f]!(), mesh = plantMesh(`${p.id}.${stage}`, geo, this.plants, plantsOf(f, stage));
+          if (stage === 'ripe') {
+            mesh.customDepthMaterial = this.plantDepth;
+            this.ripeBuilds.set(f, { full: geo, lite: RIPE_LITE[f]!() });
+          }
           full.set(mesh, (mesh as THREE.InstancedMesh).count);
           grow[stage] = mesh;
         }
@@ -332,10 +437,16 @@ export class BedsView extends THREE.Group {
         this.add(m);
       }
       this.fields.push({ parts, full });
+      const sphere = fieldSphere(p), box = footprint(p);
+      for (const m of full.keys()) m.onBeforeRender = (_r, _s, camera) => this.byDistance(m, sphere, box, camera);
+      for (const m of [soil, ridged]) m.onBeforeRender = (_r, _s, camera) => drawnIf(m, box, camera);
     });
     const beans = FIELDS.find((p) => p.id === POLES)!;
     this.poles = partsMesh(`${POLES}.poles`, placed(beans, poles(beans)), this.poleMat);
     this.add(this.poles);
+    const poleMesh = this.poles;
+    const poleBox = footprint(beans);
+    poleMesh.onBeforeRender = (_r, _s, camera) => drawnIf(poleMesh, poleBox, camera);
     this.applyDensity();
     makeAware(this, {
       graphics: (v) => {
@@ -387,9 +498,11 @@ export class BedsView extends THREE.Group {
       const f = Number(key), g = props.geometry.get(id!);
       if (!g || this.modelled.has(f)) continue;
       const mesh = this.fields[f].parts.ripe as THREE.InstancedMesh, beans = CROPS[f] === 'beans';
-      const old = mesh.geometry;
+      const builds = this.ripeBuilds.get(f);
       mesh.geometry = standing(g, beans ? POLE_TOP : MODEL_TOP);
-      old.dispose();
+      builds?.full.dispose();
+      builds?.lite.dispose();
+      this.ripeBuilds.delete(f);
       this.propsMat ??= swayOnMap(atlas.material);
       mesh.material = this.propsMat;
       if (beans) {
@@ -403,15 +516,33 @@ export class BedsView extends THREE.Group {
     this.applyDensity();
   }
 
-  /** Each instanced part's count, the tier's share of its full count. */
+  /**
+   * Each instanced part's count, the tier's share of its full count (the ripe wheat's WHEAT_LOW on Low); the ripe leafy
+   * placeholders' build by the tier (RIPE_LITE on Low); and whether the ripe crops cast (ripeCasts).
+   */
   private applyDensity(): void {
-    for (const { full } of this.fields) {
+    const low = this.tier === 'low';
+    this.fields.forEach(({ full, parts }, f) => {
       for (const [m, n] of full) {
-        const k = densityCount(n, this.tier);
-        if (m instanceof THREE.InstancedMesh) m.count = k;
-        else (m.geometry as THREE.InstancedBufferGeometry).instanceCount = k;
+        const k = low && m === parts.ripe && CROPS[f] === 'wheat' ? Math.max(1, Math.ceil(n * WHEAT_LOW)) : densityCount(n, this.tier);
+        this.tierCount.set(m, k);
+        setCount(m, k);
       }
-    }
+      const builds = this.ripeBuilds.get(f);
+      if (builds) parts.ripe.geometry = low ? builds.lite : builds.full;
+      parts.ripe.castShadow = ripeCasts(this.tier);
+    });
+  }
+
+  /**
+   * At each draw of `m` (its onBeforeRender, after culling, before its draw call reads the count): its tier's count,
+   * thinned by farShare for how far the camera is from its field's edge. Makes nothing.
+   */
+  private byDistance(m: THREE.Mesh, field: THREE.Sphere, box: FieldBox, camera: THREE.Camera): void {
+    const k = this.tierCount.get(m) ?? 0, e = camera.matrixWorld.elements;
+    const d = Math.hypot(e[12] - field.center.x, e[14] - field.center.z) - field.radius;
+    // Hidden by the base's walls: none drawn (a count of 0 issues no draw call).
+    setCount(m, k === 0 || !fieldSeen(box, camera) ? 0 : Math.max(1, Math.ceil(k * farShare(d, this.tier))));
   }
 
   /** Frees every mesh's geometry (the props' models are copies, freed too) and the materials (the soil set's and the atlas's textures stay). */
@@ -420,6 +551,10 @@ export class BedsView extends THREE.Group {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
       if (o instanceof THREE.InstancedMesh) o.dispose();
     });
+    for (const { full, lite } of this.ripeBuilds.values()) {
+      full.dispose();
+      lite.dispose();
+    }
     this.soil.dispose();
     this.plants.dispose();
     this.plantDepth.dispose();

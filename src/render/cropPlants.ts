@@ -236,18 +236,20 @@ const STUMP: Rgb = rgb(0xa8b27c);
  * A ripe cabbage: a pale, tight head wrapped in cupped leaves, its broad outer leaves splayed flat round it, about 0.5 m
  * across and 0.3 m tall.
  * PLACEHOLDER (code-built) until the Tripo model is baked: `cabbage` in the props file.
+ * `lite`: Low's build, under half the triangles (two-segment leaves, fewer of them, a coarser heart).
  */
-export function cabbage(): THREE.BufferGeometry {
-  const sh = new Shape();
+export function cabbage(lite = false): THREE.BufferGeometry {
+  const sh = new Shape(), segs = lite ? 2 : 4;
   sh.at(M.makeTranslation(0, 0.13, 0));
-  sh.solid(new THREE.IcosahedronGeometry(0.09, 1).scale(1, 0.85, 1), CABBAGE_HEART, (p) => lerp(CABBAGE_WRAP, CABBAGE_HEART, Math.min(1, Math.max(0, (p.y + 0.06) / 0.14))));
-  for (let i = 0; i < 5; i++) {
-    sh.at(place(0, 0.03, 0, (i / 5) * Math.PI * 2 + 0.3, 0));
-    leaf(sh, { len: 0.19, width: 0.17, rise: 1.25, droop: 1.2, cup: 0.5, segs: 4, outline: 'round', foot: CABBAGE_OUTER, tip: CABBAGE_WRAP, wave: 0.006 });
+  sh.solid(new THREE.IcosahedronGeometry(0.09, lite ? 0 : 1).scale(1, 0.85, 1), CABBAGE_HEART, (p) => lerp(CABBAGE_WRAP, CABBAGE_HEART, Math.min(1, Math.max(0, (p.y + 0.06) / 0.14))));
+  const inner = lite ? 4 : 5, outer = lite ? 5 : 7;
+  for (let i = 0; i < inner; i++) {
+    sh.at(place(0, 0.03, 0, (i / inner) * Math.PI * 2 + 0.3, 0));
+    leaf(sh, { len: 0.19, width: 0.17, rise: 1.25, droop: 1.2, cup: 0.5, segs, outline: 'round', foot: CABBAGE_OUTER, tip: CABBAGE_WRAP, wave: 0.006 });
   }
-  for (let i = 0; i < 7; i++) {
-    sh.at(place(0, 0.02, 0, (i / 7) * Math.PI * 2 + h(i, 3) * 0.5, 0));
-    leaf(sh, { len: 0.24 + 0.04 * h(i, 1), width: 0.2, rise: 0.55, droop: 0.75, cup: 0.35, segs: 4, outline: 'round', foot: CABBAGE_OUTER, tip: CABBAGE_OUTER_TIP, wave: 0.008 });
+  for (let i = 0; i < outer; i++) {
+    sh.at(place(0, 0.02, 0, (i / outer) * Math.PI * 2 + h(i, 3) * 0.5, 0));
+    leaf(sh, { len: 0.24 + 0.04 * h(i, 1), width: 0.2, rise: 0.55, droop: 0.75, cup: 0.35, segs, outline: 'round', foot: CABBAGE_OUTER, tip: CABBAGE_OUTER_TIP, wave: 0.008 });
   }
   return sh.geometry();
 }
@@ -259,21 +261,22 @@ export const TUFT_HEIGHT = 0.26;
  * A tuft of runner bean on its pole: the vine twining once round the pole (its axis the y axis) over TUFT_HEIGHT, three
  * heart-shaped leaves on short stalks, and two pods hanging. A pole carries three, one above another.
  * PLACEHOLDER (code-built) until the Tripo model is baked: `beanVine` in the props file (a whole pole and its plant).
+ * `lite`: Low's build (two-segment leaves, a coarser vine, one pod).
  */
-export function beanTuft(): THREE.BufferGeometry {
-  const sh = new Shape();
+export function beanTuft(lite = false): THREE.BufferGeometry {
+  const sh = new Shape(), segs = lite ? 2 : 4, turns = lite ? 5 : 10;
   const pts: THREE.Vector3[] = [];
-  for (let i = 0; i <= 10; i++) {
-    const t = i / 10, a = t * Math.PI * 2;
+  for (let i = 0; i <= turns; i++) {
+    const t = i / turns, a = t * Math.PI * 2;
     pts.push(new THREE.Vector3(Math.cos(a) * 0.03, t * TUFT_HEIGHT, Math.sin(a) * 0.03));
   }
   tube(sh, pts, 0.006, 0.005, 3, BEAN_VINE, BEAN_VINE);
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.4, y = 0.05 + i * 0.08;
     sh.at(place(Math.cos(a) * 0.03, y, Math.sin(a) * 0.03, Math.PI / 2 - a, 0));
-    leaf(sh, { len: 0.13, width: 0.11, rise: 0.5, droop: 1.3, cup: 0.25, segs: 4, outline: 'heart', foot: BEAN_LEAF, tip: BEAN_LEAF_TIP });
+    leaf(sh, { len: 0.13, width: 0.11, rise: 0.5, droop: 1.3, cup: 0.25, segs, outline: 'heart', foot: BEAN_LEAF, tip: BEAN_LEAF_TIP });
   }
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < (lite ? 1 : 2); i++) {
     const a = (i / 2) * Math.PI * 2 + 1.2, x = Math.cos(a) * 0.045, z = Math.sin(a) * 0.045, top = 0.2 - i * 0.07;
     const pod = [0, 1, 2, 3, 4].map((k) => new THREE.Vector3(x + k * 0.006 * Math.cos(a), top - k * 0.035, z + k * 0.006 * Math.sin(a)));
     sh.home();
@@ -286,24 +289,25 @@ export function beanTuft(): THREE.BufferGeometry {
  * A squash plant sprawling on the ground, about 1 m across: five broad leaves held up on stalks, two creeping vines,
  * and an orange squash half under the leaves.
  * PLACEHOLDER (code-built) until the Tripo model is baked: `squash` in the props file.
+ * `lite`: Low's build (two-segment leaves, four of them, a coarser squash).
  */
-export function squashPlant(): THREE.BufferGeometry {
-  const sh = new Shape();
+export function squashPlant(lite = false): THREE.BufferGeometry {
+  const sh = new Shape(), segs = lite ? 2 : 4, leaves = lite ? 4 : 5;
   for (let i = 0; i < 2; i++) {
     const a = i * Math.PI + 0.5;
     const pts = [0, 1, 2, 3, 4, 5].map((k) => new THREE.Vector3(Math.cos(a) * k * 0.1 + Math.sin(k) * 0.03, 0.02, Math.sin(a) * k * 0.1 + Math.cos(k * 1.3) * 0.03));
     sh.home();
     tube(sh, pts, 0.012, 0.006, 3, SQUASH_VINE, SQUASH_VINE);
   }
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2 + h(i, 9) * 0.4, out = 0.12 + 0.1 * h(i, 2);
+  for (let i = 0; i < leaves; i++) {
+    const a = (i / leaves) * Math.PI * 2 + h(i, 9) * 0.4, out = 0.12 + 0.1 * h(i, 2);
     sh.home();
     tube(sh, [new THREE.Vector3(0, 0.02, 0), new THREE.Vector3(Math.cos(a) * out * 0.6, 0.16, Math.sin(a) * out * 0.6), new THREE.Vector3(Math.cos(a) * out, 0.24 + 0.08 * h(i, 5), Math.sin(a) * out)], 0.008, 0.006, 3, SQUASH_VINE, SQUASH_VINE);
     sh.at(place(Math.cos(a) * out, 0.24 + 0.08 * h(i, 5), Math.sin(a) * out, Math.PI / 2 - a, 0));
-    leaf(sh, { len: 0.3, width: 0.32, rise: 0.35, droop: 0.7, cup: 0.3, segs: 4, outline: 'round', foot: SQUASH_LEAF, tip: SQUASH_LEAF_TIP, edge: 0.08, wave: 0.012 });
+    leaf(sh, { len: 0.3, width: 0.32, rise: 0.35, droop: 0.7, cup: 0.3, segs, outline: 'round', foot: SQUASH_LEAF, tip: SQUASH_LEAF_TIP, edge: 0.08, wave: 0.012 });
   }
   sh.at(M.makeTranslation(0.16, 0.085, -0.12));
-  sh.solid(new THREE.IcosahedronGeometry(0.11, 1).scale(1.15, 0.78, 1), SQUASH_FRUIT, (p) => lerp(SQUASH_FRUIT, SQUASH_FRUIT_TOP, Math.min(1, Math.max(0, (p.y + 0.08) / 0.16))));
+  sh.solid(new THREE.IcosahedronGeometry(0.11, lite ? 0 : 1).scale(1.15, 0.78, 1), SQUASH_FRUIT, (p) => lerp(SQUASH_FRUIT, SQUASH_FRUIT_TOP, Math.min(1, Math.max(0, (p.y + 0.08) / 0.16))));
   return sh.geometry();
 }
 
