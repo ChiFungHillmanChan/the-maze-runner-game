@@ -1,4 +1,4 @@
-import { lang, tr } from '../../i18n';
+import { lang, tr } from '../../core/i18n';
 import * as THREE from 'three';
 import { CONFIG } from '../../config';
 import { GREY_OPENING, GREY_ORIGIN, GREY_SPAN, GREY_WORLDS, isGray, type GreyShape, type GreyWay, type GreyWorldId } from '../../story/grey';

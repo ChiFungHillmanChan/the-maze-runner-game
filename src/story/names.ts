@@ -1,4 +1,4 @@
-import { tr } from '../i18n';
+import { tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import { rngFor } from '../core/rng';
 

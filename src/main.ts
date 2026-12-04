@@ -60,7 +60,7 @@ import { menuStarts } from './ui/menuStarts';
 import { StartPick, type PickDeps } from './ui/startPick';
 import { runCredits } from './story/runCredits';
 import { titleLookOf } from './story/titleLook';
-import { setLang } from './i18n';
+import { setLang } from './core/i18n';
 import { installDomTranslator } from './i18n/dom';
 import './ui/styles.css';
 

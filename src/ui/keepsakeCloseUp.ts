@@ -1,4 +1,4 @@
-import { tr } from '../i18n';
+import { tr } from '../core/i18n';
 import type { EndingId } from '../story/ids';
 import { KEEPSAKES } from '../story/script/s12';
 import { BOOK_UI } from '../story/script/s18book';

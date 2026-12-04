@@ -1,4 +1,4 @@
-import { isWide, lang, onLangChange, tr } from '../../i18n';
+import { isWide, lang, onLangChange, tr } from '../../core/i18n';
 import * as THREE from 'three';
 import { SET_ANISOTROPY } from './surfaces';
 

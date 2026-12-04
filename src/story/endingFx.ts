@@ -1,4 +1,4 @@
-import { tr } from '../i18n';
+import { tr } from '../core/i18n';
 import { S5_TEXTS } from './script/s5';
 import { columns, planLine, type Fills } from './typer';
 

@@ -1,4 +1,4 @@
-import { LANGS, LANG_NAMES, onLangChange } from '../i18n';
+import { LANGS, LANG_NAMES, onLangChange } from '../core/i18n';
 import { CONFIG } from '../config';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';

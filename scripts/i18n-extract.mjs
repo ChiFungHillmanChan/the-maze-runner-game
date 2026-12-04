@@ -23,6 +23,7 @@ const ROOT = join(fileURLToPath(import.meta.url), '..', '..');
 const SKIP_PATHS = [
   'src/dev/',
   'src/i18n/',
+  'src/core/i18n.ts',
   'src/core/baked/',
   'src/people/baked/',
   'src/game/debugKeys.ts',

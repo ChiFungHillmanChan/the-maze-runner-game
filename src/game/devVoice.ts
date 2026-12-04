@@ -11,7 +11,7 @@ import { CYCLE, LUNCH_START, PHASE_START, absOf, buildTime, ctOf, type DevSave, 
 import type { HumanityStage } from '../story/humanity';
 import { defaultNameOf } from '../story/patches';
 import type { S2Id } from '../story/script/s2';
-import { tr } from '../i18n';
+import { tr } from '../core/i18n';
 import { CHAR_MS, columns, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
 import { CONFIG } from '../config';
 import type { RunSystem, StepFrame } from './system';

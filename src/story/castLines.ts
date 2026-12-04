@@ -1,4 +1,4 @@
-import { tr } from '../i18n';
+import { tr } from '../core/i18n';
 import type { Phase } from '../core/clock';
 import type { NpcId } from '../people/cast';
 import { zoneLetter } from '../people/runnerTypes';

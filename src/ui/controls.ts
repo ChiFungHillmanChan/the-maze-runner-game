@@ -1,7 +1,7 @@
 // Every key the game answers to, in one place: the Settings panel lists them all, the menus' one-line reminder is
 // built from the same list, and the debug overlay takes its labels from here.
 
-import { hasWide, tr } from '../i18n';
+import { hasWide, tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import { TOOL_UI } from '../story/script/s18tools';
 

@@ -1,4 +1,4 @@
-import { tr } from '../i18n';
+import { tr } from '../core/i18n';
 import type { RosterWho } from '../people/roster';
 import type { DevSave, LogKind } from '../story/devlog';
 import type { AudioEngine } from '../audio/audio';

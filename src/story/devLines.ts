@@ -1,4 +1,4 @@
-import { tr } from '../i18n';
+import { tr } from '../core/i18n';
 import type { Phase, TimePoint } from '../core/clock';
 import { clockLabel } from '../core/hours';
 import { rngFor } from '../core/rng';

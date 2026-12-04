@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { detectLang, isLang, type Lang } from '../i18n';
+import { detectLang, isLang, type Lang } from './i18n';
 // Deliberate: a save holds the people and runner blocks, so core/save reads them through people/state and
 // people/runner (both are pure layers).
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';

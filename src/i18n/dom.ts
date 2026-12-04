@@ -1,4 +1,4 @@
-import { lang, onLangChange, tr, type Lang } from './index';
+import { lang, onLangChange, tr, type Lang } from '../core/i18n';
 
 // The interface's text, translated where it reaches the page: a MutationObserver over the page translates every text
 // node and every read-aloud attribute (aria-label, title, placeholder, alt) the code writes in English, as it lands.

@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import type { ScriptPage } from '../story/script/s14';
 import { glyphCanvas } from './glyphs';
@@ -30,7 +31,7 @@ export class PageOverlay {
       ...(script ? [div(doc, 'page-script-title', `"${script.title}"`), div(doc, 'page-script', script.text)] : []),
       mark,
       div(doc, 'page-code', `In your own hand. Glyph ${page} of ${CONFIG.PAGES} for the way out.`),
-      div(doc, 'page-hint', scrub(hint)), // beta stage 10: a deleted name is blank squares on a page too
+      div(doc, 'page-hint', scrub(tr(hint))), // beta stage 10: a deleted name is blank squares on a page too
       div(doc, 'page-close', closeHint),
     );
     root.replaceChildren(sheet);

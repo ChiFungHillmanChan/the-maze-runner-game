@@ -1,4 +1,4 @@
-import { lang, tr } from '../i18n';
+import { lang, tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import { MID, N, cellIdx, edgeCells, edgeIsVertical, toGrid, type Dir } from '../core/grid';
 import type { CellArea, MapMemory } from '../core/mapMemory';

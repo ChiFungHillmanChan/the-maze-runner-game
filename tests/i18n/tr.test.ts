@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { LANG_NAMES, LANGS, detectLang, fill, hasWide, isWide, lang, onLangChange, setCatalog, setLang, tr, trf, useLang } from '../../src/i18n';
+import { LANG_NAMES, LANGS, detectLang, fill, hasWide, isWide, lang, onLangChange, setCatalog, setLang, tr, trf, useLang } from '../../src/core/i18n';
 import { CHAR_MS, WIDE_CHAR_MS, columns, finalText, planLine, wrapCaption } from '../../src/story/typer';
 import { withName } from '../../src/story/names';
 

@@ -1,9 +1,11 @@
-// The game's languages: English, 繁體中文 and 简体中文. English is the source and the key: every string the game shows
-// is written in English in the code, and the catalogs (src/i18n/catalog/<lang>.json, built from
-// scripts/i18n-extract.mjs's inventory) map each English string to its translation. `tr` translates at the point text
-// is shown: an exact match, the same with its outer spaces kept, or a pattern (a key holding `{slot}`s, whose slots
-// are filled by code) matched against the composed text, its slot values translated in turn. Text the catalog does not
-// hold (a player's name, a number) is shown as it is. Pure: no DOM, so the story's modules may use it.
+// The game's languages: English, 繁體中文 and 简体中文 (src/i18n holds the catalogs, the page translator and the
+// glossary). English is the source and the key: every string the game shows is written in English in the code, and the
+// catalogs (src/i18n/catalog/<lang>.json, matched to scripts/i18n-extract.mjs's inventory by tests/i18n) map each
+// English string to its translation. `tr` translates at the point text is shown: an exact match, the same with its
+// outer spaces kept, or a pattern (a key holding `{slot}`s, whose slots are filled by code) matched against the
+// composed text, its slot values translated in turn. Text the catalog does not hold (a player's name, a number) is
+// shown as it is. Pure: no DOM, so the story's modules may use it; it lives in src/core so the story and render chunks
+// import nothing of index.
 
 export type Lang = 'en' | 'zh-Hant' | 'zh-Hans';
 
@@ -112,12 +114,12 @@ export function setCatalog(l: Lang, cat: Catalog): void {
 }
 
 /** The catalogs, each its own chunk: English loads none. */
-const LOADERS = import.meta.glob<Catalog>('./catalog/*.json', { import: 'default' });
+const LOADERS = import.meta.glob<Catalog>('../i18n/catalog/*.json', { import: 'default' });
 
 /** Loads `l`'s catalog (once), turns it on and tells every listener. English needs nothing. */
 export async function setLang(l: Lang): Promise<void> {
   if (l !== 'en' && !catalogs.has(l)) {
-    const load = LOADERS[`./catalog/${l}.json`];
+    const load = LOADERS[`../i18n/catalog/${l}.json`];
     const cat = load ? await load() : {};
     setCatalog(l, cat);
   }

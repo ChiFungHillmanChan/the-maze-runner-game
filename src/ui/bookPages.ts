@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import type { HuskOwner } from '../people/husks';
 import { reachedCount, type EndingsBook } from '../story/book';
 import { MAP_VIEW, gamesPage, mapWeb, namePlates, type BookPage } from '../story/endingsBook';
@@ -59,7 +60,7 @@ export function bookRows(book: EndingsBook): BookRow[] {
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ESCAPES[c]);
-const div = (cls: string, text: string): string => `<div class="${cls}">${esc(scrub(text))}</div>`;
+const div = (cls: string, text: string): string => `<div class="${cls}">${esc(scrub(tr(text)))}</div>`;
 const fill = (text: string, n: number): string => text.replace('{n}', String(n));
 
 /** A page's key, for data-page attributes: `ending:crash`, or the page's kind. */

@@ -5,7 +5,7 @@
 // on show from a moment on; the caption and its key clicks read the plan by the real milliseconds since the line began.
 // Chinese types at half the speed per character, and wraps by width (wrapCaption). Pure.
 
-import { hasWide, isWide } from '../i18n';
+import { hasWide, isWide } from '../core/i18n';
 
 /** Milliseconds per typed character: about 28 a second. */
 export const CHAR_MS = 1000 / 28;

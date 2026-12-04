@@ -2,7 +2,7 @@
 // source: every string here is copied from it exactly (beta roadmap rule: quote, never reword). A line missing from it
 // is added to the script first, marked `(added by spine)`. Pure data, and the one filler the opening's lines need.
 
-import { tr } from '../../i18n';
+import { tr } from '../../core/i18n';
 import { testLabel } from '../book';
 
 /** S2: the opening's lines by script id. `{n}` is the test number, `{p}` a pause. */
