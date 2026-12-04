@@ -30,13 +30,18 @@ const mapOf = (root: THREE.Object3D, name: string): THREE.Texture | null =>
 const disposeListeners = (t: THREE.Texture): number =>
   ((t as unknown as { _listeners?: Record<string, unknown[]> })._listeners?.dispose ?? []).length;
 
+/** The rooms' things as they show once the props file is in: here a file holding one model (base detail part 6a), so both furniture meshes draw. */
+look.houses.furnish(new Map([['barrel', new THREE.BoxGeometry(1, 1, 1)]]), new THREE.MeshStandardMaterial({ map: new THREE.Texture() }));
+
 test('the base costs what the ledger says on High', () => {
   tell(look, HIGH); look.forest.fell(1);
   const c = drawCost(look);
-  expect(BASE_CALLS_HIGH).toBe(29);
+  // Part 6a's rooms: 9 more (the shells 3, the furniture 2, the doors and the shutters 1 and 1 shadow call each).
+  expect(BASE_CALLS_HIGH).toBe(38);
   expect(c.draws + c.casting + 2).toBeLessThanOrEqual(BASE_CALLS_HIGH); // + 2: the bell, drawn and casting, stays base.ts's
-  expect(c.draws).toBeLessThanOrEqual(19); expect(c.casting).toBeLessThanOrEqual(8);
-  expect(c.triangles).toBeLessThan(40_000 + 30_000 + 200_000 + 240_000 + 3_000 + 2_000);
+  expect(c.draws).toBeLessThanOrEqual(26); expect(c.casting).toBeLessThanOrEqual(10);
+  // The rooms' 150k on High (part 6.8) on top of the base's own.
+  expect(c.triangles).toBeLessThan(40_000 + 30_000 + 200_000 + 240_000 + 3_000 + 2_000 + 150_000);
 });
 
 test("the base's words are its own mesh, drawn and not casting", () => {
@@ -58,7 +63,7 @@ test('a second base paints its own words', () => {
 
 test('Low draws less: short grass, thin leaves, no haze', () => {
   tell(look, LOW); const c = drawCost(look);
-  expect(c.triangles).toBeLessThan(40_000 + 30_000 + 120_000 + 27_000 + 3_000 + 2_000); expect(c.draws).toBeLessThanOrEqual(18);
+  expect(c.triangles).toBeLessThan(40_000 + 30_000 + 120_000 + 27_000 + 3_000 + 2_000); expect(c.draws).toBeLessThanOrEqual(25);
   tell(look, HIGH);
 });
 
@@ -85,7 +90,7 @@ test('the composed base draws no lift: over the stores\' landing nothing stands 
   const landing = footprint(BASE_PROPS.find((p) => p.kind === 'cage')!);
   let found = 0, top = 0;
   look.traverse((o) => {
-    if (!o.name.startsWith('base:')) return;
+    if (!o.name.startsWith('base:') || (o as THREE.InstancedMesh).isInstancedMesh) return; // the doors and shutters stand at the houses (doors' own tests)
     const pos = (o as THREE.Mesh).geometry.getAttribute('position');
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
@@ -111,10 +116,11 @@ test('the fire burns at the campfire, and smoke leaves every chimney', () => {
   expect([...high].sort()).toEqual(tops.map((t) => key(t.x, t.y, t.z)).sort());
 });
 
-test('one light of glass for the whole base, lit by the sky', () => {
-  tellSky(look, skyAt({ day: 1, phase: 'night', t: 60 })); expect(look.glass.emissiveIntensity).toBeGreaterThan(11);
-  tellSky(look, skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 })); expect(look.glass.emissiveIntensity).toBe(0);
+test('one light of glass for the whole base, lit by the sky: one transparent pass, no depth write', () => {
+  tellSky(look, skyAt({ day: 1, phase: 'night', t: 60 })); expect(look.glass.uniforms.uGlow.value).toBeGreaterThan(11);
+  tellSky(look, skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 })); expect(look.glass.uniforms.uGlow.value).toBe(0);
   expect((look.getObjectByName('base:glass') as THREE.Mesh).material).toBe(look.glass);
+  expect(look.glass.transparent).toBe(true); expect(look.glass.depthWrite).toBe(false); expect(look.glass.forceSinglePass).toBe(true);
 });
 
 test('the base\'s build lays the yard\'s own ground (its people\'s wear, its bare ground and the verge) under its grass, once: the session\'s trodden mask holds it, and a second base sends nothing more', () => {

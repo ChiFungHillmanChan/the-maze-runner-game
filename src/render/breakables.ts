@@ -17,8 +17,6 @@ import { PEN_GATE, PEN_WOOD, jitter, penFrontPosts, penGate, penRails, tinted } 
 
 /** What a burnt piece's colours are mixed toward (by yard's TINT_MIX, 70%). */
 export const CHAR = 0x2a2420;
-/** The open doorway behind a smashed door. */
-const DARK = 0x0e0c0a;
 /** The soot a burnt door leaves over its lintel. */
 const SOOT = 0x1a1410;
 
@@ -115,18 +113,16 @@ function brokenRun(s: Solid, p: BaseProp, side: -1 | 1, paint: Paint): void {
 const DOOR_NEAR = 0.3;
 const DOOR_FAR = 2.2;
 const DOOR_PLANKS = 6;
-/** How far the smashed doorway's dark stands out of the wall's face (the leaf stands 0.06 out). */
-const DOORWAY_OUT = 0.1;
 
 type DoorAt = NonNullable<ReturnType<typeof doorOf>>;
 
 /**
- * A smashed doorway over the house's own door (in the house's frame): a dark panel just proud of the leaf, three planks
- * hanging askew from the hinge side, the leaf lying flat on the ground in front, and six splinters.
+ * A smashed doorway in the house's own doorway (in the house's frame), its hinged leaves gone (render/base/doors hides
+ * them): three planks hanging askew from the hinge side, the leaf lying flat on the ground in front, and six splinters.
+ * The room shows through the open doorway (base detail part 6), so there is no dark panel over it.
  */
 function brokenDoor(s: Solid, d: DoorAt, paint: Paint, seed: number): void {
   const { w, h, foot, face } = d, head = foot + h, wood = paint(d.color), board = { color: wood, band: PLANK_BAND };
-  s.box('plaster', 0, foot + 0.01, face + DOORWAY_OUT, w - 0.02, h - 0.02, 0.02, { color: paint(DARK) });
   // Three planks still hung from the hinge side (-x), swung askew, in front of the dark.
   const lengths = [0.8, 0.6, 0.45];
   for (let k = 0; k < 3; k++) {

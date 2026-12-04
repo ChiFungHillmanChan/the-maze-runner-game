@@ -84,6 +84,11 @@ export interface BreakHost {
   journalOpen(): boolean;
   /** Stage 6's root walls by the sealed zone (story/rootWalls' rootBreakables): set alight only by ignite. */
   readonly roots?: readonly Breakable[];
+  /**
+   * A house's door shows broken (or burnt) or whole (base detail part 6.3): the house's hinged leaves are hidden while
+   * its door is broken, so the breakables' look shows alone. Told for every house's door each time the view is applied.
+   */
+  doorShown?(prop: string, broken: boolean): void;
   /** A base piece broke, by `by` (the dev log's P10: a house door). */
   onBroken?(piece: Breakable, by: Breaker): void;
   /** Beta 15a: whether `id` is in the base today (the roster's presence): Ewan mends only then. None: everyone is. */
@@ -539,6 +544,8 @@ export class BreakSystem implements RunSystem {
     const wreck: WreckShown | null =
       w && this.wreckDay != null && this.wreckCell !== null ? { cell: this.wreckCell, look: wreckLook(flags, this.wreckDay) } : null;
     this.view.apply(pieces, wreck);
+    const door = this.host.doorShown;
+    if (door) for (const b of BASE_BREAKABLES) if (b.kind === 'house') door(b.prop, lookOf(flags, b.id) !== 'intact');
   }
 }
 

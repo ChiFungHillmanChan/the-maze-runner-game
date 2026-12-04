@@ -1,3 +1,4 @@
+import { HOUSE_FORMS, WALKIN_KINDS, type WalkInKind } from '../core/houseForm';
 import { BASE_PROPS, doorStep, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
 import { CAST, type NpcId } from './cast';
 import type { Spot } from './places';
@@ -64,8 +65,8 @@ export const PEN_GATE = 2.4;
 /** The pen's fence stands this far inside its footprint. */
 export const PEN_EDGE = 0.07;
 /** Each house kind's door width, both leaves together. */
-export const DOOR_W: Readonly<Record<'cookhouse' | 'healer' | 'workshop' | 'chartHouse' | 'hut' | 'bellTower', number>> =
-  Object.freeze({ cookhouse: 1.3, healer: 1.1, workshop: 2.6, chartHouse: 1.2, hut: 0.95, bellTower: 1.1 });
+export const DOOR_W: Readonly<Record<WalkInKind, number>> =
+  Object.freeze(Object.fromEntries(WALKIN_KINDS.map((k) => [k, HOUSE_FORMS[k].door.w])) as Record<WalkInKind, number>);
 
 type DoorKind = keyof typeof DOOR_W;
 const hasDoor = (p: BaseProp): p is BaseProp & { kind: DoorKind } => Object.hasOwn(DOOR_W, p.kind);

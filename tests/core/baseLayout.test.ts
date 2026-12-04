@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
-  BASE_PATHS, BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SPAWN, TREES, doorStep, footprint, frontOf, hasFront, placeTrees, toWorld,
-  type BaseBox, type BaseKind, type BaseProp,
+  BASE_PATHS, BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, HOUSE_ROOMS, HOUSE_SIGHT_WALLS, SPAWN, TREES, WALKIN_HOUSES, doorStep, footprint, frontOf,
+  hasFront, houseWalls, placeTrees, roomAt, toWorld, type BaseBox, type BaseKind, type BaseProp,
 } from '../../src/core/baseLayout';
+import { HOUSE_FORMS, isWalkIn, roomBox } from '../../src/core/houseForm';
+import { furnitureBoxes } from '../../src/core/houseRooms';
 
 // The base's layout is in world metres from its centre (the hatch at 0, 0); north is -z. Nothing here names a cell.
 
@@ -114,21 +116,82 @@ describe('the base layout (spec §5.3)', () => {
     }
   });
 
-  test('BASE_SOLIDS: each solid prop as its footprint, the shelter as three walls open at the front, each trunk as its square', () => {
+  test('BASE_SOLIDS: each walk-in house as its walls (the door left open) and big furniture, each other solid prop as its footprint, the shelter as three walls open at the front, each trunk as its square', () => {
     const key = (b: BaseBox) => [b.minX, b.maxX, b.minZ, b.maxZ].map((v) => v.toFixed(4)).join();
     const keys = BASE_SOLIDS.map(key);
-    for (const p of BASE_PROPS) if (p.solid) expect(keys).toContain(key(footprint(p)));
+    for (const p of BASE_PROPS) if (p.solid && !isWalkIn(p.kind)) expect(keys).toContain(key(footprint(p)));
+    for (const p of WALKIN_HOUSES) for (const b of houseWalls(p, false)) expect(keys).toContain(key(b));
     for (const t of TREES) expect(keys).toContain(key(trunkBox(t)));
     const s = footprint(shelter());
     const walls = BASE_SOLIDS.filter((b) => b.minX >= s.minX && b.maxX <= s.maxX && b.minZ >= s.minZ && b.maxZ <= s.maxZ);
     expect(walls).toHaveLength(3);
-    expect(BASE_SOLIDS).toHaveLength(BASE_PROPS.filter((p) => p.solid).length + 3 + TREES.length);
+    const houseBoxes = WALKIN_HOUSES.reduce((n, p) => n + houseWalls(p, false).length + furnitureBoxes(p.id, p.kind).length, 0);
+    expect(BASE_SOLIDS).toHaveLength(BASE_PROPS.filter((p) => p.solid && !isWalkIn(p.kind)).length + houseBoxes + 3 + TREES.length);
     // The front is open: its middle is clear of every wall by a player width, and the back middle is not.
     const step = doorStep(shelter());
     const mid = { x: (step.x + shelter().x) / 2, z: (step.z + shelter().z) / 2 };
     expect(walls.some((b) => hits(mid.x, mid.z, b))).toBe(false);
     const back = { x: 2 * shelter().x - mid.x, z: 2 * shelter().z - mid.z };
     expect(walls.some((b) => hits(back.x, back.z, b) || inside(back, b))).toBe(true);
+  });
+
+  describe('the walk-in houses (base detail part 6)', () => {
+    test('eleven houses: the cookhouse, healer, workshop, Chart House, bell tower and six huts; the shelter is not one', () => {
+      expect(WALKIN_HOUSES.map((p) => p.id).sort()).toEqual(['bellTower', 'chartHouse', 'cookhouse', 'healer', 'hut1', 'hut2', 'hut3', 'hut4', 'hut5', 'hut6', 'workshop']);
+      expect(HOUSE_ROOMS.map((r) => r.prop)).toEqual(WALKIN_HOUSES);
+    });
+
+    test.each(WALKIN_HOUSES.map((p) => [p.id, p] as const))('%s: its walls ring its footprint, leaving only the door; every door is 1.1 m clear or more', (_, p) => {
+      const f = footprint(p), walls = houseWalls(p, false), r = HOUSE_ROOMS[WALKIN_HOUSES.indexOf(p)];
+      for (const b of walls) {
+        expect(b.wall).toBe(true);
+        expect(b.minX).toBeGreaterThanOrEqual(f.minX - 1e-9); expect(b.maxX).toBeLessThanOrEqual(f.maxX + 1e-9);
+        expect(b.minZ).toBeGreaterThanOrEqual(f.minZ - 1e-9); expect(b.maxZ).toBeLessThanOrEqual(f.maxZ + 1e-9);
+      }
+      // Walking round the footprint's edge, 5 cm in, every point is in a wall but the door's gap.
+      const door = HOUSE_FORMS[p.kind].door.w;
+      expect(door).toBeGreaterThanOrEqual(1.1);
+      const inWall = (x: number, z: number) => walls.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+      for (let a = -p.w / 2 + 0.06; a < p.w / 2 - 0.06; a += 0.05) {
+        const front = toWorld(p, a, p.d / 2 - 0.05), back = toWorld(p, a, -p.d / 2 + 0.05);
+        expect(inWall(back.x, back.z), `${p.id} back at ${a}`).toBe(true);
+        expect(inWall(front.x, front.z), `${p.id} front at ${a}`).toBe(Math.abs(a) > door / 2 + 1e-9);
+      }
+      // The room is clear of every wall, and holds its middle.
+      expect(walls.some((b) => b.maxX > r.box.minX + 1e-9 && b.minX < r.box.maxX - 1e-9 && b.maxZ > r.box.minZ + 1e-9 && b.minZ < r.box.maxZ - 1e-9)).toBe(false);
+      expect(roomAt(p.x, p.z)).toBe(WALKIN_HOUSES.indexOf(p));
+      // A body passes the door: its gap is wider than a person by 0.35 m a side or more.
+      expect(door - 2 * CONFIG.PEOPLE.radius).toBeGreaterThanOrEqual(0.4);
+    });
+
+    test('a look passes the doors and windows, a body only the doors; the doorstep and the open yard are out of every room', () => {
+      const sight = HOUSE_SIGHT_WALLS.length, body = WALKIN_HOUSES.reduce((n, p) => n + houseWalls(p, false).length, 0);
+      expect(sight).toBeGreaterThan(body); // each window splits its wall once more
+      for (const p of WALKIN_HOUSES) {
+        expect(roomAt(doorStep(p).x, doorStep(p).z)).toBe(-1);
+        expect(HOUSE_ROOMS[WALKIN_HOUSES.indexOf(p)].ceiling).toBeGreaterThan(2.6);
+      }
+      expect(roomAt(SPAWN.x, SPAWN.z)).toBe(-1);
+    });
+
+    test('big furniture is solid and stands inside its room, clear of the door and the path in', () => {
+      for (const p of WALKIN_HOUSES) {
+        const r = HOUSE_ROOMS[WALKIN_HOUSES.indexOf(p)].box, door = HOUSE_FORMS[p.kind].door.w;
+        const stand = toWorld(p, 0, p.d / 2 - 0.9); // a step inside the door
+        for (const b of BASE_SOLIDS.filter((q) => q.furniture && q.minX >= r.minX - 1e-6 && q.maxX <= r.maxX + 1e-6 && q.minZ >= r.minZ - 1e-6 && q.maxZ <= r.maxZ + 1e-6)) {
+          expect(inside(stand, b), `${p.id}: a step inside the door is clear`).toBe(false);
+        }
+        const mine = furnitureBoxes(p.id, p.kind);
+        expect(mine.length, p.id).toBeGreaterThan(0);
+        for (const b of mine) {
+          const room = roomBox(p.kind, p.w, p.d);
+          expect(b.x0, p.id).toBeGreaterThanOrEqual(room.x0 - 1e-6); expect(b.x1, p.id).toBeLessThanOrEqual(room.x1 + 1e-6);
+          expect(b.z0, p.id).toBeGreaterThanOrEqual(room.z0 - 1e-6); expect(b.z1, p.id).toBeLessThanOrEqual(room.z1 + 1e-6);
+          // Nothing solid in the doorway's own strip.
+          expect(b.z1 > room.z1 - 0.8 && b.x0 < door / 2 && b.x1 > -door / 2, `${p.id} door strip`).toBe(false);
+        }
+      }
+    });
   });
 
   test("a prop's own frame is a turn: `along` runs to the right seen from outside facing its front, `out` out of it", () => {

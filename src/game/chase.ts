@@ -31,6 +31,13 @@ const BEND_SAMPLES = 5;
 /** bendYaw turns a twelfth of a turn at a time, this many times at most either way: a quarter turn. */
 const BEND_STEP = Math.PI / 6, BEND_TURNS = 3;
 
+/**
+ * Indoors (base detail part 6.7): while the pivot is in a walk-in house's room the camera keeps `under` m beneath its
+ * ceiling; and a frame turned first person by a short arm stays first person until the arm has had `room` m of room for
+ * `hold` s (the doorway flicker guard).
+ */
+export const INDOOR = Object.freeze({ under: 0.3, room: 0.9, hold: 0.25 });
+
 /** A camera: where it is, the point it looks at, and its vertical fov in degrees. StoryCam's shape. */
 export interface ChaseCam { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number }
 /** A point in the world. */
@@ -68,6 +75,9 @@ export class ChaseRig {
   /** The scene's last camera, and seconds into the hand-back blend from it; −1 when none is running. */
   private readonly from: ChaseCam;
   private blendT = -1;
+  /** Indoors, first person held by the flicker guard (INDOOR), and the seconds the arm has had its room since. */
+  private indoorHeld = false;
+  private roomFor = 0;
 
   constructor(fov: number) {
     this.fov = fov;
@@ -114,20 +124,38 @@ export class ChaseRig {
    * `minArm` it answers false (draw first person; a running hand-back blend ends, as the view has already jumped).
    * Otherwise it places the camera, blended from a scene's last one while a hand-back runs, and hangs the hand by the
    * body's facing. A blend frame whose camera would stand in a box's margin ends the blend there: that frame and the rest
-   * are the chase's own (A).
+   * are the chase's own (A). `ceiling` is the room's while the pivot is inside a walk-in house (core/baseLayout roomAt),
+   * Infinity outdoors: indoors the camera keeps INDOOR.under beneath it, and a frame turned first person stays so until
+   * the arm has had INDOOR.room m of room for INDOOR.hold s, so a doorway's edge does not flicker the view.
    */
-  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0): boolean {
+  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0, ceiling = Infinity): boolean {
     this.stepOrbit(dt);
     const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
     const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
     const cut = armCut(p.x, p.z, dirX, dirZ, reach, boxes);
     this.arm = ARM * marginStop(p.x, p.z, dirX, dirZ, reach, easeArm(this.arm, ARM * cut, dt) / ARM, cut, boxes);
     this.shownArm = this.arm;
+    const indoors = ceiling < Infinity;
     if (this.arm < C.minArm) {
       this.blendT = -1;
+      this.indoorHeld = indoors;
+      this.roomFor = 0;
       return false;
     }
+    if (this.indoorHeld) {
+      if (!indoors) this.indoorHeld = false;
+      else if (ARM * cut >= INDOOR.room) {
+        this.roomFor += dt;
+        if (this.roomFor >= INDOOR.hold) this.indoorHeld = false;
+      } else this.roomFor = 0;
+      if (this.indoorHeld) {
+        this.blendT = -1;
+        this.shownArm = 0;
+        return false;
+      }
+    }
     this.pose(p.x, feetY + pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov);
+    if (this.cam.y > ceiling - INDOOR.under) this.cam.y = ceiling - INDOOR.under;
     if (this.blendT >= 0) {
       this.blendT += dt;
       const u = this.blendT / C.sceneBlend;
@@ -234,6 +262,8 @@ export class ChaseRig {
     this.orbitPitch = 0;
     this.backT = -1;
     this.blendT = -1;
+    this.indoorHeld = false;
+    this.roomFor = 0;
     this.bodyYaw = bodyYaw;
   }
 
@@ -282,15 +312,16 @@ export function pivotHeight(eye: number): number {
  * ignores it (the player is already past that wall's face). A line that passes only through a box's margin and comes
  * out again does not cut (the corner rule, I1): it cuts only if it meets the box itself or ends inside the margin. So a
  * body sliding off a corner, its back line clipping the corner's margin, keeps its arm instead of dropping into its head.
- * A thin box (a trunk, a post: see isThin) never cuts (R28). marginStop then keeps the camera's own place out of every
- * margin: a thin box's, and one a line only passes through (A).
+ * A thin box (a trunk, a post: see isThin) never cuts (R28), but a walk-in house's wall always does; a house's furniture
+ * never cuts (the camera passes over it). marginStop then keeps the camera's own place out of every margin: a thin
+ * box's, and one a line only passes through (A).
  */
 export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach: number, boxes: readonly WallBox[]): number {
   const bx = px + dirX * reach, bz = pz + dirZ * reach;
   let share = 1;
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
-    if (isThin(b)) continue;
+    if (b.furniture || isThin(b)) continue;
     let entry = segmentEntry(px, pz, bx, bz, b, C.clear);
     if (entry === Infinity) continue;
     const raw = segmentEntry(px, pz, bx, bz, b, 0);
@@ -307,9 +338,12 @@ function within(b: Readonly<WallBox>, x: number, z: number, grow: number): boole
   return x >= b.minX - grow && x <= b.maxX + grow && z >= b.minZ - grow && z <= b.maxZ + grow;
 }
 
-/** Whether box `b` is thin: both its flat sides at most `CHASE.thin` (a trunk, a post). Walls, doors and big props are not. */
+/**
+ * Whether box `b` is thin: both its flat sides at most `CHASE.thin` (a trunk, a post). Walls, doors and big props are
+ * not, nor ever a walk-in house's wall (part 6.7: a short piece between a door and a window still stops the camera).
+ */
 export function isThin(b: Readonly<WallBox>): boolean {
-  return b.maxX - b.minX <= C.thin && b.maxZ - b.minZ <= C.thin;
+  return !b.wall && b.maxX - b.minX <= C.thin && b.maxZ - b.minZ <= C.thin;
 }
 
 /**
@@ -347,7 +381,7 @@ export function marginStop(px: number, pz: number, dirX: number, dirZ: number, r
 function marginAt(x: number, z: number, px: number, pz: number, boxes: readonly WallBox[]): number {
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
-    if (within(b, px, pz, 0)) continue;
+    if (b.furniture || within(b, px, pz, 0)) continue;
     const g = C.clear - 1e-9;
     if (x > b.minX - g && x < b.maxX + g && z > b.minZ - g && z < b.maxZ + g) return i;
   }
@@ -364,14 +398,14 @@ function blendClear(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: number,
 }
 
 /** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */
-export function talkClear(mx: number, mz: number, x: number, z: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
-  for (let i = 0; i < boxes.length; i++) if (segmentEntry(mx, mz, x, z, boxes[i], C.clear) !== Infinity) return false;
+export function talkClear(mx: number, mz: number, x: number, z: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'furniture'>[]): boolean {
+  for (let i = 0; i < boxes.length; i++) if (!boxes[i].furniture && segmentEntry(mx, mz, x, z, boxes[i], C.clear) !== Infinity) return false;
   return true;
 }
 
 /** Whether the flat line from (x, z) to (tx, tz) meets none of `boxes` as they stand (no margin): a face seen from a camera. */
-export function sightClear(x: number, z: number, tx: number, tz: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
-  for (let i = 0; i < boxes.length; i++) if (segmentEntry(x, z, tx, tz, boxes[i], 0) !== Infinity) return false;
+export function sightClear(x: number, z: number, tx: number, tz: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'furniture'>[]): boolean {
+  for (let i = 0; i < boxes.length; i++) if (!boxes[i].furniture && segmentEntry(x, z, tx, tz, boxes[i], 0) !== Infinity) return false;
   return true;
 }
 

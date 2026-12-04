@@ -1,10 +1,10 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, SHELTER, footprint, shelterWalls, type BaseBox, type BaseKind } from '../core/baseLayout';
+import { BASE_PROPS, SHELTER, WALKIN_HOUSES, footprint, houseWalls, shelterWalls, type BaseBox } from '../core/baseLayout';
 import { TREE_BLOCK } from './places';
 import type { Bed } from './state';
 
-// What hides the player from the whisperers (ruling C5): buildings hide anyone; a crouched player is also hidden by low
-// cover (the pen's fence, field3's bean poles, any field with a crop up, the forest), when enough of it is between.
+// What hides the player from the whisperers (ruling C5): buildings' walls hide anyone (a walk-in house's walls, not its
+// open door or its windows: base detail part 6.7); a crouched player is also hidden by low cover (the pen's fence, field3's bean poles, any field with a crop up, the forest), when enough of it is between.
 
 /** A box that blocks a whisperer's view: `low` cover only hides a crouched player, and only `depth` m of it or more. */
 export interface Cover {
@@ -13,8 +13,6 @@ export interface Cover {
   low: boolean;
 }
 
-/** The kinds whose footprint hides anyone. */
-const TALL: ReadonlySet<BaseKind> = new Set(['cookhouse', 'healer', 'workshop', 'chartHouse', 'bellTower', 'hut']);
 /** Metres of the forest a crouched player must have between them and a whisperer; the pen and the crops need 1. */
 const FOREST_DEPTH = 3;
 const LOW_DEPTH = 1;
@@ -27,7 +25,8 @@ const low = (box: BaseBox, depth = LOW_DEPTH): Cover => Object.freeze({ box, dep
 /** Everything but the fields with a crop, which come and go with the beds: in BASE_PROPS order, then the forest. */
 const FIXED: readonly Cover[] = [
   ...BASE_PROPS.flatMap((p): Cover[] => {
-    if (TALL.has(p.kind)) return [tall(footprint(p))];
+    const house = WALKIN_HOUSES.find((h) => h === p);
+    if (house) return houseWalls(house, true).map(tall);
     if (p === SHELTER) return shelterWalls(p).map(tall);
     if (p.kind === 'pen' || p.id === POLES) return [low(footprint(p))];
     return [];
@@ -40,8 +39,9 @@ const FIELDS = BASE_PROPS.filter((p) => p.kind === 'field');
 const MEMO = new Map<string, readonly Cover[]>();
 
 /**
- * The cover in the base with these `beds` (field1..field4): the footprints of the cookhouse, the healer's house, the
- * workshop, the Chart House, the bell tower and the huts, and the shelter's walls, all tall; the pen, field3 always and
+ * The cover in the base with these `beds` (field1..field4): the walls of the cookhouse, the healer's house, the
+ * workshop, the Chart House, the bell tower and the huts (less their doors and windows: HOUSE_SIGHT_WALLS), and the
+ * shelter's walls, all tall; the pen, field3 always and
  * any other field whose bed is sown or ripe, low and 1 m deep; the forest's tree block, low and 3 m deep. The list is
  * shared, one for each set of crops, so it is frozen.
  */
