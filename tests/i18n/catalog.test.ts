@@ -70,3 +70,11 @@ test('the not-text list names strings the extractor would otherwise take, each o
   expect(Array.isArray(list)).toBe(true);
   expect(new Set(list).size).toBe(list.length);
 });
+
+test("the title's and pause menu's key reminder, one whole line, is in the extra keys (so it has a translation)", async () => {
+  const { menuHint } = await import('../../src/ui/menus');
+  const { extra } = await import('../../scripts/i18n-extract.mjs');
+  const keys: string[] = extra();
+  expect(keys).toContain(menuHint(false));
+  expect(keys).toContain(menuHint(true));
+});
