@@ -156,3 +156,15 @@ test('sentences code glued together are translated one by one, and what no catal
   expect(tr('Mara')).toBe('Mara');
   expect(misses.has('Mara')).toBe(false); // a name is not a miss
 });
+
+test('a slot named in capitals with an underscore matches, and may hold two sentences when they are a key', () => {
+  setCatalog('zh-Hans', {
+    'Get out. You stay in the seat': '下车。你会留在座位上',
+    '{TRUCK_OUT}. The button says Get out': '{TRUCK_OUT}。按钮会显示“下车”',
+    'You broke {n}.': '你弄坏了{n}。',
+  });
+  useLang('zh-Hans');
+  expect(tr('Get out. You stay in the seat. The button says Get out')).toBe('下车。你会留在座位上。按钮会显示“下车”');
+  // A capture that is not a key still never swallows the next sentence.
+  expect(tr('You broke the gate. Bram saw you.')).not.toContain('你弄坏了the gate. Bram');
+});

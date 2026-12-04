@@ -168,5 +168,5 @@ export function barHtml(at: number, total: number, touch: boolean): string {
   const turn = (d: -1 | 1, glyph: string, label: string): string =>
     `<button type="button" class="book-turn" data-turn="${d}" aria-label="${esc(label)}"${total <= 1 ? ' disabled' : ''}>${glyph}</button>`;
   return `<div class="book-bar">${turn(-1, '‹', BOOK_UI.prev)}<span class="book-count">${esc(count)}</span>${turn(1, '›', BOOK_UI.next)}` +
-    `<span class="book-keys">${esc(touch ? BOOK_UI.keys.touch : BOOK_UI.keys.hint)}<span class="endings-more"> · ${SCROLL_HINT}</span></span></div>`;
+    `<span class="book-keys">${esc(touch ? BOOK_UI.keys.touch : BOOK_UI.keys.hint)}<span class="endings-more"> · ${esc(tr(SCROLL_HINT))}</span></span></div>`;
 }

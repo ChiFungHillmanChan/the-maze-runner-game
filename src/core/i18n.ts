@@ -38,7 +38,7 @@ export function detectLang(languages: readonly string[]): Lang {
 export type Catalog = Readonly<Record<string, string>>;
 
 /** A key's marks that code fills: `{name}`, `{0}`… (not the typed captions' `{p}`, `{p2}` and `{del:N}`). */
-const SLOT = /\{([A-Za-z0-9]+)\}/g;
+const SLOT = /\{(\w+)\}/g;
 const TYPING = /\{(?:p2?|del:\d+)\}/;
 const isSlot = (name: string): boolean => name !== 'p' && name !== 'p2';
 
@@ -164,8 +164,9 @@ function translate(c: Loaded, s: string, depth: number): string {
     for (const p of c.patterns) {
       if (!core.includes(p.needle)) continue;
       const got = p.re.exec(core);
-      // A slot never spans two sentences: "You broke {n}." must not swallow the sentence code glued after it.
-      if (!got || got.slice(1).some((v) => SENTENCE.test(v.trim()))) continue;
+      // A slot never spans two sentences ("You broke {n}." must not swallow the sentence code glued after it), unless
+      // what it holds is a key of its own ("Aim. {AIMING}", where AIMING is two sentences).
+      if (!got || got.slice(1).some((v) => SENTENCE.test(v.trim()) && !c.map.has(v))) continue;
       const fills: Record<string, string> = {};
       p.slots.forEach((name, i) => {
         const v = got[i + 1]!;

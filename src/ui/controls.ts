@@ -414,7 +414,7 @@ export function groupOf(title: string, list: readonly Control[]): KeyGroup {
       const detail = rest && `${rest[0]!.toUpperCase()}${rest.slice(1)}${/[.!?。！？]$/.test(rest) ? '' : hasWide(rest) ? '。' : '.'}`;
       return {
         caps, title: `${title[0].toUpperCase()}${title.slice(1)}`, of: [c.keys],
-        ...(caps.length > 1 ? { join: plus ? '+' : 'or' } : {}), ...(how ? { how } : {}), ...(detail ? { detail } : {}),
+        ...(caps.length > 1 ? { join: plus ? '+' : 'or' } : {}), ...(how ? { how: tr(how) } : {}), ...(detail ? { detail } : {}),
       };
     }),
   };
