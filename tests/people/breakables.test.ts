@@ -60,7 +60,8 @@ describe('the pieces', () => {
     const gate = breakable('pen.gate');
     expectNear(gate.at, { x: 38, z: -12.57 });
     expectNear({ ...gate.spot }, { x: 38, z: -11.57, yaw: 0 });
-    expectNear({ ...gate.box }, { minX: 36.8, maxX: 39.2, minZ: -12.87, maxZ: -12.07 });
+    const { minX, maxX, minZ, maxZ } = gate.box;
+    expectNear({ minX, maxX, minZ, maxZ }, { minX: 36.8, maxX: 39.2, minZ: -12.87, maxZ: -12.07 });
     expect(gate.reach).toBe(2.2);
     expectNear({ x: breakable('pen.west').at.x }, { x: 33.435 });
     expectNear({ x: breakable('pen.east').at.x }, { x: 42.565 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { BASE_PROPS, BASE_SOLIDS, SHELTER, SPAWN, footprint, shelterWalls, toWorld, type BaseBox } from '../../src/core/baseLayout';
+import { BASE_PROPS, BASE_SOLIDS, SHELTER, SPAWN, WALKIN_HOUSES, footprint, houseWalls, shelterWalls, toWorld, type BaseBox } from '../../src/core/baseLayout';
 import { coverOf, seenBy, type Cover } from '../../src/people/cover';
 import { MEETING_PLACES, TREE_BLOCK, placeSpot } from '../../src/people/places';
 import { newPeople, type Bed, type BedStage } from '../../src/people/state';
@@ -21,8 +21,8 @@ const key = (b: BaseBox) => JSON.stringify([b.minX, b.maxX, b.minZ, b.maxZ]);
 describe('cover (ruling C5)', () => {
   test('CONFIG.WHISPER; the table: buildings tall, the pen, field3 and sown or ripe fields 1 m deep, the forest 3 m', () => {
     expect(CONFIG.WHISPER).toEqual({ notice: 10, watcherClear: 1.5 });
-    const TALL = ['cookhouse', 'healer', 'workshop', 'chartHouse', 'bellTower', 'hut'];
-    const tall = BASE_PROPS.filter((p) => TALL.includes(p.kind)).map(footprint).concat(shelterWalls(SHELTER));
+    // The walk-in houses' walls, less their doors and windows (base detail part 6.7), and the shelter's walls.
+    const tall = WALKIN_HOUSES.flatMap((p) => houseWalls(p, true)).concat(shelterWalls(SHELTER));
     const of = (c: readonly Cover[], low: boolean) => c.filter((k) => k.low === low);
     expect(of(BARE, false).map((c) => key(c.box)).sort()).toEqual(tall.map(key).sort());
     const lowOf = (c: readonly Cover[]) => of(c, true).map((k) => [key(k.box), k.depth]).sort();

@@ -13,6 +13,10 @@ export interface WallBox {
   maxZ: number;
   line: 'x' | 'z';
   moving: boolean;
+  /** A walk-in house's wall (core/baseLayout BaseBox.wall): it always cuts the chase arm, however thin. */
+  wall?: true;
+  /** A walk-in house's furniture (BaseBox.furniture): it stops a body; the camera and a look pass over it. */
+  furniture?: true;
 }
 
 /**

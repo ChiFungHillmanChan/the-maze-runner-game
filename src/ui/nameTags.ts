@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BASE_PROPS, footprint, type BaseBox, type BaseKind } from '../core/baseLayout';
+import { HOUSE_SIGHT_WALLS, type BaseBox } from '../core/baseLayout';
 import { segmentEntry } from '../core/wallBoxes';
 import { npcDef, type NpcId } from '../people/cast';
 import { hasFlag, type PeopleSave } from '../people/state';
@@ -26,9 +26,12 @@ export const TAG_HEIGHT = 1.95;
 /** A point nearer the camera's plane than this (m, or behind it) gets no tag. */
 const NEAR_PLANE = 0.2;
 
-/** The buildings a name never shows through. The shelter is left out: it is open walls, and you sleep inside it. */
-const OCCLUDING: ReadonlySet<BaseKind> = new Set(['cookhouse', 'healer', 'workshop', 'chartHouse', 'bellTower', 'hut']);
-export const TAG_OCCLUDERS: readonly BaseBox[] = BASE_PROPS.filter((p) => OCCLUDING.has(p.kind)).map(footprint);
+/**
+ * The walls a name never shows through: the walk-in houses' (base detail part 6.7), less their doors and windows, so a
+ * name shows through a doorway or a window and never through a wall. The shelter is left out: it is open walls, and you
+ * sleep inside it.
+ */
+export const TAG_OCCLUDERS: readonly BaseBox[] = HOUSE_SIGHT_WALLS;
 
 /** Whether the ground segment from (ax, az) to (bx, bz) crosses box `b` (a slab test). */
 export function segmentHitsBox(ax: number, az: number, bx: number, bz: number, b: BaseBox): boolean {

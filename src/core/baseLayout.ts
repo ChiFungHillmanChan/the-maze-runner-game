@@ -1,5 +1,7 @@
 import { CONFIG } from '../config';
 import type { Dir } from './grid';
+import { HOUSE_FORMS, isWalkIn, roomBox, wallBoxes, type LocalBox, type WalkInKind } from './houseForm';
+import { furnitureBoxes } from './houseRooms';
 import { hashKey, mulberry32, rngFor } from './rng';
 
 // The base (spec §5.3): what stands in it and where, in world metres from its centre, where the cage hatch is. North is
@@ -31,6 +33,10 @@ export interface BaseBox {
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** A walk-in house's wall (part 6): it always cuts the chase camera's arm, however thin (game/chase isThin). */
+  wall?: true;
+  /** A walk-in house's furniture: it stops a body, but a camera or a look passes over it. */
+  furniture?: true;
 }
 
 export interface Tree {
@@ -249,13 +255,53 @@ export function winchBox(): BaseBox {
   return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
 }
 
+// ---- The walk-in houses (base detail part 6): hollow, their walls boxes with the door's gap, their rooms furnished.
+
+/** The walk-in houses (core/houseForm WALKIN_KINDS), in BASE_PROPS order: a house's index is its place here. */
+export const WALKIN_HOUSES: readonly (BaseProp & { kind: WalkInKind })[] = BASE_PROPS.filter((p): p is BaseProp & { kind: WalkInKind } => isWalkIn(p.kind));
+
+/** A box in prop p's own frame (x along its front, z out of it) to the world. */
+const worldBox = (p: BaseProp, b: LocalBox): BaseBox => boxIn(p, b.x0, b.x1, b.z0, b.z1);
+
+/** House p's walls as world boxes, from the footprint's edge to the inner face, the door's gap left (and each window's, with `windows`). */
+export function houseWalls(p: BaseProp & { kind: WalkInKind }, windows: boolean): BaseBox[] {
+  return wallBoxes(p.kind, p.w, p.d, windows).map((b) => ({ ...worldBox(p, b), wall: true as const }));
+}
+
+/** What stops a look at the walk-in houses: their walls, less the doors and the windows (you see in through the glass). */
+export const HOUSE_SIGHT_WALLS: readonly BaseBox[] = WALKIN_HOUSES.flatMap((p) => houseWalls(p, true));
+
+/** A walk-in house's room: its prop, the floor inside its walls in the world, and its ceiling (the camera keeps under it). */
+export interface HouseRoom {
+  readonly prop: BaseProp & { kind: WalkInKind };
+  readonly box: BaseBox;
+  readonly ceiling: number;
+}
+export const HOUSE_ROOMS: readonly HouseRoom[] = WALKIN_HOUSES.map((p) => ({ prop: p, box: worldBox(p, roomBox(p.kind, p.w, p.d)), ceiling: HOUSE_FORMS[p.kind].ceiling }));
+
+/** The index (in WALKIN_HOUSES) of the house whose room holds (x, z), or −1 outdoors. Makes nothing. */
+export function roomAt(x: number, z: number): number {
+  for (let i = 0; i < HOUSE_ROOMS.length; i++) {
+    const b = HOUSE_ROOMS[i].box;
+    if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) return i;
+  }
+  return -1;
+}
+
 /**
- * Everything solid in the base, in BASE_PROPS order: each solid prop's footprint and the shelter's walls, then each
- * trunk as the square around its circle (the collision is all boxes; the square keeps the bark outside the player).
- * The beta draws no winch by its landing (render/base/yard's cage), so winchBox() is not solid here.
+ * Everything solid in the base, in BASE_PROPS order: each walk-in house's walls (the door's gap left) and its big
+ * furniture, each other solid prop's footprint and the shelter's walls, then each trunk as the square around its
+ * circle (the collision is all boxes; the square keeps the bark outside the player). The beta draws no winch by its
+ * landing (render/base/yard's cage), so winchBox() is not solid here.
  */
 export const BASE_SOLIDS: readonly BaseBox[] = [
-  ...BASE_PROPS.flatMap((p) => (p.solid ? [footprint(p)] : p.kind === 'shelter' ? shelterWalls(p) : [])),
+  ...BASE_PROPS.flatMap((p): BaseBox[] => {
+    if (isWalkIn(p.kind)) {
+      const h = p as BaseProp & { kind: WalkInKind };
+      return [...houseWalls(h, false), ...furnitureBoxes(p.id, h.kind).map((b) => ({ ...worldBox(p, b), furniture: true as const }))];
+    }
+    return p.solid ? [footprint(p)] : p.kind === 'shelter' ? shelterWalls(p) : [];
+  }),
   ...TREES.map((t) => ({ minX: t.x - t.r, maxX: t.x + t.r, minZ: t.z - t.r, maxZ: t.z + t.r })),
 ];
 

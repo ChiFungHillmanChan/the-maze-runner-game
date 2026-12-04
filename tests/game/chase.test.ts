@@ -853,3 +853,59 @@ test('chase.ts imports no three and no DOM, and the rig allocates nothing per ca
   expect(code).not.toMatch(/[=(,:?]\s*\{/);
   expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
 });
+
+// ---- Indoors (base detail part 6.7): house walls always cut, furniture never; the ceiling cap; the doorway's guard.
+
+test("a walk-in house's wall always cuts the arm, however short a piece; its furniture never does, nor stops a look", () => {
+  const piece: WallBox = { minX: -0.3, maxX: 0.3, minZ: 1.5, maxZ: 1.8, line: 'x', moving: false };
+  expect(isThin(piece)).toBe(true);
+  expect(isThin({ ...piece, wall: true })).toBe(false);
+  const reach = ARM * Math.cos(chaseDown(0));
+  expect(armCut(0, 0, 0, 1, reach, [piece])).toBe(1); // a post: passed
+  expect(armCut(0, 0, 0, 1, reach, [{ ...piece, wall: true }])).toBeLessThan(1); // a wall: cut
+  const bed: WallBox = { minX: -2, maxX: 2, minZ: 1, maxZ: 2, line: 'x', moving: false, furniture: true };
+  expect(armCut(0, 0, 0, 1, reach, [bed])).toBe(1);
+  expect(marginStop(0, 0, 0, 1, reach, 1, 1, [bed])).toBe(1);
+  expect(sightClear(0, 0, 0, 3, [bed])).toBe(true);
+  expect(talkClear(0, 0, 0, 3, [bed])).toBe(true);
+  expect(sightClear(0, 0, 0, 3, [{ ...bed, furniture: undefined }])).toBe(false);
+});
+
+test('indoors the camera keeps 0.3 m under the ceiling; outdoors it is not held down', () => {
+  const look: ChaseFrom = { ...P0, pitch: -50 * DEG }; // looking down: the camera rises high over the pivot
+  const out = fresh();
+  expect(out.follow(look, CONFIG.PLAYER.eye, [], dt)).toBe(true);
+  expect(out.cam.y).toBeGreaterThan(3);
+  const inn = fresh();
+  expect(inn.follow(look, CONFIG.PLAYER.eye, [], dt, 0, 2.75)).toBe(true);
+  expect(inn.cam.y).toBeCloseTo(2.45, 9);
+  // Under the cap it is the plain chase's.
+  const low = fresh(), plain = fresh();
+  low.follow(P0, CONFIG.PLAYER.eye, [], dt, 0, 10);
+  plain.follow(P0, CONFIG.PLAYER.eye, [], dt);
+  expect(low.cam).toEqual(plain.cam);
+});
+
+test('the doorway guard: indoors, a frame turned first person stays so until the arm has had 0.9 m of room for 0.25 s; outdoors it does not wait', () => {
+  const near = wallAt(0.75), roomy = wallAt(1.4); // 0.75 m behind: first person; 1.4 m: room for about 1 m of arm
+  for (const ceiling of [2.75, Infinity]) {
+    const r = fresh();
+    expect(r.follow(P0, CONFIG.PLAYER.eye, [near], dt, 0, ceiling)).toBe(false);
+    let t = 0, back = -1;
+    for (let i = 0; i < 60; i++) {
+      t += dt;
+      if (r.follow(P0, CONFIG.PLAYER.eye, [roomy], dt, 0, ceiling)) { back = t; break; }
+    }
+    if (ceiling === Infinity) expect(back).toBeCloseTo(dt, 9);
+    else {
+      expect(back).toBeGreaterThanOrEqual(0.25 - 1e-9);
+      expect(back).toBeLessThan(0.25 + 2 * dt);
+    }
+  }
+  // Room under 0.9 m resets the wait: the guard holds while the arm has only a little room.
+  const r = fresh();
+  r.follow(P0, CONFIG.PLAYER.eye, [near], dt, 0, 2.75);
+  for (let i = 0; i < 60; i++) expect(r.follow(P0, CONFIG.PLAYER.eye, [wallAt(1.05)], dt, 0, 2.75)).toBe(false);
+  // Out of the house (the pivot outdoors), the hold lets go at once.
+  expect(r.follow(P0, CONFIG.PLAYER.eye, [roomy], dt)).toBe(true);
+});
