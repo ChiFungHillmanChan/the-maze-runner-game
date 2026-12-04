@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
-  BASE_PATHS, BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SPAWN, TREES, doorStep, footprint, frontOf, hasFront, placeTrees, toWorld, winchBox,
+  BASE_PATHS, BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SPAWN, TREES, doorStep, footprint, frontOf, hasFront, placeTrees, toWorld,
   type BaseBox, type BaseKind, type BaseProp,
 } from '../../src/core/baseLayout';
 
@@ -98,15 +98,14 @@ describe('the base layout (spec §5.3)', () => {
   });
 
   test('no two solid props overlap, nor any trunk a prop or another trunk', () => {
-    const solid = [...BASE_PROPS.filter((p) => p.solid || p.kind === 'shelter').map(footprint), winchBox(), ...TREES.map(trunkBox)];
+    const solid = [...BASE_PROPS.filter((p) => p.solid || p.kind === 'shelter').map(footprint), ...TREES.map(trunkBox)];
     for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) expect(overlap(solid[i], solid[j])).toBe(false);
   });
 
-  test("nothing solid (nor a field) within 4 m of the two 8 m cross paths, or within 6 m of the hatch, but the hatch's own: its rim and its winch", () => {
+  test('nothing solid (nor a field) within 4 m of the two 8 m cross paths, or within 6 m of the hatch, but the hatch rim', () => {
     const rim = footprint(cage());
-    // The winch stands by the curb on the cross paths, as the hatch does (part 3).
-    const solids = BASE_SOLIDS.filter((b) => !same(b, rim) && !same(b, winchBox()));
-    expect(solids).toHaveLength(BASE_SOLIDS.length - 2); // the rim and the winch are in the list once each
+    const solids = BASE_SOLIDS.filter((b) => !same(b, rim));
+    expect(solids).toHaveLength(BASE_SOLIDS.length - 1); // the rim is in the list once
     for (const b of [...solids, ...of('field').map(footprint), ...of('herbBed').map(footprint)]) {
       // The paths are |x| <= 4 and |z| <= 4; 4 m more each side is kept clear (ruling R2).
       expect(b.minX >= 8 || b.maxX <= -8).toBe(true);
@@ -123,9 +122,7 @@ describe('the base layout (spec §5.3)', () => {
     const s = footprint(shelter());
     const walls = BASE_SOLIDS.filter((b) => b.minX >= s.minX && b.maxX <= s.maxX && b.minZ >= s.minZ && b.maxZ <= s.maxZ);
     expect(walls).toHaveLength(3);
-    expect(BASE_SOLIDS).toHaveLength(BASE_PROPS.filter((p) => p.solid).length + 3 + TREES.length + 1); // + the hatch's winch
-    expect(keys).toContain(key(winchBox()));
-    expect(keys.indexOf(key(winchBox()))).toBe(keys.indexOf(key(footprint(cage()))) + 1);
+    expect(BASE_SOLIDS).toHaveLength(BASE_PROPS.filter((p) => p.solid).length + 3 + TREES.length);
     // The front is open: its middle is clear of every wall by a player width, and the back middle is not.
     const step = doorStep(shelter());
     const mid = { x: (step.x + shelter().x) / 2, z: (step.z + shelter().z) / 2 };
@@ -173,8 +170,7 @@ describe('the base layout (spec §5.3)', () => {
     expect(ns).toEqual({ minX: -4, maxX: 4, minZ: -WALL_FACE, maxZ: WALL_FACE });
     expect(ew).toEqual({ minX: -WALL_FACE, maxX: WALL_FACE, minZ: -4, maxZ: 4 });
     const rim = footprint(cage());
-    // The winch stands by the curb on the cross paths, as the hatch does (part 3).
-    for (const path of BASE_PATHS) for (const b of BASE_SOLIDS) if (!same(b, rim) && !same(b, winchBox())) expect(overlap(path, b)).toBe(false);
+    for (const path of BASE_PATHS) for (const b of BASE_SOLIDS) if (!same(b, rim)) expect(overlap(path, b)).toBe(false);
     for (const p of BASE_PROPS.filter((q) => hasFront(q.kind))) expect(BASE_PATHS.some((path) => inside(doorStep(p), path))).toBe(true);
   });
 

@@ -242,12 +242,18 @@ function wood(slot: Readonly<Spot>, slotIndex: number): Job {
 /**
  * The workshop's front. The builder (its first slot) knocks a peg home at a batten, fetches from the woodpile's near
  * end and fits what he fetched; the hand at its second slot works two battens and the sill of the end window. They go
- * round the leader's slot there, not through it.
+ * round the leader's slot there, not through it. The mender (its third) works at the other end's sill.
  */
 function build(slot: Readonly<Spot>, slotIndex: number): Job {
   const w = prop('workshop'), hw = w.w / 2, face = w.d / 2 + AT_HAND;
   const at = (u: number, v: number): Pt => toWorld(w, u, v);
   const wall = (u: number): Pt => at(u, w.d / 2);
+  if (slotIndex > 1) {
+    // Hollis, the mender (the redesign's, at the third slot): round the north corner to the sill of the end window there,
+    // off the slots (Rook's round stands on his) and clear of the builder's and his hand's steps.
+    const corner = at(-(hw + AT_HAND), face);
+    return jobOf(slot, [step(at(-(hw + AT_SILL), 0), at(0, 0), 'bench', 3, [corner])], { close: [corner], idle: 'rest', idleYaw: slot.yaw });
+  }
   if (slotIndex === 1) {
     const corner = at(hw + AT_HAND, face);
     return jobOf(slot, [

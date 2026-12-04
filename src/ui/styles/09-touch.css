@@ -165,6 +165,29 @@
   touch-action: pan-y;
 }
 
+/* While the mission board is read (the layer's `touch-board`, game/touch.ts controlsShown) the run is held and only
+   Pause is up: over the board, whose scrim takes every tap beside its sheet, so the board never rests on its Close
+   button alone (Pause puts it away, as Esc does). The layer itself takes no finger there, so the sheet's buttons and
+   the scrim get theirs. At every height. */
+.touch.touch-board {
+  z-index: var(--z-hud);
+  pointer-events: none;
+}
+
+.touch.touch-board > :not(.touch-pause) {
+  display: none;
+}
+
+.touch.touch-board > .touch-pause {
+  pointer-events: auto;
+}
+
+/* The mission board's sheet stops short of Pause's column (Pause's inset from the edge, its width and a gap; the
+   compact tokens bring both in together), so Pause never stands on the sheet or its Close. */
+.touch-mode .mission-board {
+  padding-right: calc(var(--hud-edge) + var(--touch-small) + var(--gap) + var(--safe-right));
+}
+
 /* A toast keeps clear of the mini map (104px square, 16px in from the edge: 120px) on either side of the middle. */
 .touch-mode .toast {
   --toast-gutter: calc(120px + 8px + var(--safe-right));

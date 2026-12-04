@@ -10,15 +10,16 @@ import {
 } from '../../src/game/guide';
 import { guidePath, pathLength } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
-import { mission, type MissionId } from '../../src/story/ids';
+import { mission, outcomeFlag, type MissionId } from '../../src/story/ids';
 import { MISSIONS, OBJECTIVES } from '../../src/story/missions';
+import { BURROW_ORIGIN } from '../../src/story/burrow';
 import { homeTarget } from '../../src/story/targets';
 
 // The guide (spec 2026-11-29-guide-design §4): the Today card's first source that applies, the words of every task's
 // steps, where a carry points, the call home, the maze's rule that only known places are pointed at, and the where line.
 
-/** A day by when every mission's window is open. */
-const LATE = CONFIG.STORY.windows.council + 1;
+/** A late day, by when every mission whose needs are met is open. */
+const LATE = 41;
 const DAY: TimePoint = { day: LATE, phase: 'day', t: 100 };
 /** In the Yard: the duty board's use point. */
 const BOARD = stationSpot('board', DAY.day, 1, 0);
@@ -52,7 +53,7 @@ function duties(over: Partial<DutyGuideView> = {}): DutyGuideView {
 }
 
 function input(over: Partial<GuideInput> = {}): GuideInput {
-  return { tp: DAY, player: BOARD, story: null, held: false, duties: null, runLine: null, flags: {}, touch: false, ...over };
+  return { tp: DAY, player: BOARD, story: null, held: false, duties: null, runLine: null, flags: {}, touch: false, pin: null, ...over };
 }
 
 const story = (objective: string | null, target: StoryHud['target'] = null): StoryHud => ({ objective, meter: null, items: null, target });
@@ -75,7 +76,7 @@ test('the first source that applies wins: story, home, task, duty, mission, free
 
 test('free time when nothing else applies, with no key and no place', () => {
   expect(guideFor(input())).toEqual({
-    title: 'Free time', label: 'Today', steps: [{ text: 'Talk to people, eat, or rest', state: 'now' }], how: null, target: null, source: 'free',
+    title: 'Free time', label: 'Today', steps: [{ text: 'Talk to people, eat, or rest', state: 'now' }], how: null, target: null, source: 'free', mission: null,
   });
   // Every mission done: free time again.
   expect(guideFor(input({ flags: doneThrough('end') })).source).toBe('free');
@@ -141,7 +142,7 @@ test('the duty: the board until it is read, then the nearest work; done or with 
   const board = guideFor(input({ duties: duties() }));
   expect(board).toEqual({
     title: 'Your duty', label: 'Today', steps: [{ text: 'Read the duty board', state: 'now' }], how: 'E',
-    target: { ...BOARD, label: 'duty board' }, source: 'duty',
+    target: { ...BOARD, label: 'duty board' }, source: 'duty', mission: null,
   });
   expect(guideFor(input({ touch: true, duties: duties() })).how).toBe('Read');
   const tree = stationSpot('fellTree', DAY.day, 1, 0);
@@ -163,6 +164,22 @@ test("a run day: the run's own line, until the run is done", () => {
   expect(guideFor(input({ duties: runDay, runLine: null })).source).toBe('free');
 });
 
+test("at dusk a run day's card is the evening's: the gates are closing, so the mission done at the fire leads, else the fire (the final browser pass, SM2-2)", () => {
+  const runDay = duties({ duty: null, label: null, runDay: true });
+  const dusk: TimePoint = { day: LATE, phase: 'dusk', t: 5 };
+  const line = 'Run: zone A with Mara · landmarks 0/1';
+  // By day the run is the day's work, the council open or not.
+  expect(guideFor(input({ duties: runDay, runLine: line, flags: doneThrough('exit') })).source).toBe('run');
+  // At dusk in the Yard the council's own hour has come: the card says so.
+  const g = guideFor(input({ tp: dusk, duties: runDay, runLine: line, flags: doneThrough('box') }));
+  expect([g.source, g.title, g.steps[0]?.text]).toEqual(['mission', 'The council', 'Tell Rook the way out is found, at the evening fire.']);
+  // With no mission open, the fire.
+  const free = guideFor(input({ tp: dusk, duties: runDay, runLine: line, flags: doneThrough('everyname') }));
+  expect([free.source, free.steps[0]?.text]).toEqual(['free', 'Sit by the campfire with the others']);
+  // Out in the maze at dusk the card is the way home, as before.
+  expect(guideFor(input({ tp: dusk, player: MAZE, duties: runDay, runLine: line })).source).toBe('home');
+});
+
 test('the call home: out in the maze from the last minute of day through dusk, to the nearest gate; at night, the vines', () => {
   const at = (phase: TimePoint['phase'], t: number, over: Partial<GuideInput> = {}) => guideFor(input({ tp: { day: LATE, phase, t }, player: MAZE, ...over }));
   expect(at('day', CONFIG.DAY - 61).source).toBe('free');
@@ -170,7 +187,7 @@ test('the call home: out in the maze from the last minute of day through dusk, t
   const gate = homeTarget(worldToCell(MAZE.x, MAZE.z));
   expect(home).toEqual({
     title: 'Get back inside', label: 'Now', steps: [{ text: 'Reach a gate before it closes', state: 'now' }], how: null,
-    target: { x: gate.x, z: gate.z, label: 'north gate' }, source: 'home',
+    target: { x: gate.x, z: gate.z, label: 'north gate' }, source: 'home', mission: null,
   });
   expect(at('dusk', 0).target?.label).toBe('north gate');
   expect(at('dusk', CONFIG.DUSK - 1).source).toBe('home');
@@ -178,7 +195,7 @@ test('the call home: out in the maze from the last minute of day through dusk, t
   expect(at('dawn', 3).source).toBe('free');
   // In the Yard there is nothing to get back to; while the story holds the gates (the final run) it is out there on purpose.
   expect(guideFor(input({ tp: { day: LATE, phase: 'dusk', t: 10 }, player: BOARD })).source).toBe('free');
-  expect(at('dusk', 10, { held: true }).source).toBe('free');
+  expect(at('dusk', 10, { held: true }).source).toBe('none'); // nor is that night free time (BS-9): no mission open here, so no card
   // The story's objective still comes first.
   expect(at('dusk', 10, { story: story('Carry Ivo home.') }).source).toBe('story');
 });
@@ -199,12 +216,29 @@ test("in the maze the guide points only at places the player knows: a mission's 
   expect([open.title, open.steps[0].text, open.target]).toEqual(['The first run', OBJECTIVES.firstrun, { x: 10, z: -60, label: 'Mara' }]);
   const shut = guideFor(input({ story: story(null, mara), flags: doneThrough('firstrun') }));
   expect([shut.title, shut.target]).toEqual(['Late from the maze', null]);
-  // The open mission a place names comes before the first open one: the exit on the final run, past a forecast.
+  // The open mission a place names comes before the first open one: the exit on the final run, past Ivo's map tube.
   const exit = { x: 300, z: 0, label: 'exit door', mission: 'final' as const };
   const flags = { ...doneThrough('council') };
-  delete flags[mission('forecast')];
+  delete flags[mission('maptube')];
+  flags[outcomeFlag('rescue', 'hurt')] = 1;
   const final = guideFor(input({ story: story(null, exit), flags }));
-  expect([final.title, final.target?.label]).toEqual(['The final run', 'exit door']);
+  expect([final.title, final.target?.label]).toEqual(['The exit', 'exit door']);
+});
+
+test('the card follows the pin while it is open (Decision 12), and says which mission it speaks for', () => {
+  const flags = doneThrough('whisper'); // ready and code both open
+  const pinned = guideFor(input({ flags, pin: 'code' }));
+  expect([pinned.source, pinned.title, pinned.steps[0].text, pinned.mission]).toEqual(['mission', 'The six glyphs', OBJECTIVES.code, 'code']);
+  const plain = guideFor(input({ flags, pin: null }));
+  expect([plain.title, plain.mission]).toEqual(['Get ready', 'ready']);
+  // A pin on a mission that is not open: the first open one.
+  expect(guideFor(input({ flags, pin: 'council' })).title).toBe('Get ready');
+  // The story's own objective names its mission; every other source names none.
+  const rescue = { x: MAZE.x, z: MAZE.z, label: 'Ivo', mission: 'rescue' as const };
+  expect(guideFor(input({ story: story('Find Ivo.', rescue) })).mission).toBe('rescue');
+  expect(guideFor(input({ duties: duties() })).mission).toBeNull();
+  expect(guideFor(input({ tp: { day: LATE, phase: 'dusk', t: 10 }, player: MAZE })).mission).toBeNull();
+  expect(guideFor(input({ flags: doneThrough('end') })).mission).toBeNull();
 });
 
 test("trailLeads: in the Yard to every target; out in the maze only to the story's places and the way home, never a Yard target (guide review M5)", () => {
@@ -212,7 +246,8 @@ test("trailLeads: in the Yard to every target; out in the maze only to the story
   const ivo = { x: MAZE.x + 8, z: MAZE.z, label: 'Ivo', mission: 'rescue' as const };
   const exit = { x: 300, z: 0, label: 'exit door', mission: 'final' as const };
   const flags = { ...doneThrough('council') };
-  delete flags[mission('forecast')];
+  delete flags[mission('maptube')];
+  flags[outcomeFlag('rescue', 'hurt')] = 1;
   const cases = [
     ['story', input({ player: MAZE, story: story('Ivo is hurt.', ivo) }), true],
     ['home', input({ tp: dusk, player: MAZE }), true],
@@ -311,5 +346,111 @@ describe('free time says what there is to do now', () => {
     const night = free({ untalked: 3 }, { day: LATE, phase: 'night', t: 40 });
     expect([night.steps, night.target]).toEqual([[{ text: 'Sleep on your bedroll in the shelter once the Husks have screamed', state: 'now' }], null]);
     expect(guideFor(input({ flags: done })).steps).toEqual([{ text: 'Talk to people, eat, or rest', state: 'now' }]);
+  });
+});
+
+describe('BS-9: the card fits the hour, and stands down where the day no longer applies', () => {
+  const none = doneThrough('end'); // no mission open
+  const RUN = 'Run: zone E · landmarks 0/3';
+  const runDay = duties({ duty: null, label: null, runDay: true });
+  const dusk: TimePoint = { day: LATE, phase: 'dusk', t: 10 };
+  const night: TimePoint = { day: LATE, phase: 'night', t: 40 };
+
+  test("at dawn free time says the gates are opening, as the clock chip does: a chapter's first frame, when nobody can sleep", () => {
+    const dawn = guideFor(input({ tp: { day: 8, phase: 'dawn', t: 0 }, flags: none }));
+    expect([dawn.source, dawn.title, dawn.steps, dawn.target]).toEqual([
+      'free', 'Free time', [{ text: 'The gates are opening: the day starts soon', state: 'now' }], null,
+    ]);
+    // With free time's own view too (the duties'), and to dawn's last second.
+    const view = duties({ duty: null, free: { meal: null, hurt: null, untalked: 3 } });
+    expect(guideFor(input({ tp: { day: 8, phase: 'dawn', t: CONFIG.DAWN - 0.1 }, flags: none, duties: view })).steps.map((s) => s.text)).toEqual([
+      'The gates are opening: the day starts soon',
+    ]);
+    // The night keeps its own line.
+    expect(guideFor(input({ tp: night, flags: none })).steps[0].text).toMatch(/^Sleep on your bedroll/);
+  });
+
+  test("the exit night, from its dusk: the walk is The exit's and the stand Twenty bullets', never the day's run, duty or task", () => {
+    // The walk: the story holds the gates and the night, and points at the exit door for the mission (beats/exit).
+    const door = { x: 0, z: -400, label: 'exit door', mission: 'final' as const };
+    const walk = input({ tp: dusk, held: true, story: story(null, door), flags: doneThrough('council'), duties: runDay, runLine: RUN });
+    expect(guideFor({ ...walk, tp: DAY, held: false }).source).toBe('run'); // by day, a run day's card is the run's
+    const w = guideFor(walk);
+    expect([w.source, w.mission, w.title, w.target?.label]).toEqual(['mission', 'final', 'The exit', 'exit door']);
+    // The stand: the gun is up, the door is open and the mission done; no objective, no place.
+    const stand = input({ tp: dusk, held: true, story: story(null), flags: doneThrough('final'), duties: runDay, runLine: RUN });
+    const s = guideFor(stand);
+    expect([s.source, s.mission, s.title, s.steps]).toEqual(['mission', 'end', 'Twenty bullets', [{ text: OBJECTIVES.end, state: 'now' }]]);
+    expect(guideFor({ ...stand, tp: night }).mission).toBe('end'); // and once the held night has come
+    // A duty day's dusk the same: not the board, not work to start, not a task left running.
+    const start = { x: 1, z: 2, station: 'fellTree' as const, prompt: 'Fell the tree' };
+    for (const d of [duties(), duties({ known: true, start }), duties({ known: true, task: task('wood.fell', 0) })]) {
+      expect(guideFor({ ...stand, duties: d, runLine: null }).source).toBe('mission');
+    }
+  });
+
+  test("the stolen gun's flight: its objective is the card; trapped, with none, the card offers no duty or run", () => {
+    const door = { x: 0, z: -400, label: 'The exit door' };
+    const flight = input({ held: true, story: story('Get to the exit door.', door), flags: doneThrough('box'), duties: runDay, runLine: RUN });
+    expect([guideFor(flight).source, guideFor(flight).steps[0].text]).toEqual(['story', 'Get to the exit door.']);
+    // Trapped: no objective. The mission in hand, or with none open no card at all.
+    const trapped = { ...flight, story: story(null) };
+    expect(guideFor(trapped).source).toBe('mission');
+    for (const d of [runDay, duties(), duties({ known: true, task: task('wood.fell', 0) })]) {
+      const g = guideFor({ ...trapped, flags: none, duties: d });
+      expect([g.source, g.steps, g.target, g.mission]).toEqual(['none', [], null, null]);
+    }
+  });
+
+  test('below the roots the night is held: no run, no duty, no sleep or fire; the mission in hand, or no card', () => {
+    const below = { x: BURROW_ORIGIN.x, z: BURROW_ORIGIN.z };
+    const oil: StoryHud = { objective: null, meter: { label: 'Oil', value: 0.8 }, items: null };
+    const at = (tp: TimePoint, over: Partial<GuideInput> = {}) => guideFor(input({ tp, player: below, held: true, story: oil, flags: none, ...over }));
+    expect(guideFor(input({ tp: night, player: below, story: oil, flags: none })).steps[0].text).toMatch(/^Sleep on your bedroll/); // were it not held
+    for (const tp of [DAY, dusk, night, { day: LATE, phase: 'dawn', t: 3 } as TimePoint]) {
+      expect(at(tp).source, tp.phase).toBe('none');
+      expect(at(tp, { duties: runDay, runLine: RUN }).source, tp.phase).toBe('none');
+      expect(at(tp, { duties: duties({ free: { meal: { in: 0, x: 1, z: 2 }, hurt: null, untalked: 2 } }) }).source, tp.phase).toBe('none');
+    }
+    expect(at(night)).toBe(at(dusk)); // one card for no card: nothing is made on a frame that shows none
+    const open = at(night, { flags: doneThrough('arrival') });
+    expect([open.source, open.title]).toEqual(['mission', 'Earn your place']);
+  });
+});
+
+
+describe('a beta run (15b): the missions graph is gone, and the night is for staying up', () => {
+  const night: TimePoint = { day: 3, phase: 'night', t: 40 };
+  const day3: TimePoint = { day: 3, phase: 'day', t: 100 };
+  const TODO = 'At night: leave the base, get seen by a Husk, run back.';
+  const beta = (todo: string | null, over: Partial<GuideInput> = {}) => guideFor(input({ beta: { todo }, ...over }));
+
+  test("the night's card is today's first TODO not done, under the board's head; never sleep", () => {
+    const g = beta(TODO, { tp: night });
+    expect([g.source, g.label, g.title, g.steps, g.target, g.mission]).toEqual(['todo', 'Today', 'TODO · day 3', [{ text: TODO, state: 'now' }], null, null]);
+    // Every TODO done: no card at all, never the old bedroll line.
+    const done = beta(null, { tp: night });
+    expect([done.source, done.steps]).toEqual(['none', []]);
+    for (const tp of [night, day3, { day: 3, phase: 'dusk', t: 10 } as TimePoint]) {
+      expect(JSON.stringify(beta(TODO, { tp }))).not.toMatch(/bedroll|Sleep/);
+      expect(JSON.stringify(beta(null, { tp }))).not.toMatch(/bedroll|Sleep/);
+    }
+  });
+
+  test('by day the TODO leads free time; the board until it is read, and the duty, still come first', () => {
+    expect([beta(TODO, { tp: day3 }).source, beta(TODO, { tp: day3 }).steps[0].text]).toEqual(['todo', TODO]);
+    expect(beta(TODO, { tp: day3, duties: duties() }).steps[0].text).toBe('Read the duty board');
+    expect(beta(null, { tp: day3 }).source).toBe('free'); // nothing left on the card: free time, as before
+  });
+
+  test('no old mission is the card, its title or its fallback: every mission open, none shows', () => {
+    const open = doneThrough('arrival'); // "Earn your place" open in the old story
+    expect(guideFor(input({ flags: open })).source).toBe('mission'); // the old story's run
+    const g = beta(null, { flags: open });
+    expect([g.source, g.mission]).toEqual(['free', null]);
+    expect(beta(null, { flags: open, held: true }).source).toBe('none');
+    // The story's objective keeps the card, with no old mission's title beside it.
+    const s = beta(null, { flags: open, story: story('Find the lift.') });
+    expect([s.source, s.title, s.mission, s.steps[0].text]).toEqual(['story', '', null, 'Find the lift.']);
   });
 });

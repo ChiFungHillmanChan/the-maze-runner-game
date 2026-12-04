@@ -231,14 +231,14 @@ export interface ProbeScene {
   graphics(values: Readonly<GraphicsValues>): void;
   /**
    * Stage 2's meshes, R6-9's and B9's, in the order a preset's first frames bring them in (P9): the grass, the tree's bark,
-   * its cards, the card layer, the sheet, then the herd's stone, root, core and halo. Each one's first draw, where the
+   * its cards, the card layer, the sheet, then the herd's stone, root, core, halo and rag. Each one's first draw, where the
    * driver readies its programs for the frame's target, is the cost of a warm step, so runProbe gives each a frame of its
    * own (stageFirstFrames). Shown as built.
    */
   readonly staged: readonly THREE.Mesh[];
   /**
-   * Those of `staged` that never cast in the test, as built: the grass, the bark (R12b-2), the sheet, and the herd's core
-   * and halo. The shadow pass's warm draws never see them, so none builds a depth program that no draw of the test would use.
+   * Those of `staged` that never cast in the test, as built: the grass, the bark (R12b-2), the sheet, and the herd's core,
+   * halo and rag. The shadow pass's warm draws never see them, so none builds a depth program that no draw of the test would use.
    */
   readonly neverCast: readonly THREE.Mesh[];
   /**
@@ -388,7 +388,7 @@ const TREE_AT = new THREE.Vector3(6, 0, 15);
  * - R6-9's two parts (gfx/probeParts), the yard's cost the grass and the tree did not foretell: the card layer, a stand of
  *   the tree's own cards down the corridor (its geometry and material), and the sheet, one blended quad across the view
  *   over the slabs' noise.
- * - B9's herd: PROBE_HUSKS Husks (PROBE_FIGURES) standing in the corridor, the game's own four instanced meshes (HuskHerd),
+ * - B9's herd: PROBE_HUSKS Husks (PROBE_FIGURES) standing in the corridor, the game's own five instanced meshes (HuskHerd),
  *   so Auto prices the herd a night draws. The herd is told no eye (nothing here calls its Aware.eye), so it culls nothing.
  *   Its materials are the session's (huskMaterials): stand-ins until the sets paint, as every material of the test is, and
  *   told neither the sky nor a preset's values: they are a run's too.
@@ -464,12 +464,12 @@ export function buildProbeScene(aspect: number, cardOf: ProbeCard = 'own'): Prob
   const leaves = tree.getObjectByName(`trees:${TREE_SHAPE}:leaves`) as THREE.InstancedMesh;
   const cards = buildProbeCards(leaves); // the tree's cards and material: its card, its program, its Detail distance
   const sheet = buildProbeSheet(tex);
-  // The herd (B9): PROBE_HUSKS standing Husks down the corridor, the game's own four meshes (the session's materials and
+  // The herd (B9): PROBE_HUSKS standing Husks down the corridor, the game's own five meshes (the session's materials and
   // shape: stand-ins until they paint). Told no eye, so it culls nothing; synced once here, so its meshes count all of
   // them from the first compile, and again at every render, from the one array it reads.
   const herd = new HuskHerd(PROBE_HUSKS, () => PROBE_FIGURES);
   herd.sync(PROBE_FIGURES);
-  // The stone, the root, the core, the halo (its root holds the canyon's hearing node too, which is no mesh).
+  // The stone, the root, the core, the halo, the rag (its root holds the canyon's hearing node too, which is no mesh).
   const herdMeshes = herd.root.children.filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh);
   scene.add(grass, tree, cards, sheet);
   /**

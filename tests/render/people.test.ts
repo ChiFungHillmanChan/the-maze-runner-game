@@ -174,7 +174,7 @@ test('motionFor', () => {
   expect(motionFor(poseAt(kit, { day, phase: 'dusk', t: 5.5 }, seed))).toBe('ring');
   expect(motionFor(poseAt(kit, { day, phase: 'dusk', t: 12 }, seed))).toBe('scan');
   // A runner stopped at a landmark out in the maze looks about them (people/sim gives the task).
-  expect(motionFor(standing('mara', 0, 0, { activity: 'away', task: 'scan' }))).toBe('scan');
+  expect(motionFor(standing('cass', 0, 0, { activity: 'away', task: 'scan' }))).toBe('scan');
   expect(motionFor(standing('juno', 0, 0, { activity: 'hurt' }))).toBe('lie');
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire' }))).toBe('sit');
   // A meeting is people talking: the talk clip, not the idle one.
@@ -182,8 +182,8 @@ test('motionFor', () => {
   expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire', gait: 'walk' }))).toBe('walk');
   // On the way, the gait wins: walking to the fire is a walk, a runner coming in through their gate a run.
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire', gait: 'walk' }))).toBe('walk');
-  const mara = npcDef('mara');
-  const jog = poseAt(mara, at(day, CONFIG.RUNNERS.back + 0.3), seed);
+  const cass = npcDef('cass'); // a wayfinder (Mara, who led them, is the beta's healer)
+  const jog = poseAt(cass, at(day, CONFIG.RUNNERS.back + 0.3), seed);
   expect(jog.gait).toBe('jog');
   expect(motionFor(jog)).toBe('jog');
 });
@@ -362,7 +362,7 @@ test('a figure in sight turns to the way it faces as a person does, the short wa
   expect(off(0.5 + TURN * DT)).toBeLessThan(1e-12);
 });
 
-test('eighteen people cost eighteen draws', () => {
+test('nineteen people cost nineteen draws', () => {
   const k = kit(['talk']);
   const view = new PeopleView();
   view.setKit(k);
@@ -370,7 +370,7 @@ test('eighteen people cost eighteen draws', () => {
   // One figure a person; the view's one other mesh is the face layer (its own tests, below).
   view.traverse((o) => { if ((o as THREE.Mesh).isMesh && o !== view.faces.mesh) meshes++; });
   expect(meshes).toBe(CAST.length);
-  expect(CAST).toHaveLength(18);
+  expect(CAST).toHaveLength(19);
 
   // Rook 10 m ahead, Bram 10 m behind the eye, Mara past draw.far ahead; the rest are not in the list (not present).
   const poses = [standing('rook', 0, -10), standing('bram', 0, 10), standing('mara', 0, -(DRAW.far + 5))];
@@ -853,7 +853,7 @@ test('the face layer is there before any kit, and setKit keeps it and its materi
   expect(mesh.parent).toBe(v);
 });
 
-test('eighteen people near cost eighteen draws and one for their faces; far, eighteen', () => {
+test('nineteen people near cost nineteen draws and one for their faces; far, nineteen', () => {
   const v = new PeopleView();
   v.setKit(kit([], { rig: true }));
   onHigh(v);

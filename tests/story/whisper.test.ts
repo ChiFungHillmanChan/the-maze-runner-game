@@ -12,8 +12,9 @@ import { F, heard, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
 import { newStory } from '../../src/story/state';
 
-const { range, seconds, fragments, needed } = CONFIG.OVERHEAR;
-const DAY = CONFIG.STORY.windows.whisper;
+const { range, seconds, fragments } = CONFIG.OVERHEAR;
+/** The day these tests play on: Act 3's, once the whisperers' mission is open. */
+const DAY = 20;
 const MEET = placeSpot(MEETING_PLACES[0], 0);
 
 const pose = (id: NpcId, i: number, over: Partial<NpcPose> = {}): NpcPose => {
@@ -127,17 +128,13 @@ describe('overhearing', () => {
     expect(meter(r)).toBeNull();
   });
 
-  test('four fragments complete whisper, and only then', () => {
-    for (let n = 1; n < needed; n++) {
-      r.ctx.tp = { ...r.ctx.tp, day: DAY + n - 1 };
+  test('hearing fragments alone no longer completes whisper (stage 6)', () => {
+    for (let n = 0; n < fragments; n++) {
+      r.ctx.tp = { ...r.ctx.tp, day: DAY + n };
       r.run(seconds);
-      expect(heardCount(r)).toBe(n);
-      expect(hasFlag(r.ctx.people, mission('whisper'))).toBe(false);
     }
-    r.ctx.tp = { ...r.ctx.tp, day: DAY + needed - 1 };
-    r.run(seconds);
-    expect(heardCount(r)).toBe(needed);
-    expect(flags(r)[mission('whisper')]).toBe(DAY + needed - 1);
+    expect(heardCount(r)).toBe(fragments);
+    expect(hasFlag(r.ctx.people, mission('whisper'))).toBe(false);
   });
 
   test('all six can be heard, and there is no seventh', () => {
@@ -192,6 +189,35 @@ describe('the pages they hold', () => {
     setFlag(r.ctx.people, F.confrontDace, DAY);
     setFlag(r.ctx.people, F.confrontWren, DAY);
     for (const t of toasts(r.run(1))) for (const name of ['Dace', 'Lio', 'Wren']) expect(t).not.toContain(name);
+  });
+});
+
+describe('the whisperers end on both pages, as trust or confront', () => {
+  const outcome = (o: 'trust' | 'confront') => `${mission('whisper')}.${o}`;
+
+  test('one page is not enough: page.dace alone leaves whisper open', () => {
+    setFlag(r.ctx.people, F.pageDace, DAY);
+    r.run(2);
+    expect(hasFlag(r.ctx.people, mission('whisper'))).toBe(false);
+  });
+
+  test('both pages given for trust complete it that day, as trust', () => {
+    setFlag(r.ctx.people, F.pageDace, DAY);
+    r.run(1);
+    r.ctx.tp = { ...r.ctx.tp, day: DAY + 2 };
+    setFlag(r.ctx.people, F.pageWren, DAY + 2);
+    r.run(1);
+    expect(flags(r)[mission('whisper')]).toBe(DAY + 2);
+    expect(hasFlag(r.ctx.people, outcome('trust'))).toBe(true);
+    expect(hasFlag(r.ctx.people, outcome('confront'))).toBe(false);
+  });
+
+  test('a page confronted out of either holder makes it confront', () => {
+    for (const f of [F.confrontDace, F.pageDace, F.pageWren]) setFlag(r.ctx.people, f, DAY);
+    r.run(1);
+    expect(flags(r)[mission('whisper')]).toBe(DAY);
+    expect(hasFlag(r.ctx.people, outcome('confront'))).toBe(true);
+    expect(hasFlag(r.ctx.people, outcome('trust'))).toBe(false);
   });
 });
 

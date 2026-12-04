@@ -96,6 +96,15 @@ test('chains and breath last the trailer\'s 10 s', () => {
   }
 });
 
+test('the glow drones for its 45 s, heard to its last seconds (stage 4)', () => {
+  expect(STORY_SOUND_LENGTH.glow).toBe(45);
+  const r = play('glow');
+  expect(r.length).toBe(45);
+  expect(Math.max(...r.ends)).toBeGreaterThan(WHEN + 44);
+  expect(r.silentAt, 'it fades out over the last 3 s').toBeGreaterThan(WHEN + 44.9);
+  expect(r.peak).toBeLessThanOrEqual(1);
+});
+
 test('the gain argument sets the level the sound reaches `out` at', () => {
   for (const id of OWN_SOUNDS) {
     for (const g of [1, 0.4]) {
@@ -109,6 +118,25 @@ test('the gain argument sets the level the sound reaches `out` at', () => {
 
 test('no story sound drives a gain above 1 at gain 1', () => {
   for (const id of OWN_SOUNDS) expect(play(id).peak, id).toBeLessThanOrEqual(1);
+});
+
+test("the exit's shot (stage 6): its own recipe, a crack and a thump, done within 0.6 s", () => {
+  expect(OWN_SOUNDS).toContain('shot');
+  expect(STORY_SOUND_LENGTH.shot).toBeLessThanOrEqual(0.6);
+  const r = play('shot');
+  expect(r.length).toBe(STORY_SOUND_LENGTH.shot);
+  expect(r.starts).toBeGreaterThanOrEqual(3); // the crack's noise, the thump, the air after
+  expect(r.unstopped).toBe(0);
+  expect(Math.max(...r.ends)).toBeLessThanOrEqual(WHEN + 0.6 + EPS);
+  expect(r.peak).toBeGreaterThan(0.5); // a shot is loud
+  expect(r.peak).toBeLessThanOrEqual(1);
+  // The crack: a noise source that has stopped within a tenth of a second.
+  const sources = r.mine.filter((n) => n.calls.some(([m]) => m === 'start'));
+  const crack = sources.find((n) => {
+    const [at, , duration] = n.calls.find(([m]) => m === 'start')![1] as number[];
+    return duration !== undefined && at === WHEN && duration <= 0.1;
+  });
+  expect(crack).toBeDefined();
 });
 
 // ---- the engine ----
@@ -283,4 +311,13 @@ test('silence() ends the story sounds too', () => {
   lastCtx.currentTime = 5;
   a.silence();
   for (const { stops } of started(from)) expect(stops.at(-1)).toBeCloseTo(5 + CUT, 9);
+});
+
+test("beta 15d: night 2's ten things waking, ten muffled sounds in turn under a low-pass, done by its 7 s", () => {
+  expect(OWN_SOUNDS).toContain('stir');
+  const r = play('stir');
+  expect(r.length).toBe(7);
+  expect(r.starts).toBeGreaterThanOrEqual(10);
+  expect(r.unstopped).toBe(0);
+  expect(r.peak).toBeLessThanOrEqual(1);
 });

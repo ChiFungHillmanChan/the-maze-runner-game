@@ -26,7 +26,7 @@ const A = anchors();
 const eyeKey = (t: number) => ({ t, eye: { ref: 'player' as const }, look: { ref: 'player' as const, fwd: 4 } });
 
 const scene = (over: Partial<Scene> = {}): Scene => ({
-  id: 'arrival', length: 10, letterbox: false, cast: [], camera: [eyeKey(0)], marks: [], lines: [], cues: [], ...over,
+  id: 'found', length: 10, letterbox: false, cast: [], camera: [eyeKey(0)], marks: [], lines: [], cues: [], ...over,
 });
 
 const inside = (b: { minX: number; maxX: number; minZ: number; maxZ: number }, x: number, z: number) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
@@ -205,6 +205,48 @@ test('a line shows from its t for readFor and not after', () => {
   expect(line(14, anchors({ crowd: ['bram', 'kit'] }))).toBeNull(); // `for` overrides
 });
 
+test('someone in site.gone is in no frame of the scene: not among its cast, and their line is not said (A2)', () => {
+  const s = scene({
+    cast: [{ who: 'rook', at: { ref: 'player', fwd: 2 } }, { who: 'ivo', at: { ref: 'player', fwd: 2, right: 1 } }],
+    marks: [{ who: 'ivo', t: 1, to: { ref: 'player', fwd: 4 } }],
+    lines: [
+      { t: 0, who: 'rook', text: 'Mine.', for: 1 },
+      { t: 1, who: 'ivo', text: 'His.', for: 1 },
+      { t: 2, who: 'you', text: 'Yours.', for: 1 },
+    ],
+  });
+  const who = (a: AnchorCtx, t = 0) => sceneFrame(s, t, a).actors.map((x) => x.who);
+  expect(who(A)).toEqual(['rook', 'ivo']);
+  expect(who(anchors({ gone: [] }))).toEqual(['rook', 'ivo']);
+  expect(sceneFrame(s, 1.5, A).line).toEqual({ who: 'ivo', text: 'His.' });
+  const gone = anchors({ gone: ['ivo'] });
+  for (const t of [0, 1.5, 10]) expect(who(gone, t)).toEqual(['rook']);
+  expect(sceneFrame(s, 0.5, gone).line).toEqual({ who: 'rook', text: 'Mine.' });
+  expect(sceneFrame(s, 1.5, gone).line).toBeNull();
+  expect(sceneFrame(s, 2.5, gone).line).toEqual({ who: 'you', text: 'Yours.' });
+});
+
+test("a camera key that is a shot of someone gone is left out, so the camera stays with the keys before it and never turns to where they would be; the first key always stands (NF-9)", () => {
+  const key = (t: number, fwd: number, of?: NpcId) => ({ t, eye: { ref: 'player' as const }, look: { ref: 'player' as const, fwd }, of });
+  const s = scene({
+    cast: [{ who: 'rook', at: { ref: 'player', fwd: 2 } }, { who: 'ivo', at: { ref: 'player', fwd: 2, right: 1 } }],
+    camera: [key(0, 2), key(2, 4), key(4, 8, 'ivo'), key(8, 12, 'ivo')],
+  });
+  const cam = (t: number, a: AnchorCtx) => sceneFrame(s, t, a).cam;
+  // With him there every key is used, as with no `of` at all.
+  for (const a of [A, anchors({ gone: [] }), anchors({ gone: ['rook'] })]) {
+    expect(cam(8, a)).toEqual(sceneFrame(scene({ camera: [key(0, 2), key(2, 4), key(4, 8), key(8, 12)] }), 8, A).cam);
+    expect(cam(3, a)).not.toEqual(cam(2, a)); // easing on to his shot
+  }
+  // With him gone his two keys are none: the same shots up to the last key before them, which then holds to the end.
+  const gone = anchors({ gone: ['ivo'] });
+  for (const t of [0, 1, 2]) expect(cam(t, gone)).toEqual(cam(t, A));
+  for (const t of [2.5, 4, 6, 8, 10]) expect(cam(t, gone)).toEqual(cam(2, A));
+  // The first key is the scene's own, whoever it names: a camera is never left with no key.
+  const first = scene({ camera: [key(0, 2, 'ivo'), key(2, 4, 'ivo')] });
+  expect(sceneFrame(first, 5, gone).cam).toEqual(sceneFrame(first, 0, A).cam);
+});
+
 test('a crowd line is said only by someone standing there: with a crowd of 0, 1 or 2, the lines past it are dropped', () => {
   const s = scene({
     crowd: { at: { ref: 'player', fwd: 6 }, rows: 1, gap: 1, motion: 'idle' },
@@ -356,8 +398,8 @@ test('checkScene flags: too long, a 201-character line, overlapping lines, an un
   const msgs = (s: Scene, ps: readonly SceneProbe[] = [probe()]) => checkScene(s, ps).join('\n');
   expect(msgs(scene({ length: CONFIG.SCENES.sceneMax + 1 }))).toMatch(/limit/);
   expect(msgs(scene({ length: CONFIG.SCENES.sceneMax }))).toBe('');
-  expect(msgs(scene({ id: 'trailer', length: CONFIG.SCENES.trailerMax + 0.5 }))).toMatch(/limit/);
-  expect(msgs(scene({ id: 'trailer', length: CONFIG.SCENES.trailerMax }))).toBe('');
+  // Found has no limit of its own now (the trailer's went with it): the scenes' one.
+  expect(msgs(scene({ id: 'found', length: CONFIG.SCENES.trailerMax + 0.5 }))).toBe('');
   expect(msgs(scene({ id: 'gate3', length: CONFIG.SCENES.gateMax + 0.5 }))).toMatch(/limit/);
   expect(msgs(scene({ id: 'gate3', length: CONFIG.SCENES.gateMax }))).toBe('');
 
@@ -525,6 +567,21 @@ test('SkipHold.reset empties the ring, and a press still held through it must be
   expect(hold.update(true, 0.5)).toBe(true);
 });
 
+test("SceneQueue: one pushed `first` goes ahead of those waiting (stage 10, an ending's movie), and a duplicate of it is still dropped", () => {
+  const q = new SceneQueue();
+  q.push({ id: 'gate1' });
+  q.push({ id: 'gate2' });
+  q.push({ id: 'end13', site: { crowd: ['rook'] } }, true);
+  q.push({ id: 'end13' }, true); // waiting already: dropped, and the first one's site stands
+  q.push({ id: 'gate3' });
+  expect(q.size).toBe(4);
+  expect(q.next(false)).toBeNull(); // it still waits its turn behind one that is playing
+  expect(q.next(true)).toEqual({ id: 'end13', site: { crowd: ['rook'] } });
+  expect([q.next(true), q.next(true), q.next(true), q.next(true)]).toEqual([{ id: 'gate1' }, { id: 'gate2' }, { id: 'gate3' }, null]);
+  q.push({ id: 'gate1' }, true); // into an empty queue: the same as any push
+  expect(q.next(true)).toEqual({ id: 'gate1' });
+});
+
 test('SceneQueue never plays two at once and drops a duplicate', () => {
   const q = new SceneQueue();
   q.push({ id: 'gate1' });
@@ -562,7 +619,7 @@ test('every SceneId has a written scene, and sceneFor refuses an id with none', 
 test('scene.ts never imports the scenes, and the table is whole whichever act file loads first', async () => {
   // The act files import `readFor` and the types from scene.ts, so a cycle through scenes/index would leave SCENES empty.
   expect(readFileSync('src/story/scene.ts', 'utf8')).not.toMatch(/from\s+['"]\.\/scenes/);
-  const files = ['opening', 'act1', 'act2', 'act34', 'npc'];
+  const files = ['opening', 'act1', 'act2', 'act34', 'npc', 'gun'];
   for (const first of files) {
     vi.resetModules();
     const act = (await import(`../../src/story/scenes/${first}.ts`)) as Record<string, object>;
@@ -571,7 +628,7 @@ test('scene.ts never imports the scenes, and the table is whole whichever act fi
     const owned = Object.values(act).flatMap((table) => Object.keys(table));
     expect(owned.every((id) => id in index.SCENES), first).toBe(true);
     for (const id of Object.keys(index.SCENES)) expect(index.sceneFor(id as never), `${first}: ${id}`).toBe(index.SCENES[id as keyof typeof index.SCENES]);
-    expect(index.sceneFor('arrival').id).toBe('arrival');
-    expect(format.checkScene(index.sceneFor('arrival'), [probe()]), first).toEqual([]);
+    expect(index.sceneFor('found').id).toBe('found');
+    expect(format.checkScene(index.sceneFor('found'), [probe()]), first).toEqual([]);
   }
 });

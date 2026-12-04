@@ -1,13 +1,13 @@
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import { rngFor } from '../core/rng';
-import { arriveAt, cageEvent } from './cage';
 import { CAST, castIndex, type NpcDef, type NpcId } from './cast';
 import { FLYING_END, FLYING_START, RUN_FROM, ownPace, paceFor, strideAt, topPace, walkSeconds, type Stride } from './gait';
 import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from './mealTimes';
 import { MEETING_PLACES, sharedSpot, type PlaceId } from './places';
 import { routeBetween } from './walkGraph';
 import { jobFor, layOut, momentAt, type Job, type Moment, type Task, type Timeline } from './work';
+import { wreckDay } from './wrecks';
 
 // Everyone's day (spec §6.3): a list of stops, each a time, a place's slot and what they do there, and where anyone is
 // at any moment, as a pure function of seed and time. Nothing is saved: sleep, Continue, a debug jump or a reload puts
@@ -31,7 +31,7 @@ export function cycleSeconds(tp: TimePoint): number {
   return PHASE_START[tp.phase] + tp.t;
 }
 
-export type Activity = 'eat' | 'work' | 'meet' | 'fire' | 'sleep' | 'away' | 'idle' | 'watch' | 'ring' | 'hurt' | 'cage';
+export type Activity = 'eat' | 'work' | 'meet' | 'fire' | 'sleep' | 'away' | 'idle' | 'watch' | 'ring' | 'hurt';
 
 /** From `from` (cycle seconds) a person walks to `slot` of `place`, then stays there doing `activity` until the next stop. */
 export interface Stop {
@@ -41,7 +41,7 @@ export interface Stop {
   activity: Activity;
 }
 
-/** Where someone is: on stage unless asleep in their hut or out through the gate, or not yet come up in the cage. */
+/** Where someone is: on stage unless asleep in their hut or out through the gate. */
 export interface NpcPose {
   id: NpcId;
   x: number;
@@ -69,8 +69,8 @@ export interface NpcPose {
 const AT = {
   breakfast: BREAKFAST_FROM,
   work: BREAKFAST_TO,
-  /** On a supplies day the cage hands go to their own work from here. */
-  afterCage: 180,
+  /** On a wreck day the wreck hands go to their own work from here. */
+  afterWreck: 180,
   /** Rook's second and third places. */
   round2: 220,
   round3: 340,
@@ -83,8 +83,6 @@ const AT = {
   fire: SUPPER_TO,
   bed: 690,
   wake: 810,
-  /** An arrival goes to work. */
-  firstWork: 220,
   /** The lookout eats early, watches the gates from the tower, rings the dusk bell and is last to the fire. */
   lookoutSupper: 440,
   watch: 530,
@@ -99,10 +97,8 @@ type Round = readonly (readonly [from: number, place: PlaceId, slot: number])[];
 const ROUNDS: Partial<Record<NpcId, Round>> = {
   rook: [[AT.work, 'chartHouse', 1], [AT.round2, 'fields', 2], [AT.round3, 'workshop', 2]],
 };
-/** On even days Bram is the woodcutter, at his work slot there; on odd days the farmer. */
-const EVEN_DAY_WORK: Partial<Record<NpcId, PlaceId>> = { bram: 'forestEdge' };
-/** On a supplies day these two take the supplies off the cage, at these slots of its rim. */
-const CAGE_HANDS: Partial<Record<NpcId, number>> = { rook: 1, ewan: 2 };
+/** On a wreck day these two carry in the stores and stack the crates by the hatch, at these slots of its rim (place `cage`). */
+const WRECK_HANDS: Partial<Record<NpcId, number>> = { rook: 1, ewan: 2 };
 /** The whisperers, in CAST order: each one's slot at the meeting place is their place here. */
 export const WHISPERERS: readonly NpcId[] = Object.freeze(CAST.filter((d) => d.whisperer).map((d) => d.id));
 
@@ -111,32 +107,26 @@ interface Draft extends Stop {
   fixed: boolean;
 }
 
-/** `def`'s stops on `day`, before jitter: none before an arrival's day. */
+/** `def`'s stops on `day`, before jitter. A newcomer's are planned every day; whether they are there is people/lives absentAt's. */
 function drafts(def: NpcDef, day: number, seed: number, home: boolean): Draft[] {
-  if (def.arrivesOn !== undefined && day < def.arrivesOn) return [];
   const me = castIndex(def.id);
   const out: Draft[] = [];
   const stop = (from: number, place: PlaceId, slot: number, activity: Activity, fixed = false) =>
     out.push({ from, place, slot, activity, fixed });
 
-  if (def.arrivesOn === day) {
-    // Up in the cage, then to work.
-    stop(arriveAt, 'cage', 0, 'cage', true);
-    stop(AT.firstWork, def.work, def.workSlot, 'work', true);
-  } else if (def.gate !== undefined) {
+  if (def.gate !== undefined) {
     // Out through their gate at dawn, back through it before dusk; kept home, they stand at the gate.
     if (home) stop(AT.breakfast, `gate${def.gate}`, def.workSlot, 'work', true);
     else stop(runOutAt(def), `out${def.gate}`, def.workSlot, 'away', true);
     stop(AT.home, `gate${def.gate}`, def.workSlot, 'idle', true);
   } else {
     stop(AT.breakfast, 'cookhouse', me, 'eat', true);
-    const round: Round = ROUNDS[def.id]
-      ?? [[AT.work, day % 2 === 0 ? (EVEN_DAY_WORK[def.id] ?? def.work) : def.work, def.workSlot]];
-    const hand = CAGE_HANDS[def.id];
-    const supplies = hand !== undefined && cageEvent(day)?.kind === 'supplies';
-    if (supplies) stop(AT.work, 'cage', hand, 'work');
+    const round: Round = ROUNDS[def.id] ?? [[AT.work, def.work, def.workSlot]];
+    const hand = WRECK_HANDS[def.id];
+    const wreck = hand !== undefined && wreckDay(day);
+    if (wreck) stop(AT.work, 'cage', hand, 'work');
     round.forEach(([from, place, slot], k) => {
-      if (k === 0 && supplies) stop(AT.afterCage, place, slot, 'work', true);
+      if (k === 0 && wreck) stop(AT.afterWreck, place, slot, 'work', true);
       else stop(from, place, slot, 'work');
     });
     if (def.whisperer) {
@@ -230,20 +220,20 @@ export function plannedStops(def: NpcDef, day: number, seed: number, home = fals
   }));
 }
 
-/** Where the hurt lie at the healer's: its second slot, Juno at work at its first. */
+/** Where the hurt lie at the healer's: its second slot, Mara at work at its first. */
 const HURT_SLOT = 1;
 
 /**
  * Who is hurt on `day` of world `seed`, or null: on every third day from day 2 (day % 3 === 2), one person picked by
  * `rngFor(seed, 'hurt', day)` from those at work in the base all day: not a runner, a whisperer or the healer, who
- * bandages them, nor an arrival before the day after theirs; and on a supplies day not Rook or Ewan, who take the
- * supplies off the cage then.
+ * bandages them, nor a newcomer (`arrivesOn`), who may not have come yet; and on a wreck day not Rook or Ewan, who
+ * carry in the stores then.
  */
 export function hurtToday(seed: number, day: number): NpcId | null {
   if (day % 3 !== 2) return null;
-  const supplies = cageEvent(day)?.kind === 'supplies';
+  const wreck = wreckDay(day);
   const can = CAST.filter((d) => d.gate === undefined && !d.whisperer && d.duty !== 'healer'
-    && (d.arrivesOn === undefined || d.arrivesOn < day) && !(supplies && CAGE_HANDS[d.id] !== undefined));
+    && d.arrivesOn === undefined && !(wreck && WRECK_HANDS[d.id] !== undefined));
   return rngFor(seed, 'hurt', day).pick(can).id;
 }
 
@@ -268,12 +258,6 @@ export function stopsFor(def: NpcDef, day: number, seed: number, home = false): 
 /** Where the whisperers meet on `day`: one of MEETING_PLACES. */
 export function meetingPlace(seed: number, day: number): PlaceId {
   return rngFor(seed, 'meet', day).pick(MEETING_PLACES);
-}
-
-/** Everyone is in the base but an arrival, who is there from arriveAt on their day. */
-export function presentAt(def: NpcDef, tp: TimePoint): boolean {
-  if (def.arrivesOn === undefined || tp.day > def.arrivesOn) return true;
-  return tp.day === def.arrivesOn && cycleSeconds(tp) >= arriveAt;
 }
 
 type Pt = { readonly x: number; readonly z: number };
@@ -468,8 +452,6 @@ function hutOf(def: NpcDef): At {
   if (!at) AT_HUT.set(def, (at = Object.freeze({ place: def.hut, slot: def.hutSlot, activity: 'idle' })));
   return at;
 }
-/** An arrival not yet come up: on the hatch rim. */
-const IN_CAGE: At = Object.freeze({ place: 'cage', slot: 0, activity: 'cage' });
 
 /** The stop before stop `k`: `start` before the first. */
 const prevOf = (stops: readonly Stop[], start: At, k: number): At => (k > 0 ? stops[k - 1] : start);
@@ -482,15 +464,14 @@ const fromOf = (stops: readonly Stop[], cut: number, cutAt: number | null, k: nu
  * pace or as much faster as being there in time takes (paceTo; a runner runs out through their gate and back in), up
  * from a stand and down to one (people/gait strideAt), then stand there doing its activity, or at work go about its
  * job (people/work: a round of steps from the slot and back to it by the stop's end); before the day's first
- * stop they stand at their hut, as at dawn, or an arrival on their day in the cage. A meet or hurt stop current at
- * `cutAt` (cycle seconds, on the same delayed count) ends then (cutDay says into which stop): if they were still on
- * the way, they turn back where they stand, back the way they came and on. `home` goes to stopsFor. An arrival not
- * yet come up is off stage on the hatch rim.
+ * stop they stand at their hut, as at dawn. A meet or hurt stop current at `cutAt` (cycle seconds, on the same delayed
+ * count) ends then (cutDay says into which stop): if they were still on the way, they turn back where they stand,
+ * back the way they came and on. `home` goes to stopsFor. Whether they are in the base at all (a newcomer who has not
+ * come, the dead) is people/lives absentAt's, which PeopleSim asks first.
  */
 export function poseAt(def: NpcDef, tp: TimePoint, seed: number, cutAt: number | null = null, delay = 0, home = false): NpcPose {
-  if (!presentAt(def, tp)) return standing(def.id, IN_CAGE, false);
   const t = cycleSeconds(tp) - delay;
-  const start: At = def.arrivesOn === tp.day ? stopsFor(def, tp.day, seed, home)[0] : hutOf(def);
+  const start: At = hutOf(def);
   const { stops, cut } = cutDay(def, tp.day, seed, home, start, cutAt);
 
   let i = -1;

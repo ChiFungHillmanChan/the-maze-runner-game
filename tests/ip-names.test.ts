@@ -97,16 +97,13 @@ test('the dialogue files are in the scan', () => {
   const files = allFiles('src');
   const dir = join('src', 'people', 'lines');
   const lines = readdirSync(dir).filter((n) => n.endsWith('.ts'));
-  // One file for each of the eighteen, and the index.
+  // One file for each of the cast, and the index.
   expect(lines.sort()).toEqual(['index.ts', ...CAST.map((d) => `${d.id}.ts`)].sort());
   for (const n of lines) expect(files, n).toContain(join(dir, n));
 });
 
-// The game's name is The Maze of Forgotten Names. It was Shiftwall before, and the player meets the old word nowhere:
-// not in a string the game shows, not in the README or the credits, not on a page's tab.
-
-/** The old name as a word a reader would meet: not inside an id, a key, a file name or a console call's [tag]. */
-const OLD_NAME = /(?<![-./_\w$[])shiftwall(?![-/_\w\]]|\.\w)/i;
+/** What the player read before the redesign: the old jobs, the old way in, the old rules and the old name. */
+const RETIRED = /(?<![-./_\w$])(runners?|cages?|shiftwall)(?![-/_\w]|\.\w)|three rules/i;
 
 interface AstNode { type: string; [key: string]: unknown }
 const isNode = (v: unknown): v is AstNode => typeof v === 'object' && v !== null && typeof (v as AstNode).type === 'string';
@@ -134,19 +131,64 @@ function playerText(file: string): string[] {
   return out.filter((t) => /\s/.test(t) || /^[A-Z]/.test(t));
 }
 
+test('the retired words: the old jobs, the old way in, the old rules and the old name, and not ids or the new words', () => {
+  for (const hit of ['Lead runner', 'Runners today', 'The cage came up', "Old runners' hole", "Then you're a runner.", 'Shiftwall', 'hear the three rules']) {
+    expect(hit, hit).toMatch(RETIRED);
+  }
+  for (const miss of ['runner.passedOn', 'people/runner', 'shiftwall.save.v2.slot1', 'runnerTest', 'cageLift', 'the wayfinder trial']) {
+    expect(miss, miss).not.toMatch(RETIRED);
+  }
+});
+
+test('playerText takes the strings a reader sees, and leaves ids and console calls', () => {
+  const got = playerText("const a = 'Lead runner'; const b = 'cageLift'; console.warn('[shiftwall] the cage'); const c = `Hi ${x} there`;");
+  expect(got).toHaveLength(2);
+  expect(got[0]).toBe('Lead runner');
+  expect(got[1].startsWith('Hi')).toBe(true);
+  expect(got[1].endsWith('there')).toBe(true);
+});
+
+test("the player never reads 'runner', 'cage', 'three rules' or the old name", () => {
+  const files = allFiles('src').filter((f) => f.endsWith('.ts') && !f.startsWith(join('src', 'dev')));
+  expect(files.length).toBeGreaterThan(0);
+  const hits: string[] = [];
+  for (const f of files) for (const t of playerText(f)) if (RETIRED.test(t)) hits.push(`${f}: ${t}`);
+  // The pages a player or a reader meets; the README's non-affiliation line names the books, and its line on the old
+  // name says once what the game was called, so both are left out.
+  const DISCLAIMER = /^.*not affiliated with, or endorsed by, the \*Maze Runner\* books or films\..*$/m;
+  const WAS_CALLED = /^The game was first called Shiftwall\..*$/m;
+  for (const f of ['README.md', 'index.html', join('public', 'manifest.webmanifest')]) {
+    const text = readFileSync(f, 'utf8').replace(DISCLAIMER, '').replace(WAS_CALLED, '');
+    for (const line of text.split('\n')) if (RETIRED.test(line)) hits.push(`${f}: ${line.trim()}`);
+  }
+  expect(hits).toEqual([]);
+});
+
+test("the old name is on no page a reader opens: the credits, every page's title, and the dev pages' own headings (SP-10)", () => {
+  const OLD = /(?<![-./_\w$[])shiftwall(?![-/_\w\]]|\.\w)/i;
+  const pages = ['CREDITS.md', ...readdirSync('.').filter((n) => n.endsWith('.html')).sort()];
+  expect(pages).toEqual(['CREDITS.md', 'baselook.html', 'index.html', 'lineup.html', 'mazelook.html', 'musicgallery.html', 'uigallery.html']);
+  const hits: string[] = [];
+  for (const f of pages) for (const line of readFileSync(f, 'utf8').split('\n')) if (OLD.test(line)) hits.push(`${f}: ${line.trim()}`);
+  // The dev pages build their headings in code. A console call's [shiftwall] tag is on no page, and playerText leaves it out.
+  const dev = allFiles(join('src', 'dev')).filter((f) => f.endsWith('.ts'));
+  expect(dev.length).toBeGreaterThan(0);
+  for (const f of dev) for (const t of playerText(f)) if (OLD.test(t)) hits.push(`${f}: ${t}`);
+  expect(hits).toEqual([]);
+  for (const f of pages.slice(1)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>UNSUPERVISED(?: · [^<]+)?<\/title>/);
+});
+
+// The game's name is UNSUPERVISED (2026-12-04; The Maze of Forgotten Names before that). It was Shiftwall first, and the player meets the old word nowhere:
+// not in a string the game shows, not in the README or the credits, not on a page's tab.
+
+/** The old name as a word a reader would meet: not inside an id, a key, a file name or a console call's [tag]. */
+const OLD_NAME = /(?<![-./_\w$[])shiftwall(?![-/_\w\]]|\.\w)/i;
+
 test('the old name is caught as a word, and left alone in ids, keys, file names and console tags', () => {
   for (const hit of ['Shiftwall', 'SHIFTWALL', "Shiftwall didn't start properly last time.", 'a Shiftwall save', '<title>Shiftwall · lineup</title>']) expect(hit, hit).toMatch(OLD_NAME);
   for (const miss of ['shiftwall.save.v2.slot1', 'shiftwall-save', 'shiftwall-slot2-day14.json', '[shiftwall] kit: 29 steps', 'pickShiftWalls', './shiftWalls']) {
     expect(miss, miss).not.toMatch(OLD_NAME);
   }
-});
-
-test('playerText takes the strings a reader sees, and leaves ids and console calls', () => {
-  const got = playerText("const a = 'Old name here'; const b = 'slotKey'; console.warn('[shiftwall] Shiftwall the kit'); const c = `Hi ${x} there`;");
-  expect(got).toHaveLength(2);
-  expect(got[0]).toBe('Old name here');
-  expect(got[1].startsWith('Hi')).toBe(true);
-  expect(got[1].endsWith('there')).toBe(true);
 });
 
 test('the player never reads the old name: no string the game or a dev page shows, and no page a reader opens', () => {
@@ -165,7 +207,7 @@ test('the player never reads the old name: no string the game or a dev page show
   }
   expect(hits).toEqual([]);
   // Every page's tab carries the name, and the README and the manifest open with it.
-  for (const f of pages.slice(3)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>The Maze of Forgotten Names(?: · [^<]+)?<\/title>/);
-  expect(readFileSync('README.md', 'utf8')).toMatch(/^# The Maze of Forgotten Names\n/);
-  expect(JSON.parse(readFileSync(join('public', 'manifest.webmanifest'), 'utf8'))).toMatchObject({ name: 'The Maze of Forgotten Names', short_name: 'Forgotten Names' });
+  for (const f of pages.slice(3)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>UNSUPERVISED(?: · [^<]+)?<\/title>/);
+  expect(readFileSync('README.md', 'utf8')).toMatch(/^# UNSUPERVISED\n/);
+  expect(JSON.parse(readFileSync(join('public', 'manifest.webmanifest'), 'utf8'))).toMatchObject({ name: 'UNSUPERVISED', short_name: 'UNSUPERVISED' });
 });

@@ -1,0 +1,115 @@
+/* Beta stage 10, the delete tool (ui/toolHud, game/deleteTool) and its box's code on the duty board. */
+
+/* The board's scrap (story/dutyBoard `scrap`, S18 box.board): a torn bit of paper pinned under the Today tab's lines,
+   the code in pencil, tilted as it was pinned. */
+.duty-scrap {
+  display: inline-block;
+  margin: 6px 0 4px 12px;
+  padding: 6px 12px;
+  background: var(--c-scrap);
+  color: var(--c-scrap-ink);
+  font: italic 500 14px/1.2 var(--font-serif);
+  letter-spacing: 0.04em;
+  box-shadow: var(--sh-cast-card);
+  transform: rotate(-2deg);
+}
+
+/* The tool's HUD (ui/toolHud): the dev's layer over play. A small card low on the left: the grip's label in pink (the
+   dev never changed it), the shots left, and the hint (on a keyboard). Raised, a ring at the middle to aim with, a
+   little wider than the gun's, dashed, and the name it is on under it. None of it takes a pointer but its
+   two touch buttons. */
+.tool-hud {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-hud);
+  pointer-events: none;
+}
+
+.tool-hud[hidden],
+.tool-hud [hidden] {
+  display: none;
+}
+
+.tool-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--tool-ring);
+  height: var(--tool-ring);
+  margin: calc(var(--tool-ring) / -2) 0 0 calc(var(--tool-ring) / -2);
+  box-sizing: border-box;
+  border: 2px dashed var(--c-tool-pink);
+  border-radius: 50%;
+}
+
+.tool-card {
+  position: absolute;
+  left: calc(var(--hud-edge) + var(--safe-left));
+  bottom: calc(var(--s-5) + var(--safe-bottom));
+  padding: 4px 8px;
+  border-radius: var(--r-1);
+  background: var(--c-tool-bg);
+  font: 500 var(--tool-size)/1.35 var(--font-dev);
+  white-space: nowrap;
+}
+
+.tool-label {
+  color: var(--c-tool-pink);
+}
+
+.tool-shots {
+  color: var(--c-tool-text);
+}
+
+.tool-shots.empty {
+  color: var(--c-tool-dim);
+}
+
+.tool-hint {
+  color: var(--c-tool-dim);
+}
+
+/* Raised: the name the ring is on, under it. */
+.tool-aim {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + var(--tool-ring));
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: var(--r-1);
+  background: var(--c-tool-bg);
+  color: var(--c-tool-text);
+  font: 500 var(--tool-size)/1.3 var(--font-dev);
+  white-space: nowrap;
+}
+
+/* Touch: Raise / Lower small (44 px) over Crouch, in the gap under Journal and Pause, which on a 568 x 320 phone is all
+   there is (54 px); Delete in Crouch's own place, at its size, while the tool is up. Both in the dev's pink. Up, Crouch
+   and Lantern are put away, as they were for the gun at the exit, so nothing lies under Delete.
+   tests/ui/toolHudLayout.test.ts lays them out at 568 x 320 and at 1024 x 768. */
+.tool-toggle,
+.tool-fire {
+  background: var(--c-tool-bg);
+  box-shadow: inset 0 0 0 2px var(--c-tool-pink);
+  color: var(--c-tool-pink);
+  font: 600 11px var(--font-dev);
+  pointer-events: auto;
+}
+
+.tool-toggle {
+  right: calc(var(--touch-edge) + (var(--touch-use) - var(--touch-small)) / 2 + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--touch-mid) + var(--s-1) + var(--safe-bottom));
+  width: var(--touch-small);
+  height: var(--touch-small);
+}
+
+.tool-fire {
+  right: calc(var(--touch-edge) + (var(--touch-use) - var(--touch-mid)) / 2 + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-bottom));
+  width: var(--touch-mid);
+  height: var(--touch-mid);
+}
+
+.game-ui:has(> .tool-hud.raised:not([hidden])) .touch > :is(.touch-crouch, .touch-lantern) {
+  display: none;
+}

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { EDGE_COUNT, MID, cellCenter, cellIdx, edgeBetween } from '../../src/core/grid';
 import { staticBoxSource, type BoxSource } from '../../src/game/collision';
-import { eyeHeight, followRules, newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
+import { eyeHeight, followRules, lookOnly, newPlayer, stepPlayer, type MoveInput } from '../../src/game/player';
 import { FREE_RULES, type StoryCtx } from '../../src/story/beat';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
 import { newStory, type RescueState } from '../../src/story/state';
@@ -202,6 +202,21 @@ describe('player', () => {
     expect(p.pitch).toBe(-1.4);
     stepPlayer(p, input({ lookDX: 100 }), open, 0.016, 0.01);
     expect(p.yaw).toBeCloseTo(0.22 + 1);
+  });
+
+  test('lookOnly turns the view as a step does, and nothing else moves (the gun up at the exit)', () => {
+    const p = newPlayer(at(0, 0)), q = newPlayer(at(0, 0));
+    const frame = input({ forward: 1, crouch: true, sprint: true, lookDX: 10, lookDY: -20 });
+    lookOnly(p, frame);
+    stepPlayer(q, frame, open, 0.016);
+    expect([p.x, p.z]).toEqual([newPlayer(at(0, 0)).x, newPlayer(at(0, 0)).z]);
+    expect([p.yaw, p.pitch]).toEqual([q.yaw, q.pitch]);
+    expect(p.yaw).toBeCloseTo(0.022);
+    expect([p.crouched, p.stamina, p.noisy]).toEqual([false, 1, false]);
+    lookOnly(p, input({ lookDY: 100000 }));
+    expect(p.pitch).toBe(-1.4);
+    lookOnly(p, input({ lookDX: 100 }), 0.01);
+    expect(p.yaw).toBeCloseTo(0.022 + 1);
   });
 
   test('half pace and no sprint while helping Ivo', () => {

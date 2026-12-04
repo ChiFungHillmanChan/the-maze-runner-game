@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { Dir } from './grid';
-import { rngFor } from './rng';
+import { hashKey, mulberry32, rngFor } from './rng';
 
 // The base (spec §5.3): what stands in it and where, in world metres from its centre, where the cage hatch is. North is
 // -z. render/base.ts builds it; game/collision.ts collides with BASE_SOLIDS. The layout is the same in every world.
@@ -164,8 +164,22 @@ export const BEDROLL_ANCHOR: { readonly x: number; readonly z: number } =
 /** Metres from the bedroll anchor back to the middle of the bedroll. */
 export const BED_OFFSET = BED_REACH;
 
-/** Where a New Game, and a save with no spot, starts: south of the hatch on the cross path, facing it (ruling R11). */
+/** Where the alpha started a run: south of the hatch on the cross path, facing it (ruling R11). Kept for the dev bench and the shots. */
 export const SPAWN = { x: 0, z: 6, yaw: 0 } as const;
+
+/** Metres in from the shelter's open front where the player wakes: far enough from its back wall for the chase camera to sit behind them. */
+const WAKE_IN = 0.7;
+
+/**
+ * Where the beta wakes the player (beta spec §3.1, §7.2, §16): in your room, just inside its open front with the
+ * bedroll behind, facing out. Not by the bedroll itself: there the back wall leaves the third-person camera no room, so
+ * the first frame would be in your head. A New Game starts here, a save with no spot resumes here, and every dawn save
+ * holds it, so Continue and a rollback wake in the room.
+ */
+export const ROOM_WAKE: { readonly x: number; readonly z: number; readonly yaw: number } = Object.freeze({
+  ...toWorld(SHELTER, 0, SHELTER.d / 2 - WAKE_IN),
+  yaw: ({ N: 0, E: Math.PI / 2, S: Math.PI, W: -Math.PI / 2 } as const)[frontOf(SHELTER)], // forward is (sin yaw, -cos yaw)
+});
 
 /** About this many trees in the forest. */
 const TREE_COUNT = 180;
@@ -192,7 +206,22 @@ export function placeTrees(): Tree[] {
 
 export const TREES: readonly Tree[] = placeTrees();
 
+export type TreeKind = 'pine' | 'broadleaf';
+/** Tree `i`'s kind, seeded by its index: about half each. render/base/trees draws it; what must be seen keeps clear of the pines. */
+export function treeKind(i: number): TreeKind {
+  return mulberry32(hashKey('treeKind', i))() < 0.5 ? 'pine' : 'broadleaf';
+}
 /**
+ * How far a pine's boughs reach from its trunk's middle, in metres for each metre of its trunk's radius, the wind's
+ * sway in it: they hang to the ground, so what stands under them is not seen. A broadleaf's leaves are overhead. Both
+ * are pinned to the trees as drawn (tests/render/base/trees).
+ */
+export const PINE_REACH = 16.5;
+
+/**
+ * Main's lift (base detail part 3, render/base/lift): the beta leaves its winch out (its landing is a plank deck, beta
+ * stage 07), so nothing in the beta's world stands here; render/base/lift still reads these numbers.
+ *
  * The hatch's winch, which stands on the hatch's winch side (its frame's +z, toward the way in from the north ring):
  * its middle `reach` m from the shaft's axis, along the direction turned `turn` from the hatch frame's +z toward its +x.
  * It is `w` m along its axle (its handles included) and `d` m deep.
@@ -221,12 +250,12 @@ export function winchBox(): BaseBox {
 }
 
 /**
- * Everything solid in the base, in BASE_PROPS order: each solid prop's footprint (the hatch's is followed by its winch's
- * box) and the shelter's walls, then each trunk as the square around its circle (the collision is all boxes; the square
- * keeps the bark outside the player).
+ * Everything solid in the base, in BASE_PROPS order: each solid prop's footprint and the shelter's walls, then each
+ * trunk as the square around its circle (the collision is all boxes; the square keeps the bark outside the player).
+ * The beta draws no winch by its landing (render/base/yard's cage), so winchBox() is not solid here.
  */
 export const BASE_SOLIDS: readonly BaseBox[] = [
-  ...BASE_PROPS.flatMap((p) => (p.solid ? (p.kind === 'cage' ? [footprint(p), winchBox()] : [footprint(p)]) : p.kind === 'shelter' ? shelterWalls(p) : [])),
+  ...BASE_PROPS.flatMap((p) => (p.solid ? [footprint(p)] : p.kind === 'shelter' ? shelterWalls(p) : [])),
   ...TREES.map((t) => ({ minX: t.x - t.r, maxX: t.x + t.r, minZ: t.z - t.r, maxZ: t.z + t.r })),
 ];
 

@@ -240,6 +240,8 @@ export class PeopleView extends THREE.Group {
   private seconds = 0;
   /** The face distance the graphics values told (People detail); null until told, when the tier's (FACES_BY_TIER) holds. */
   private toldFaces: number | null = null;
+  /** Who is drawn faceless (beta stage 04: the unnamed character): no face layer, the model's own features folded away. */
+  readonly faceless = new Set<NpcId>();
   /**
    * The old tier of the graphics values told (legacyTier, as the game's tier is): the shadows' tier, for the frame's
    * casters and the shadow warm alike (castsOn, tierCasts); null until told.
@@ -527,9 +529,10 @@ export class PeopleView extends THREE.Group {
       const casts = f.dist <= DRAW.shadow && i < this.casters && castsOn(this.toldTier, f.depth, this.castingFor);
       if (casts && !f.depth.warmed && !this.castUnwarmed) this.sayCastUnwarmed();
       f.mesh.castShadow = casts;
-      const fade = f.face ? faceFade(f.dist, metres) : 0;
+      const blank = this.faceless.has(f.id);
+      const fade = f.face && !blank ? faceFade(f.dist, metres) : 0;
       if (fade > 0) putFace(this.faces, f.face!, blinkAmount(f.seed, this.seconds), fade);
-      setFaceHidden(f.material, fade === 1);
+      setFaceHidden(f.material, blank || fade === 1);
     }
     this.faces.end();
   }

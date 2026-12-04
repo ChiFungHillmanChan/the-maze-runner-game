@@ -73,7 +73,7 @@ const fakeDoc = (): { createElement(): El; createElementNS(): El } => {
 };
 
 const FELL: Guide = {
-  title: 'Woodcutting with Bram', label: 'Today', source: 'task', how: 'E', target: { x: -12, z: 50, label: 'woodpile' },
+  title: 'Woodcutting with Bram', label: 'Today', source: 'task', mission: null, how: 'E', target: { x: -12, z: 50, label: 'woodpile' },
   steps: [
     { text: 'Hold E to chop the trunk of the tree', state: 'done' },
     { text: 'Carry the logs from the tree to the woodpile', state: 'now', count: '1 / 2' },
@@ -128,7 +128,7 @@ test('the card shows the label, the title, each step as done, now or to come, th
   const dot = root.find('hud-guide-steps')!.kids[2].find('hud-guide-beat')!;
   expect([dot.classes.has('on'), dot.style.opacity]).toEqual([true, '1.00']);
   // One step, no key, no place: the rest hides.
-  c.update({ title: 'Free time', label: 'Today', source: 'free', how: null, target: null, steps: [{ text: 'Talk to people, eat, or rest', state: 'now' }] }, null, PANEL);
+  c.update({ title: 'Free time', label: 'Today', source: 'free', mission: null, how: null, target: null, steps: [{ text: 'Talk to people, eat, or rest', state: 'now' }] }, null, PANEL);
   expect(seen(root)).toMatchObject({ title: 'Free time', steps: [['hud-guide-step now', 'Talk to people, eat, or rest', '', false]], how: null, where: null, bar: false });
   expect(root.find('hud-guide-foot')!.hidden).toBe(true);
   expect(root.find('hud-guide-steps')!.kids).toHaveLength(CARD_STEPS);

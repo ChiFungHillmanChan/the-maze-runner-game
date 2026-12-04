@@ -1,7 +1,7 @@
 import type { PlayerBody, SaveData, Settings, ViewSetting } from '../core/save';
 import { Layer, button, el } from './menus';
 
-// The start pick (third-person spec): who comes up in the cage, and the view the run is seen from. It stands after the
+// The start pick (third-person spec): who you are, man or woman, and the view the run is seen from. It stands after the
 // graphics card's Play, and ahead of every new run and every Continue on a save with no body yet. No Back, no Esc: a run
 // always follows. The flow around it is pure and tested in Node; the layer needs a Document.
 
@@ -17,7 +17,7 @@ export interface StartChoice {
 }
 
 export const PICK_COPY = {
-  title: 'Who comes up in the cage?',
+  title: 'Who are you?',
   man: 'Man',
   woman: 'Woman',
   third: 'Third person',

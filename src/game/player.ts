@@ -62,6 +62,15 @@ export function newPlayer(c: number): PlayerState {
 }
 
 /**
+ * The look alone, as a step turns it: yaw by the mouse's (or a finger's) x travel, pitch by its y, held to MAX_PITCH.
+ * Nothing else moves: the gun's step at the exit (StoryRules.armed) turns the view and never walks.
+ */
+export function lookOnly(p: PlayerState, input: Pick<MoveInput, 'lookDX' | 'lookDY'>, sensitivity = LOOK_RATE): void {
+  p.yaw += input.lookDX * sensitivity;
+  p.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, p.pitch - input.lookDY * sensitivity));
+}
+
+/**
  * One step of the player: look, then the walk. A crouch press toggles the crouch first; a sprint press then stands them
  * up, so a crouched player walks at CROUCH.walk and never sprints, and one who presses Shift stands and sprints in the
  * same step. (The stick sends no sprint while crouched, so on touch only Stand gets them up: touchFrame, P2-R20.)
@@ -70,8 +79,7 @@ export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, d
   const P = CONFIG.PLAYER;
   if (input.crouch) p.crouched = !p.crouched;
   if (input.sprint) p.crouched = false;
-  p.yaw += input.lookDX * sensitivity;
-  p.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, p.pitch - input.lookDY * sensitivity));
+  lookOnly(p, input, sensitivity);
 
   // forward = (sin yaw, -cos yaw), right = (cos yaw, sin yaw); diagonals are not faster.
   const len = Math.hypot(input.forward, input.strafe);

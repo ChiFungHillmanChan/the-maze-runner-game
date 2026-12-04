@@ -2,7 +2,7 @@ import { CONFIG } from '../../config';
 import { F } from '../../story/ids';
 import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
-// Oren, a runner (spec §6.2): proud, competitive, and sore that a newcomer gets on so fast. While he trusts you least
+// Oren, a wayfinder (spec §6.2): proud, competitive, and sore that a newcomer gets on so fast. While he trusts you least
 // he says so after the day's line, in his level-0 node, so his day lines are heard from the first day (ruling P2-R35);
 // he comes round. His story starts with the notches he cuts for his best times. Phase 4 finishes it: the time he can't
 // beat, the race, and what he makes of you in the end. A fast pass on Mara's course (`test.fast`) turns him round early.
@@ -34,6 +34,7 @@ export const OREN: Script = {
     { when: { notFlag: 'met.oren' }, node: 'intro' },
     // Ivo left behind, while it is fresh. (He has nothing to say of a rescue that went well: the walk allows too few
     // flags for more endings, and a bringing home already moves his trust.)
+    { when: { ...after('rescue.left', 2), since: { flag: 'rescue.left', days: 1 } }, node: 'leftHurt' },
     { when: after('rescue.left', 2), node: 'left' },
     // A fast pass on the course turns him round: his greeting by name says so when it comes after the pass (a name can
     // come before it, so the greeting needs both), he stays round at his lowest trust, and he is ready to race you a
@@ -60,16 +61,16 @@ export const OREN: Script = {
     intro: {
       lines: [
         "So you're the newcomer everyone's on about.",
-        "Oren. I'm a runner. One of the fast ones, whatever anyone tells you.",
-        'People come up in that cage and everyone fusses over them. Most of them never amount to much.',
+        "Oren. I'm a wayfinder. One of the fast ones, whatever anyone tells you.",
+        'People turn up at the gates and everyone fusses over them. Most of them never amount to much.',
       ],
       replies: introReplies,
     },
     lateIntro: {
       lines: [
         "So you're the one everyone's been on about. Took you long enough to come and look at me.",
-        "Oren. I'm a runner. One of the fast ones, whatever anyone tells you.",
-        'People come up in that cage and everyone fusses over them. Most of them never amount to much.',
+        "Oren. I'm a wayfinder. One of the fast ones, whatever anyone tells you.",
+        'People turn up at the gates and everyone fusses over them. Most of them never amount to much.',
       ],
       replies: introReplies,
     },
@@ -162,7 +163,7 @@ export const OREN: Script = {
       ],
     },
     mind: {
-      lines: ["You kept turning up. Every day, whatever I said. That's what a runner does."],
+      lines: ["You kept turning up. Every day, whatever I said. That's what a wayfinder does."],
       replies: [
         { text: "I'll keep turning up.", next: 'end' },
         { text: "You weren't that bad.", next: 'end' },
@@ -191,6 +192,17 @@ export const OREN: Script = {
       lines: [
         "You left him. I'm not shouting. If I start, I won't stop.",
         "I'd have carried him on my back. I'd have been slower than you, and I'd have come in after the gates anyway.",
+      ],
+      replies: [
+        { text: "I couldn't get us both back.", next: 'end' },
+        { text: "I know. I'm sorry.", next: 'end' },
+      ],
+    },
+    // From the morning after: he is home hurt (spec 7.1), and Oren is no softer for it.
+    leftHurt: {
+      lines: [
+        "You left him, and he crawled to his gate in the dark on that leg. I'm not shouting. If I start, I won't stop.",
+        "I'd have carried him on my back. Slower than you, and in after the gates. He'd have had company, at least.",
       ],
       replies: [
         { text: "I couldn't get us both back.", next: 'end' },
@@ -275,7 +287,7 @@ export const OREN: Script = {
       ],
     },
     duskTwo: {
-      lines: ["A runner now, are you. Fine. The warm side's still mine, though. Runners have rules."],
+      lines: ["A wayfinder now, are you. Fine. The warm side's still mine, though. Wayfinders have rules."],
       replies: [
         { text: "I'll take the shade.", next: 'end' },
         { text: 'Whose rules?', next: 'end' },
@@ -327,7 +339,7 @@ export const OREN: Script = {
     { text: "I've been running my route faster lately. Not because I'm scared. Don't.", when: { act: [3] } },
     { text: "I've been resting my legs for whatever's next. Don't tell Rook.", when: { act: [4] } },
     { text: "I'm not nervous. I just keep checking my boots.", when: { act: [4] } },
-    { text: "Keep clear of the gates in the morning. Runners don't stop for anyone.", when: { days: [1, 3] } },
+    { text: "Keep clear of the gates in the morning. Wayfinders don't stop for anyone.", when: { days: [1, 3] } },
     { text: "You look like you've never run in your life. Maybe you haven't. Who'd know?", when: { days: [1, 3] } },
     { text: "Mara's course along the wall? I still hold the best time on it. Just so you know.", when: { days: [4, 8] } },
     { text: "I hear you do your duty properly. Good. This place has no room for passengers.", when: { days: [4, 8] } },

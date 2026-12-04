@@ -315,7 +315,7 @@ function loweredLine(doc: Document, g: GraphicsController, draws: (() => void)[]
 /** How hard the preset in use works this computer, from the test, marked as an estimate; hidden with nothing measured. */
 function loadBar(doc: Document, g: GraphicsController, draws: (() => void)[]): HTMLElement {
   const box = el(doc, 'div', 'gfx-load');
-  const title = el(doc, 'span', '', 'How hard this works the graphics card on this computer ');
+  const title = el(doc, 'span', '', "How hard this setting pushes this computer's graphics card ");
   title.append(el(doc, 'span', 'gfx-estimate', 'estimate'));
   const expected = el(doc, 'b', '');
   const right = el(doc, 'span', '', 'Expected: ');

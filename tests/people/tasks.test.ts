@@ -321,7 +321,7 @@ describe('the duty runner', () => {
     expect(r.start(TASKS['build.repair'], st, START, 1, null)).toBe('Not enough logs.');
   });
 
-  test("a task's end leaves its mark: a tree down, a patient bandaged with duty trust for Juno and for them", () => {
+  test("a task's end leaves its mark: a tree down, a patient bandaged with duty trust for Mara and for them", () => {
     const st = fresh();
     const r = new DutyRunner();
     const logs = st.stores.logs;
@@ -332,13 +332,16 @@ describe('the duty runner', () => {
     expect(st.story.flags['task.wood.fell']).toBe(2);
 
     const { herbs, cloth } = st.stores;
-    const juno = st.trust.juno, bram = st.trust.bram;
+    const mara = st.trust.mara, bram = st.trust.bram, juno = st.trust.juno;
     expect(r.start(TASKS['heal.bandage'], st, START + 500, 1, null, 'bram')).toBeNull();
     expect(play(r, st, 2, [], START + 500)).toBe('done');
     expect(st.stores).toMatchObject({ herbs: herbs - 1, cloth: cloth - 1 });
-    expect(st.trust.juno).toBe(juno + CONFIG.TRUST.duty);
+    expect(st.trust.mara).toBe(mara + CONFIG.TRUST.duty);
     expect(st.trust.bram).toBe(bram + CONFIG.TRUST.duty);
-    expect(hasFlag(st, 'duty.juno')).toBe(true);
+    expect(hasFlag(st, 'duty.mara')).toBe(true);
+    // Juno, the old healer, was cut before the test: the clinic is Mara's now.
+    expect(st.trust.juno).toBe(juno);
+    expect(hasFlag(st, 'duty.juno')).toBe(false);
     // The other tasks change only the stores: a meal cooked is four in the store, the crops it took gone.
     const crops = st.stores.crops, meals = st.stores.meals, felled = st.felled;
     expect(r.start(TASKS['cook.meal'], st, START + 900, 1, null)).toBeNull();
@@ -422,23 +425,38 @@ describe('the duty runner', () => {
       }
       return r.run === null && done;
     };
-    expect(DUTY_WITH[TASKS['farm.water'].duty]).toBe('bram');
+    expect(DUTY_WITH[TASKS['farm.water'].duty]).toBe('sol');
 
     const a = fresh();
-    const was = a.trust.bram;
-    expect(near(a, (i) => (i === 0 ? ['bram'] : []))).toBe(true);
-    expect(a.trust.bram).toBe(was + CONFIG.TRUST.duty);
-    expect(hasFlag(a, 'duty.bram')).toBe(true);
-    expect(a.story.flags['duty.bram']).toBe(4);
+    const was = a.trust.sol;
+    expect(near(a, (i) => (i === 0 ? ['sol'] : []))).toBe(true);
+    expect(a.trust.sol).toBe(was + CONFIG.TRUST.duty);
+    expect(hasFlag(a, 'duty.sol')).toBe(true);
+    expect(a.story.flags['duty.sol']).toBe(4);
 
     const b = fresh();
-    expect(near(b, () => ['tamsin', 'fen'])).toBe(true);
-    expect(b.trust.bram).toBe(was);
+    expect(near(b, () => ['tamsin', 'bram'])).toBe(true); // Bram farmed before the test cut him: no trust from him now
+    expect(b.trust.sol).toBe(was);
+    expect(hasFlag(b, 'duty.sol')).toBe(false);
     expect(hasFlag(b, 'duty.bram')).toBe(false);
 
     // Twice in a day, still once.
-    expect(near(a, () => ['bram'])).toBe(true);
-    expect(a.trust.bram).toBe(was + CONFIG.TRUST.duty);
+    expect(near(a, () => ['sol'])).toBe(true);
+    expect(a.trust.sol).toBe(was + CONFIG.TRUST.duty);
+  });
+
+  test('work nobody in the base does (woodcutting, herding) is done alone: no duty trust, whoever stands near', () => {
+    for (const id of ['wood.resin', 'herd.feed'] as const) {
+      expect(DUTY_WITH[TASKS[id].duty], id).toBeNull();
+      const st = fresh();
+      const trust = { ...st.trust };
+      const r = new DutyRunner();
+      expect(r.start(TASKS[id], st, START, 1, null)).toBeNull();
+      expect(play(r, st, 3, ['bram', 'fen', 'sol', 'tamsin'], START)).toBe('done');
+      expect(st.trust).toEqual(trust);
+      expect(Object.keys(st.story.flags).filter((f) => f.startsWith('duty.'))).toEqual([]);
+      expect(r.trust).toEqual([]);
+    }
   });
 });
 
@@ -455,7 +473,7 @@ describe('a special that needs a duty (ruling P2-R43)', () => {
     return st;
   };
 
-  test.each([['tamsin', 'cook.meal'], ['juno', 'heal.herbs']] as const)(
+  test.each([['tamsin', 'cook.meal']] as const)(
     "%s's: talks and bowls to day 20 unlock nothing, a %s duty away from her neither; one beside her does",
     (npc, task) => {
       const sp = SPECIALS[npc]!;
@@ -566,5 +584,30 @@ describe('the task table', () => {
     }
     st.felled = FELL_ORDER.length;
     expect(taskAt('fellTree', st, 5, false)).toBeNull();
+  });
+});
+
+describe('the remembered perks at a task\'s end (stage 5)', () => {
+  /** Plays `id` through from fresh stores with `flags` set, and returns the stores' change. */
+  const done = (id: TaskId, flags: Record<string, number>): Stores => {
+    const st = fresh();
+    Object.assign(st.stores, { crops: 10, meals: 0, logs: 0, cloth: 0 });
+    for (const [k, v] of Object.entries(flags)) setFlag(st, k, v);
+    const before = { ...st.stores };
+    const r = new DutyRunner();
+    expect(r.start(TASKS[id], st, START, 1, null)).toBeNull();
+    expect(play(r, st, 2, [], START)).toBe('done');
+    return Object.fromEntries(Object.entries(st.stores).map(([k, v]) => [k, v - before[k as keyof Stores]])) as unknown as Stores;
+  };
+
+  test("Tamsin's meal, Bram's logs and Arlo's cloth, each only once they remember", () => {
+    expect(done('cook.meal', {}).meals).toBe(4);
+    expect(done('cook.meal', { 'm.memtamsin': 1 }).meals).toBe(5);
+    expect(done('wood.fell', {}).logs).toBe(4);
+    expect(done('wood.fell', { 'm.membram': 1 }).logs).toBe(6);
+    expect(done('herd.feed', {}).cloth).toBe(0);
+    expect(done('herd.feed', { 'm.memarlo': 1 }).cloth).toBe(1);
+    // Someone else's memory gives nothing here.
+    expect(done('cook.meal', { 'm.membram': 1 }).meals).toBe(4);
   });
 });

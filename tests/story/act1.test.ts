@@ -20,6 +20,7 @@ import { runBeats } from '../../src/story/beats';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type MissionId, type SceneId } from '../../src/story/ids';
 import { firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, insideGate } from '../../src/story/sites';
 import { newStory } from '../../src/story/state';
+import { newDev, type DevSave } from '../../src/story/devlog';
 
 // Act 1's beats: the first night, your place, the gate blocks, the runner test's story, your name and the first run.
 
@@ -48,6 +49,8 @@ class Rig {
   /** The walls the beats see, in place of the clock's (`wallsAt`) when set. */
   walls: Walls | null = null;
   last: ReturnType<typeof runBeats> | null = null;
+  /** The dev's memory: set, the run is a beta run (StoryCtx.dev), where act 1's old line is retired. */
+  dev: DevSave | undefined = undefined;
 
   constructor(readonly seed = 1, readonly people: PeopleState = livePeople(newPeople())) {}
 
@@ -73,7 +76,8 @@ class Rig {
     const c: StoryCtx = {
       seed: this.seed, world, tp: this.tp, dt: 1 / 60, people: this.people, runner: this.runner,
       zone: null, story: this.story, run: {} as StoryCtx['run'], walls: this.walls ?? wallsAt(world, this.tp, { coreDoorOpen: false }),
-      player: this.player, poses: this.poses, husks: [], seenBy: () => false, talking: this.talking,
+      player: this.player, poses: this.poses, husks: [], seenBy: () => false, talking: this.talking, book: {},
+      ...(this.dev ? { dev: this.dev } : {}),
     };
     this.last = runBeats(this.beats, c, inputs);
     return this.last.cues;
@@ -156,6 +160,36 @@ describe('earn your place', () => {
     setFlag(rig.people, `duty.${partners[1]}`, 3);
     rig.step();
     expect(rig.flags[mission('place')]).toBeUndefined();
+  });
+});
+
+describe('in a beta run (beta 15a): act 1\'s old line is retired', () => {
+  const beta = (): Rig => {
+    const rig = new Rig();
+    rig.dev = newDev();
+    return rig;
+  };
+
+  test('crossing a gate out by day or dusk plays no gate scene and puts nobody back', () => {
+    for (const [phase, t] of [['day', 200], ['dusk', 10]] as const) {
+      const rig = beta().at(2, phase, t);
+      for (let k = 0; k < 4; k++) expect(crossGate(rig, k).filter((c) => c.kind === 'scene' || c.kind === 'place'), `${phase} ${k}`).toEqual([]);
+      expect(rig.story.gateBlocks).toBe(0);
+    }
+  });
+
+  test('the first night\'s old scene never plays, on night 1 or later', () => {
+    const rig = beta().done('trailer');
+    for (const tp of [tpAt(1, 'night', CONFIG.NIGHTS.riseAt), tpAt(2, 'day', 24), tpAt(2, 'night', CONFIG.NIGHTS.riseAt)]) {
+      rig.tp = tp;
+      expect(rig.scenes(rig.step()), `${tp.day} ${tp.phase}`).toEqual([]);
+    }
+  });
+
+  test('the old duty partners are never a target', () => {
+    const rig = beta().done('trailer', 'arrival').at(1, 'day', 200);
+    rig.step();
+    expect(rig.last!.hud.target).toBeUndefined();
   });
 });
 
@@ -296,70 +330,27 @@ describe('the runner test', () => {
     expect(rig.step()).toEqual([]);
   });
 
-  test('a pass heard through onTestResult completes test and plays the flash if unnamed; a rerun\'s pass plays nothing', () => {
+  test('a pass heard through onTestResult completes test and plays testPass at the post, named or not; a rerun\'s pass plays nothing (beta stage 01: no name is asked)', () => {
     const rig = ready();
     const cues = rig.step(pass(25));
     expect(rig.flags[mission('test')]).toBe(T.day);
     expect(rig.flags[F.fast]).toBeUndefined();
-    expect(rig.scenes(cues)).toEqual(['nameFlash']);
-    // The flash, then the entry, then the name, then the welcome.
-    expect(rig.step(sceneDone('nameFlash'))).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
-    const welcome = rig.step({ kind: 'named', name: 'Robin' });
-    expect(rig.scenes(welcome)).toEqual(['welcome']);
-    // The welcome is placed from the course's finish, fixed (the player's own finish pose can be anywhere in the lane), and the crowd is the Yard's people.
-    const cue = welcome[0];
-    if (cue.kind !== 'scene') throw new Error('not a scene');
-    expect(cue.site?.site).toEqual({ x: COURSE.wallX, z: COURSE.line, yaw: Math.PI / 2 });
-    expect(cue.site?.crowd).toBeDefined();
-    expect(rig.story.name).toBe('Robin');
-    expect(rig.flags[F.named]).toBe(T.day);
+    expect(cues).toEqual([{ kind: 'scene', id: 'testPass', site: { site: COURSE.post } }]);
+    expect(rig.story.name).toBeNull();
     // A rerun, fast: the pass is told to nobody, but Oren comes round.
     const again = rig.step(pass(CONFIG.STORY.fastTest));
     expect(again).toEqual([]);
     expect(rig.flags[F.fast]).toBe(T.day);
   });
 
-  test('a named newcomer\'s pass plays testPass at the post', () => {
+  test('a pass in the runner block alone completes test with no scene and asks for no name', () => {
     const rig = ready();
-    rig.story.name = 'Robin';
-    expect(rig.step(pass(CONFIG.STORY.fastTest))).toEqual([{ kind: 'scene', id: 'testPass', site: { site: COURSE.post } }]);
-    expect(rig.flags[F.fast]).toBe(T.day);
-    expect(rig.flags[mission('test')]).toBe(T.day);
-  });
-
-  test('a pass in the runner block alone completes test with no scene, and a named newcomer hears nothing', () => {
-    const rig = ready();
-    rig.story.name = 'Robin';
     becomeRunner(rig.runner, T.day, 25);
     expect(rig.step()).toEqual([]);
     expect(rig.flags[mission('test')]).toBe(T.day);
     // The pass heard in the same step is then a rerun: nothing plays.
     expect(rig.step(pass())).toEqual([]);
-  });
-
-  test('a test completed silently still asks for a name, with the entry alone and no scene', () => {
-    const rig = ready();
-    becomeRunner(rig.runner, T.day, 25);
-    expect(rig.step()).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
-    expect(rig.flags[mission('test')]).toBe(T.day);
-    // It asks once; the name, when given, plays no welcome.
-    expect(rig.step()).toEqual([]);
-    expect(rig.step({ kind: 'named', name: 'Robin' })).toEqual([]);
-    expect(rig.story.name).toBe('Robin');
-  });
-
-  test('every pass reaches the name step, whether or not its scene is skipped', () => {
-    const rig = ready();
-    expect(rig.scenes(rig.step(pass()))).toEqual(['nameFlash']);
-    // A skipped flash goes on to the entry as a watched one does.
-    expect(rig.step({ kind: 'sceneDone', id: 'nameFlash', skipped: true })).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
-    expect(rig.scenes(rig.step({ kind: 'named', name: 'Robin' }))).toEqual(['welcome']);
-    // A pass with the test not yet open, and the runner block alone later: the entry still comes.
-    const late = new Rig().done('trailer', 'arrival').at(2, 'day', 100);
-    late.step(pass());
-    becomeRunner(late.runner, 2, 25);
-    late.done('place').at(T.day, 'day', 100);
-    expect(late.step()).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
+    expect(rig.story.name).toBeNull();
   });
 
   test('a pass whose test is not open yet is not the story\'s', () => {
@@ -369,42 +360,12 @@ describe('the runner test', () => {
   });
 });
 
-describe('your name', () => {
-  const slam: StoryInput = { kind: 'slam', inBase: true };
-
-  test('an early slam in the base gives the flash, and the test then plays testPass', () => {
+describe('no name in act 1 (beta stage 01)', () => {
+  test('a slam in the base before the test brings no flash; nothing asks for a name', () => {
     const rig = new Rig().done('trailer', 'arrival', 'place').at(T.day, 'day', 100);
-    expect(rig.scenes(rig.step({ kind: 'slam', inBase: false }))).toEqual([]);
-    expect(rig.scenes(rig.step(slam))).toEqual(['nameFlash']);
-    // A second slam while the flash is under way does not queue another.
-    expect(rig.step(slam)).toEqual([]);
-    expect(rig.step(sceneDone('nameFlash'))).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
-    // The name entered early plays no welcome.
-    expect(rig.step({ kind: 'named', name: 'Quinn' })).toEqual([]);
-    expect(rig.story.name).toBe('Quinn');
-    expect(rig.flags[F.named]).toBe(T.day);
-    expect(rig.step(slam)).toEqual([]);
+    expect(rig.step({ kind: 'slam', inBase: true })).toEqual([]);
     expect(rig.step(pass())).toEqual([{ kind: 'scene', id: 'testPass', site: { site: COURSE.post } }]);
-  });
-
-  test('the slam that ends the test belongs to the pass: one flash, from the pass', () => {
-    const rig = new Rig().done('trailer', 'arrival', 'place').at(T.day, 'day', 100);
-    expect(rig.scenes(rig.step(slam, pass()))).toEqual(['nameFlash']);
-  });
-
-  test('after the test, a slam gives no flash', () => {
-    const rig = new Rig().done('trailer', 'arrival', 'place', 'test').at(T.day, 'day', 100);
-    expect(rig.step(slam)).toEqual([]);
-  });
-
-  test('a name that is no name asks again; a good one is trimmed', () => {
-    const rig = new Rig().done('trailer', 'arrival', 'place').at(T.day, 'day', 100);
-    rig.step(slam);
-    rig.step(sceneDone('nameFlash'));
-    expect(rig.step({ kind: 'named', name: '  ' })).toEqual([{ kind: 'nameEntry', suggestion: expect.any(String) }]);
     expect(rig.story.name).toBeNull();
-    rig.step({ kind: 'named', name: '  Mary   Ann ' });
-    expect(rig.story.name).toBe('Mary Ann');
   });
 });
 
@@ -656,7 +617,7 @@ describe('Pell\'s board', () => {
     rig.talking = 'pell';
     expect(rig.step(board)).toEqual([]);
     rig.talking = null;
-    expect(rig.step({ kind: 'talkClosed', npc: 'pell' })).toEqual([{ kind: 'board' }]);
+    expect(rig.step({ kind: 'talkClosed', npc: 'pell', scene: false, story: false })).toEqual([{ kind: 'board' }]);
 
     const late = new Rig().done('trailer', 'arrival', 'place', 'test').at(T.day + 2, 'day', 100);
     late.moveTo(CHART_BOARD.x + reach + 5, CHART_BOARD.z).step(board);

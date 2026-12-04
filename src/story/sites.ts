@@ -125,7 +125,7 @@ const barredByWorld = new WeakMap<World, (c: number) => boolean>();
  * The cells no site stands in: the Yard, the sealed block, a vault, a hide spot, the exit and a Husk's burrow (a Husk
  * rises in it every night: beside Ivo, or in the trap with no lure). Built once per world.
  */
-function barredCells(world: World): (c: number) => boolean {
+export function barredCells(world: World): (c: number) => boolean {
   let barred = barredByWorld.get(world);
   if (!barred) {
     const vaults = new Set(world.vaults.map((v) => v.cell));
@@ -168,6 +168,26 @@ export function rescueSite(world: World, walls: Walls, from: number, zone: numbe
     }
   }
   return null;
+}
+
+/**
+ * A maze cell `steps` path steps out from gate `gate` (counted from the cell just outside it, both ends included), not
+ * one no site stands in (barredCells: the Yard, the sealed block, a vault, a hide spot, the exit, a Husk's burrow):
+ * where a newcomer lies the night before they are found, or Ivo's map tube when nothing else placed it.
+ * `rngFor(seed, 'cellsOut', gate, ...keys)` picks; null when no cell fits.
+ */
+export function cellsOut(
+  world: World, walls: Walls, gate: Dir, steps: readonly [number, number], seed: number, ...keys: (string | number)[]
+): number | null {
+  const [min, max] = steps;
+  const barred = barredCells(world);
+  const away = bfsDistances(walls, [GATE_CELLS[gate][1]], max);
+  const cells: number[] = [];
+  for (let c = 0; c < away.length; c++) {
+    if (away[c] < min || away[c] > max || barred(c)) continue;
+    cells.push(c);
+  }
+  return cells.length === 0 ? null : rngFor(seed, 'cellsOut', gate, ...keys).pick(cells);
 }
 
 // ---- the trap and the first run ----

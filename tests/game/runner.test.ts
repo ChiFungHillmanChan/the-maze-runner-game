@@ -54,11 +54,11 @@ const RULES = "Mara's course: along the south wall, between each pair of posts, 
   `Under ${T.limit} seconds. The clock starts at the line.`;
 const DROPPED = 'The course will keep.';
 const NEVER_STARTED = 'You never crossed the start line. The clock starts there.';
-const ARMED_LINE = 'Runner test · between the posts, then into the east wall at a sprint';
+const ARMED_LINE = 'Wayfinder trial · between the posts, then sprint into the east wall';
 const NEVER_SPRINTED = 'You never sprinted. Sprint, and save a burst for the end.';
 const SLOW_TAIL = 'Save a sprint for the end; let go of Shift to get your breath back.';
 const WINDED = 'You ran out of breath before the finish.';
-const LINE = /^Runner test (\d+\.\d) s · posts (\d)\/(\d)$/;
+const LINE = /^Wayfinder trial (\d+\.\d) s · posts (\d)\/(\d)$/;
 
 const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
   forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false,
@@ -318,7 +318,7 @@ describe('RunnerSystem (game/runner)', () => {
     const seconds = pass.kind === 'pass' ? pass.seconds : NaN;
     expect(seconds).toBeLessThan(T.limit);
     // The time to hundredths, cut down: a pass never reads as the limit.
-    const shown = secondsIn(r.toasts.at(-1), /^(\d+\.\d\d) s\. You're a runner from tomorrow\. The runners' map is yours\.$/);
+    const shown = secondsIn(r.toasts.at(-1), /^(\d+\.\d\d) s\. You're a wayfinder from tomorrow\. The wayfinders' map is yours\.$/);
     expect(shown).toBeLessThanOrEqual(seconds + 1e-9);
     expect(shown).toBeGreaterThan(seconds - 0.01);
     expect(r.runner).toEqual({ passedOn: T.day, best: seconds, forecast: 0 });
@@ -373,7 +373,7 @@ describe('RunnerSystem (game/runner)', () => {
     r.steer({ ...BEYOND, sprint: false });
     expect(r.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'dropped' });
     expect(r.toasts.at(-1)).toBe(DROPPED);
-    expect(r.line()).toBe('Runner test · the course will keep'); // held, a jump having ended a run that was under way
+    expect(r.line()).toBe('Wayfinder trial · the course will keep'); // held, a jump having ended a run that was under way
     for (let i = 0; i < 60; i++) r.steer({ ...BEYOND, sprint: false });
     expect(r.events).toHaveLength(2); // dropped, and over: the run walks on as nobody's
     r.place(COURSE.post.x, COURSE.post.z);
@@ -444,7 +444,7 @@ describe('RunnerSystem (game/runner)', () => {
       r.fly((p) => ({ x: BEYOND.x, z: p.x > from ? COURSE.line - off : COURSE.line, sprint: false }));
       expect(r.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'flag', flag: i + 1 });
       expect(r.toasts.at(-1)).toBe(`You missed the ${nth} pair of posts.`);
-      expect(r.line()).toBe(`Runner test · you missed the ${nth} pair of posts`);
+      expect(r.line()).toBe(`Wayfinder trial · you missed the ${nth} pair of posts`);
     });
 
     // Off the course altogether.
@@ -453,7 +453,7 @@ describe('RunnerSystem (game/runner)', () => {
     strayed.fly((p) => (p.x > COURSE.flags[0] ? { x: p.x, z: COURSE.line - T.stray - 2, sprint: false } : { ...BEYOND, sprint: false }));
     expect(strayed.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'strayed' });
     expect(strayed.toasts.at(-1)).toBe('You left the course.');
-    expect(strayed.line()).toBe('Runner test · you left the course');
+    expect(strayed.line()).toBe('Wayfinder trial · you left the course');
 
     // Walked all the way: the time, over the limit, to hundredths cut up, and how to make it.
     const walked = rig();
@@ -466,7 +466,7 @@ describe('RunnerSystem (game/runner)', () => {
     expect(shown).toBeGreaterThanOrEqual((slow.kind === 'fail' ? slow.seconds : NaN) - 1e-9);
     expect(shown).toBeLessThan((slow.kind === 'fail' ? slow.seconds : NaN) + 0.01);
     expect(walked.player.winded).toBe(false);
-    expect(walked.line()).toBe('Runner test · too slow. Sprint, and save a burst for the end');
+    expect(walked.line()).toBe('Wayfinder trial · too slow. Sprint, and save a burst for the end');
 
     // Shift held all the way: winded before the wall, and told so (Review Focus 4).
     const held = rig();
@@ -478,7 +478,7 @@ describe('RunnerSystem (game/runner)', () => {
     const heldText = held.toasts.at(-1)!;
     expect(secondsIn(heldText, /^Too slow: (\d+\.\d\d) s\. /)).toBeGreaterThan(T.limit);
     expect(heldText.endsWith(` s. ${WINDED} ${SLOW_TAIL}`)).toBe(true);
-    expect(held.line()).toBe('Runner test · too slow, out of breath. Save a sprint for the end');
+    expect(held.line()).toBe('Wayfinder trial · too slow, out of breath. Save a sprint for the end');
 
     // A burst early, then walked: sprinted, so not told to start sprinting, nor winded, so the breath clause stays out.
     const burst = rig();
@@ -487,7 +487,7 @@ describe('RunnerSystem (game/runner)', () => {
     expect(burst.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'slow' });
     expect(burst.player.winded).toBe(false);
     expect(burst.toasts.at(-1)).toMatch(new RegExp(`^Too slow: \\d+\\.\\d\\d s\\. ${SLOW_TAIL.replace(/[.;]/g, '\\$&')}$`));
-    expect(burst.line()).toBe('Runner test · too slow. Save a sprint for the end');
+    expect(burst.line()).toBe('Wayfinder trial · too slow. Save a sprint for the end');
 
     // A second burst gone too early runs dry: at the wall without a sprint, said at once, then winded and slow.
     const early = rig();
@@ -505,7 +505,7 @@ describe('RunnerSystem (game/runner)', () => {
     for (let i = 0; i < Math.round((T.armFor + 1) / DT); i++) idle.frame();
     expect(idle.events).toEqual([{ kind: 'fail', reason: 'dropped', seconds: 0 }]);
     expect(idle.toasts).toEqual([RULES, NEVER_STARTED]);
-    expect(idle.line()).toBe('Runner test · never crossed the start line; the clock starts there');
+    expect(idle.line()).toBe('Wayfinder trial · never crossed the start line; the clock starts there');
     expect(idle.offered()).toHaveLength(1);
   });
 });
@@ -523,25 +523,25 @@ describe('the run line teaches the test (game/runner)', () => {
       ready(r);
       r.fly(walk);
       return r;
-    }, 'Runner test · too slow. Sprint, and save a burst for the end'],
+    }, 'Wayfinder trial · too slow. Sprint, and save a burst for the end'],
     ['slow, winded', () => {
       const r = rig();
       ready(r);
       r.fly(holdShift);
       return r;
-    }, 'Runner test · too slow, out of breath. Save a sprint for the end'],
+    }, 'Wayfinder trial · too slow, out of breath. Save a sprint for the end'],
     ['a pair of posts missed', () => {
       const r = rig();
       ready(r);
       r.fly((p) => ({ x: BEYOND.x, z: p.x > COURSE.startX ? COURSE.line - T.halfWidth - 1 : COURSE.line, sprint: false }));
       return r;
-    }, 'Runner test · you missed the first pair of posts'],
+    }, 'Wayfinder trial · you missed the first pair of posts'],
     ['strayed', () => {
       const r = rig();
       ready(r);
       r.fly((p) => (p.x > COURSE.flags[0] ? { x: p.x, z: COURSE.line - T.stray - 2, sprint: false } : { ...BEYOND, sprint: false }));
       return r;
-    }, 'Runner test · you left the course'],
+    }, 'Wayfinder trial · you left the course'],
     ['dropped on a jump', () => {
       const r = rig();
       ready(r);
@@ -549,14 +549,14 @@ describe('the run line teaches the test (game/runner)', () => {
       r.jumpTo({ ...r.tp(), t: r.tp().t + 90 });
       r.steer({ ...BEYOND, sprint: false });
       return r;
-    }, 'Runner test · the course will keep'],
+    }, 'Wayfinder trial · the course will keep'],
     ['armed and never started', () => {
       const r = rig();
       r.frame();
       r.press();
       for (let i = 0; i < Math.round((T.armFor + 1) / DT); i++) r.frame();
       return r;
-    }, 'Runner test · never crossed the start line; the clock starts there'],
+    }, 'Wayfinder trial · never crossed the start line; the clock starts there'],
   ];
 
   test('while armed the line holds the rule in short, until the clock starts', () => {
@@ -671,22 +671,16 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
       expect(r.line(), phase).toBeNull();
     }
 
-    // The first run, with Mara in zone A: one of its landmarks is the run.
+    // The first run, zone A, alone: Mara, who once took it with the player, is the beta's healer. One landmark is the run.
     const first = rig({ day: FIRST, runner: passed() });
     first.frame();
-    expect(zoneOf(first.sys.rotaOn(FIRST), 'player')).toBe(zoneOf(first.sys.rotaOn(FIRST), 'mara'));
+    expect(zoneOf(first.sys.rotaOn(FIRST), 'mara')).toBeNull();
     const a = zoneOf(first.sys.rotaOn(FIRST), 'player')!;
-    expect(first.line()).toBe(`Run: zone ${zoneLetter(a)} with Mara · landmarks 0/1`);
+    expect(first.line()).toBe(`Run: zone ${zoneLetter(a)} · landmarks 0/1`);
     expect(zoneLetter(a)).toBe('A');
     first.memory.markSeen([landmarksOf(a)[2]], (FIRST - 1) * WAVES);
     first.frame();
     expect(first.line()).toBe('Run done');
-    // With Mara lost, the player runs it alone.
-    const people = livePeople(newPeople());
-    killNpc(people, 'mara', PASSED);
-    const alone = rig({ day: FIRST, runner: passed(), people });
-    alone.frame();
-    expect(alone.line()).toBe('Run: zone A · landmarks 0/1');
 
     // One rig over the days: none on the pass day, the first run the next, then the player's own zone.
     const days = rig({ day: PASSED, runner: passed() });
@@ -694,7 +688,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(days.line()).toBeNull();
     days.jumpTo(byDay(FIRST, 10));
     days.frame();
-    expect(days.line()).toBe('Run: zone A with Mara · landmarks 0/1');
+    expect(days.line()).toBe('Run: zone A · landmarks 0/1');
     days.jumpTo(byDay(RUNS, 10));
     days.frame();
     expect(days.line()).toBe(`${head} 0/3`);
@@ -731,11 +725,15 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(atDusk(3, 'maze')).toMatchObject({ gained: 0, told: 0 });
     // The first run: one landmark of zone A.
     expect(atDusk(1, 'yard', FIRST)).toMatchObject({ gained: CONFIG.TRUST.duty, told: 1 });
-    // The chart is not the player's sight (P3-PF13): at dusk Mara's zone A is charted today, and still no run of theirs.
+    // The chart is not the player's sight (P3-PF13), nor the player's sight the chart: at dusk the wayfinders' zones are
+    // charted today and still no run of theirs, and zone A, which only the player ran, is not.
     const unseen = atDusk(0, 'yard', FIRST);
     expect(unseen).toMatchObject({ gained: 0, told: 0 });
-    const chart = unseen.r.sys.knowledge(unseen.r.tp()).memory;
-    expect(landmarksOf(zoneOf(unseen.r.sys.rotaOn(FIRST), 'player')!).every((c) => chart.seen[c] >= (FIRST - 1) * WAVES)).toBe(true);
+    const chart = unseen.r.sys.knowledge(unseen.r.tp()).memory, today = (FIRST - 1) * WAVES, firstRota = unseen.r.sys.rotaOn(FIRST);
+    const theirs = firstRota.entries.filter((e) => e.who !== 'player');
+    expect(theirs.length).toBeGreaterThan(0);
+    for (const e of theirs) expect(landmarksOf(e.zone).every((c) => chart.seen[c] >= today), e.who).toBe(true);
+    expect(landmarksOf(zoneOf(firstRota, 'player')!).some((c) => chart.seen[c] >= today)).toBe(false);
     // No runner day, no run to mark.
     expect(atDusk(3, 'yard', RUNS, newRunner())).toMatchObject({ gained: 0, told: 0 });
   });
@@ -821,7 +819,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     killNpc(r.people, 'ivo', RUNS);
     r.jumpTo(byDay(RUNS + 1, 5));
     r.frame();
-    expect(r.sys.rotaOn(RUNS + 1).entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(r.sys.rotaOn(RUNS + 1).entries.map((e) => e.who)).toEqual(['player', 'cass', 'oren']);
     expect(r.sys.knowledge(r.tp()).board.rota.entries.some((e) => e.who === 'ivo')).toBe(false);
     // The others run the new rota's zones, on routes made for it.
     const walls = wallsAt(WORLD, { day: RUNS + 1, phase: 'day', t: 300 }, newRun());
@@ -858,7 +856,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(chart[lostZone!]).toBeLessThan(lastRun);
     for (const z of npcZones(next, RUNS, ['ivo'])) expect(chart[z], `zone ${z}`).toBe(lastRun);
     expect(k.board.charted).toEqual({ day: RUNS, zones: npcZones(next, RUNS, ['ivo']) });
-    expect(k.board.rota.entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(k.board.rota.entries.map((e) => e.who)).toEqual(['player', 'cass', 'oren']);
   });
 
   /** A rig on RUNS with Ivo kept out at the dusk before it (the night out the rescue is, P3-X4). */
@@ -873,7 +871,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
   test("a runner kept out last night is not on today's board", () => {
     const r = keptOutRig();
     const board = r.sys.knowledge(r.tp()).board;
-    expect(board.rota.entries.map((e) => e.who)).toEqual(['player', 'mara', 'cass', 'oren']);
+    expect(board.rota.entries.map((e) => e.who)).toEqual(['player', 'cass', 'oren']);
     expect(zoneOf(r.sys.rotaOn(RUNS), 'ivo')).toBeNull();
     // Not home at the last dusk, his zone of that day is not charted from it.
     const kept = zoneOf(r.sys.rotaOn(RUNS - 1), 'ivo');
@@ -886,12 +884,12 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
 
   test('a runner kept out last night charts nothing today', () => {
     const r = keptOutRig();
-    // At today's dusk only the three who ran today are charted today; had he run while resting, there would be four.
+    // At today's dusk only the two who ran today are charted today; had he run while resting, there would be three.
     const dusk: TimePoint = { day: RUNS, phase: 'dusk', t: 1 }, today = (RUNS - 1) * WAVES;
-    expect(chartOf(r.sys.knowledge(dusk).memory).filter((k) => k === today)).toHaveLength(3);
+    expect(chartOf(r.sys.knowledge(dusk).memory).filter((k) => k === today)).toHaveLength(2);
     expect(r.sys.knowledge(dusk).board.charted).toEqual({ day: RUNS, zones: npcZones(r, RUNS) });
     const restless = chartIndexes(WORLD, dusk, { ...historyOf(r.runner, r.people), aliveOn: (id, d) => aliveOn(r.people, id, d) });
-    expect([...restless].filter((k) => k === today)).toHaveLength(4);
+    expect([...restless].filter((k) => k === today)).toHaveLength(3);
   });
 
   test('a runner resting after a night out is out of the base until RUNNERS.back, then comes in with the others', () => {
@@ -902,7 +900,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
       r.sim.step(byDay(RUNS, cs), cs - last, FAR);
       last = cs;
       expect(r.sim.poses.some((p) => p.id === 'ivo'), `${cs}`).toBe(false);
-      expect(r.sim.poses.filter((p) => p.id !== 'ivo' && NPC_RUNNERS.includes(p.id as never)), `${cs}`).toHaveLength(3);
+      expect(r.sim.poses.filter((p) => p.id !== 'ivo' && NPC_RUNNERS.includes(p.id as never)), `${cs}`).toHaveLength(NPC_RUNNERS.length - 1);
     }
     // From RUNNERS.back he is there, out past his gate as they are, and comes in through it when they do.
     r.sim.step(byDay(RUNS, R.back), R.back - last, FAR);
@@ -959,24 +957,22 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(chartOf(lived.sys.knowledge(end).memory).filter((k) => k === (RUNS + 1) * WAVES)).toHaveLength(NPC_RUNNERS.length);
   });
 
-  test("Pell's forecast comes on the first day from 22 at level 2, even when that dawn was slept through", () => {
-    const level2 = CONFIG.TRUST.levels[1];
+  test("Pell's forecast comes from the morning after Ivo's map tube reached her, even when that dawn was slept through", () => {
+    /** The day Pell was given Ivo's map tube, and her first day for her forecast: the morning after. */
+    const TUBE_DAY = 17, PELL_DAY = TUBE_DAY + 1;
     const told = (r: ReturnType<typeof rig>) => r.toasts.filter((t) => t.includes(PELL_TOAST)).length;
-    // Hers comes only once the rescue has ended without Ivo (C15): the story's flag, set on the day it ended.
+    // Hers comes only once she has his map tube (stage 3): the mission's done flag, set on the day she was given it.
     const settled = (): PeopleState => {
       const p = livePeople(newPeople());
-      setFlag(p, 'rescue.left', M.pellDay - 5);
+      setFlag(p, 'm.maptube', TUBE_DAY);
       return p;
     };
-    // Day 22 with Pell below level 2: nothing; at level 2 later that day, still nothing until a day begins.
-    const r = rig({ day: M.pellDay, runner: passed(), people: settled() });
-    r.frame();
-    expect(r.runner.forecast).toBe(0);
-    r.people.trust.pell = level2;
+    // The tube's own day: nothing, however long.
+    const r = rig({ day: TUBE_DAY, runner: passed(), people: settled() });
     for (let i = 0; i < 10; i++) r.frame();
     expect(r.runner.forecast).toBe(0);
-    // That dawn slept through, so no dawn work saw it: the first step of day 23 gives it, once.
-    r.jumpTo({ day: M.pellDay + 1, phase: 'day', t: 10 });
+    // That dawn slept through, so no dawn work saw it: the first step of the next day gives it, once.
+    r.jumpTo({ day: PELL_DAY, phase: 'day', t: 10 });
     r.frame();
     expect(r.runner.forecast).toBe(M.forecast.pell);
     expect(r.runner.forecast).toBe(3); // tomorrow and the two nights after
@@ -985,41 +981,39 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(told(r)).toBe(1);
 
     // At a dawn it comes in the dawn's work (before the dawn's save), for the day that dawn begins, told on the next step.
-    const people = settled();
-    people.trust.pell = level2;
-    const dawn = rig({ day: M.pellDay - 1, runner: passed(), people });
+    const dawn = rig({ day: TUBE_DAY, runner: passed(), people: settled() });
     dawn.frame();
-    expect(dawn.runner.forecast).toBe(0); // day 21: too soon
-    dawn.sys.onDawn(M.pellDay - 1);
+    expect(dawn.runner.forecast).toBe(0); // the tube's own day: too soon
+    dawn.sys.onDawn(TUBE_DAY);
     expect(dawn.runner.forecast).toBe(M.forecast.pell);
     dawn.frame();
     expect(told(dawn)).toBe(1);
 
-    // A load on a later day at level 2 gives it on its first step; with no map, or below level 2, nothing.
-    const later = settled();
-    later.trust.pell = level2;
-    const load = rig({ day: M.pellDay + 8, phase: 'dawn', t: 0, runner: passed(), people: later });
+    // A load on a later day gives it on its first step, at any trust; with no map, or no map tube given, nothing.
+    const load = rig({ day: PELL_DAY + 8, phase: 'dawn', t: 0, runner: passed(), people: settled() });
     load.frame();
     expect(load.runner.forecast).toBe(M.forecast.pell);
     expect(told(load)).toBe(1);
-    const noMap = rig({ day: M.pellDay + 8, runner: newRunner(), people: later });
+    const noMap = rig({ day: PELL_DAY + 8, runner: newRunner(), people: settled() });
     noMap.frame();
-    noMap.sys.onDawn(M.pellDay + 8);
+    noMap.sys.onDawn(PELL_DAY + 8);
     expect(noMap.runner.forecast).toBe(0);
-    const wary = rig({ day: M.pellDay + 8, runner: passed(), people: settled() });
-    wary.frame();
-    wary.sys.onDawn(M.pellDay + 8);
-    expect(wary.runner.forecast).toBe(0);
-    expect(told(noMap) + told(wary)).toBe(0);
+    const noTube = livePeople(newPeople());
+    setFlag(noTube, 'rescue.left', TUBE_DAY);
+    const waiting = rig({ day: PELL_DAY + 8, runner: passed(), people: noTube });
+    waiting.frame();
+    waiting.sys.onDawn(PELL_DAY + 8);
+    expect(waiting.runner.forecast).toBe(0);
+    expect(told(noMap) + told(waiting)).toBe(0);
 
-    // The rescue not ended without Ivo (still to come, or he came home): nothing, whatever the day and trust.
+    // The rescue still to come, or Ivo came home (no map tube then): nothing, whatever the day and trust.
     for (const rescue of [null, 'rescue.home']) {
       const waiting = livePeople(newPeople());
-      waiting.trust.pell = level2;
-      if (rescue) setFlag(waiting, rescue, M.pellDay - 5);
-      const held = rig({ day: M.pellDay + 8, runner: passed(), people: waiting });
+      waiting.trust.pell = CONFIG.TRUST.max;
+      if (rescue) setFlag(waiting, rescue, TUBE_DAY);
+      const held = rig({ day: PELL_DAY + 8, runner: passed(), people: waiting });
       held.frame();
-      held.sys.onDawn(M.pellDay + 8);
+      held.sys.onDawn(PELL_DAY + 8);
       expect(held.runner.forecast, String(rescue)).toBe(0);
       expect(told(held), String(rescue)).toBe(0);
     }

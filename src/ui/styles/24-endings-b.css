@@ -1,0 +1,418 @@
+/* Beta stage 12: the endings' special screens (ui/endingScreens, §17.10). Over the world and the dev's caption, under
+   the endings' effects (25-endings-a.css: they are put up in the picture, the effects are how it is seen) and the
+   scene's bars, subtitles and fade (z 16 < 17 < 18; beta 15b). They take no input. The dev's layer: mono, cream on
+   near-black. */
+
+.ending-screens {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-ending-screens);
+  pointer-events: none;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  color: var(--c-es-text);
+}
+
+.ending-screen {
+  position: absolute;
+  inset: 0;
+}
+
+/* Release's sky: the shared `_cut/` bar (ui/cutBar, its look 25-endings-a.css `.cut-bar`), long across the top. */
+.es-cutbar {
+  inset: calc(14vh + var(--safe-top)) 8vw auto 8vw;
+}
+
+.es-bar {
+  height: 10px;
+  border: 1px solid var(--c-es-edge);
+  background: var(--c-es-bar);
+}
+
+.es-bar-fill {
+  width: 0;
+  height: 100%;
+  background: var(--c-es-pink);
+}
+
+/* The last patch notes: the dev's slip (17-voice.css .dev-slip, beta 15b: the run's patch slip's look), top left, inside
+   the scene's top bar (--cutscene-bar, which Game.showScene keeps; the bar hid it). */
+.es-slip {
+  inset: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 18px) auto auto calc(18px + var(--safe-left));
+  max-width: min(560px, calc(100vw - 36px));
+  font-size: clamp(13px, 1.8vw, 17px);
+  white-space: pre-wrap;
+}
+
+/* Release's title screen: the logo above you, under the scene's top bar (beta 15b: at 9vh the bar cut it). */
+.es-title {
+  inset: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 4vh) 0 auto 0;
+  text-align: center;
+}
+
+.es-title-logo {
+  font: 600 clamp(26px, 6vw, 64px) / 1.1 var(--font-serif);
+  color: var(--c-paper, #efe6d2);
+  letter-spacing: 0.02em;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.7);
+}
+
+/* Strike: red, on the board's place in the picture (upper middle). */
+.es-error {
+  inset: 38% 6vw auto 6vw;
+  text-align: center;
+}
+
+.es-error-line {
+  display: inline-block;
+  padding: 10px 18px;
+  background: rgba(0, 0, 0, 0.72);
+  color: var(--c-es-red);
+  font-size: clamp(15px, 2.6vw, 26px);
+  letter-spacing: 0.04em;
+}
+
+/* Shelved: a folder on a black desktop. */
+.es-folder {
+  background: #050506;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.es-folder-icon {
+  width: 92px;
+  height: 70px;
+  border-radius: 3px 6px 6px 6px;
+  background: var(--c-es-folder);
+  position: relative;
+}
+
+.es-folder-icon::before {
+  content: '';
+  position: absolute;
+  top: -10px;
+  left: 0;
+  width: 38px;
+  height: 12px;
+  border-radius: 3px 3px 0 0;
+  background: var(--c-es-folder);
+}
+
+.es-folder-name {
+  font-size: clamp(14px, 2vw, 18px);
+}
+
+.es-folder-modified {
+  font-size: clamp(12px, 1.6vw, 15px);
+  color: var(--c-es-dim);
+}
+
+/* Too Soon: the uninstall window, very slow. */
+.es-uninstall {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.es-window {
+  width: min(420px, calc(100vw - 32px));
+  border: 1px solid #8a877f;
+  background: var(--c-es-window);
+  color: var(--c-es-window-ink);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+  font: 14px/1.45 var(--font-ui);
+}
+
+.es-window-title {
+  padding: 6px 10px;
+  background: var(--c-es-window-head);
+  color: #fff;
+  font-weight: 600;
+}
+
+.es-window-body {
+  padding: 14px 14px 10px;
+}
+
+.es-window .es-bar {
+  margin: 0 14px;
+  border-color: #8a877f;
+  background: #f4f2ee;
+}
+
+.es-window .es-bar-fill {
+  background: #3d6fd1;
+}
+
+.es-window-pct {
+  padding: 6px 14px 12px;
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+/* Too Soon: the black closing in, row by row from the top. */
+.es-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.es-row {
+  flex: 1;
+  background: #000;
+}
+
+.es-row[hidden] {
+  display: block;
+  visibility: hidden;
+}
+
+/* No Response: the screen flickers. */
+.es-flicker {
+  background: #000;
+  animation: es-flicker 0.9s steps(1) infinite;
+}
+
+@keyframes es-flicker {
+  0% { opacity: 0; }
+  20% { opacity: 0.85; }
+  28% { opacity: 0.1; }
+  46% { opacity: 1; }
+  60% { opacity: 0; }
+  82% { opacity: 0.6; }
+}
+
+/* A Week Late: dust on the lens. */
+.es-dust {
+  background:
+    radial-gradient(circle at 12% 22%, var(--c-es-dust) 0 1px, transparent 2px),
+    radial-gradient(circle at 34% 68%, var(--c-es-dust) 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 58% 31%, var(--c-es-dust) 0 1px, transparent 2px),
+    radial-gradient(circle at 77% 74%, var(--c-es-dust) 0 2px, transparent 3px),
+    radial-gradient(circle at 88% 18%, var(--c-es-dust) 0 1px, transparent 2px),
+    linear-gradient(rgba(120, 108, 90, 0.14), rgba(120, 108, 90, 0.22));
+  background-size: 180px 180px, 260px 260px, 210px 210px, 320px 320px, 150px 150px, 100% 100%;
+}
+
+/* Nobody Left: the roster with your slot only. */
+.es-roster {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: calc(6vw + var(--safe-right));
+}
+
+.es-roster-card {
+  width: min(260px, 44vw);
+  padding: 12px 14px;
+  background: var(--c-paper, #efe6d2);
+  color: var(--c-ink, #2b2620);
+  font: 14px/1.4 var(--font-ui);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+}
+
+.es-roster-head {
+  font: 600 18px/1.2 var(--font-serif);
+  margin-bottom: 8px;
+}
+
+.es-roster-slot {
+  min-height: 22px;
+  margin-top: 4px;
+  border-bottom: 1px dashed rgba(43, 38, 32, 0.3);
+}
+
+.es-roster-slot.you {
+  font-weight: 600;
+  border-bottom-style: solid;
+}
+
+/* Co-Developer's editor (ui/editorNight, §17.12): the lift's terminal look (22-lift.css) with a top-down grid. The
+   `// TODO` stretch of the outer wall is tinted pink; a piece placed is pink, then rough. */
+.editor-box {
+  width: min(520px, 100%);
+}
+
+.editor-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 2px;
+  margin: 12px 0 8px;
+  padding: 6px;
+  background: var(--c-ed-floor);
+  border: 1px solid var(--c-es-edge);
+}
+
+.editor-cell {
+  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid var(--c-ed-line);
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.editor-cell.ed-wall {
+  background: var(--c-ed-wall);
+}
+
+.editor-cell.ed-door {
+  background: transparent;
+  border: 2px dashed var(--c-ed-placed);
+}
+
+.editor-cell.ed-todo {
+  box-shadow: inset 0 0 0 2px var(--c-ed-todo);
+}
+
+.editor-cell.ed-wall.ed-fresh {
+  background: var(--c-ed-placed);
+}
+
+.editor-cell.ed-wall.ed-rough {
+  background: repeating-linear-gradient(45deg, var(--c-ed-rough) 0 4px, var(--c-ed-wall) 4px 8px);
+}
+
+.editor-hint,
+.editor-note {
+  font-size: 13px;
+  color: var(--c-es-dim);
+}
+
+.editor-note {
+  min-height: 1.4em;
+  color: var(--c-es-pink);
+}
+
+.editor-tool.on {
+  border-color: var(--c-es-pink);
+  color: var(--c-es-pink);
+}
+
+/* Night 7's talk on the board (ui/nightTalk, S7.4 "Board UI, handwritten"; beta 15b): a paper card pinned to the
+   board's cork, the dev's line in their blue pen, the three replies stacked as the board's buttons, Close under it. */
+.night-talk-box {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--c-cork-edge);
+  border-radius: var(--r-1);
+  background: var(--c-cork);
+  box-shadow: var(--sh-journal-sheet);
+  outline: none;
+}
+
+.night-talk-card {
+  padding: 14px 16px;
+  border: 1px solid var(--c-cast-card-line);
+  border-radius: 2px;
+  background: var(--c-cast-card);
+  color: var(--c-ink);
+  box-shadow: var(--sh-cast-card);
+}
+
+.night-talk-dev {
+  margin-bottom: 12px;
+  color: var(--c-dev-pen);
+  font: var(--font-hand);
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+.night-talk-replies {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.night-talk-reply {
+  margin: 0;
+  text-align: left;
+}
+
+.night-talk-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.night-talk-close {
+  margin: 0;
+}
+
+.touch-input .editor-cell {
+  min-height: 34px;
+}
+
+/* Beta 15b: on a phone the grid takes the height at the left, square cells, and the head, hint and tools stand beside
+   it (two buttons a row), so Done is never below the fold. */
+@media (max-height: 500px) {
+  .night-talk-box {
+    padding: 8px;
+  }
+
+  .night-talk-card {
+    padding: 10px 12px;
+  }
+
+  .night-talk-dev {
+    margin-bottom: 8px;
+    font-size: 17px;
+  }
+
+  .editor-box {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr auto;
+    column-gap: 12px;
+    width: min(680px, 100%);
+  }
+
+  .editor-box > .dev-screen-head {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .editor-grid {
+    grid-column: 1;
+    grid-row: 1 / 6;
+    width: calc((100vh - var(--safe-top) - var(--safe-bottom) - 76px) * 9 / 7);
+    margin: 0;
+  }
+
+  .editor-hint {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .editor-note {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .editor-tools {
+    display: grid;
+    grid-column: 2;
+    grid-row: 5;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .editor-cell,
+  .touch-input .editor-cell {
+    min-height: 0;
+  }
+}
+
+.touch-input .night-talk-reply,
+.touch-input .night-talk-close,
+.touch-input .editor-tools .dev-button {
+  min-height: 44px;
+}

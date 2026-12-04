@@ -2,32 +2,31 @@ import type * as THREE from 'three';
 import type { AudioEngine, SoundPos, Tool } from '../audio/audio';
 import { cookhouseLevel } from '../audio/soundscape';
 import { CONFIG } from '../config';
-import { PHASE_LENGTH, type ClockEvent, type TimePoint } from '../core/clock';
+import type { ClockEvent, TimePoint } from '../core/clock';
 import { BASE_PROPS, footprint } from '../core/baseLayout';
-import { arriveAt, cageArrive, cageEvent, cageRises } from '../people/cage';
 import type { NpcId } from '../people/cast';
 import { stationSpot } from '../people/duties';
 import type { PlaceId } from '../people/places';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { canEat, canTakeBowl, eat, sprintScaleOn, takeBowl, type PeopleState } from '../people/state';
+import { WRECK_AT, wreckArrive, wreckDay, wreckDays } from '../people/wrecks';
 import { BELL_TOLLS, beatIn, type Task } from '../people/work';
 import { Goats } from '../render/animals';
 import { CageView } from '../render/base';
+import { cratesGone } from '../story/truck';
 import type { Interaction, UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
 
-// Base life as a run system (spec §6.6, §13; rulings C9, C10): meals at the cookhouse's serving table, the cage coming
-// up every seventh day with supplies or someone new, the dusk bell, the goats in the pen and the stumps in the forest,
-// and the sounds of the base at work: the tools of the people working near the player and the cookhouse at mealtimes.
-// (The player's own tool strokes sound where they are counted, in the duties: game/duties STEP_TOOLS.)
+// Base life as a run system (spec §5.2, §6.6, §13; rulings C9, C10): meals at the cookhouse's serving table, a wreck's
+// stores carried in every seventh day, the dusk bell, the goats in the pen and the stumps in the forest, and the sounds
+// of the base at work: the tools of the people working near the player and the cookhouse at mealtimes. (The player's
+// own tool strokes sound where they are counted, in the duties: game/duties STEP_TOOLS.)
 
-const HATCH = BASE_PROPS.find((p) => p.kind === 'cage')!;
 const TOWER = BASE_PROPS.find((p) => p.kind === 'bellTower')!;
 const PEN = footprint(BASE_PROPS.find((p) => p.kind === 'pen')!);
 
-/** What the cage's coming up says. */
-const SUPPLIES_TOAST = 'The cage came up: seeds, cloth and herbs.';
-const ARRIVAL_TOAST = 'Someone new came up in the cage.';
+/** What a wreck's stores coming in says. */
+export const WRECK_TOAST = 'A wreck came down in the maze overnight. Rook and Ewan brought in seeds, cloth and herbs.';
 /** What eating and taking a bowl say. */
 const EAT_TOAST = "You eat with the others. Tomorrow you'll run further before you tire.";
 const BOWL_TOAST = 'You take a bowl. Someone might be glad of it.';
@@ -77,25 +76,17 @@ export function bellSwing(s: number): number {
 }
 
 /**
- * The cage as the clock has it at `tp` (render/base CageView): `s` s into its rise (cagePose), whether the crates stand
- * by it, and whether its load is lashed in the car; null when it is down and shut. On a day it comes up (people/cage
- * cageEvent) it rises from CAGE.riseAt and stays up, the crates by it once it is up, until dusk; the load rides in the
- * car while it rises, by day only. At dusk it runs back down the way it came, the lift and then the hatch, empty. A pure
- * function of the time, so a reload or a jump shows it where it should be.
+ * Whether a wreck's crates stand by the hatch at `tp` (render/base CageView): on a wreck day (people/wrecks wreckDay),
+ * from WRECK_AT until dusk. A pure function of the time, so a reload or a jump shows them where they should be.
  */
-export function cageAt(tp: TimePoint): { s: number; crates: boolean; load: boolean } | null {
-  if (!cageEvent(tp.day)) return null;
-  const { riseAt, hatch, liftSeconds } = CONFIG.CAGE, up = hatch + liftSeconds, cs = cycleSeconds(tp), dusk = PHASE_LENGTH.day;
-  if (cs < riseAt) return null;
-  if (cs < dusk) return { s: cs - riseAt, crates: cs - riseAt >= up, load: cs - riseAt < up };
-  const s = up - (cs - dusk);
-  return s > 0 ? { s, crates: false, load: false } : null;
+export function storesAt(tp: TimePoint): boolean {
+  return wreckDay(tp.day) && tp.phase === 'day' && tp.t >= WRECK_AT;
 }
 
 /** What base life needs of a run (Game). */
 export interface BaseLifeHost {
   readonly seed: number;
-  /** The run's scene, which the goats and the cage join. */
+  /** The run's scene, which the goats and the hatch's crates join. */
   readonly scene: THREE.Object3D;
   /** The stores, the meals, what the player carries and the trees felled (Game.people). */
   readonly people: PeopleState;
@@ -103,28 +94,29 @@ export interface BaseLifeHost {
   readonly crowd: { readonly sim: { readonly poses: readonly NpcPose[] } };
   /** The base (BaseProps): the bell to swing, and the forest, whose felled trees stand as stumps. */
   readonly base: { readonly bell: THREE.Object3D; setFelled(count: number): void };
-  /** The clock's time now: a draw shows the cage and the bell as it says. */
+  /** The clock's time now: a draw shows the crates and the bell as it says. */
   timePoint(): TimePoint;
-  readonly audio: Pick<AudioEngine, 'bell' | 'cageLift' | 'tool' | 'cookhouse'>;
+  readonly audio: Pick<AudioEngine, 'bell' | 'tool' | 'cookhouse'>;
   /** A toast on the next HUD update. */
   notify(text: string): void;
   /** The journal is open: the serving table answers nobody until it closes. */
   journalOpen(): boolean;
+  /** Beta 15a: whether `id` is in the base today (the roster's presence). None: everyone is (an old rig). */
+  inBase?(id: NpcId): boolean;
 }
 
 /**
  * The base's own life. The serving table (stationSpot 'serve') is a use target while the newcomer can eat there now
  * or take a bowl (people/state canEat, canTakeBowl); a meal sets tomorrow's longer sprint, which each step gives the
- * player (sprintScaleOn). Each step, every day whose rise the clock passed since the last (people/cage cageRises:
- * steps, sleeps and jumps alike) brings the cage up once (cageArrive), with a toast and, if it is rising now, the
- * winch's sound. The dusk phase event rings the bell: three tolls on the clock's time, and a swing the clock drives.
+ * player (sprintScaleOn). Each step, every day whose WRECK_AT the clock passed since the last (people/wrecks wreckDays:
+ * steps, sleeps and jumps alike) brings a wreck day's stores in once (wreckArrive), with a toast. The dusk phase event rings the bell: three tolls on the clock's time, and a swing the clock drives.
  */
 export class BaseLife implements RunSystem {
   readonly goats = new Goats(PEN);
   readonly cage = new CageView();
   /** Real seconds of play: the goats' clock and the tools' cadence. */
   private now = 0;
-  /** The time at the last step: the cage's rises are those passed since. */
+  /** The time at the last step: the wreck days' WRECK_AT are those passed since. */
   private last: TimePoint;
   /** The day whose dusk event rang the bell (0 for none yet), and its tolls rung so far. */
   private ringDay = 0;
@@ -169,18 +161,12 @@ export class BaseLife implements RunSystem {
     this.tolled = 0;
   }
 
-  /** The cage's rises since the last step, today's sprint, the bell's tolls, and the base's sounds. */
+  /** The wreck days' stores since the last step, today's sprint, the bell's tolls, and the base's sounds. */
   step(f: StepFrame): void {
     this.now += f.dt;
     const st = this.host.people;
-    for (const day of cageRises(this.last, f.tp)) {
-      const e = cageArrive(st, day);
-      if (!e) continue;
-      this.host.notify(e.kind === 'supplies' ? SUPPLIES_TOAST : ARRIVAL_TOAST);
-      // Heard only while it is still coming up: a sleep or a jump past it misses the lift.
-      const left = arriveAt - cycleSeconds(f.tp);
-      if (day === f.tp.day && left > 0.5) this.host.audio.cageLift(HATCH, left);
-    }
+    // The toast names Rook and Ewan: with Ewan a Husk (a beta run) the stores come up in the cage with no word (§8.1).
+    for (const day of wreckDays(this.last, f.tp)) if (wreckArrive(st, day) && this.host.inBase?.('ewan') !== false) this.host.notify(WRECK_TOAST);
     this.last = { ...f.tp };
     f.player.sprintScale = sprintScaleOn(st, f.tp.day);
     this.toll(f.tp);
@@ -188,7 +174,7 @@ export class BaseLife implements RunSystem {
     this.host.audio.cookhouse(this.cookhouse(f.player));
   }
 
-  /** The stumps as the people state has them, the goats, the cage and the bell as the clock has them, every drawn frame. */
+  /** The stumps as the people state has them, the goats, the hatch's crates and the bell as the clock has them, every drawn frame. */
   draw(): void {
     const felled = this.host.people.felled;
     if (felled !== this.shownFelled) {
@@ -196,8 +182,9 @@ export class BaseLife implements RunSystem {
       this.shownFelled = felled;
     }
     this.goats.update(this.now);
-    const tp = this.host.timePoint(), c = cageAt(tp);
-    this.cage.pose(c ? c.s : null, c?.crates ?? false, c?.load ?? false);
+    const tp = this.host.timePoint();
+    // Loaded onto the truck, or set down at the store from her (SP-7), they are gone from the yard's grass.
+    this.cage.pose(null, storesAt(tp) && !cratesGone(this.host.people.story.flags, tp.day));
     this.host.base.bell.rotation.x = tp.day === this.ringDay && tp.phase === 'dusk' ? bellSwing(tp.t) : 0;
   }
 

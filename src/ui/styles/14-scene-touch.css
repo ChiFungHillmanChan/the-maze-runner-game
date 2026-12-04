@@ -33,18 +33,27 @@
   background: var(--c-touch-skip-down);
 }
 
-/* A scene is filmed, not played (R24): while it films, nothing of play's HUD lies over it, in either view. Away go
-   - the crosshair: a scene is filmed, not aimed;
+/* A scene is filmed, not played (R24): while one films (a scene, or an ending's movie) nothing of play's HUD lies over
+   it, in either view, and it is back as it was when the scene ends. The overlay draws over the HUD but is clear between
+   its bars, so whatever stood there lay on the film. Away go
+   - the crosshair, and the gun's ring, count and label (a movie that starts at the stand): a scene is filmed, not aimed;
    - the compass;
-   - the top-left stack: the clock chip, the Today card, the duty chip and the task panel under them;
+   - the top-left stack: the clock chip, the Today card, the pin, the duty chip and the task panel under them. The bar
+     covered its top and cut the card in half below it (the bars are 12% of the height: on a 320px phone that is 38px,
+     8px short of the clock chip's foot);
    - the top-right stack: the pages count and the mini map;
-   - the prompt's group: the story's meter (the lantern's Oil) and the Use prompt;
+   - the prompt's group: the story's meter (the lantern's Oil below the roots, which sat in the middle of every movie
+     that starts there) and the Use prompt;
    - the bottom stack: the hide meter, the crouch chip, the stamina bar and the items chip;
-   - and the toast.
+   - the toast;
+   - the patch slip (17-voice.css). The dev's caption stays: a scene's say lines as the dev speak through it;
+   - the Husks' plates and the call ring with its prompt and mouth button (beta stage 06);
+   - the delete tool's HUD with its touch buttons (beta stage 10);
+   - and the veil while you sleep by day (beta 15d).
    The scene's own stay: the overlay's bars, lines and skip hint, and the touch layer with Skip alone (above). The name
    tags are Game's to hide in a scene (they are off while a scene films). A say line in play keeps the HUD (the overlay
    is up for that too, but not `filming`). */
-.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast) {
+.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring, .tool-hud, .cut-plate, .day-sleep) {
   display: none;
 }
 

@@ -6,6 +6,7 @@ import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { MapStage } from '../people/runnerTypes';
+import type { GlowView } from './glowMarks';
 import { PAPER_INKS } from './glyphs';
 import { PAD, mapScale, viewCells, type MapView } from './pen';
 
@@ -79,6 +80,8 @@ export interface SketchArgs {
    * passage, and the ones the `coming` nightfall newly locks, drawn as a red cross. None without a board.
    */
   locks?: { readonly now: readonly number[]; readonly coming: readonly number[] };
+  /** The glow (stage 4): the corner map draws its Husks' footprints over the sketch (glowMarks). None, or null, for none. */
+  glow?: GlowView | null;
 }
 
 /**
@@ -266,7 +269,7 @@ export function sketchMap(
     g.beginPath();
     g.arc(x, y, 1.6, 0, Math.PI * 2);
     g.fill();
-    if (!mini) label(g, name, x, y + Math.max(12, cell * 0.8), 11, PENCIL);
+    if (!mini) markLabel(g, name, x, y, Math.max(12, cell * 0.8), 11, PENCIL, size);
   }
   const sight = (own ?? memory).seen; // the player's own: a runner's chart never marks a vault
   for (const v of world.vaults) {
@@ -276,7 +279,7 @@ export function sketchMap(
     const x = ox + ((colOf(a) + colOf(b)) / 2 + 0.5) * cell, y = oy + ((rowOf(a) + rowOf(b)) / 2 + 0.5) * cell;
     g.fillStyle = RED_PENCIL;
     g.fillRect(x - 3.5, y - 3.5, 7, 7);
-    if (!mini) label(g, 'vault', x, y - Math.max(10, cell * 0.55), 11, RED_PENCIL);
+    if (!mini) markLabel(g, 'vault', x, y, -Math.max(10, cell * 0.55), 11, RED_PENCIL, size);
   }
   const { cell: exitCell, side: exitSide } = world.exit;
   if (memory.seen[exitCell] >= 0 && inArea(area, exitCell)) {
@@ -288,7 +291,7 @@ export function sketchMap(
     g.stroke();
     if (!mini) {
       const [ix, iy] = EXIT_LABEL_AT[exitSide];
-      label(g, 'way out', ex + (0.5 + ix) * cell, ey + (0.5 + iy) * cell, 11, RED_PENCIL);
+      markLabel(g, 'way out', ex + (0.5 + ix) * cell, ey + (0.5 + iy) * cell, 0, 11, RED_PENCIL, size);
     }
   }
 
@@ -382,4 +385,30 @@ function label(g: CanvasRenderingContext2D, text: string, x: number, y: number, 
   g.textBaseline = 'middle';
   g.fillStyle = color;
   g.fillText(text, x, y);
+}
+
+/** A mark's label keeps this many CSS px clear of the window's edge. */
+const LABEL_CLEAR = 2;
+/** A mark shows in the window while its middle is no further than this outside it, in CSS px: the least a mark's ring is drawn (4), and a vault's square near enough (3.5). */
+const MARK_REACH = 4;
+
+/**
+ * The label of a mark at (x, y) on the journal's map `size` px square: `dy` px under the mark (over it for a negative
+ * `dy`, on it for 0). While any of the mark shows in the window its label is written whole inside it: moved sideways
+ * as little as it takes to clear the window's left and right edges, and put on the mark's other side where it would
+ * cross the top or the foot. The window's clip cut a name by the map's edge short ("dry founta" for the dry fountain in
+ * the east, at every zoom: the whole grid's window ends at the outer wall). A mark out of the window keeps its label
+ * where it was, cut with it.
+ */
+function markLabel(g: CanvasRenderingContext2D, text: string, x: number, y: number, dy: number, px: number, color: string, size: number): void {
+  g.font = `italic ${px}px Georgia, 'Times New Roman', serif`;
+  const lo = PAD + LABEL_CLEAR, hi = size - PAD - LABEL_CLEAR;
+  const from = PAD - MARK_REACH, to = size - PAD + MARK_REACH;
+  let lx = x, ly = y + dy;
+  if (x >= from && x <= to && y >= from && y <= to) {
+    const half = Math.min((hi - lo) / 2, g.measureText(text).width / 2), tall = px / 2;
+    lx = Math.min(hi - half, Math.max(lo + half, x));
+    if (ly + tall > hi || ly - tall < lo) ly = Math.min(hi - tall, Math.max(lo + tall, y - dy));
+  }
+  label(g, text, lx, ly, px, color);
 }

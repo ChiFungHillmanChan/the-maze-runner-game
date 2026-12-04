@@ -10,7 +10,7 @@ import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, FADE, PeopleView } from '../../src/render/people';
 import {
   CLIP_SPEED, GAIT_HOLD, GAIT_HYSTERESIS, GAIT_SWITCH, JUMP_SPEED, PLAYER_BODY, PLAYER_IRIS, PLAYER_PALETTE, PlayerFigure, RATE_MAX, RATE_MIN,
-  STILL_SPEED, playerGait, type Gait, type PlayerMotion, type PlayerWork, type Stride,
+  STILL_SPEED, playerGait, type DutyWork, type Gait, type PlayerMotion, type PlayerWork, type Stride,
 } from '../../src/render/playerFigure';
 import { CONFIG } from '../../src/config';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
@@ -634,13 +634,13 @@ test('it casts on High once its depth is warm, as people do, and never on Low', 
 
 // ---- a duty's work
 
-const WORKS: readonly PlayerWork[] = ['tend', 'gather', 'bench', 'pound'];
+const WORKS: readonly DutyWork[] = ['tend', 'gather', 'bench', 'pound'];
 
 /**
  * A kit of the player's two bodies with the work motions too: each as long as its task's go (people/work), its Hips
  * turned by the square of its seconds, so the part of it a round is made of still reads as moving once closed.
  */
-function workKit(without: readonly PlayerWork[] = []): CharacterKit {
+function workKit(without: readonly DutyWork[] = []): CharacterKit {
   const kit = kitWith([PLAYER_BODY.man, PLAYER_BODY.woman]), clips = new Map(kit.clips);
   for (const w of WORKS) {
     if (without.includes(w)) continue;
@@ -905,4 +905,71 @@ test('dispose frees the body, its material and the face layer, and leaves the ki
   expect([fig.ready, fig.children.length]).toEqual([false, 0]);
   expect([freedMaterial, freedFaces, freedTemplate]).toEqual([1, 1, 0]);
   expect(template.getAttribute('position')).toBeDefined();
+});
+
+test('beta stage 05: sat on a wall top, the body plays the kit\'s sit once and stays at its last frame', () => {
+  const base = kitWith([PLAYER_BODY.man]), kit = { ...base, clips: new Map([...base.clips, ['sit', clip('sit', 2)]]) } as CharacterKit;
+  const { fig } = worker(kit);
+  const sit = workOf(fig, 'sit')!;
+  expect(sit.getClip()).toBe(kit.clips.get('sit'));
+  for (let k = 0; k <= 60; k++) fig.update(0, 30, 0, 0, false, true, 1 / 30, 'sit', k / 30);
+  expect(playing(fig)).toBe(sit);
+  expect(sit.time).toBeCloseTo(2, 6);
+  for (let k = 61; k <= 180; k++) fig.update(0, 30, 0, 0, false, true, 1 / 30, 'sit', k / 30);
+  expect(sit.time).toBeCloseTo(2, 6); // held, not round again
+  // A kit without it sits nobody: the gait plays.
+  const { fig: plain } = worker(kitWith([PLAYER_BODY.man]));
+  expect(workOf(plain, 'sit')).toBeNull();
+});
+
+// ---- beta stage 09: the grey zone's outline
+
+test('outlined (the grey zone): the body writes depth alone, a hull on its own skeleton draws its edge; no face, no shadow; and back', () => {
+  const { fig } = built();
+  tell(fig, HIGH);
+  for (let t = 0; t <= DEPTH_WAIT_S + 0.1; t += 0.1) step(fig, 0.1);
+  expect(drawCost(fig)).toMatchObject({ draws: 2, casting: 1 });
+  const body = bodyOf(fig), own = body.material;
+  fig.outline(true);
+  expect(fig.outlinedNow).toBe(true);
+  expect((body.material as THREE.Material).colorWrite).toBe(false);
+  const hull = skinnedMeshes(fig).find((m) => m.name === 'youOutline')!;
+  expect(hull.geometry).toBe(body.geometry);
+  expect(hull.skeleton).toBe(body.skeleton);
+  expect((hull.material as THREE.MeshBasicMaterial).side).toBe(THREE.BackSide);
+  expect((hull.material as THREE.MeshBasicMaterial).toneMapped).toBe(false);
+  step(fig, 0.1);
+  // Shown: the body's depth and the hull, neither casting; no face.
+  expect(drawCost(fig)).toMatchObject({ draws: 2, casting: 0 });
+  expect(fig.faces.mesh.count).toBe(0);
+  // The hull's program pushes it out along its normals in view space, after the body's skinning.
+  const s = { vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader, uniforms: {} };
+  (hull.material as THREE.Material).onBeforeCompile(s as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  expect(s.vertexShader).toMatch(/#include <project_vertex>\s*mvPosition\.xyz \+= normalize\( normalMatrix \* objectNormal \)/);
+  fig.outline(true); // no change: nothing new
+  expect(skinnedMeshes(fig).filter((m) => m.name === 'youOutline')).toHaveLength(1);
+  fig.outline(false);
+  expect(body.material).toBe(own);
+  expect(hull.visible).toBe(false);
+  step(fig, 0.1);
+  expect(drawCost(fig)).toMatchObject({ draws: 2, casting: 1 });
+  expect(fig.faces.mesh.count).toBe(1);
+});
+
+test('outlined before the kit comes, the figure built is outlined; freeing it frees the hull and gives the body its own material back', () => {
+  const fig = new PlayerFigure('man');
+  fig.outline(true);
+  const kit = kitWith([PLAYER_BODY.man, PLAYER_BODY.woman]);
+  fig.setKit(kit);
+  const body = bodyOf(fig), own = (fig as unknown as { built: { material: THREE.Material } }).built.material;
+  expect((body.material as THREE.Material).colorWrite).toBe(false);
+  const hull = skinnedMeshes(fig).find((m) => m.name === 'youOutline')!;
+  const freed = vi.spyOn(hull.material as THREE.Material, 'dispose');
+  fig.setKit(kit); // a new figure: the old one freed, the new one outlined
+  expect(freed).toHaveBeenCalledTimes(1);
+  expect(hull.parent).toBeNull();
+  expect(body.material).toBe(own);
+  expect(skinnedMeshes(fig).filter((m) => m.name === 'youOutline')).toHaveLength(1);
+  fig.dispose();
+  expect(skinnedMeshes(fig)).toHaveLength(0);
 });

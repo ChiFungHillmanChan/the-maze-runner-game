@@ -8,8 +8,10 @@
 // size and screen opens uigallery.html?screen=<id>&touch=0|1 and, over the DevTools protocol, takes the picture once the
 // page logs `UISHOT ready <id>`: <dir>/<id>-<w>x<h>[-touch].png. A size with a `t` suffix is touch mode: it shoots the
 // screens that have a touch picture (touchToo, and the touch-only ones); a size without one shoots every screen but the
-// touch-only ones. --only shoots some screens. Each screen has 20 s. No page reads or writes a save slot: the gallery
-// draws from fixtures and keeps nothing.
+// touch-only ones. --only shoots some screens. Each screen has 20 s to log its ready line and 25 s in all (the
+// navigation, the ready line and the picture): one past that is `FAIL <file> timeout`, its tab is closed and the run goes
+// on in a fresh one, so a page or a DevTools call that never answers cannot hang the run. No page reads or writes a save
+// slot: the gallery draws from fixtures and keeps nothing.
 // Node only, no dependencies.
 //
 // Prints one line per picture. Exits 0 when every picture asked for was taken, 1 otherwise, 2 for a bad command line.
@@ -26,6 +28,8 @@ const USAGE = 'usage: node scripts/ui-shots.mjs --out <dir> [--port 5330] [--onl
 /** Seconds a screen may take from its navigation to its ready line; the index, the first page, compiles the modules too. */
 const SCREEN_S = 20;
 const INDEX_S = 60;
+/** Seconds a screen may take in all: the navigation, its ready line and the picture (any of them can hang). */
+const SHOT_S = SCREEN_S + 5;
 
 function usage(problem) {
   console.error(`ui-shots: ${problem}\n${USAGE}`);
@@ -73,6 +77,18 @@ function parseArgs(argv) {
 const opts = parseArgs(process.argv.slice(2));
 const base = `http://localhost:${opts.port}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** A step's time ran out (`within`). */
+class Timeout extends Error {}
+
+/** `p`, or a Timeout once `seconds` pass: a DevTools call or a page that never answers fails rather than hangs. */
+function within(p, seconds, what) {
+  let timer = null;
+  const late = new Promise((_, failed) => {
+    timer = setTimeout(() => failed(new Timeout(`timeout: ${what} took over ${seconds} s`)), seconds * 1000);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 
 // --- What is running, for the cleanup -----------------------------------------------------------------------------
 
@@ -240,6 +256,7 @@ function pageWatch(c, sessionId, log) {
       };
       timer = setTimeout(() => failed(new Error(`no 'UISHOT ready ${id}' within ${seconds} s`)), seconds * 1000);
     });
+    ready.catch(() => {}); // handled below; a navigation that never answers must not leave it unhandled
     try {
       const nav = await c.send('Page.navigate', { url }, sessionId);
       if (nav.errorText) throw new Error(`navigation: ${nav.errorText}`);
@@ -271,20 +288,22 @@ async function shootAll() {
   let taken = 0, failed = 0;
   try {
     c = devtools(ws);
-    const { targetInfos } = await c.send('Target.getTargets');
-    const page = targetInfos.find((t) => t.type === 'page');
-    const targetId = page ? page.targetId : (await c.send('Target.createTarget', { url: 'about:blank' })).targetId;
-    const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
-    await c.send('Runtime.enable', {}, sessionId);
-    await c.send('Page.enable', {}, sessionId);
-    const go = pageWatch(c, sessionId, log);
-    const metrics = ({ w, h }) => c.send('Emulation.setDeviceMetricsOverride', {
-      width: w, height: h, deviceScaleFactor: opts.dpr, mobile: false, screenWidth: w, screenHeight: h,
-    }, sessionId);
-
-    await metrics(opts.sizes[0]);
-    await go(`${base}/uigallery.html?screen=index`, 'index', INDEX_S);
-    const { result } = await c.send('Runtime.evaluate', { expression: 'JSON.stringify(window.__uiGallery ?? null)', returnByValue: true }, sessionId);
+    const dt = c;
+    /** A fresh tab at `size`, watched for its ready lines. */
+    const openTab = async (size) => {
+      const { targetId } = await dt.send('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await dt.send('Target.attachToTarget', { targetId, flatten: true });
+      await dt.send('Runtime.enable', {}, sessionId);
+      await dt.send('Page.enable', {}, sessionId);
+      const tab = { targetId, sessionId, go: pageWatch(dt, sessionId, log), metrics: ({ w, h }) => dt.send('Emulation.setDeviceMetricsOverride', {
+        width: w, height: h, deviceScaleFactor: opts.dpr, mobile: false, screenWidth: w, screenHeight: h,
+      }, sessionId) };
+      await tab.metrics(size);
+      return tab;
+    };
+    let tab = await within(openTab(opts.sizes[0]), 15, 'opening a tab');
+    await tab.go(`${base}/uigallery.html?screen=index`, 'index', INDEX_S);
+    const { result } = await c.send('Runtime.evaluate', { expression: 'JSON.stringify(window.__uiGallery ?? null)', returnByValue: true }, tab.sessionId);
     const screens = JSON.parse(result.value ?? 'null');
     if (!Array.isArray(screens) || screens.length === 0) throw new Error('the index page lists no screens');
     const unknown = (opts.only ?? []).filter((id) => !screens.some((s) => s.id === id));
@@ -296,10 +315,13 @@ async function shootAll() {
     let size = opts.sizes[0];
     for (const shot of shots) {
       const from = Date.now();
+      const t = tab;
       try {
-        if (shot.size !== size) await metrics((size = shot.size));
-        await go(`${base}/uigallery.html?screen=${encodeURIComponent(shot.id)}&touch=${shot.size.touch ? 1 : 0}`, shot.id, SCREEN_S);
-        const { data } = await c.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+        const data = await within((async () => {
+          if (shot.size !== size) await t.metrics((size = shot.size));
+          await t.go(`${base}/uigallery.html?screen=${encodeURIComponent(shot.id)}&touch=${shot.size.touch ? 1 : 0}`, shot.id, SCREEN_S);
+          return (await c.send('Page.captureScreenshot', { format: 'png' }, t.sessionId)).data;
+        })(), SHOT_S, shot.file);
         writeFileSync(join(opts.out, shot.file), Buffer.from(data, 'base64'));
         taken++;
         console.log(`ok    ${shot.file}  ${((Date.now() - from) / 1000).toFixed(1)} s`);
@@ -307,6 +329,11 @@ async function shootAll() {
         failed++;
         rmSync(join(opts.out, shot.file), { force: true }); // an earlier run's picture would pass for this one
         console.log(`FAIL  ${shot.file}  ${e.message}`);
+        if (e instanceof Timeout) {
+          // A page that hung stays hung: close its tab and go on in a fresh one.
+          await within(c.send('Target.closeTarget', { targetId: t.targetId }), 5, 'closing the tab').catch(() => {});
+          tab = await within(openTab(size), 15, 'opening a tab');
+        }
       }
     }
   } catch (e) {

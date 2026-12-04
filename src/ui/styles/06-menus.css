@@ -676,3 +676,35 @@ html.gfx-testing .menu-settings {
   display: none;
 }
 
+
+/* The content notice (ui/contentNotice): before the title once per browser, and again from its foot, over the title as
+   the endings book is. Its lines read left-aligned, in the menus' body font. */
+.menu.menu-notice {
+  z-index: var(--z-settings);
+}
+
+.notice-box {
+  width: min(520px, 100%);
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-items: stretch;
+  text-align: left;
+}
+
+.notice-title {
+  text-align: center;
+}
+
+.notice-line {
+  margin: 0;
+  font: 17px/1.5 var(--font-serif);
+  color: var(--c-text);
+  text-wrap: pretty;
+}
+
+.notice-box .menu-button {
+  align-self: center;
+  margin-top: 6px;
+}

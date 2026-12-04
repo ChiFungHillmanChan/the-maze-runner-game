@@ -1,0 +1,24 @@
+/* Beta stage 13 (the book lane's tokens; one file per lane): the five groups' colours (§17.10: Up orange, Down pink,
+   Out grey, Stay green, Dev blue), the keepsakes' three tones on paper and on a dark panel, and the close-up's layer. */
+:root {
+  --c-group-up: #ff9a5c;
+  --c-group-down: #ff5cb4;
+  --c-group-out: #c3c8d3;
+  --c-group-stay: #5fd39a;
+  --c-group-dev: #8fb0ff;
+
+  /* A keepsake drawn on the journal's paper, and on a dark panel (the title's book, the card, the close-up). */
+  --c-ks-paper-a: #6b5640;
+  --c-ks-paper-b: #3d3124;
+  --c-ks-paper-c: #c8b18a;
+  --c-ks-dark-a: #cbbd9c;
+  --c-ks-dark-b: #8d816d;
+  --c-ks-dark-c: #f4ead2;
+
+  /* The names book's plates: the Husks' grey. */
+  --c-plate: #8b8b86;
+  --c-plate-text: #f4f2ec;
+
+  /* The close-up and the credits: over the run's HUD and its toasts, under the menus. */
+  --z-closeup: 17;
+}

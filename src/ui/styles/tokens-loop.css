@@ -1,0 +1,13 @@
+/* Role tokens owned by the gaps-loop lane (beta 15d; one file per lane, so lanes never edit the same lines). Sleeping by
+   day is the player's own: the night's dark over the world, a line in the people's serif, cream. */
+:root {
+  --c-sleep-veil: rgba(10, 12, 18, 0.86);
+  --c-sleep-text: #efe4c8;
+  --sleep-size: 20px;
+}
+
+@media all and (max-height: 500px) {
+  :root {
+    --sleep-size: 16px;
+  }
+}

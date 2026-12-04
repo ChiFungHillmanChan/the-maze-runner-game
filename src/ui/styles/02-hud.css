@@ -304,7 +304,7 @@
   display: none;
 }
 
-/* Today's duty or run, under the objective: `Duty: Farming with Bram`, then `Duty done`. One line, cut short if long. */
+/* Today's duty or run, under the objective: `Duty: Farming with Sol`, then `Duty done`. One line, cut short if long. */
 .hud-duty {
   box-sizing: border-box;
   max-width: 100%;
@@ -317,6 +317,83 @@
 }
 
 .hud-duty[hidden] {
+  display: none;
+}
+
+/* The pinned mission's one line under the Today card (spec 9.8), in the parts Hud writes it in (ui/hud pinParts): the
+   stars, the title's first word and the rest of it, then the marker to its place, the place's name with its dot, and
+   how far. The chip is as wide as its line, up to the stack's own limit (.hud-stack-tl), which is the Today card's
+   limit over it too: a gap short of the story's meter in the middle of the screen, so clear of the crosshair, and
+   under the compass's row. Where the line is wider than that it gives way in one order: the title after its first
+   word, down to nothing, and only then the place's name (a short screen has its own order, 10-compact.css). The
+   stars, the title's first word, the direction marker and the distance are never cut (UI-9, BS-8). One ellipsis on
+   the whole line ended it inside the title at 568x320, where the stack is 173 px wide, and the marker was never seen.
+   It hides while the card already speaks for the same mission. */
+.hud-pin {
+  display: flex;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 5px 10px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* Every part, at whatever depth, keeps its width unless a rule below says it gives way, and the spaces its text starts
+   or ends with. */
+.hud-pin * {
+  flex: none;
+  white-space: pre;
+}
+
+/* The place's name and its dot share a box, and that box shares one with how far, for a short screen's order
+   (10-compact.css). Here the two are no boxes at all: the name, its dot and how far lie in the chip's own row. */
+.hud-pin-tail {
+  display: contents;
+}
+
+.hud-pin-named {
+  display: contents;
+}
+
+/* The first to give way: its shrink outweighs the place's a million to one, so the place's name loses nothing until
+   this is down to nothing. Both shrink in one pass, each by its factor times its width, and a name short by any part
+   of a px gets an ellipsis that takes letters with it: at a thousand to one "The truck, by the workshop" lost 0.14 px
+   on a desktop and read "The truck, by the worksh…". At a million its share is far under the 64th of a px a browser
+   lays out in, which is none. */
+.hud-pin-rest {
+  flex: 0 1000000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-pin-place {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-pin[hidden] {
+  display: none;
+}
+
+/* The glow (spec 7.2), one line under the pin while every Husk shows in green: `The roots are glowing.`, pale green. */
+.hud-glow {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 5px 10px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: #b9f2a4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-glow[hidden] {
   display: none;
 }
 
@@ -502,11 +579,11 @@
   transition: none;
 }
 
-/* While a sheet is open over the play (the journal, the Chart House board, a page, the exit panel), the HUD's story
-   lines, task panel, prompt and bottom bars step aside: they sat on the sheet's tabs and title at every size (the
+/* While a sheet is open over the play (the journal, the Chart House board, the mission board, a page, the exit panel),
+   the HUD's story lines, task panel, prompt and bottom bars step aside: they sat on the sheet's tabs and title at every size (the
    gallery's pictures). The clock, compass, pages chip and mini map stay. In a conversation only the bottom bars step
    aside, so none shows through the panel. visibility, not display: nothing moves or reflows when a sheet opens. */
-.game-ui:has(:is(.journal, .chart-board, .page-overlay, .exit-panel):not([hidden])) :is(.hud-objective, .hud-duty, .task-hud, .hud-prompt-group, .hud-bottom) {
+.game-ui:has(:is(.journal, .chart-board, .mission-board, .page-overlay, .exit-panel):not([hidden])) :is(.hud-objective, .hud-pin, .hud-duty, .task-hud, .hud-prompt-group, .hud-bottom) {
   visibility: hidden;
 }
 

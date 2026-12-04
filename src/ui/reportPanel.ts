@@ -4,15 +4,22 @@ import { Layer, button, el } from './menus';
 // report on the game's GitHub page with the text filled in, or copies it to send another way. Nothing leaves the page
 // until one of those two buttons is pressed, and the page itself sends nothing: there is no server behind the game.
 
-/** Where a report is opened: a new issue on the game's public repository. */
+/** Where a report would be opened: a new issue on the game's repository. */
 export const REPORT_URL = 'https://github.com/ChiFungHillmanChan/the-maze-runner-game/issues/new';
+/**
+ * Whether the panel offers to open the report there. The repository is private now, so its issue page answers a player
+ * with a 404: the panel offers Copy report alone until the game has a public place to take reports (the owner's call).
+ */
+export const REPORT_OPENS_LINK = false;
 /** The most a report's own words may run to, so the link GitHub is opened with stays a link a browser will follow. */
 export const REPORT_MAX = 1500;
 /** The longest a report's title runs before it is cut. */
 const TITLE_MAX = 70;
 
 export const REPORT_HEADING = 'Report a Problem';
-export const REPORT_LINE = 'Say what went wrong and what you expected instead. The report opens on GitHub, where anyone can read it, so leave out anything private.';
+export const REPORT_LINE = REPORT_OPENS_LINK
+  ? 'Say what went wrong and what you expected instead. The report opens on GitHub, where anyone can read it, so leave out anything private.'
+  : 'Say what went wrong and what you expected instead, then copy the report to send it on. Leave out anything private.';
 export const REPORT_FACTS_HEADING = 'Goes with your report';
 export const REPORT_COPIED = 'Copied. Paste it wherever you send it.';
 export const REPORT_NOT_COPIED = "This browser wouldn't copy it. Select the text below instead.";
@@ -118,8 +125,8 @@ export class ReportPanel extends Layer {
     this.whole.hidden = true;
     const row = el(doc, 'div', 'menu-row');
     row.append(
-      button(doc, 'Open on GitHub', () => a.openLink(reportLink(this.what.value, a.facts())), 'menu-button menu-primary'),
-      button(doc, 'Copy report', () => this.copy()),
+      ...(REPORT_OPENS_LINK ? [button(doc, 'Open on GitHub', () => a.openLink(reportLink(this.what.value, a.facts())), 'menu-button menu-primary')] : []),
+      button(doc, 'Copy report', () => this.copy(), REPORT_OPENS_LINK ? undefined : 'menu-button menu-primary'),
       button(doc, 'Back', () => this.hide()),
     );
     box.append(

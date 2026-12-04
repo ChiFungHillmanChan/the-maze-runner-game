@@ -11,7 +11,12 @@ import { isYard } from './sectors';
 
 const H = CONFIG.HUSK;
 
-export type HuskMode = 'patrol' | 'investigate' | 'chase' | 'search' | 'sniff' | 'flush' | 'stunned' | 'flee';
+/**
+ * The build's modes, and the beta's two (stage 06): `called`, a Husk called by its right name, which follows the player
+ * and never catches; and `raid`, one that came through the 03:00 hole in the base's north wall, which walks to the fence
+ * or gate at `lure` and stands at it (its `timer` counting the seconds there) while the night smashes it.
+ */
+export type HuskMode = 'patrol' | 'investigate' | 'chase' | 'search' | 'sniff' | 'flush' | 'stunned' | 'flee' | 'called' | 'raid' | 'struck' | 'reach';
 /** What a step tells the game: the player was caught in the open, or flushed out of a hide spot. */
 export type HuskEvent = 'none' | 'caught' | 'flush';
 
@@ -46,6 +51,8 @@ export interface Husk {
    * (CONFIG.HUSK.spotHold), its mode already 'chase'. 0 when not holding, and always 0 outside a chase.
    */
   hold: number;
+  /** A multiplier on every move it makes (beta stage 06: P6's +10% a fix, a wrong name's 1.15). Absent: 1. */
+  speed?: number;
 }
 
 /** What a Husk can know about the player this step. `hiddenIn` is a hide spot id, -1 when not hidden. */
@@ -75,7 +82,17 @@ export interface HuskEnv {
   plan?: Walls;
   /** Cells a patrol or search never picks to walk to, given `walls` (offLimits). Without it, any cell will do. */
   avoid?: (cell: number, walls: Walls) => boolean;
+  /**
+   * The walls a called Husk walks (beta §8.6: following you, it may pass the gate): `walls` with the base's gates open.
+   * Without it, `walls`.
+   */
+  open?: Walls;
 }
+
+/** Metres a called Husk keeps from the player (beta stage 06). */
+export const FOLLOW_GAP = 1.6;
+/** Metres past which a called Husk hurries at the chase's speed to catch up; nearer, it walks at the investigate's. */
+export const FOLLOW_FAR = 6;
 
 export function newHusk(id: number, cell: number): Husk {
   const c = cellCenter(cell);
@@ -128,6 +145,68 @@ export function repelHusk(h: Husk, fromX: number, fromZ: number, seconds: number
   h.timer = seconds;
   h.unseen = 0;
   setLastSeen(h, fromX, fromZ); // the point it flees from
+}
+
+/** `walls` with the `gates` edges open, written into `into` (a fresh copy without it): the walls a called Husk walks. */
+export function openGates(walls: Walls, gates: Iterable<number>, into: Walls = new Uint8Array(walls.length)): Walls {
+  if (into !== walls) into.set(walls);
+  for (const e of gates) into[e] = 0;
+  return into;
+}
+
+/** Called by its right name (beta stage 06): it stops what it was doing and follows the player ('called'). */
+export function callHusk(h: Husk): void {
+  startPatrol(h);
+  h.mode = 'called';
+  h.timer = 0;
+  h.repath = 0;
+  h.lastSeen = null;
+  h.unseen = 0;
+}
+
+/**
+ * The axe on a Husk (beta 15e, §8.2): `knock` m straight back from the swing over `knockTime` s, never out of its own
+ * cell; it staggers `stun` s in all (the render's stagger), then chases. NPC_05 reaches out instead, `reach` s.
+ */
+export const STRIKE = { knock: 1.2, knockTime: 0.25, stun: 1.9, reach: 3 } as const;
+/** How near a struck Husk is knocked to its cell's side: never into the wall's face. */
+const KNOCK_MARGIN = 0.5;
+
+/**
+ * Struck by the axe swung from (fromX, fromZ) (beta 15e): it is knocked back along the line from there, then staggers
+ * ('struck', its timer the stagger's seconds) and chases. The point swung from is kept in `lure` as the knock's origin.
+ */
+export function strikeHusk(h: Husk, fromX: number, fromZ: number): void {
+  startPatrol(h);
+  h.mode = 'struck';
+  h.timer = STRIKE.stun;
+  h.lure = { x: fromX, z: fromZ };
+  h.heading = Math.atan2(fromX - h.x, -(fromZ - h.z)); // it faces the swing as it reels back
+}
+
+/** NPC_05 swung at (beta 15e, §8.2): it stops where it stands and reaches out toward (x, z), STRIKE.reach s; then patrols. */
+export function reachHusk(h: Husk, x: number, z: number): void {
+  startPatrol(h);
+  h.mode = 'reach';
+  h.timer = STRIKE.reach;
+  if (x !== h.x || z !== h.z) h.heading = Math.atan2(x - h.x, -(z - h.z));
+}
+
+/** Called by a wrong name (beta stage 06): it lunges, chasing the player at (x, z) at once, with no scream first. */
+export function lungeHusk(h: Husk, x: number, z: number): void {
+  startPatrol(h);
+  startChase(h);
+  setLastSeen(h, x, z);
+}
+
+/** Sent to smash the fence or gate at `at` (beta stage 06's raid, stage 08's 03:00 hole): it walks there and stands. */
+export function raidHusk(h: Husk, at: { x: number; z: number }): void {
+  startPatrol(h);
+  h.mode = 'raid';
+  h.lure = { x: at.x, z: at.z };
+  h.timer = 0;
+  h.lastSeen = null;
+  h.unseen = 0;
 }
 
 /**
@@ -619,11 +698,78 @@ function stunned(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
 }
 
 /**
+ * Struck (beta 15e): for its first STRIKE.knockTime s it slides back from the swing (`lure`) at STRIKE.knock over that
+ * time, kept KNOCK_MARGIN inside its own cell; then it stands, staggering, and once its timer is out it chases.
+ */
+function struck(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
+  const before = h.timer;
+  h.timer -= dt;
+  const knocked = Math.max(0, Math.min(before, STRIKE.stun) - Math.max(h.timer, STRIKE.stun - STRIKE.knockTime));
+  if (knocked > 0 && h.lure) {
+    const dx = h.x - h.lure.x, dz = h.z - h.lure.z, d = Math.hypot(dx, dz);
+    if (d > 1e-9) {
+      const step = (STRIKE.knock * knocked) / STRIKE.knockTime, c = cellCenter(worldToCell(h.x, h.z)), lim = CONFIG.CELL / 2 - KNOCK_MARGIN;
+      h.x = Math.min(c.x + lim, Math.max(c.x - lim, h.x + (dx / d) * step));
+      h.z = Math.min(c.z + lim, Math.max(c.z - lim, h.z + (dz / d) * step));
+    }
+  }
+  if (h.timer > 0) return 'none';
+  h.lure = null;
+  return stunned(h, p, env, 0);
+}
+
+/** Reaching out (NPC_05, beta 15e): it stands where it is until its timer is out, then patrols on. */
+function reach(h: Husk, dt: number): HuskEvent {
+  h.timer -= dt;
+  if (h.timer <= 0) startPatrol(h);
+  return 'none';
+}
+
+/**
+ * Called by its right name (beta §7.6, §8.6): it follows the player on the real walls with the gates open (env.open),
+ * into the base too, keeping FOLLOW_GAP; it hurries past FOLLOW_FAR. It never catches, and never plans round the Yard.
+ */
+function follow(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number): HuskEvent {
+  const walls = env.open ?? env.walls;
+  const d = Math.hypot(p.x - h.x, p.z - h.z);
+  if (d <= FOLLOW_GAP) {
+    h.path.length = 0;
+    if (d > 0) h.heading = Math.atan2(p.x - h.x, -(p.z - h.z));
+    return 'none';
+  }
+  const here = worldToCell(h.x, h.z), target = worldToCell(p.x, p.z);
+  h.repath -= dt;
+  if (here === target) {
+    h.path.length = 0;
+    h.repath = 0;
+  } else if (h.repath <= 0 || h.path.length === 0 || h.path[h.path.length - 1] !== target) {
+    h.repath = H.repath;
+    const r = route(walls, here, target);
+    if (r) h.path = r;
+    else h.path.length = 0;
+  }
+  const pace = d > FOLLOW_FAR ? H.chase : H.investigate;
+  travel(h, walls, Math.min(pace * move, d - FOLLOW_GAP), p.x, p.z);
+  return 'none';
+}
+
+/**
+ * Through the 03:00 hole (beta §7.1, stage 06's mode for stage 08): it walks the real walls to `lure`, the fence or
+ * gate it is after, ignoring the player and the people, and stands at it counting `timer` up while the night smashes
+ * it. With no `lure` it stands.
+ */
+function raid(h: Husk, env: HuskEnv, dt: number, move: number): HuskEvent {
+  if (!h.lure) return 'none';
+  if (goTo(h, env.walls, H.investigate * move, h.lure.x, h.lure.z) === 'arrived') h.timer += dt;
+  return 'none';
+}
+
+/**
  * Advances one Husk by dt seconds and mutates it. Movement follows A* paths through `env.walls`, never through a
  * closed edge: a wall that closes over a husk sends it to its cell centre, where it stands for the rest of the step.
  */
 export function stepHusk(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
-  const move = leaveClosedWall(h, env.walls) ? 0 : dt;
+  const move = (leaveClosedWall(h, h.mode === 'called' ? env.open ?? env.walls : env.walls) ? 0 : dt) * (h.speed ?? 1);
   switch (h.mode) {
     case 'patrol': return patrol(h, p, env, move);
     case 'investigate': return investigate(h, p, env, move);
@@ -633,5 +779,9 @@ export function stepHusk(h: Husk, p: PlayerView, env: HuskEnv, dt: number): Husk
     case 'flush': return flush(h, p, env, move);
     case 'stunned': return stunned(h, p, env, dt);
     case 'flee': return flee(h, env, dt, move);
+    case 'called': return follow(h, p, env, dt, move);
+    case 'raid': return raid(h, env, dt, move);
+    case 'struck': return struck(h, p, env, dt);
+    case 'reach': return reach(h, dt);
   }
 }

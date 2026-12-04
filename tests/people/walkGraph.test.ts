@@ -27,9 +27,9 @@ const SLOTS: Slot[] = PLACES.flatMap((place) =>
 const slotsOf = (place: PlaceId) => SLOTS.filter((s) => s.place === place).map((s) => s.spot);
 
 /** The pinned hash of the built graph (see its test). */
-const PINNED = 43877071;
+const PINNED = 3689062292;
 /** The pinned hash of the routes (see its test). */
-const PINNED_ROUTES = 2300410589;
+const PINNED_ROUTES = 512558868;
 
 const prop = (id: string): BaseProp => BASE_PROPS.find((p) => p.id === id)!;
 const CAGE = BASE_PROPS.find((p) => p.kind === 'cage')!;
@@ -100,7 +100,7 @@ const CORNER = { x: nearer(BLOCK.minX, BLOCK.maxX, CAGE.x), z: nearer(BLOCK.minZ
 describe('places (spec §6)', () => {
   test('the places and their slots', () => {
     expect(PLACE_SLOTS).toEqual({
-      cookhouse: 18, campfire: 18, hut1: 3, hut2: 3, hut3: 3, hut4: 3, hut5: 3, hut6: 3,
+      cookhouse: 24, campfire: 20, hut1: 3, hut2: 3, hut3: 3, hut4: 3, hut5: 3, hut6: 3,
       gateN: 2, gateE: 2, gateS: 2, gateW: 2, outN: 2, outE: 2, outS: 2, outW: 2,
       chartHouse: 3, bellTower: 1, healer: 3, workshop: 4, pen: 3, fields: 4, forestEdge: 3, cage: 3,
       meetForest: 3, meetWorkshop: 3, meetCrops: 3,
@@ -139,10 +139,10 @@ describe('places (spec §6)', () => {
     const cook = prop('cookhouse');
     const out = (p: BaseProp): Pt => { const c = toWorld(p, 0, 0), o = toWorld(p, 0, 1); return { x: o.x - c.x, z: o.z - c.z }; };
     const along = (p: BaseProp, s: Pt) => { const o = out(p); return (s.x - p.x) * o.x + (s.z - p.z) * o.z; };
-    // The cookhouse: an arc 3–6 m out from its door step, facing its door.
+    // The cookhouse: an arc 3–7.5 m out from its door step, facing its door.
     for (const s of slotsOf('cookhouse')) {
       expect(dist(s, doorStep(cook))).toBeGreaterThanOrEqual(3 - EPS);
-      expect(dist(s, doorStep(cook))).toBeLessThanOrEqual(6 + EPS);
+      expect(dist(s, doorStep(cook))).toBeLessThanOrEqual(7.5 + EPS);
       expect(along(cook, s)).toBeGreaterThan(along(cook, doorStep(cook)));
       expect(facing(s, toWorld(cook, 0, cook.d / 2))).toBeGreaterThan(0.999);
     }

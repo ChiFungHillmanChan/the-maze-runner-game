@@ -127,7 +127,8 @@ describe('the wear (pure)', () => {
       if (w >= 0.5) wornHalf++;
     }
     expect(wornAny / grass).toBeGreaterThan(0.01);
-    expect(wornAny / grass).toBeLessThan(0.05);
+    // 0.055: the beta's jobs (Mara to the clinic, Sol to the fields, Bram to the trees every day) wear a little more.
+    expect(wornAny / grass).toBeLessThan(0.055);
     expect(wornHalf / grass).toBeLessThan(0.03);
     expect(wornHalf).toBeGreaterThan(0);
   });

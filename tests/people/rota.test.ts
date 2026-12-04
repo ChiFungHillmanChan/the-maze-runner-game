@@ -18,9 +18,9 @@ const WORLDS = [1, 2, 3].map(buildLayout);
 const DAYS = Array.from({ length: 29 }, (_, i) => i + 2);
 
 const ALL_ALIVE = () => true;
-/** A few crews: everyone, one dead, two left, and Mara alone. */
+/** A few crews: everyone, one dead, two left, and Oren alone. */
 const CREWS: ((id: RunnerId) => boolean)[] = [
-  ALL_ALIVE, (id) => id !== 'ivo', (id) => id === 'cass' || id === 'oren', (id) => id === 'mara',
+  ALL_ALIVE, (id) => id !== 'ivo', (id) => id === 'cass' || id === 'oren', (id) => id === 'oren',
 ];
 
 const gateZone = (id: RunnerId): number => GATE_ZONE[npcDef(id).gate!];
@@ -60,28 +60,30 @@ test("movedLastNight is the union of last night's three waves' zones, and nothin
   }
 });
 
-test('with no player, the four NPC runners run four distinct zones and two go unrun', () => {
+test('with no player, the three NPC runners run three distinct zones and three go unrun', () => {
+  // Mara runs no more (the beta's healer, §7.8): Ivo, Cass and Oren are the wayfinders.
+  expect(NPC_RUNNERS).toEqual(['ivo', 'cass', 'oren']);
   for (const W of WORLDS) {
     for (const day of [1, ...DAYS]) {
       const r = rotaFor(W.seed, day, movedLastNight(W, day), 'none', ALL_ALIVE);
       expect(r.day).toBe(day);
       expect(r.entries.map((e) => e.who)).toEqual(NPC_RUNNERS);
-      expect(zonesRun(r)).toHaveLength(4);
-      expect(r.unrun).toHaveLength(2);
+      expect(zonesRun(r)).toHaveLength(3);
+      expect(r.unrun).toHaveLength(3);
       expectWellFormed(r);
     }
   }
 });
 
-test("with the player, five zones are run and one goes unrun; the player's moved last night when any did", () => {
+test("with the player, four zones are run and two go unrun; the player's moved last night when any did", () => {
   let movedDays = 0;
   for (const W of WORLDS) {
     for (const day of DAYS) {
       const moved = movedLastNight(W, day);
       const r = rotaFor(W.seed, day, moved, 'runs', ALL_ALIVE);
       expect(r.entries.map((e) => e.who)).toEqual(['player', ...NPC_RUNNERS]);
-      expect(zonesRun(r)).toHaveLength(5);
-      expect(r.unrun).toHaveLength(1);
+      expect(zonesRun(r)).toHaveLength(4);
+      expect(r.unrun).toHaveLength(2);
       expectWellFormed(r);
       if (moved.length > 0) {
         movedDays++;
@@ -93,28 +95,24 @@ test("with the player, five zones are run and one goes unrun; the player's moved
   // A night that moved nothing still gives the player a zone.
   const still = rotaFor(WORLDS[0].seed, DAYS[0], [], 'runs', ALL_ALIVE);
   expect(ZONES).toContain(zoneOf(still, 'player'));
-  expect(zonesRun(still)).toHaveLength(5);
+  expect(zonesRun(still)).toHaveLength(4);
 });
 
-test('the first runner day puts the player and Mara on zone A', () => {
+test('the first runner day puts the player on zone A, alone: Mara is the healer now and runs no more', () => {
   for (const W of WORLDS) {
     for (const day of DAYS) {
       const r = rotaFor(W.seed, day, movedLastNight(W, day), 'first', ALL_ALIVE);
       expect(r.entries.map((e) => e.who)).toEqual(['player', ...NPC_RUNNERS]);
       expect(zoneOf(r, 'player')).toBe(ZONE_A);
-      expect(zoneOf(r, 'mara')).toBe(ZONE_A);
-      const others = npcEntries(r).filter((e) => e.who !== 'mara').map((e) => e.zone);
+      expect(zoneOf(r, 'mara')).toBeNull();
+      const others = npcEntries(r).map((e) => e.zone);
       expect(new Set(others).size).toBe(others.length);
       expect(others).not.toContain(ZONE_A);
-      expect(r.unrun).toHaveLength(SECTORS.length - 1 - others.length); // ruling S8: two, with Mara beside you
+      expect(r.entries.filter((e) => e.zone === ZONE_A)).toHaveLength(1);
+      expect(r.unrun).toHaveLength(SECTORS.length - 1 - others.length);
       expectWellFormed(r);
     }
   }
-  // With Mara gone, the player runs zone A alone.
-  const alone = rotaFor(WORLDS[0].seed, DAYS[0], movedLastNight(WORLDS[0], DAYS[0]), 'first', (id) => id !== 'mara');
-  expect(zoneOf(alone, 'player')).toBe(ZONE_A);
-  expect(zoneOf(alone, 'mara')).toBeNull();
-  expect(alone.entries.filter((e) => e.zone === ZONE_A)).toHaveLength(1);
 });
 
 test("a dead runner's zone goes to nobody", () => {
@@ -124,8 +122,8 @@ test("a dead runner's zone goes to nobody", () => {
       const r = rotaFor(W.seed, day, movedLastNight(W, day), 'runs', notIvo);
       expect(r.entries.map((e) => e.who)).toEqual(['player', ...NPC_RUNNERS.filter(notIvo)]);
       expect(zoneOf(r, 'ivo')).toBeNull();
-      expect(zonesRun(r)).toHaveLength(4);
-      expect(r.unrun).toHaveLength(2);
+      expect(zonesRun(r)).toHaveLength(3);
+      expect(r.unrun).toHaveLength(3);
       expectWellFormed(r);
     }
   }
@@ -164,8 +162,8 @@ test('the runners take the zones nearest their gates', () => {
       for (const player of players) {
         for (const alive of CREWS) {
           const r = rotaFor(W.seed, day, movedLastNight(W, day), player, alive);
-          // The crew the matching placed: every NPC runner but Mara at the player's side on a first day.
-          const crew = npcEntries(r).filter((e) => !(player === 'first' && e.who === 'mara'));
+          // The crew the matching placed: every NPC runner (none is at the player's side on a first day now).
+          const crew = npcEntries(r);
           const total = (zones: readonly number[]) => crew.reduce((s, e, i) => s + zoneGap(gateZone(e.who), zones[i]), 0);
           const best = Math.min(...permutations(crew.map((e) => e.zone)).map(total));
           expect(total(crew.map((e) => e.zone))).toBe(best);

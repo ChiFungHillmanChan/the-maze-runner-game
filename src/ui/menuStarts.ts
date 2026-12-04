@@ -1,9 +1,10 @@
 import type { PlayerBody, SaveData } from '../core/save';
 import { pickForNew, pickForSave, type PickDeps } from './startPick';
 
-// The menus' run starts, from the click to startRun: the graphics card first where it is due, the start pick, the body
-// kept on a Continue's slot, then the run, in enterRun's gesture. main.ts wires them to the title and the end screen;
-// here they are pure, so Node can check the body picked is the one the run is built with.
+// The menus' run starts, from the click to startRun: the graphics card where it is due, the start pick, the body kept
+// on a Continue's slot, then the run, in enterRun's gesture. A New Game goes straight on to the opening: there is no
+// chapter pick and no name (beta spec §2, §10.3). main.ts wires them to the title and the end screen; here they are pure, so Node can check the body picked is
+// the one the run is built with.
 
 /** What the starts need from main.ts. */
 export interface MenuStartDeps {
@@ -29,8 +30,6 @@ export interface MenuStarts {
   newGame(slot: number, seedText: string): void;
   /** The title's Continue of `slot`. */
   continueGame(slot: number): void;
-  /** The end screen's New Game, in the won run's `slot`: the pick asks again, with no card before it. */
-  again(slot: number, seedText: string): void;
 }
 
 export function menuStarts(d: MenuStartDeps): MenuStarts {
@@ -44,6 +43,5 @@ export function menuStarts(d: MenuStartDeps): MenuStarts {
         if (save) pickForSave(d.pick, save, (body) => d.keepBody(slot, save, body), (next) => d.enterRun(() => d.startRun(slot, next.seed, next)));
         else d.lost();
       }),
-    again: fresh,
   };
 }

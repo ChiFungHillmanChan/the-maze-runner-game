@@ -3,10 +3,11 @@ import { F, mission } from '../../story/ids';
 import type { Cond, Effect, Script } from '../talk';
 
 // Kit, the lookout (spec §6.2): sharp eyes. She watches the gates from the bell tower, rings the dusk bell, and tells
-// you of the runners' homecoming: her evening has two lines, on Ivo's grin at the gate while Ivo lives and comes in.
-// On the evenings he is out there (found, the rescue not over) and the evening he is left or lost, and the one after,
-// her count is one short; on the evening he is brought home hurt, and once the flag dead.ivo is set (Phase 3's debug
-// kill, or his death left or lost), she says the other evening's two lines, which name nobody. In Act 3 her first
+// you of the wayfinders' homecoming: her evening has two lines, on Ivo's grin at the gate while Ivo lives and comes in.
+// On the evenings he is out there (found, the rescue not over, and the evening he is left) her count is one short. Left
+// or lost he is never dead (spec 7.1): he is found hurt at his gate at dawn, and on the evenings he lies at Juno's she
+// counts him in at her door. On the evening he is brought home, and once he is hurt (`ivo.hurt`), she says the other
+// evening's two lines, which name nobody. In Act 3 her first
 // talk is her tip (spec §7 beat 9): the three who meet, and how to hear them (spec §6.3's places; never what they hide);
 // it sets `kit.tip`, which starts the overhearing. Nothing she says before it names them. The common set, plus those.
 // Her story starts with the count she says out loud as everyone comes in, and goes on through who the extra was, what
@@ -23,6 +24,8 @@ const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal'
 const story = { text: 'Why do you say the count out loud when they come in?', when: { notFlag: 'story.kit.1' }, next: 'count' };
 /** The days just after the rescue ended this way: its mission done within five days, in whatever act that is. */
 const rescued = (outcome: 'home' | 'lost' | 'left'): Cond => ({ rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
+/** The one day Ivo lies at Juno's after a rescue that ended this way: the day after it, and no other (beats/maptube stands him there only then). */
+const abed = (outcome: 'lost' | 'left'): Cond => ({ ...rescued(outcome), since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } });
 
 export const KIT: Script = {
   npc: 'kit',
@@ -39,12 +42,15 @@ export const KIT: Script = {
       when: { trust: [2, 3], rescue: ['home', 'lost', 'left'], flag: 'story.kit.3', notFlag: 'story.kit.4', since: { flag: 'story.kit.3', days: 2 } },
       node: 'storyNight',
     },
-    // Dusk: Ivo early at his gate, before anyone is missing, and again from the day after he is home.
-    { when: { phase: ['dusk'], noFlags: [F.found, 'dead.ivo'] }, node: 'late' },
-    { when: { phase: ['dusk'], flag: F.home, notFlag: 'dead.ivo', since: { flag: mission('rescue'), days: 1 } }, node: 'late' },
-    // One short: while he is out there, and on the evening he is left or lost, and the next.
+    // Dusk: the one who came in early at the east gate (a gap since the beta cut them), before anyone is missing, and again
+    // from the day after Ivo is home.
+    { when: { phase: ['dusk'], noFlags: [F.found, F.hurt] }, node: 'late' },
+    { when: { phase: ['dusk'], flag: F.home, notFlag: F.hurt, since: { flag: mission('rescue'), days: 1 } }, node: 'late' },
+    // One short: while he is out there, and on the evening he is left.
     { when: { phase: ['dusk'], flag: F.found, notFlag: mission('rescue') }, node: 'short' },
-    { when: { phase: ['dusk'], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 1 } }, node: 'short' },
+    { when: { phase: ['dusk'], rescue: ['left'], within: { flag: mission('rescue'), days: 0 } }, node: 'short' },
+    // Found hurt at dawn: the evenings he lies at Juno's, the count comes out right, at her door.
+    { when: { phase: ['dusk'], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 1 } }, node: 'healer' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -54,8 +60,8 @@ export const KIT: Script = {
   nodes: {
     intro: {
       lines: [
-        'I saw you climb out of the cage. You looked up at the sky first. Most people look at the walls.',
-        "I'm Kit. I keep watch from the tower: the gates, the runners, the light. I ring the bell at dusk.",
+        'I saw you come out of your door the first day. You looked up at the sky first. Most people look at the walls.',
+        "I'm Kit. I keep watch from the tower: the gates, the walls, the light. I ring the bell at dusk.",
       ],
       replies: [
         { text: 'What do you watch for?', next: 'watch', effects: met },
@@ -121,21 +127,20 @@ export const KIT: Script = {
         { text: 'You looked at me first. I noticed.', next: 'end', effects: greeted },
       ],
     },
-    // The runners home (her special, ruling C11: a hook for now): all of them are back through their gates together, well
-    // before the bell, and Ivo is the one who grins at it. Said while he lives.
+    // Dusk while nobody is out there (every dusk of the beta): somebody used to come in early at the east gate and grin at
+    // the bell. They were cut (beta §7.6), so she cannot say who: a gap at the gate, never a name (§8.5).
     late: {
       lines: [
-        'Ivo again. Back at the east gate hours before the bell, grinning, like he had beaten the walls at their own game.',
-        "He's early until the day he isn't. I shout it down to him every time. He just waves up at the tower.",
+        "Somebody used to come in at the east gate hours before the bell, grinning, as if they'd beaten the walls at their own game.",
+        "I still look there first. I couldn't tell you who it was. I only know the east gate looks wrong without them.",
       ],
       replies: [
-        { text: "He's lucky you're watching.", next: 'end' },
-        { text: 'Does he ever listen?', next: 'end' },
+        { text: "Maybe they'll come back.", next: 'end' },
+        { text: "You'll remember.", next: 'end' },
         meal,
       ],
     },
-    // The other dusk, once Ivo is gone from the list: nobody is named.
-    // One short at dusk: names nobody, and holds whether he is out there, left or lost.
+    // One short at dusk: names nobody, and holds whether he is out there pinned, in the cache, or left.
     short: {
       lines: [
         "Bell's rung, and the count comes out one short. I've said it three times. It doesn't change.",
@@ -147,6 +152,19 @@ export const KIT: Script = {
         meal,
       ],
     },
+    // Ivo at Juno's, hurt: counted in at her door.
+    healer: {
+      lines: [
+        "Bell's rung, and the count comes out right tonight, if you count Juno's back room. I do.",
+        "Ivo shouted his own name from in there. Juno told him to hush. He didn't.",
+      ],
+      replies: [
+        { text: 'He sounds like himself.', next: 'end' },
+        { text: "Come down and eat, Kit.", next: 'end' },
+        meal,
+      ],
+    },
+    // The other dusk: nobody is named.
     evening: {
       lines: [
         "Bell's rung. This is the part of the day I like best.",
@@ -259,7 +277,7 @@ export const KIT: Script = {
         { text: 'Somebody should watch you for a change.', next: 'end', effects: step(3) },
       ],
     },
-    // Step 4: the night Ivo did not come in, after the rescue (all three endings: it names no outcome).
+    // Step 4: the night Ivo did not come in, after the rescue (all three endings: it names no outcome, and nobody dies).
     storyNight: {
       lines: [
         'You know which night I mean.',
@@ -278,13 +296,13 @@ export const KIT: Script = {
     // before the rescue.
     { text: "He came home. I say his name at dusk with the rest again, and for once the count doesn't feel like a held breath.", when: rescued('home') },
     { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: rescued('home') },
-    { text: "You found him out there. I watched the gate all that night and hoped. I'll remember that you went.", when: rescued('lost') },
-    { text: "I still say his name with the rest. Out loud, at dusk. You can hear it from under the tower.", when: rescued('lost') },
+    { text: "I shout Ivo's name down at Juno's door at dusk now, with the rest. He shouts it back. Badly.", when: abed('lost') },
+    { text: "You found him out there. I watched the gate all that night and hoped, and at first light there he was. I'll remember that you went.", when: rescued('lost') },
     { text: "You came in without him. I saw it from the tower. I haven't said a word about it, and I'm not going to yet.", when: rescued('left') },
-    { text: "I still say his name with the rest, you know. Out loud. Stand under the tower and you'll hear.", when: rescued('left') },
+    { text: "His leg will mend, Juno says. I say his name at dusk with the rest all the same, louder. Stand under the tower and you'll hear.", when: rescued('left') },
     // The acts.
     { text: "The gates are the easy part. It's what's between the gate and the bell that I watch.", when: { act: [2] } },
-    { text: "A runner is a long way from the tower. I keep my eye on the gate you went out of until you're back.", when: { act: [2] } },
+    { text: "A wayfinder is a long way from the tower. I keep my eye on the gate you went out of until you're back.", when: { act: [2] } },
     { text: "Anything you hear out by the forest edge, tell me. Anything. I can't hear a thing from the tower.", when: { act: [3] } },
     { text: "Keep low out there. I can see you from the tower, and so could they.", when: { act: [3] } },
     { text: "Everyone comes in quicker at dusk now. Closer together. I like it, and I don't.", when: { act: [4] } },

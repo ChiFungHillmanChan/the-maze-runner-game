@@ -93,6 +93,11 @@ const CLEAR_FROM = 30;
 const DUSKY_BELOW = 8;
 const CLEAR = { turbidity: 4, rayleigh: 1.3, mieCoefficient: 0.004, mieDirectionalG: 0.8 } as const;
 const DUSKY = { turbidity: 9, rayleigh: 3, mieCoefficient: 0.008, mieDirectionalG: 0.9 } as const;
+/**
+ * Sunset's held sun (render/sky heldSunset, beta 15c): clear air, so its disc reads on the horizon with a tight glow
+ * and the low sky goes red, where the dusky numbers' halo filled half the frame (and High's bloom the rest).
+ */
+export const HELD_AIR = { turbidity: 2.5, rayleigh: 2.6, mieCoefficient: 0.0015, mieDirectionalG: 0.97 } as const;
 /** The day's sun crosses 140° of its arc in CONFIG.DAY s: about 246 s a radian. The clouds drift at that pace. */
 export const CLOUD_SECONDS_PER_RADIAN = 246;
 /** The day sky at three's Sky's brightness times this. */
@@ -127,10 +132,11 @@ export function skyParams(sky: Sky, out: SkyParams): SkyParams {
   const len = Math.hypot(x, y, z);
   const up = len > 0 ? Math.asin(Math.min(1, Math.max(-1, y / len))) / DEG : 0;
   const u = clamp01((up - DUSKY_BELOW) / (CLEAR_FROM - DUSKY_BELOW));
-  out.turbidity = mix(DUSKY.turbidity, CLEAR.turbidity, u);
-  out.rayleigh = mix(DUSKY.rayleigh, CLEAR.rayleigh, u);
-  out.mieCoefficient = mix(DUSKY.mieCoefficient, CLEAR.mieCoefficient, u);
-  out.mieDirectionalG = mix(DUSKY.mieDirectionalG, CLEAR.mieDirectionalG, u);
+  const air = sky.heldSun === true ? null : u;
+  out.turbidity = air === null ? HELD_AIR.turbidity : mix(DUSKY.turbidity, CLEAR.turbidity, air);
+  out.rayleigh = air === null ? HELD_AIR.rayleigh : mix(DUSKY.rayleigh, CLEAR.rayleigh, air);
+  out.mieCoefficient = air === null ? HELD_AIR.mieCoefficient : mix(DUSKY.mieCoefficient, CLEAR.mieCoefficient, air);
+  out.mieDirectionalG = air === null ? HELD_AIR.mieDirectionalG : mix(DUSKY.mieDirectionalG, CLEAR.mieDirectionalG, air);
   const night = clamp01(sky.night);
   out.scale = DAY_SCALE * (1 - night);
   // 0 where the light rises (+x), π where it sets: the angle along its arc, whatever the arc's tilt.

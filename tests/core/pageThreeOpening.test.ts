@@ -11,6 +11,6 @@ test('page 3 opens for a reader who found it in the dark, and keeps its groove w
     expect(hint, `seed ${seed}`).toMatch(/^You found this in the dark/);
     expect(hint, `seed ${seed}`).toMatch(/at night the walls move/i);
     expect(hint, `seed ${seed}`).toMatch(/groove/i);
-    expect(hint, `seed ${seed}`).toMatch(/Another page of mine lies in a second sealed dead end/);
+    expect(hint, `seed ${seed}`).toMatch(/I left another page in here, on another wall of this dead end/); // page 4 shares its vault (beta spec §3)
   }
 });

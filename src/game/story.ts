@@ -1,18 +1,28 @@
 import type { ClockEvent, TimePoint } from '../core/clock';
+import type { NpcId } from '../people/cast';
 import { runnerStatusOn } from '../people/runner';
-import { hasFlag } from '../people/state';
+import { hasFlag, type PeopleState } from '../people/state';
 import { createBeyond } from '../render/beyond';
+import { hasEnding, type EndingsBook } from '../story/book';
+import { BOOK_IDS } from '../story/ids';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
+import { haulTarget } from '../story/beats/truck';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
-import { mission, type SceneId } from '../story/ids';
-import { actFor, completeMission, missionRows, openMissions } from '../story/missions';
-import { suggestName } from '../story/names';
+import { TWENTY_FIRST, TWENTY_FIRST_LOOK } from '../story/husks';
+import { mission, personCard, type PinId, type SceneId } from '../story/ids';
+import { missionBoard, missionsTab, pinnedCard, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
+import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
+import { cardPerson, peopleCardsMemo } from '../story/peopleCards';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
+import { personTarget, targetSlot } from '../story/targets';
 import { offerTest } from '../story/testHooks';
+import { HAUL_CARD } from '../story/truck';
+import { warningCards } from '../story/warnings';
+import { EndingMovies } from './endingMovies';
 import { storyAnchors, type Interaction, type UseAnchor } from './interact';
 import { buildCtx, runCue, type StoryParts } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
@@ -22,10 +32,42 @@ import type { RunSystem, StepFrame } from './system';
 // talks read, carries out their cues, stages the people their roles name (story/director) and gives the UI the story's
 // lines and missions. A dawn runs the beats at once, so the dawn's save holds what it did. Phase 3's runner test and
 // days are heard through their hooks, set once here. It draws the story's props and owns the slope beyond the exit door,
-// and opens the name entry when it is asked for and nothing is in its way (Task 34).
+// and opens the box's keypad when a beat asks (the old name entry is retired: the terminal names you). It owns the endings' movies
+// (stage 10, EndingMovies): Game holds an ending back on them, and they hear each scene end here.
 
 /** The state of the ending's `beyond` prop (scenes/act34) that shows the slope beyond the exit door. */
 export const BEYOND_SHOWN = 'on';
+
+/** Which endings `book` holds, as bits: all the board reads of the book (hasEnding). */
+function endingsIn(book: EndingsBook): number {
+  let bits = 0;
+  BOOK_IDS.forEach((id, k) => {
+    if (hasEnding(book, id)) bits |= 1 << k;
+  });
+  return bits;
+}
+
+/** The people's cards while nobody will talk (StorySystem.quiet): none. */
+const NO_CARDS: readonly MissionCard[] = [];
+
+/** The step's board, Missions tab and overheard lines (StoryView), with what they were built from (StorySystem.views). */
+interface StepViews {
+  board: MissionBoardView;
+  missions: MissionsTabView;
+  overheard: readonly string[];
+  /** Whom the pinned card sends you to, when it is a person's card (cardPerson): the bowl's is whoever it is for now. */
+  pinNpc: NpcId | null;
+  /** The people's cards' list: a new one when the flags (walked a few times a second), the day, trust or anything else they read changed. */
+  cards: readonly MissionCard[];
+  pin: PinId | null;
+  outRow: number;
+  /** The player's name, which the kept password is made of. */
+  name: string | null;
+  /** Whether nobody would talk (StorySystem.quiet): the people's cards are left off then. */
+  quiet: boolean;
+  /** endingsIn the book. */
+  endings: number;
+}
 
 /**
  * When, in the trap's burn (huskBurns), the Husk it takes is hidden (P4-X36): under the scene's first flash, the blaze,
@@ -44,6 +86,9 @@ export function mergeProps(beats: readonly PropView[], scene: readonly PropView[
   return [...beats.filter((p) => !named.has(p.id)), ...scene];
 }
 
+/** The opening's marks a save can hold: Found seen (its mission), and the arrival done. */
+const openingSeen = (p: PeopleState): number => Number(hasFlag(p, mission('trailer'))) + Number(hasFlag(p, mission('arrival')));
+
 export class StorySystem implements RunSystem {
   private readonly director = new Director();
   /** What the run raised since the last step (slams, test events, uses, signals, scenes done, the name): the next batch. */
@@ -56,8 +101,12 @@ export class StorySystem implements RunSystem {
    * `at` (burnHideAt) or its end, whichever comes first, and until it is over; null with none.
    */
   private burning: { id: number; started: boolean; at: number; hidden: boolean } | null = null;
-  /** The New Game's start save already holds the arrival (P4-PF12), or the run started past it. */
-  private arrivalSaved: boolean;
+  /**
+   * How much of the opening the New Game's start save already holds (P4-PF12), or the run started with: Found seen,
+   * and the arrival done. Each is written as it happens, since Rook's first talk can be left with nothing told, and a
+   * death on day 1 then reloads a save that must know Found was seen.
+   */
+  private openingSaved: number;
   /** The grass slope and dawn sky beyond the exit door (render/beyond), in the scene from the start and hidden until the ending. */
   private readonly beyond: ReturnType<typeof createBeyond>;
   /**
@@ -66,10 +115,19 @@ export class StorySystem implements RunSystem {
    * beam, Task 35) would blink out for a frame.
    */
   private sceneLast: readonly PropView[] = [];
-  /** The name entry a beat asked for (its suggestion), waiting while a scene or a talk is up (P4-X17); null with none. */
-  private nameAsked: string | null = null;
-  /** An old save that passed the test unnamed is owed one name entry, at the first safe moment (P4-X17). */
-  private nameOwed: boolean;
+  /**
+   * The twenty-first was stood by the last draw's props. Its sink is sent once, the draw it goes: the exit's twenty
+   * (NightFlow.standAll, stage 6) stand Sol's Husk under the same id, and a sink sent every draw would take it down.
+   */
+  private stood21 = false;
+  /** The endings' movies (stage 10): an ending reached for the first time waits on its movie, which plays as any scene does. */
+  readonly movies: EndingMovies;
+  /** The people's view-only cards for the board (SP-6), made again only when what they read changes. */
+  private readonly peopleCards = peopleCardsMemo();
+  /** Where a pinned person's card leads (StoryView.pinAt): one target, written afresh each step. */
+  private readonly pinSlot = targetSlot();
+  /** The step's views as last built (views): null before the first step. */
+  private built: StepViews | null = null;
 
   /**
    * `story` is the run's live story block (Game.story). The beats are made for this run alone (makeBeats), since some keep
@@ -77,6 +135,9 @@ export class StorySystem implements RunSystem {
    */
   constructor(private readonly p: StoryParts, readonly story: StorySave, private readonly beats: readonly Beat[] = makeBeats()) {
     const { runnerSys, people, cutscene } = p;
+    // An ending's movie goes ahead of any scene waiting: the ending is reached now, and ending 6's black is handed to
+    // its movie alone (Game.afterLastBullet).
+    this.movies = new EndingMovies((c) => cutscene.play(c, true), () => p.book(), (n) => p.movieSeen?.(n));
     runnerSys.onSlam = (inBase) => this.queue({ kind: 'slam', inBase });
     runnerSys.onTestResult = (e) => this.queue({ kind: 'test', e });
     runnerSys.canOfferTest = () => offerTest(people.state.story.flags);
@@ -88,6 +149,8 @@ export class StorySystem implements RunSystem {
       for (const signal of signals) this.queue({ kind: 'signal', signal, npc });
     };
     people.storyName = () => this.story.name;
+    // The stolen-gun line is retired (beta stage 01): people.gunOut keeps its default, never out.
+    people.onTalkClosed = (npc, story) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting(), story });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;
@@ -95,6 +158,7 @@ export class StorySystem implements RunSystem {
       this.hideBurnt(false);
     };
     cutscene.onDone = (id, skipped, ended) => {
+      this.movies.done(id); // an ending's movie is over: the ending goes on (its black), before the beats hear of it
       if (id === 'huskBurns') this.hideBurnt(true); // skipped before the flash: gone with the scene, not seen in the spent trap
       this.queue({ kind: 'sceneDone', id, skipped });
       this.sceneEnded(ended);
@@ -109,8 +173,7 @@ export class StorySystem implements RunSystem {
     });
     this.beyond = createBeyond(p.world.exit);
     p.kit.scene.add(this.beyond.group);
-    this.arrivalSaved = hasFlag(people.state, mission('arrival'));
-    this.nameOwed = story.name === null && hasFlag(people.state, mission('test'));
+    this.openingSaved = openingSeen(people.state);
     this.setAct();
   }
 
@@ -120,7 +183,7 @@ export class StorySystem implements RunSystem {
   }
 
   /**
-   * Whether the run opens on a scene the beats are about to cue (Beat.opensOnScene: a New Game's trailer), from the saved
+   * Whether the run opens on a scene the beats are about to cue (Beat.opensOnScene: a New Game's Found), from the saved
    * state alone, so it holds before their first step too: the cutscenes draw black until a scene starts (R15).
    */
   opensOnScene(): boolean {
@@ -130,7 +193,7 @@ export class StorySystem implements RunSystem {
   }
 
   /**
-   * Whether a beat cues a scene as scene `id` ends (Beat.cuesOnEnd: the arrival after the trailer), on the step after:
+   * Whether a beat cues a scene as scene `id` ends (Beat.cuesOnEnd; the opening no longer uses it), on the step after:
    * the cutscenes draw the frames between black (R25).
    */
   cuesOnEnd(id: SceneId): boolean {
@@ -138,7 +201,7 @@ export class StorySystem implements RunSystem {
     return false;
   }
 
-  /** Whether a beat may open a talk as scene `id` ends (Beat.talksOnEnd: Rook's after the arrival), on the step after (R33). */
+  /** Whether a beat may open a talk as scene `id` ends (Beat.talksOnEnd: Rook's after Found), on the step after (R33). */
   talksOnEnd(id: SceneId): boolean {
     for (const b of this.beats) if (b.talksOnEnd?.(id) === true) return true;
     return false;
@@ -164,6 +227,11 @@ export class StorySystem implements RunSystem {
     this.queue({ kind: 'panel', result });
   }
 
+  /** A shot at the exit along `yaw` and `pitch` (the left button under pointer lock, or the touch Fire button), for the next batch. */
+  fire(yaw: number, pitch: number): void {
+    this.queue({ kind: 'fire', yaw, pitch });
+  }
+
   /** The clock's own events, for the next batch. A dawn's work is onDawn's: a sleep, a wake or a jump brings no events. */
   onClock(e: ClockEvent): void {
     this.queue({ kind: 'clock', e });
@@ -183,9 +251,12 @@ export class StorySystem implements RunSystem {
     this.run(f.dt, this.take());
     this.sceneLast = [];
     this.stage(this.p.cutscene.actors(), f.dt);
-    this.askName(this.ctx!);
-    const { flags } = this.p.people.state.story, out = this.out!;
-    this.p.ui.storyView = { hud: out.hud, missions: missionRows(flags, this.ctx!.tp.day), overheard: overheard(flags) };
+    const { board, missions, overheard: heard, pinNpc } = this.views(f.dt);
+    // A pinned person's card (SP-6) leads to the person, while they are about in the Yard; the haul's (SP-7) to its
+    // crates, then the store, and never to Lio, where neither step is done (NG-8).
+    const pinAt = board.pinned === HAUL_CARD ? haulTarget(this.ctx!, this.pinSlot)
+      : pinNpc === null ? null : personTarget(this.ctx!, pinNpc, this.pinSlot);
+    this.p.ui.storyView = { hud: this.out!.hud, board, missions, overheard: heard, pinAt };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
       this.p.night.hideHusk(null);
@@ -194,9 +265,73 @@ export class StorySystem implements RunSystem {
     }
   }
 
-  /** The name entry holds time still while it is open (a talk's pause), and scenes wait for it. */
+  /**
+   * The step's board, Missions tab and overheard lines (the fragments, then the false name's kept password, SL-9),
+   * built again only when something they read changes (GM-11), so a step with nothing changed builds nothing. They
+   * read the flags, the day and trust (Mend fences), which the people's cards read too, so their list is a new one
+   * when any of those changed (peopleCardsMemo); the pin; the nights out in a row (Rest); the player's name (the
+   * password is made of it); whether anyone would talk (quiet); and which endings the book holds, from the step's own
+   * book (buildCtx).
+   *
+   * The memo walks the flags a few times a second, by the step's `dt`, and not every step (NF-8): so what is here is
+   * at most CARDS_EVERY_S behind a flag written by itself. Everything else is read each step, and a change in any of
+   * it (the day, the act, the hands, trust, the stores; the pin, the gun line or the exit night going live, a night
+   * out, the name, the book) has the flags walked in that same step, so no gate is ever late.
+   */
+  private views(dt: number): StepViews {
+    const people = this.p.people.state, day = this.p.clock.timePoint().day;
+    const endings = endingsIn(this.ctx!.book), quiet = this.quiet(), { pin, outRow, name } = this.story, was = this.built;
+    const same = was !== null && was.pin === pin && was.outRow === outRow && was.name === name && was.quiet === quiet && was.endings === endings;
+    const cards = same ? this.peopleCards(people, day, dt) : this.peopleCards(people, day);
+    if (same && was.cards === cards) return was;
+    const { flags } = people.story;
+    const board = this.boardView(null, null);
+    const heard = overheard(flags);
+    const pinNpc = personCard(board.pinned) === null ? null : cardPerson(pinnedCard(board));
+    // The pin as boardView left it: one it took off (its card gone) is no change at the next step.
+    return (this.built = {
+      board, missions: missionsTab(board, flags), overheard: heard, pinNpc, cards, pin: this.story.pin, outRow, name, quiet, endings,
+    });
+  }
+
+  /**
+   * Whether nobody will talk now (NF-5): the stolen gun is out, and everyone keeps away from it and says nothing
+   * (people gunToast, SL-12), or the exit night's stand is live. The people's cards send you to a talk or a small ask,
+   * so the board holds none of them then, and a pin on one falls back as a gone card's does (boardView).
+   */
+  private quiet(): boolean {
+    return this.p.people.gunOut() || this.story.final?.live === true;
+  }
+
+  /**
+   * The player pins mission `id` or a person's card (the board's or the Missions tab's Pin), or takes the pin off with
+   * null: the story block keeps it.
+   */
+  pin(id: PinId | null): void {
+    this.story.pin = id;
+  }
+
+  /**
+   * The mission board now (spec 9.8), from the graph, the endings book and the warnings up, with the Today card's line
+   * and tonight's passed through, and with the people's view-only cards (story/peopleCards, SP-6) after the graph's
+   * requests, none of them while nobody will talk (quiet). Read by hand (the duty board), it has every flag as it is
+   * now: the memo is asked with no step's time. A pin on a mission that is no longer open, or on a person's
+   * card that is gone, is taken off (Decision 14);
+   * one the board's three request cards leave off keeps its pin (SP-1), since the Missions tab still lists it.
+   */
+  boardView(today: string | null, tonight: string | null): MissionBoardView {
+    const people = this.p.people.state, pin = this.story.pin, day = this.p.clock.timePoint().day;
+    const board = missionBoard({
+      flags: people.story.flags, day, book: this.p.book(), warnings: warningCards({ outRow: this.story.outRow, people }),
+      people: this.quiet() ? NO_CARDS : this.peopleCards(people, day), pin, today, tonight,
+    });
+    if (pin !== null && board.pinned !== pin) this.story.pin = null;
+    return board;
+  }
+
+  /** The box's keypad holds time still while it is open (a talk's pause), and scenes wait for it. */
   holding(): boolean {
-    return this.p.names.isOpen;
+    return this.p.keypad?.isOpen ?? false;
   }
 
   /** The beats' props, drawn; while a scene plays it draws them with its own laid over (setProps). */
@@ -215,7 +350,7 @@ export class StorySystem implements RunSystem {
   nextMission(): string {
     const st = this.p.people.state, day = this.p.clock.timePoint().day;
     const id = openMissions(st.story.flags, day)[0];
-    if (id === undefined || !completeMission(st, id, day)) return 'No mission open today (debug)';
+    if (id === undefined || !completeMission(st, id, day, GRAPH.def(id).outcomes[0])) return 'No mission open today (debug)';
     this.setAct();
     return `Mission done: ${id} (debug)`;
   }
@@ -233,29 +368,29 @@ export class StorySystem implements RunSystem {
 
   /**
    * The story's props drawn (render/storyProps), and the slope beyond the exit door shown once a frame names it (the
-   * ending's `beyond` prop). The run is won out on that grass, so from then on it stays, to the run's last frame.
+   * ending's `beyond` prop). The run is won out on that grass, so from then on it stays, to the run's last frame. The
+   * twenty-first (the `husk21` prop, stage 4) is a Husk figure of the night's, stood where the prop says, or sunk with none.
    */
   private show(props: readonly PropView[]): void {
     this.p.props.apply(props);
     if (props.some((v) => v.id === 'beyond' && v.state === BEYOND_SHOWN)) this.beyond.group.visible = true;
+    const at = props.find((v) => v.id === 'husk21');
+    if (at) this.p.night.stand(TWENTY_FIRST, { x: at.x, z: at.z, yaw: at.yaw }, TWENTY_FIRST_LOOK);
+    else if (this.stood21) this.p.night.stand(TWENTY_FIRST, null);
+    this.stood21 = at !== undefined;
   }
 
   /**
-   * The name entry opens once it is asked for and no scene or talk is up (P4-X17): a beat's ask waits for them, and an
-   * old save that passed the test unnamed is asked once, by day in the base with no panel or fade up. It answers with a
-   * `named` input, which the name beat takes.
+   * The box's keypad, as a beat asks for it (stage 7): it answers with a `keyed` input, the five letters keyed or null
+   * when the player stepped away. With no keypad, or one already open, the answer is null, on the next step.
    */
-  private askName(c: StoryCtx): void {
-    const { names, cutscene, people } = this.p;
-    if (names.isOpen || cutscene.filming() || people.talkingTo !== null) return;
-    if (this.nameAsked === null && this.nameOwed && this.story.name === null && c.tp.phase === 'day' && c.player.inBase && !this.panelUp()) {
-      this.nameAsked = suggestName(c.seed);
+  private openKeypad(): void {
+    const keypad = this.p.keypad;
+    if (!keypad || keypad.isOpen) {
+      this.queue({ kind: 'keyed', code: null });
+      return;
     }
-    const suggestion = this.nameAsked;
-    if (suggestion === null) return;
-    this.nameAsked = null;
-    this.nameOwed = false;
-    names.open(suggestion, (name) => this.queue({ kind: 'named', name }));
+    keypad.open((code) => this.queue({ kind: 'keyed', code }));
   }
 
   /** The burn's Husk is hidden once its scene reaches the flash, or once the scene is `over`: once. */
@@ -290,22 +425,27 @@ export class StorySystem implements RunSystem {
     const out = (this.out = runBeats(this.beats, c, inputs));
     this.setAct();
     this.carryOut(out.cues);
-    if (!this.arrivalSaved && hasFlag(c.people, mission('arrival'))) {
-      this.arrivalSaved = true;
+    const seen = openingSeen(c.people);
+    if (seen > this.openingSaved) {
+      this.openingSaved = seen;
       this.p.rewriteStart();
     }
   }
 
   /**
-   * The cues, in order (runCue). The name entry waits its moment (askName); a page handed over with the story's own toast
+   * The cues, in order (runCue). The box's keypad opens at once (openKeypad); a page handed over with the story's own toast
    * shows that toast alone, the count folded in (Game.takePage); a placing is a jump for the trail; and the Husk a burn's
    * cue names is the one its scene hides.
    */
   private carryOut(cues: readonly StoryCue[]): void {
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i];
-      if (cue.kind === 'nameEntry') {
-        if (!this.p.names.isOpen) this.nameAsked = cue.suggestion;
+      if (cue.kind === 'keypad') {
+        this.openKeypad();
+        continue;
+      }
+      if (cue.kind === 'terminal' || cue.kind === 'console') {
+        this.p.lift?.open(cue.kind, (i) => this.queue(i)); // beta stage 07: answered as `typed` or `takeOver`
         continue;
       }
       const next = cues[i + 1];

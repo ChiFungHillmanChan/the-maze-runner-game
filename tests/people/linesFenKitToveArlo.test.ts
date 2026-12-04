@@ -19,6 +19,8 @@ const ctx = (npc: NpcId, o: Partial<TalkCtx> = {}): TalkCtx => ({
   name: null, rescue: 'none', stores: newPeople().stores, ...o,
 });
 const met = (id: NpcId, day = 1): Record<string, number> => ({ [`met.${id}`]: day });
+/** A newcomer's coming (`came.<id>`) on `day`, which their everyday lines wait on; nothing for anyone else. */
+const came = (id: NpcId, day = 1): Record<string, number> => (npcDef(id).arrivesOn === undefined ? {} : { [`came.${id}`]: day });
 /** The missions done up to and including `id`, each on `day`. */
 const doneTo = (id: MissionId, day: number): Record<string, number> =>
   Object.fromEntries(MISSION_IDS.slice(0, MISSION_IDS.indexOf(id) + 1).map((m) => [mission(m), day]));
@@ -39,12 +41,12 @@ describe('every script passes checkScript', () => {
 });
 
 describe('each TALK_SETS entry is offered under its beat\'s context', () => {
-  test("Kit's tip is offered in Act 3 and 4, at every trust, phase and hour, with Ivo alive or not", () => {
+  test("Kit's tip is offered in Act 3 and 4, at every trust, phase and hour, with Ivo hurt or not", () => {
     expect(TALK_SETS.kit).toEqual([F.tip]);
     for (const act of [3, 4]) {
       for (const trust of [0, 30, 60, 90]) {
         for (const phase of ['day', 'dusk'] as const) {
-          for (const flags of [{}, { 'dead.ivo': 10 }, { name: 6, 'kit.greeted': 6 }] as Record<string, number>[]) {
+          for (const flags of [{}, { 'ivo.hurt': 10 }, { name: 6, 'kit.greeted': 6 }] as Record<string, number>[]) {
             const c = ctx('kit', { act, trust, phase, day: 24, flags: { ...met('kit'), ...flags } });
             expect(offers(SCRIPTS.kit, c, { flag: F.tip }), `act ${act}, trust ${trust}, ${phase}, ${JSON.stringify(flags)}`).not.toBeNull();
           }
@@ -212,14 +214,14 @@ describe('the greeting by name', () => {
 describe('act lines and the rescue', () => {
   /** The line a talk leads with at a trust node, on `day`, in `act`, after `rescue`. */
   const lead = (id: NpcId, act: number, rescue: TalkCtx['rescue'], day = 41, more: Record<string, number> = {}): string =>
-    talkOf(SCRIPTS[id], { day, act, rescue, trust: 40, flags: { ...met(id, 1), ...(id === 'kit' ? { [F.tip]: 30 } : {}), ...more } }).lines[0];
+    talkOf(SCRIPTS[id], { day, act, rescue, trust: 40, flags: { ...met(id, 1), ...came(id, 1), ...(id === 'kit' ? { [F.tip]: 30 } : {}), ...more } }).lines[0];
 
   /**
    * A game in each act after the first, on day 41, as actFor reads it: the rescue not yet done (Act 2), the rescue
-   * ended `outcome` on day 20 (Act 3), and the way out found (Act 4). Never Act 3 without an outcome: no game has one.
+   * ended `outcome` on day 20 (Act 3), and the way out found and the box opened (Act 4). Never Act 3 without an outcome: no game has one.
    */
   const actState = (act: 2 | 3 | 4, outcome: 'home' | 'lost' | 'left'): { flags: Record<string, number>; rescue: TalkCtx['rescue'] } => {
-    const flags = act === 2 ? doneTo('firstrun', 7) : { ...doneTo('firstrun', 7), ...doneTo(act === 3 ? 'forecast' : 'exit', 20) };
+    const flags = act === 2 ? doneTo('firstrun', 7) : { ...doneTo('firstrun', 7), ...doneTo(act === 3 ? 'rescue' : 'box', 20) };
     expect(actFor(flags, 41, true), `act ${act}`).toBe(act);
     return { flags, rescue: act === 2 ? 'none' : outcome };
   };
@@ -269,28 +271,35 @@ describe('act lines and the rescue', () => {
     const out: { day: number; act: number; line: string }[] = [];
     for (let day = Math.max(7, arrives); day <= 60; day++) {
       const ended = day >= rescueDay;
-      const story = { ...doneTo('firstrun', 7), ...(ended ? { [mission('rescue')]: rescueDay, [mission('forecast')]: rescueDay } : {}) };
+      const story = { ...doneTo('firstrun', 7), ...(ended ? { [mission('rescue')]: rescueDay } : {}) };
       const act = actFor(story, day, true);
-      const flags = { ...met(id, arrives), ...story, ...(id === 'kit' && act >= 3 ? { [F.tip]: Math.max(20, rescueDay) } : {}) };
+      const flags = { ...met(id, arrives), ...came(id, arrives), ...story, ...(id === 'kit' && act >= 3 ? { [F.tip]: Math.max(20, rescueDay) } : {}) };
       out.push({ day, act, line: talkOf(SCRIPTS[id], { day, act, rescue: ended ? outcome : 'none', trust: 40, flags }).lines[0] });
     }
     return out;
   };
   /** The days a rescue can end on in these games: early in its window, just before the whisperers' act, mid Act 3, after Arlo comes up. */
   const RESCUE_DAYS = [15, 19, 25, 36];
+  /** A line for the one day Ivo lies at Juno's (UI-7): the day after the rescue's mission day, and no other. */
+  const isBedDay = (w: Cond | undefined): boolean =>
+    w?.since?.flag === mission('rescue') && w.since.days === 1 && w.within?.flag === mission('rescue') && w.within.days === 1;
 
   test('the reactions to the rescue are heard in the days after it ends, in whatever act that is, and then give way', () => {
     for (const id of GROUP) {
       const arrives = npcDef(id).arrivesOn ?? 1;
       for (const outcome of ['home', 'lost', 'left'] as const) {
-        const reactions = SCRIPTS[id].everyday.filter((l) => l.when?.rescue?.includes(outcome)).map((l) => l.text);
+        const all = SCRIPTS[id].everyday.filter((l) => l.when?.rescue?.includes(outcome));
+        const reactions = all.map((l) => l.text);
         expect(reactions.length, `${id}: ${outcome}`).toBeGreaterThan(0);
         for (const rescueDay of RESCUE_DAYS) {
           const days = playthrough(id, outcome, rescueDay);
           // Every reaction is heard, in the days after the end, or after the person comes up if that is later.
           const from = Math.max(rescueDay, arrives);
-          for (const text of reactions) {
-            expect(days.some((d) => d.line === text && d.day >= rescueDay), `${id}, ${outcome} on day ${rescueDay}: ${text}`).toBe(true);
+          for (const l of all) {
+            const heardOn = days.filter((d) => d.line === l.text).map((d) => d.day);
+            // A line that has Ivo in bed at Juno's is the day's on the one day he lies there, if the person has come by then (UI-7).
+            if (isBedDay(l.when)) expect(heardOn, `${id}, ${outcome} on day ${rescueDay}: ${l.text}`).toEqual(arrives <= rescueDay + 1 ? [rescueDay + 1] : []);
+            else expect(heardOn.some((d) => d >= rescueDay), `${id}, ${outcome} on day ${rescueDay}: ${l.text}`).toBe(true);
           }
           // And only then: none is heard more than five days on.
           for (const d of days) if (reactions.includes(d.line)) expect(d.day - from, `${id}, ${outcome} on day ${rescueDay}: day ${d.day}`).toBeLessThanOrEqual(5);
@@ -329,7 +338,7 @@ describe('act lines and the rescue', () => {
         for (let rescueDay = Math.max(15, arrives); rescueDay <= 45 && !heard; rescueDay++) {
           for (let day = rescueDay; day <= 60 && !heard; day++) {
             const act = actFor({ 'm.rescue': rescueDay }, day, true);
-            const flags = { ...met(id, arrives), [mission('rescue')]: rescueDay, ...(id === 'kit' ? { [F.tip]: 20 } : {}) };
+            const flags = { ...met(id, arrives), ...came(id, arrives), [mission('rescue')]: rescueDay, ...(id === 'kit' ? { [F.tip]: 20 } : {}) };
             heard = reactions.has(talkOf(s, { day, act, rescue: outcome, trust: 40, flags }).lines[0]);
           }
         }
@@ -338,14 +347,15 @@ describe('act lines and the rescue', () => {
     }
   });
 
-  test('each reaction is gated by the days since the rescue ended, or by the days since an arrival came up: never by the act alone', () => {
+  test('each reaction is gated by the days since the rescue ended, or by the days since a newcomer came: never by the act alone', () => {
     for (const id of GROUP) {
       const arrives = npcDef(id).arrivesOn;
       for (const l of SCRIPTS[id].everyday.filter((x) => x.when?.rescue)) {
         const w = l.when!;
         expect(w.act, `${id}: ${l.text}`).toBeUndefined();
-        const bySince = w.within?.flag === mission('rescue') && w.within.days === 5;
-        const byArrival = arrives !== undefined && w.days?.[0] === arrives && w.days[1] - arrives <= 5;
+        expect(w.days, `${id}: ${l.text}`).toBeUndefined();
+        const bySince = (w.within?.flag === mission('rescue') && w.within.days === 5) || isBedDay(w);
+        const byArrival = arrives !== undefined && w.flag === `came.${id}` && w.within?.flag === `came.${id}` && w.within.days <= 5;
         expect(bySince || byArrival, `${id}: ${l.text}`).toBe(true);
       }
     }
@@ -357,25 +367,28 @@ describe('act lines and the rescue', () => {
     expect(tip).toMatch(/middle of the day/i);
   });
 
-  test('nobody who is dead is spoken of as alive, and nobody who is home as gone', () => {
+  test('nobody hurt is spoken of as dead (spec 7.1), and nobody who is home as gone', () => {
     for (const id of ['fen', 'kit', 'tove', 'arlo'] as const) {
       const s = SCRIPTS[id];
       for (const l of s.everyday) {
         const r = l.when?.rescue;
         if (!r) continue;
-        if (r.every((o) => o === 'lost' || o === 'left')) expect(l.text, `${id}: ${l.text}`).not.toMatch(/\bhe(?:'s| is) (back|home|safe)\b|came (home|in) (with|safe)\b/i);
+        if (r.every((o) => o === 'lost' || o === 'left')) {
+          expect(l.text, `${id}: ${l.text}`).not.toMatch(/\b(dead|died|dies|death|buried|grave|killed|mourn\w*)\b|\b(he's|he is|ivo's|ivo is) gone\b/i);
+          expect(l.text, `${id}: ${l.text}`).not.toMatch(/\bhe(?:'s| is) (back|safe)\b|came (home|in) (with|safe)\b/i);
+        }
         if (r.every((o) => o === 'home')) expect(l.text, `${id}: ${l.text}`).not.toMatch(/\bis gone\b|\bwe lost\b|\bdied\b|\bdead\b/i);
       }
     }
   });
 
-  test('Kit stops telling of Ivo at dusk once he is dead, and the rescue lines never name a death before it', () => {
+  test('Kit stops telling of Ivo early at his gate once he is hurt, and the rescue lines wait for the rescue to end', () => {
     const kit = SCRIPTS.kit;
     for (const l of kit.everyday.filter((x) => x.when?.rescue && x.when.rescue.some((o) => o !== 'none'))) {
       // A reaction waits for the rescue's end: its mission's day, a few days back at most (it once waited on the act).
-      expect(l.when!.within, 'a reaction waits for the rescue to end').toEqual({ flag: mission('rescue'), days: 5 });
+      expect(l.when!.within, 'a reaction waits for the rescue to end').toEqual({ flag: mission('rescue'), days: isBedDay(l.when) ? 1 : 5 });
     }
-    expect(talkOf(kit, { phase: 'dusk', act: 2, flags: { ...met('kit'), 'dead.ivo': 20 } }).lines.join(' ')).not.toMatch(/\bIvo\b/);
+    expect(talkOf(kit, { phase: 'dusk', act: 2, flags: { ...met('kit'), 'ivo.hurt': 20 } }).lines.join(' ')).not.toMatch(/\bIvo\b/);
   });
 
   test('the whisperers are named by Kit alone, and only from the tip on', () => {
@@ -443,42 +456,54 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
   /** Ivo counted in: early at his gate, or everyone where they ought to be. */
   const IVO_IN = /Ivo again|Back at the east gate|every one of you where you ought to be/i;
 
-  test("Kit's dusk never counts Ivo in on an evening he is out there, or on the evening he was left or lost", () => {
-    // Before anyone is missing, Ivo is early at his gate.
-    expect(dusk()).toMatch(/Ivo again/);
+  test("Kit's dusk never counts Ivo in at his gate on an evening he is out there, and counts him at Juno's once he is found hurt", () => {
+    // Before anyone is missing, she looks first at the east gate for the one who came in early, and cannot say who
+    // (beta §7.6: the cut are a gap, never a name).
+    expect(dusk()).toMatch(/east gate looks wrong without them/);
+    expect(dusk()).not.toMatch(/\bIvo\b/);
     // Found, and the rescue not over (pinned, in the cache, or waiting there free): he is out at dusk, and she counts one short.
     for (const day of [16, 17, 18]) {
       const said = dusk({ day, flags: { [F.found]: 16 } });
       expect(said, `day ${day}`).not.toMatch(IVO_IN);
       expect(said, `day ${day}`).toMatch(/one short/i);
     }
-    // The evening he was left, and the evening after a loss in the night (and the one after each): one short as well.
-    for (const rescue of ['left', 'lost'] as const) {
-      for (const ago of [0, 1]) {
-        const flags = { [F.found]: 16, [rescue === 'left' ? F.left : F.lost]: 16, [mission('rescue')]: 16, 'dead.ivo': 16 };
-        const said = dusk({ day: 16 + ago, rescue, flags });
-        expect(said, `${rescue}, ${ago} days on`).not.toMatch(IVO_IN);
-        expect(said, `${rescue}, ${ago} days on`).toMatch(/one short/i);
-      }
+    // The evening he was left: one short as well, since he is out there till dawn.
+    const left = { [F.found]: 16, [F.left]: 16, [mission('rescue')]: 16, [F.hurt]: 16 };
+    expect(dusk({ day: 16, rescue: 'left', flags: left })).not.toMatch(IVO_IN);
+    expect(dusk({ day: 16, rescue: 'left', flags: left })).toMatch(/one short/i);
+    // Found hurt at his gate at dawn (spec 7.1): the evening after he was left, and the evening of a loss in the night and
+    // the one after, he is at Juno's, and she counts him in at her door. Never at his gate, never one short.
+    const lost = { [F.found]: 15, [F.helped]: 16, [F.lost]: 16, [mission('rescue')]: 16, [F.hurt]: 15 };
+    for (const [rescue, flags, day] of [['left', left, 17], ['lost', lost, 16], ['lost', lost, 17]] as const) {
+      const said = dusk({ day, rescue, flags });
+      expect(said, `${rescue}, day ${day}`).not.toMatch(IVO_IN);
+      expect(said, `${rescue}, day ${day}`).not.toMatch(/one short/i);
+      expect(said, `${rescue}, day ${day}`).toMatch(/Juno/);
     }
+    // Then the ordinary evening, which names nobody.
+    for (const [rescue, flags] of [['left', left], ['lost', lost]] as const) expect(dusk({ day: 19, rescue, flags }), rescue).not.toMatch(/\bIvo\b/);
     // Home: on the evening he came in hurt she names nobody; from the next, he is early at his gate again.
     const home = { [F.found]: 16, [F.help]: 16, [F.helped]: 17, [F.home]: 17, [mission('rescue')]: 17 };
     expect(dusk({ day: 17, rescue: 'home', flags: home })).not.toMatch(/\bIvo\b/);
-    for (const day of [18, 25]) expect(dusk({ day, rescue: 'home', flags: home }), `day ${day}`).toMatch(/Ivo again/);
+    // From the next (the 20-person line's; no beta run gets here), the dusk is the beta's again, which names nobody.
+    for (const day of [18, 25]) {
+      expect(dusk({ day, rescue: 'home', flags: home }), `day ${day}`).toMatch(/east gate/);
+      expect(dusk({ day, rescue: 'home', flags: home }), `day ${day}`).not.toMatch(/\bIvo\b/);
+    }
     // Her step 3 is true before the rescue and after it: the breath at dusk is not said never to have caught.
     expect(SCRIPTS.kit.nodes.storyWatch.lines.join(' ')).not.toMatch(/never caught/i);
   });
 
-  test('the reactions say only what is true for someone who came up after it, or whichever way Ivo came home', () => {
+  test('the reactions say only what is true for someone who came after it, or whichever way Ivo came home', () => {
     const said = (id: NpcId, outcome: 'home' | 'lost' | 'left') =>
       SCRIPTS[id].everyday.filter((l) => l.when?.rescue?.includes(outcome)).map((l) => l.text).join('\n');
     // Kit counts him in at dusk: not as one who came in with the rest, since alone he came at first light.
     expect(said('kit', 'home')).not.toMatch(/counted him in with the rest/i);
-    // Tove may have come up after it ended: what she says of that day is what she was told.
+    // Tove may have come after it ended: what she says of that day is what she was told.
     expect(said('tove', 'home')).not.toMatch(/Everyone smiled at once/i);
     expect(said('tove', 'lost')).not.toMatch(/That is how I know|I never heard him/i);
     expect(said('tove', 'lost')).toMatch(/they say/i);
-    // Arlo may have come up before a late rescue: he does not say he never met Ivo, nor that it was in the dark.
+    // Arlo may have come before a late rescue: he does not say he never met Ivo, nor that it was in the dark.
     expect(said('arlo', 'lost')).not.toMatch(/I never met him/i);
     expect(said('arlo', 'home')).not.toMatch(/in the dark/i);
   });
@@ -487,7 +512,7 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
 describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
   test("Fen speaks of the kid in Act 4 only once it is born (her step 4), and five people no longer open Act 4 alike", () => {
     // The way out found on day 30: the rescue's days are long past by Act 4.
-    const flags = { ...met('fen'), ...doneTo('exit', 30) };
+    const flags = { ...met('fen'), ...doneTo('box', 30) };
     const act4 = (more: Record<string, number> = {}) =>
       [41, 42, 43, 44].map((day) => talkOf(SCRIPTS.fen, { day, act: 4, rescue: 'home', trust: 40, flags: { ...flags, ...more } }).lines[0]);
     expect(actFor(flags, 41, true)).toBe(4);

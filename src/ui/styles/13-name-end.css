@@ -61,6 +61,85 @@ html.touch-input .name-entry-ok {
   min-height: 44px;
 }
 
+/* Stage 7: the box's keypad (ui/boxKeypad.ts), a menu layer as the name entry is: five cells, the letters A to Z to
+   click or tap, and Back, 'Key it' and 'Step away' under them. It scrolls if the screen is ever too short for it. */
+.box-keypad {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.box-keypad-box {
+  box-sizing: border-box;
+  width: min(440px, 100%);
+  gap: 10px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.box-keypad-title {
+  margin: 0;
+  font-family: var(--font-serif);
+}
+
+.box-keypad-hint {
+  margin: 0;
+  font: italic 17px/1.35 var(--font-serif);
+  color: var(--c-muted);
+}
+
+.box-keypad-cells {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* A cell keeps its size empty or full, so a letter keyed never moves the pad. */
+.box-keypad-cell {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 52px;
+  border-radius: var(--r-1);
+  background: var(--c-panel-2);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  font: 500 28px/1 var(--font-serif);
+  color: var(--c-text);
+}
+
+.box-keypad-letters {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  width: 100%;
+}
+
+/* A letter is a finger's height (44 px) at every size. */
+.menu-button.box-keypad-letter {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  font-size: 17px;
+}
+
+.box-keypad-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.box-keypad-foot .menu-button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding-left: 10px;
+  padding-right: 10px;
+  white-space: nowrap;
+}
+
 .menu-roll[hidden] {
   display: none;
 }
@@ -77,6 +156,90 @@ html.touch-input .name-entry-ok {
   overflow-wrap: anywhere;
   font: 17px/1.4 var(--font-serif);
   color: var(--c-text);
+}
+
+/* The ending card (ui/endingCard.ts), on the end screen's vignette, and the ending's lines on the end screen: the kind
+   in small capitals, what it reveals in the serif, the book's note muted. It scrolls if the screen is too short for it. */
+.ending-card {
+  background: radial-gradient(var(--c-end-glow), var(--c-end-edge));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The card over a reload's black says the ending's title, and the black's own caption under it is that title again
+   (game/runFlow reloadCaption): while the card is up the caption is not shown. On a short screen the card sits at the
+   top and the caption, in the middle of the screen, was read under it through this layer: at 568x320 half of it below
+   the short card, at 640x360 all of it below either card; on a full-size screen the longest title stuck out at both of
+   the card's sides. The black stays, and the caption is its own again once the card's button has put the card away. */
+.game-ui:has(> .ending-card:not([hidden])) > .fade > .fade-caption {
+  visibility: hidden;
+}
+
+.ending-card-box {
+  box-sizing: border-box;
+  width: min(520px, 100%);
+}
+
+.ending-card-title {
+  font-size: 34px;
+  overflow-wrap: anywhere;
+}
+
+.ending-card-kind {
+  margin: 0;
+  font: 600 13px/1.3 var(--font-ui);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--c-accent);
+}
+
+.ending-card-reveal {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font: italic 19px/1.4 var(--font-serif);
+  color: var(--c-text);
+}
+
+.ending-card-note {
+  margin: 0;
+  font: 14px/1.4 var(--font-ui);
+  color: var(--c-muted);
+}
+
+/* Beta spec §17.10: the card's bar in its group's colour (Up orange, Down pink, Out grey, Stay green, Dev blue), what
+   comes after it in the UI face, and the count of endings found, muted. */
+.ending-card-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #c3c8d3;
+}
+
+.ending-card-bar-up {
+  background: #ff9a5c;
+}
+
+.ending-card-bar-down {
+  background: #ff5cb4;
+}
+
+.ending-card-bar-out {
+  background: #c3c8d3;
+}
+
+.ending-card-bar-stay {
+  background: #5fd39a;
+}
+
+.ending-card-bar-dev {
+  background: #8fb0ff;
+}
+
+.ending-card-after,
+.ending-card-count {
+  margin: 0;
+  font: 14px/1.4 var(--font-ui);
+  color: var(--c-muted);
 }
 
 /* Short screens (a phone held sideways, 568 x 320 and up): the entry packs tight and sits at the top, so a soft keyboard
@@ -114,6 +277,35 @@ html.touch-input .name-entry-ok {
     font-size: 13px;
   }
 
+  /* The keypad packs tight too: no hint, and the letters in three rows of nine, so it fits 568 x 320 without a scroll. */
+  .box-keypad {
+    align-items: flex-start;
+  }
+
+  .box-keypad-box {
+    gap: 4px;
+    padding: 8px 14px 8px;
+  }
+
+  .box-keypad-title {
+    font-size: 18px;
+  }
+
+  .box-keypad-hint {
+    display: none;
+  }
+
+  .box-keypad-cell {
+    width: 40px;
+    height: 40px;
+    font-size: 24px;
+  }
+
+  .box-keypad-letters {
+    grid-template-columns: repeat(9, 1fr);
+    gap: 4px;
+  }
+
   .menu-end .menu-box {
     max-height: calc(100% - 4px);
     overflow-y: auto;
@@ -122,6 +314,24 @@ html.touch-input .name-entry-ok {
 
   .menu-roll-line {
     font-size: 15px;
+    line-height: 1.3;
+  }
+
+  .ending-card {
+    align-items: flex-start;
+  }
+
+  .ending-card-box {
+    gap: 8px;
+    padding: 12px 18px 12px;
+  }
+
+  .ending-card-title {
+    font-size: 22px;
+  }
+
+  .ending-card-reveal {
+    font-size: 16px;
     line-height: 1.3;
   }
 }

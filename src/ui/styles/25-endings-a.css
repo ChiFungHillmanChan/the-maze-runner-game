@@ -1,0 +1,209 @@
+/* The endings' special screens (ui/endingFx; beta spec §17.10, beta stage 11), and the dev's caption over a filming
+   scene. The screens sit over the picture, the dev's caption and the special screens (24-endings-b.css: put up in the
+   picture, these are how it is seen; z 15 < 16 < 17, beta 15b), under the scene's overlay (z 18): its bars, card and
+   fade cover them, so whatever stands near an edge stands inside the bars (--cutscene-bar and --cutscene-subs, which
+   Game.showScene keeps on the run's UI). None of it takes the pointer. */
+.endfx {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-endfx);
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Swap's monitor: the picture seen through a CRT's glass. The bezel is the glass's shadow spread to the edges, so the
+   frame's inner corners round with the glass; the lip, the scanlines and the shaded edge lie on the glass. Between the
+   bars, so neither covers it. */
+.endfx-monitor {
+  position: absolute;
+  top: var(--cutscene-bar, 0px);
+  bottom: var(--cutscene-bar, 0px);
+  left: 0;
+  right: 0;
+  overflow: hidden;
+}
+
+.endfx-monitor-glass {
+  position: absolute;
+  inset: var(--endfx-bezel);
+  border-radius: 3.5% / 5%;
+  background: repeating-linear-gradient(0deg, var(--c-endfx-scan) 0 1px, transparent 1px 3px);
+  box-shadow:
+    0 0 0 2px var(--c-endfx-lip),
+    0 0 0 100vmax var(--c-endfx-bezel),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.85),
+    inset 0 0 6vmin var(--c-endfx-vignette);
+}
+
+/* The power light, in the bezel's foot at the right. */
+/* The power light at the bezel's bottom left (beta 15b): at the right it sat in the scene's skip hint. */
+.endfx-monitor-led {
+  position: absolute;
+  left: calc(var(--endfx-bezel) + 4%);
+  right: auto;
+  bottom: calc(var(--endfx-bezel) / 2 - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c-endfx-led);
+  box-shadow: 0 0 6px var(--c-endfx-led);
+}
+
+/* Sunset's photo-mode camera: at the top right, inside the safe area and under the top bar. */
+.endfx-camera {
+  position: absolute;
+  top: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + var(--s-4));
+  right: calc(var(--hud-edge) + var(--safe-right));
+  width: var(--endfx-icon-size);
+  height: var(--endfx-icon-size);
+  color: var(--c-endfx-white);
+  opacity: 0.92;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75));
+}
+
+.endfx-camera-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Recycle Bin's bar on the tunnel's ceiling: near the top centre, under the top bar, its label over a thin track that
+   fills in pink (the dev's doing). */
+/* The `_cut/` bar's one look (ui/cutBar, beta 15b): the dev's plate, its label over a thin track, the fill in pink.
+   Recycle Bin's (.endfx-bar, here) and Release's (.es-cutbar, 24-endings-b.css) only say where it stands. */
+.cut-bar {
+  box-sizing: border-box;
+  padding: 7px 12px 10px;
+  border-radius: 3px;
+  background: var(--c-dev-bg);
+  color: var(--c-dev-text);
+  font: 500 var(--dev-caption-size)/1.3 var(--font-dev);
+  text-align: center;
+}
+
+.cut-bar-label {
+  margin-bottom: 6px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-bar-track {
+  height: var(--endfx-bar-h);
+  border-radius: 1px;
+  background: var(--c-endfx-track);
+  overflow: hidden;
+}
+
+.cut-bar-fill {
+  width: 0;
+  height: 100%;
+  background: var(--c-dev-pink);
+}
+
+/* Recycle Bin's: on the tunnel's ceiling, centred under the scene's top bar. */
+.endfx-bar {
+  position: absolute;
+  top: max(var(--cutscene-bar, 0px) + var(--s-5), 18 * var(--vh));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(var(--endfx-bar-w), calc(100% - 2 * var(--s-5)));
+}
+
+/* A slip of board text (Stand-In's notes, Off the Map's log): the dev's slip (17-voice.css .dev-slip, beta 15b: the run's
+   patch slip's look), its lines as written, at the lower centre over the subtitles and the skip ring's row (6px up,
+   30px tall), so on touch it clears Skip too. */
+.endfx-slip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(var(--cutscene-bar, 0px), var(--cutscene-subs, 0px), 52px) + 6px + 30px + var(--s-2));
+  transform: translateX(-50%);
+  max-width: calc(100% - 2 * var(--s-4) - var(--safe-left) - var(--safe-right));
+  font-size: var(--endfx-slip-size);
+  white-space: pre;
+  overflow: hidden;
+}
+
+/* Not Responding: the screen black, and a system's message in its middle, in the system's own type. */
+.endfx-crash {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 calc(var(--s-5) + var(--safe-right)) 0 calc(var(--s-5) + var(--safe-left));
+  background: var(--c-endfx-black);
+}
+
+.endfx-crash-text {
+  color: var(--c-endfx-white);
+  font: 400 var(--endfx-crash-size)/1.4 var(--font-endfx-os);
+  text-align: center;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* MAZE!!'s credits: tiny, centred, square and unsmoothed on black, the title in the dev's pink (his first game). A line
+   not up yet keeps its room, so none moves when the next comes up. */
+.endfx-credits {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9em;
+  background: var(--c-endfx-black);
+  color: var(--c-dev-text);
+  font: 400 var(--endfx-credits-size)/1.3 var(--font-endfx-credits);
+  letter-spacing: 0.08em;
+  text-align: center;
+  -webkit-font-smoothing: none;
+}
+
+.endfx-credit {
+  visibility: hidden;
+}
+
+.endfx-credit.shown {
+  visibility: visible;
+}
+
+.endfx-credit:first-child {
+  color: var(--c-dev-pink);
+  font-weight: 700;
+}
+
+/* White's void: over every other screen, as white as its value (the view sets the opacity). */
+.endfx-white {
+  position: absolute;
+  inset: 0;
+  background: var(--c-endfx-white);
+  opacity: 0;
+}
+
+/* Beta 15b: over the void the scene's cream skip hint was white on white: a dark pill behind it while the void is up. */
+.game-ui:has(> .endfx > .endfx-white:not([hidden])) .cutscene-skip {
+  padding: 3px 4px 3px 10px;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0.85;
+}
+
+/* The dev's caption while a scene films. Out of one it sits under the overlay (z 15 < 18) and a scene's top bar hid its
+   words; while one films it stands over the bars and every screen above, under the blackout's veil (z 20), up in the top
+   bar where the compass was (put away with the rest of the HUD by 14-scene-touch.css), and as wide as the screen less its
+   edges, the corner stacks being away too: at 568x320 that is 536px, some 80 characters a line. This rule only lifts the
+   caption; the one rule that puts parts away on a filming scene stays 14-scene-touch.css's. */
+.game-ui:has(> .cutscene:not([hidden]).filming) > .dev-caption {
+  z-index: var(--z-handback);
+  top: calc(var(--safe-top) + var(--s-2));
+  max-width: min(var(--dev-caption-w), calc(100% - 2 * (var(--hud-edge) + var(--gap)) - var(--safe-left) - var(--safe-right)));
+}

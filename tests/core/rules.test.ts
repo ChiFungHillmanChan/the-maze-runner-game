@@ -19,7 +19,7 @@ test('no Husk count per night: every burrow has its Husk out every night', () =>
 });
 
 test('vault rota', () => {
-  expect(CONFIG.VAULT_PERIODS).toEqual([2, 3]);
+  expect(CONFIG.VAULT_PERIODS).toEqual([2, 2]); // both on nights 2, 4 and 6 (beta spec §3.2)
   const second = { period: 2 }, third = { period: 3 };
   expect([2, 4, 40].map((n) => vaultOpensOn(second, n))).toEqual([true, true, true]);
   expect([1, 3].map((n) => vaultOpensOn(second, n))).toEqual([false, false]);

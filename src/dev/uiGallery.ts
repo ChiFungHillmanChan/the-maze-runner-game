@@ -60,7 +60,7 @@ async function showBackground(screen: GalleryScreen): Promise<void> {
 /** The index: a link to each screen, and to its touch-mode picture where it has one. */
 function showIndex(): void {
   const list = Object.assign(document.createElement('div'), { className: 'gallery-index' });
-  list.append(Object.assign(document.createElement('h1'), { textContent: 'The Maze of Forgotten Names · UI gallery' }));
+  list.append(Object.assign(document.createElement('h1'), { textContent: 'UNSUPERVISED · UI gallery' }));
   const ul = list.appendChild(document.createElement('ul'));
   for (const s of GALLERY_SCREENS) {
     const li = ul.appendChild(document.createElement('li'));

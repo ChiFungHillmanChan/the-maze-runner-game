@@ -5,7 +5,7 @@ import { plannedStops, stopsFor } from '../../src/people/routine';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import { TALK_LIMITS, checkScript, chooseReply, offers, openTalk, type Cond, type Script, type TalkCtx } from '../../src/people/talk';
-import { canBuildTrap } from '../../src/story/beats/fire';
+import { canMakeBrand } from '../../src/story/beats/fire';
 import { F, MISSION_IDS, TALK_SETS, mission, type MissionId } from '../../src/story/ids';
 
 // Task 30: Juno, Bram, Tamsin and Ewan, with their personal stories, the greeting by name, their lines for the acts,
@@ -131,7 +131,7 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
 
   test('Ewan: the fire, and the build', () => {
     const entries = TALK_SETS.ewan!;
-    expect(entries).toEqual([F.fire, { signal: 'buildTrap' }]);
+    expect(entries).toEqual([F.fire, { signal: 'makeBrand' }]);
     for (const trust of [0, 30, 60, 90]) {
       for (const phase of ['day', 'dusk'] as const) {
         for (const want of entries) {
@@ -145,35 +145,35 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
   test('Ewan: the build waits on the stores, and asking is never shut', () => {
     const s = script('ewan');
     expect(offers(s, fire({ stores: short }), { flag: F.fire })).not.toBeNull();
-    expect(offers(s, fire({ stores: short }), { signal: 'buildTrap' })).toBeNull();
-    expect(offers(s, fire({ stores: newPeople().stores }), { signal: 'buildTrap' })).toBeNull();
+    expect(offers(s, fire({ stores: short }), { signal: 'makeBrand' })).toBeNull();
+    expect(offers(s, fire({ stores: newPeople().stores }), { signal: 'makeBrand' })).toBeNull();
     // More than the cost is still enough.
-    expect(offers(s, fire({ stores: { ...stocked, resin: FIRE.resin + 5, logs: FIRE.logs + 5 } }), { signal: 'buildTrap' })).not.toBeNull();
+    expect(offers(s, fire({ stores: { ...stocked, resin: FIRE.resin + 5, logs: FIRE.logs + 5 } }), { signal: 'makeBrand' })).not.toBeNull();
   });
 
   test('Ewan: before the whispers are done he has nothing to build, and a talk goes the ordinary way', () => {
     const s = script('ewan');
     const early = ctx('ewan', { act: 2, flags: { ...known('ewan'), ...through('rescue') }, stores: stocked });
     expect(offers(s, early, { flag: F.fire })).toBeNull();
-    expect(offers(s, early, { signal: 'buildTrap' })).toBeNull();
+    expect(offers(s, early, { signal: 'makeBrand' })).toBeNull();
   });
 
   test('Ewan: once told, he offers to build whenever the stores hold it, in every phase, and not otherwise', () => {
     const s = script('ewan');
     const told = fire({ flags: { ...known('ewan'), ...through('whisper'), [F.fire]: DAY - 4 } });
     for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
-      expect(offers(s, { ...told, phase }, { signal: 'buildTrap' }), `stocked, ${phase}`).not.toBeNull();
-      expect(offers(s, { ...told, phase, stores: short }, { signal: 'buildTrap' }), `short, ${phase}`).toBeNull();
+      expect(offers(s, { ...told, phase }, { signal: 'makeBrand' }), `stocked, ${phase}`).not.toBeNull();
+      expect(offers(s, { ...told, phase, stores: short }, { signal: 'makeBrand' }), `short, ${phase}`).toBeNull();
     }
     // The same cost again and again: it does not depend on a first build.
-    expect(offers(s, { ...told, flags: { ...told.flags, [F.built]: DAY - 3 } }, { signal: 'buildTrap' })).not.toBeNull();
+    expect(offers(s, { ...told, flags: { ...told.flags, [F.built]: DAY - 3 } }, { signal: 'makeBrand' })).not.toBeNull();
     // Exactly the beat's condition, resin and logs each short in turn.
     for (let r = 0; r <= FIRE.resin + 1; r++) {
       for (let l = 0; l <= FIRE.logs + 1; l++) {
         const stores = { ...newPeople().stores, resin: r, logs: l };
-        const can = canBuildTrap(stores);
-        expect(offers(s, { ...told, stores }, { signal: 'buildTrap' }) !== null, `told, ${r} resin ${l} logs`).toBe(can);
-        expect(offers(s, { ...fire(), stores }, { signal: 'buildTrap' }) !== null, `first telling, ${r} resin ${l} logs`).toBe(can);
+        const can = canMakeBrand(stores);
+        expect(offers(s, { ...told, stores }, { signal: 'makeBrand' }) !== null, `told, ${r} resin ${l} logs`).toBe(can);
+        expect(offers(s, { ...fire(), stores }, { signal: 'makeBrand' }) !== null, `first telling, ${r} resin ${l} logs`).toBe(can);
       }
     }
   });
@@ -193,7 +193,7 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
       const c = fire({ flags: told, phase, carrying: 'meal' });
       const view = nodeOf('ewan', c);
       expect(view.replies.map((r) => r.text), phase).toContain('I brought you something to eat.');
-      expect(offers(s, c, { signal: 'buildTrap' }), phase).not.toBeNull();
+      expect(offers(s, c, { signal: 'makeBrand' }), phase).not.toBeNull();
     }
     // The first telling takes a meal too.
     const first = fire({ carrying: 'meal' });
@@ -204,6 +204,22 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
     const first = nodeOf('ewan', fire()).node;
     const after = nodeOf('ewan', fire({ stores: newPeople().stores, flags: { ...known('ewan'), ...through('whisper'), [F.fire]: DAY } })).node;
     expect(after).not.toBe(first);
+  });
+
+  test("Ewan (stage 6): he makes a brand for the root wall, and nothing of his speaks of a trap, a core or a socket", () => {
+    const s = script('ewan');
+    expect(checkScript(s)).toEqual([]);
+    for (const text of [...lines(s), ...replies(s)]) expect(text, text).not.toMatch(/\btraps?\b|\bcores?\b|\bsocket/i);
+    expect(s.nodes.fire.lines).toEqual([
+      'Root burns. Hotter than any wood I have.', 'The sealed door is grown over with it, Dace says.', 'A brand will light it.',
+      `${FIRE.resin} resin. ${FIRE.logs} logs. Then I make you one.`,
+    ]);
+    expect(s.nodes.ready.lines).toEqual(["You've got what it takes.", 'Want a brand?']);
+    expect(s.nodes.built.lines).toEqual(['Done. One brand.', `${FIRE.brandSwings} swings in it. Crouch at the wall and hold it to the root.`]);
+    expect(s.nodes.works.lines).toEqual([
+      'Hold it to the root, low down, and it takes.', 'Swing it at a Husk and it backs off. It will not burn one.', `${FIRE.brandSwings} swings.`,
+    ]);
+    expect(s.nodes.core).toBeUndefined();
   });
 
   test('every script that has a TALK_SETS entry here is covered above', () => {
@@ -420,5 +436,29 @@ describe('the final review (lane W): the story scenes play where they are set (B
         if (!atBench(day, stopsFor)) expect(atBench(day + 1, stopsFor), `seed ${seed}, days ${day} and ${day + 1}`).toBe(true);
       }
     }
+  });
+});
+
+describe("stage 8: Ewan on what he mended", () => {
+  const MENDED = "Mended another one last night. I don't ask who broke it.";
+  const lead = (day: number, flags: Record<string, number>) => nodeOf('ewan', ctx('ewan', { day, flags: { ...known('ewan'), ...flags } })).lines[0];
+
+  test('the day after a mend, his talk opens on it; the day after that, it does not', () => {
+    expect(script('ewan').everyday[0]).toEqual({ text: MENDED, when: { within: { flag: 'ewan.mended', days: 1 } } });
+    expect(lead(7, { 'ewan.mended': 6 })).toBe(MENDED);
+    expect(lead(8, { 'ewan.mended': 6 })).not.toBe(MENDED);
+  });
+
+  test('with nothing mended, it never shows', () => {
+    for (let day = 1; day <= 60; day++) {
+      for (const dutyToday of [false, true]) {
+        const t = openTalk(script('ewan'), ctx('ewan', { day, dutyToday, flags: known('ewan') }));
+        if (t?.kind === 'talk') expect(t.view.lines, `day ${day}`).not.toContain(MENDED);
+      }
+    }
+  });
+
+  test("his script stays sound with the new flag", () => {
+    expect(checkScript(script('ewan'))).toEqual([]);
   });
 });

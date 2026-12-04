@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { BASE_PROPS, doorStep } from '../../src/core/baseLayout';
 import { PLACE_SLOTS, placeSpot, type PlaceId } from '../../src/people/places';
 
 /** FNV-1a 32-bit over a text. */
@@ -9,7 +10,7 @@ function fnv(text: string): number {
 }
 
 // Update this only when the base's layout is changed on purpose. A lazier build must give these same spots, bit for bit.
-const PINNED_SPOTS = 40533999;
+const PINNED_SPOTS = 737843566;
 
 test('the places are pinned: every spot of every place, bit for bit', () => {
   let text = '';
@@ -66,4 +67,15 @@ test('PLACE_SLOTS reads as a plain table: every place once, whole numbers, copie
   }
   expect(Object.entries(PLACE_SLOTS)).toHaveLength(27);
   expect(JSON.parse(JSON.stringify(PLACE_SLOTS))).toEqual(PLACE_SLOTS);
+});
+
+test('places for twenty: twenty seats at the fire, and a fourth row at the cookhouse behind the other three', () => {
+  expect(PLACE_SLOTS.campfire).toBe(20);
+  expect(PLACE_SLOTS.cookhouse).toBe(24);
+  // Slot i stands in row floor(i / 6), that row's metres from the door step, so slots 0–17 stand where they stood.
+  const step = doorStep(BASE_PROPS.find((p) => p.id === 'cookhouse')!);
+  for (let i = 0; i < PLACE_SLOTS.cookhouse; i++) {
+    const s = placeSpot('cookhouse', i);
+    expect(Math.abs(Math.hypot(s.x - step.x, s.z - step.z) - [3, 4.5, 6, 7.5][Math.floor(i / 6)]), `slot ${i}`).toBeLessThanOrEqual(0.01);
+  }
 });

@@ -10,15 +10,15 @@ import type { Beat, Pt, StoryCtx, StoryCue, StoryInput } from '../beat';
 import { routePoints } from '../escort';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type SceneId } from '../ids';
 import { completeMission, missionStatus } from '../missions';
-import { cleanName, suggestName } from '../names';
 import {
   crossedGate, firstRunRoute, firstRunSeconds, gatesShutIn, insideGate, type FirstRunRoute, type GateLine,
 } from '../sites';
 import { aim, gateTarget, personTarget, targetSlot } from '../targets';
-import { earlyFlash, fastPass, passScenes } from '../testHooks';
+import { fastPass, passScenes } from '../testHooks';
 
 // Act 1's beats (Phase 4, beats 3 to 6): the first night, finding your place among the duties, the gate blocks, the
-// runner test's story (Phase 3 runs the test itself), your name and the first run. A beat reads the story's flags and
+// runner test's story (Phase 3 runs the test itself) and the first run. Your name is the script terminal's (beta stage 07;
+// the old entry and its `name.take` beat retired in beta 15a). A beat reads the story's flags and
 // the frame's inputs, and says what it wants through cues. What must outlive a save lives in flags; what only matters
 // while a scene or a walk is under way (a scene already cued, the last step's position) lives in the closure of
 // makeAct1Beats, so it is fresh for every run.
@@ -41,15 +41,13 @@ const MARA_TOO_LATE = 'Too late to take you out and back before the gates close.
 
 type RunState = 'idle' | 'scene' | 'guiding' | 'over' | 'done';
 
-/** What the beats share while a run is under way. */
-interface Memo {
-  /** Which part of the name flow is under way: the flash is playing, or the entry is up. */
-  naming: 'scene' | 'entry' | null;
-  /** The welcome scene follows the name: the flash came with the test's pass. */
-  welcomeAfter: boolean;
-}
-
 const dayOf = (c: StoryCtx): number => c.tp.day;
+/**
+ * A beta run (its dev memory there, as the world beat reads it): the old line's first night, duty partners and gate
+ * blocks are retired in it (beta 15a). A beta run never passes the old runner test, so the blocks would turn every walk
+ * out by day back at the gate, and four of their eight people are Husks now. Old rigs with no dev still drive them.
+ */
+const beta = (c: StoryCtx): boolean => c.dev !== undefined;
 const flagsOf = (c: StoryCtx): Record<string, number> => c.people.story.flags;
 const isDone = (c: StoryCtx, id: Parameters<typeof mission>[0]): boolean => hasFlag(c.people, mission(id));
 const sceneDone = (inputs: readonly StoryInput[], id: SceneId): boolean => inputs.some((i) => i.kind === 'sceneDone' && i.id === id);
@@ -76,7 +74,7 @@ function firstNightBeat(): Beat {
   return {
     id: 'act1.firstNight',
     step(c, inputs, out) {
-      if (isDone(c, 'night1')) return;
+      if (beta(c) || isDone(c, 'night1')) return;
       if (sceneDone(inputs, 'firstNight')) {
         completeMission(c.people, 'night1', dayOf(c));
         return;
@@ -112,12 +110,12 @@ function placeBeat(): Beat {
   return {
     id: 'act1.place',
     step(c) {
-      if (isDone(c, 'place')) return;
+      if (beta(c) || isDone(c, 'place')) return;
       if (partnersOf(c).length >= CONFIG.STORY.placePartners) completeMission(c.people, 'place', dayOf(c));
     },
     hud(c) {
       // By day only: work stops for the night, so the card keeps the plain objective then.
-      if (c.tp.phase !== 'day' || missionStatus('place', flagsOf(c), dayOf(c)) !== 'open') return {};
+      if (beta(c) || c.tp.phase !== 'day' || missionStatus('place', flagsOf(c), dayOf(c)) !== 'open') return {};
       const done = partnersOf(c);
       let work: string | null = null, nearest = Infinity;
       for (const p of PLACE_WORK) {
@@ -160,7 +158,7 @@ function gateBeat(): Beat {
         prev = null;
         return;
       }
-      if (!from || runnerStatusOn(c.runner, dayOf(c)) !== 'none') return;
+      if (!from || beta(c) || runnerStatusOn(c.runner, dayOf(c)) !== 'none') return;
       if (c.tp.phase !== 'day' && c.tp.phase !== 'dusk') return;
       if (Math.hypot(now.x - from.x, now.z - from.z) > JUMP) return;
       const line = crossedGate(from, now);
@@ -176,8 +174,11 @@ function gateBeat(): Beat {
   };
 }
 
-/** Beat 5: Mara's intro at the post, the pass, and the pass Phase 3 recorded without one (Alt+T, an old save). */
-function testBeat(memo: Memo): Beat {
+/**
+ * Beat 5: Mara's intro at the post, the pass, and the pass Phase 3 recorded without one (Alt+T, an old save). The pass
+ * asks no name (beta spec §10.3: the name is the script terminal's, stage 07): it plays testPass, named or not.
+ */
+function testBeat(): Beat {
   /** For the guide: Mara, then the start post, written afresh in place (story/targets). */
   const testAt = targetSlot('test');
   return {
@@ -189,16 +190,10 @@ function testBeat(memo: Memo): Beat {
         if (i.kind !== 'test' || i.e.kind !== 'pass') continue;
         if (fastPass(i.e)) setFlag(c.people, F.fast, day);
         if (!completeMission(c.people, 'test', day)) continue;
-        const scenes = passScenes(c.story.name !== null);
-        if (scenes[0] === 'nameFlash') startFlash(memo, out, true);
-        else out.push({ kind: 'scene', id: scenes[0], site: { site: COURSE.post } });
+        out.push({ kind: 'scene', id: passScenes()[0]!, site: { site: COURSE.post } });
       }
       // The runner block alone: the pass is on record, so the mission is done, with no scene.
-      // Nobody leaves the test unnamed: with no scene to play, the entry alone asks.
-      if (c.runner.passedOn !== null && completeMission(c.people, 'test', day) && c.story.name === null && memo.naming === null) {
-        memo.naming = 'entry';
-        out.push({ kind: 'nameEntry', suggestion: suggestName(c.seed) });
-      }
+      if (c.runner.passedOn !== null) completeMission(c.people, 'test', day);
       if (hasFlag(c.people, F.test) && !hasFlag(c.people, TEST_INTRO) && missionStatus('test', flagsOf(c), day) === 'open') {
         setFlag(c.people, TEST_INTRO, day);
         out.push({ kind: 'scene', id: 'testIntro', site: { site: COURSE.post } });
@@ -209,45 +204,6 @@ function testBeat(memo: Memo): Beat {
       if (missionStatus('test', flagsOf(c), dayOf(c)) !== 'open') return {};
       const target = hasFlag(c.people, F.test) ? aim(testAt, COURSE.post.x, COURSE.post.z, 'start line') : personTarget(c, 'mara', testAt);
       return target ? { target } : {};
-    },
-  };
-}
-
-/** Cues the name flash, if it is not under way, and says whether the welcome follows the name. */
-function startFlash(memo: Memo, out: StoryCue[], welcomeAfter: boolean): void {
-  if (welcomeAfter) memo.welcomeAfter = true;
-  if (memo.naming !== null) return;
-  memo.naming = 'scene';
-  out.push({ kind: 'scene', id: 'nameFlash' });
-}
-
-/** Beat 5's name: the flash (early, at a sprint into anything in the base, or with the pass), the entry, then the welcome. */
-function nameBeat(memo: Memo): Beat {
-  return {
-    id: 'act1.name',
-    step(c, inputs, out) {
-      for (const i of inputs) {
-        if (i.kind === 'sceneDone' && i.id === 'nameFlash' && memo.naming === 'scene') {
-          memo.naming = 'entry';
-          out.push({ kind: 'nameEntry', suggestion: suggestName(c.seed) });
-        } else if (i.kind === 'named') {
-          const name = cleanName(i.name);
-          if (name === null) {
-            if (memo.naming === 'entry') out.push({ kind: 'nameEntry', suggestion: suggestName(c.seed) });
-            continue;
-          }
-          c.story.name = name;
-          setFlag(c.people, F.named, dayOf(c));
-          memo.naming = null;
-          if (memo.welcomeAfter) {
-            memo.welcomeAfter = false;
-            const here = c.poses.filter((p) => p.onStage && p.id !== 'mara' && isYard(worldToCell(p.x, p.z))).map((p) => p.id);
-            out.push({ kind: 'scene', id: 'welcome', site: { crowd: here, site: { x: COURSE.wallX, z: COURSE.line, yaw: Math.PI / 2 } } }); // the course's finish, fixed
-          }
-        }
-      }
-      const early = !isDone(c, 'test') && c.runner.passedOn === null && earlyFlash(c.story.name !== null, inputs);
-      if (early) startFlash(memo, out, false);
     },
   };
 }
@@ -396,6 +352,5 @@ function boardBeat(): Beat {
 }
 
 export function makeAct1Beats(): Beat[] {
-  const memo: Memo = { naming: null, welcomeAfter: false };
-  return [firstNightBeat(), placeBeat(), gateBeat(), testBeat(memo), nameBeat(memo), firstRunBeat(), boardBeat()];
+  return [firstNightBeat(), placeBeat(), gateBeat(), testBeat(), firstRunBeat(), boardBeat()];
 }

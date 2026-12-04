@@ -46,7 +46,11 @@ export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk';
  * A duty's work the figure can show, with empty hands (people/work's tasks of those names): bent to the ground, taking
  * something up or setting it down, hands at a sill, the fist knocking something home.
  */
-export type PlayerWork = StrokeTask | 'gather';
+export type DutyWork = StrokeTask | 'gather';
+/** And sat on a wall top (beta stage 05), held. */
+export type PlayerWork = DutyWork | 'sit';
+/** Works played once to their end and held there (beta stage 05's sit, on a wall top): the rest go round. */
+const HELD_WORK: ReadonlySet<PlayerWork> = new Set(['sit']);
 /** The figure's locomotion clips: those with a ground speed of their own. */
 export type Stride = Exclude<PlayerMotion, 'idle'>;
 
@@ -93,6 +97,46 @@ export interface Gait {
 /** The player's blink seed, as blinkSeed makes one for a person: made once, here. */
 const BLINK_SEED = hashKey('blink', 'you');
 
+/**
+ * The grey zone's outline (beta stage 09, spec §10.1: out there the game does not know how to draw you): its colour and
+ * how much of it shows, and how far (m, in view space) the hull stands out from the body, which is its width on screen.
+ */
+const OUTLINE_COLOR = 0xf4f5f7;
+const OUTLINE_OPACITY = 0.7;
+const OUTLINE_WIDTH = 0.022;
+
+/** The body's material while outlined: depth alone, so the hull behind it is hidden but for its edge. */
+function depthOnly(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({ colorWrite: false });
+}
+
+/**
+ * The hull: the body's own geometry on its own skeleton (shared, not copied), its back faces pushed out along their
+ * normals by OUTLINE_WIDTH in view space, in the outline's colour, unlit, untone-mapped and fogged as the grey is.
+ */
+function makeHull(body: THREE.SkinnedMesh): THREE.SkinnedMesh {
+  const mat = new THREE.MeshBasicMaterial({
+    color: OUTLINE_COLOR, side: THREE.BackSide, transparent: true, opacity: OUTLINE_OPACITY, toneMapped: false,
+  });
+  mat.onBeforeCompile = (shader): void => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', [
+      '#include <project_vertex>',
+      `mvPosition.xyz += normalize( normalMatrix * objectNormal ) * ${OUTLINE_WIDTH.toFixed(4)};`,
+      'gl_Position = projectionMatrix * mvPosition;',
+    ].join('\n'));
+  };
+  mat.customProgramCacheKey = (): string => 'greyOutline';
+  const hull = new THREE.SkinnedMesh(body.geometry, mat);
+  hull.name = 'youOutline';
+  hull.bindMode = body.bindMode;
+  hull.bind(body.skeleton, body.bindMatrix);
+  hull.frustumCulled = false;
+  hull.castShadow = false;
+  hull.receiveShadow = false;
+  hull.renderOrder = 1;
+  return hull;
+}
+
 /** The figure setKit built (buildFigure's), with the mixer and actions that move it. */
 interface Built extends DressedFigure {
   readonly mixer: THREE.AnimationMixer;
@@ -138,6 +182,11 @@ export class PlayerFigure extends THREE.Group {
   private pendingFrames = 0;
   /** The body was hidden at the last update, or never shown since it was built: the next shown frame cuts to its gait (M3). */
   private hidden = true;
+  /** Drawn as an outline only (outline): out in the grey zone. */
+  private outlined = false;
+  /** The outline's hull and the body's depth-only material, made the first time the figure is outlined, freed with it. */
+  private hull: THREE.SkinnedMesh | null = null;
+  private depth: THREE.MeshBasicMaterial | null = null;
 
   constructor(private readonly body: PlayerBody) {
     super();
@@ -191,9 +240,47 @@ export class PlayerFigure extends THREE.Group {
       return clip && clip.duration >= s.to ? mixer.clipAction(roundClip(clip, s.from, s.to)) : null;
     };
     const gather = kit.clips.get('gather');
-    const works = { tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound') };
+    const sit = kit.clips.get('sit');
+    const works = {
+      tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound'),
+      sit: sit ? mixer.clipAction(sit) : null,
+    };
     this.built = { ...dressed, mixer, actions, works, action: null };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
+    if (this.outlined) this.applyOutline(this.built);
+  }
+
+  /**
+   * Draws the body as a faint outline only, or as itself again (beta stage 09, spec §10.1): out in the grey zone the
+   * game does not know how to draw you. On, the body writes depth alone and a hull of it a hair larger draws its back
+   * faces, so only its edge shows; no face, no shadow. The hull is made the first time, and kept; a call that changes
+   * nothing does nothing. Asked before the kit comes, it holds for the figure setKit builds.
+   */
+  outline(on: boolean): void {
+    if (on === this.outlined) return;
+    this.outlined = on;
+    if (this.built) this.applyOutline(this.built);
+  }
+
+  /** Whether the body is drawn as an outline only. */
+  get outlinedNow(): boolean {
+    return this.outlined;
+  }
+
+  private applyOutline(b: Built): void {
+    if (this.outlined) {
+      if (!this.hull) {
+        this.hull = makeHull(b.mesh);
+        b.mesh.add(this.hull);
+      }
+      this.depth ??= depthOnly();
+      b.mesh.material = this.depth;
+      b.mesh.castShadow = false;
+      this.hull.visible = true;
+    } else {
+      b.mesh.material = b.material;
+      if (this.hull) this.hull.visible = false;
+    }
   }
 
   // ---- per call
@@ -259,14 +346,14 @@ export class PlayerFigure extends THREE.Group {
       else this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
     }
     // The work's moment is the game's: put a step before it, the mixer's step lands on it.
-    if (doing !== null) this.putWork(doing, workTime - dt);
+    if (doing !== null) this.putWork(doing, workTime - dt, HELD_WORK.has(work!));
     b.mixer.update(dt);
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
     this.faces.begin();
-    if (b.face !== null) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), 1);
+    if (b.face !== null && !this.outlined) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), 1);
     this.faces.end();
-    b.mesh.castShadow = castsOn(this.toldTier, b.depth, this.castingFor);
+    b.mesh.castShadow = !this.outlined && castsOn(this.toldTier, b.depth, this.castingFor);
   }
 
   /**
@@ -300,16 +387,19 @@ export class PlayerFigure extends THREE.Group {
   /** Plays `next` (one of the actions made at setKit), looped, crossfading FADE s from what it played, and returns it. */
   private fadeTo(b: Built, next: THREE.AnimationAction): THREE.AnimationAction {
     if (next === b.action) return next;
-    fadeInto(b.action, next, FADE, false);
+    fadeInto(b.action, next, FADE, next === b.works.sit); // the sit once, held at its end
     b.action = next;
     return next;
   }
 
-  /** Puts a work's action at `time` s into its motion, round as often as it takes, at the motion's own pace. */
-  private putWork(a: THREE.AnimationAction, time: number): void {
+  /**
+   * Puts a work's action at `time` s into its motion, round as often as it takes, at the motion's own pace; a held one
+   * (sit) stops at its last frame and stays there.
+   */
+  private putWork(a: THREE.AnimationAction, time: number, held = false): void {
     const loop = a.getClip().duration;
     a.timeScale = 1;
-    a.time = time - Math.floor(time / loop) * loop;
+    a.time = held ? Math.min(Math.max(0, time), loop) : time - Math.floor(time / loop) * loop;
   }
 
   /**
@@ -327,7 +417,8 @@ export class PlayerFigure extends THREE.Group {
     if (w.gather !== null && w.gather !== next) w.gather.stop();
     if (w.bench !== null && w.bench !== next) w.bench.stop();
     if (w.pound !== null && w.pound !== next) w.pound.stop();
-    if (next !== b.action || !next.isRunning()) fadeInto(null, next, 0, false);
+    if (w.sit !== null && w.sit !== next) w.sit.stop();
+    if (next !== b.action || !next.isRunning()) fadeInto(null, next, 0, next === b.works.sit);
     next.stopFading();
     next.enabled = true;
     b.action = next;
@@ -359,6 +450,16 @@ export class PlayerFigure extends THREE.Group {
     const b = this.built;
     if (b === null) return;
     this.built = null;
+    // The outline's hull goes first (it shares the body's geometry and skeleton, which the body frees), and the body has
+    // its own material back, which disposeBodyMaterial frees.
+    if (this.hull) {
+      this.hull.removeFromParent();
+      (this.hull.material as THREE.Material).dispose();
+      this.hull = null;
+    }
+    this.depth?.dispose();
+    this.depth = null;
+    b.mesh.material = b.material;
     b.mixer.stopAllAction();
     b.mixer.uncacheRoot(b.root);
     b.root.removeFromParent();

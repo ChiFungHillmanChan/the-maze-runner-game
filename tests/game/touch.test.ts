@@ -84,7 +84,7 @@ test('the Crouch button toggles, and its label follows', () => {
   };
   const none: TouchFrame = {
     forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
-    skipHeld: false,
+    skipHeld: false, fire: false,
   };
   const tap: TouchFrame = { ...none, crouch: true };
   const p = newPlayer(0);
@@ -103,7 +103,7 @@ test('on touch a crouched player at full tilt creeps on; only Stand stands them 
     forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
     pen: false,
   };
-  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
   let now = 0;
   const fingers = new FingerTracker(() => now);
   fingers.down(1, 100, 300, 'stick');
@@ -159,7 +159,7 @@ test('useHeld follows the touch Use finger', () => {
   f.release(); // hidden, or portrait
   expect(f.useHeld).toBe(false);
   // The frame TouchSource sends carries it, and Input ORs it with a held E.
-  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
   const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
   expect(touchFrame(move, taps, false, true).useHeld).toBe(true);
   expect(touchFrame(move, taps, false, false).useHeld).toBe(false);
@@ -400,7 +400,7 @@ test('during a scene only Skip shows, and the Skip finger is held until it lifts
   f.release(); // the controls changed (the scene ended): a finger still down must land again
   expect(f.skipHeld).toBe(false);
   // The frame TouchSource sends carries it, and Input ORs it with Space or Esc held.
-  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
   const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
   expect(touchFrame(move, taps, false, false, true).skipHeld).toBe(true);
   expect(touchFrame(move, taps, false).skipHeld).toBe(false);
@@ -422,14 +422,19 @@ class FakeEl extends EventTarget {
   hidden = false;
   clientWidth = 800;
   readonly kids: FakeEl[] = [];
-  readonly style = { transform: '', setProperty: (): void => {} };
+  readonly style = { transform: '', display: '', setProperty: (): void => {} };
   private readonly extra = new Set<string>();
   readonly classList = {
     add: (c: string) => void this.extra.add(c),
-    remove: (c: string) => void this.extra.delete(c),
-    toggle: (c: string, on?: boolean) => void ((on ?? !this.has(c)) ? this.extra.add(c) : this.extra.delete(c)),
+    remove: (c: string) => this.drop(c),
+    toggle: (c: string, on?: boolean) => void ((on ?? !this.has(c)) ? this.extra.add(c) : this.drop(c)),
     contains: (c: string) => this.has(c),
   };
+  /** As a real class list does: a class set by className goes too. */
+  private drop(c: string): void {
+    this.extra.delete(c);
+    this.className = this.className.split(' ').filter((k) => k !== c).join(' ');
+  }
   constructor(readonly ownerDocument: unknown) {
     super();
   }
@@ -489,6 +494,113 @@ test('in a scene the touch layer is up with only its Skip button: the class hide
   expect([root.hidden, root.has('touch-filming'), skip.has('down')]).toEqual([false, false, false]);
   touch.show('none');
   expect(root.hidden).toBe(true);
+});
+
+test('seated in the truck, Crouch steps aside by an inline display; the stick, look and Use still drive', () => {
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], crouch = root.find('touch-crouch'), lantern = root.find('touch-lantern'), use = root.find('touch-use');
+  touch.show('all');
+  touch.setDriving(true);
+  expect([crouch.style.display, lantern.style.display]).toEqual(['none', '']);
+  expect([root.find('touch-journal').style.display, root.find('touch-pause').style.display]).toEqual(['', '']);
+  touch.setDriving(true); // twice is still hidden
+  expect(crouch.style.display).toBe('none');
+  // A scene and back keeps it hidden while she is driven: show never touches the inline display.
+  touch.show('skip');
+  touch.show('all');
+  expect(crouch.style.display).toBe('none');
+  // Use says Get out, undimmed.
+  touch.setUse('Get out');
+  expect([use.textContent, use.has('dim')]).toEqual(['Get out', false]);
+  // The stick still pushes forward (her throttle), and a look drag still turns the view.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 50, 220));
+  root.dispatchEvent(pointer('pointerdown', 9, 600, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 650, 300));
+  const f = touch.poll();
+  expect(f.forward).toBeGreaterThan(0);
+  expect(f.lookDX).not.toBe(0);
+  touch.setDriving(false);
+  expect(crouch.style.display).toBe('');
+});
+
+test("with the gun up the run plays on the 'aim' set; a pause still hides it, and a scene still shows only Skip", () => {
+  expect(controlsShown(true, null, false, true)).toBe('aim');
+  expect(controlsShown(true, null, false, false)).toBe('all');
+  expect(controlsShown(true, null, false)).toBe('all'); // armed defaults to false
+  expect(controlsShown(true, 'menu', false, true)).toBe('none');
+  expect(controlsShown(true, 'focus', false, true)).toBe('none');
+  expect(controlsShown(true, 'scene', false, true)).toBe('skip');
+  expect(controlsShown(false, null, false, true)).toBe('none'); // desktop: the mouse fires
+});
+
+test("under the mission board only Pause is up (the 'board' set), so the board never rests on its Close button alone (UI-1)", () => {
+  // The board holds the run as a menu does (Game controlHooks): RunControl says it is the board that is open.
+  expect(controlsShown(true, 'menu', false, false, true)).toBe('board');
+  expect(controlsShown(true, 'menu', false, false, false)).toBe('none'); // settings, the exit panel, an ending's card
+  expect(controlsShown(true, 'menu', false)).toBe('none'); // board defaults to false
+  expect(controlsShown(false, 'menu', false, false, true)).toBe('none'); // desktop: Esc
+  // On the frame it opened the run still plays, and under any other pause the board's own rule does not speak.
+  expect(controlsShown(true, null, false, false, true)).toBe('all');
+  expect(controlsShown(true, 'focus', false, false, true)).toBe('none');
+  expect(controlsShown(true, 'scene', false, false, true)).toBe('skip');
+  // The layer: up, marked `touch-board` (CSS leaves only Pause, over the board), and a tap on Pause comes through once.
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], pause = root.find('touch-pause');
+  touch.show('all');
+  expect([root.hidden, root.has('touch-board')]).toEqual([false, false]);
+  touch.show('board');
+  expect([root.hidden, root.has('touch-board'), root.has('touch-filming'), root.has('touch-aim')]).toEqual([false, true, false, false]);
+  pause.dispatchEvent(pointer('pointerdown', 5));
+  expect(touch.poll().pause).toBe(true);
+  expect(touch.poll().pause).toBe(false);
+  // A thumb elsewhere neither walks nor looks: the run is held, and the layer takes no finger of its own there.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 50, 200));
+  root.dispatchEvent(pointer('pointerdown', 9, 600, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 650, 300));
+  expect(touch.poll()).toMatchObject({ forward: 0, lookDX: 0, pause: false });
+  expect(root.find('touch-stick').hidden).toBe(true);
+  touch.show('all'); // the board shut
+  expect([root.hidden, root.has('touch-board')]).toEqual([false, false]);
+  touch.show('none');
+  expect(root.hidden).toBe(true);
+});
+
+test("the 'aim' set: Fire is up and a tap on it fires once; no stick, Crouch or Lantern, and a drag anywhere looks", () => {
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], fire = root.find('touch-fire');
+  const shown = () => ['touch-fire', 'touch-use', 'touch-crouch', 'touch-lantern', 'touch-journal', 'touch-pause'].map((c) => !root.find(c).hidden);
+  expect(fire.textContent).toBe('Fire');
+  touch.show('all');
+  expect(shown()).toEqual([false, true, true, true, true, true]); // in 'all', Fire is hidden
+  touch.show('aim');
+  expect([root.hidden, root.has('touch-filming')]).toEqual([false, false]);
+  expect(shown()).toEqual([true, true, false, false, true, true]);
+  fire.dispatchEvent(pointer('pointerdown', 5));
+  expect(fire.has('down')).toBe(true);
+  expect(touch.poll().fire).toBe(true);
+  expect(touch.poll().fire).toBe(false); // a tap, not a hold
+  root.dispatchEvent(pointer('pointerup', 5));
+  // A thumb where the stick would be looks instead, and walks nowhere; the ring never shows.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 80, 200));
+  const f = touch.poll();
+  expect(f).toMatchObject({ forward: 0, strafe: 0, fire: false });
+  expect(f.lookDX).toBeGreaterThan(0);
+  expect(root.find('touch-stick').hidden).toBe(true);
+  root.dispatchEvent(pointer('pointerup', 8));
+  touch.show('all'); // the gun lowered: the stick walks again and Fire goes
+  expect(shown()).toEqual([false, true, true, true, true, true]);
+  root.dispatchEvent(pointer('pointerdown', 9, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 50, 300 - R));
+  expect(touch.poll()).toMatchObject({ forward: 1, lookDX: 0 });
 });
 
 test('on the touch layer a thumb pushed to the ring walks, and one held out past it for 1.5 s sprints and lights the ring', () => {
@@ -569,7 +681,7 @@ test('prompt text: the serving table says Eat at a meal, else Take a bowl', () =
 });
 
 test('the runner test and the Chart House board have their words', () => {
-  expect(useText({ kind: 'runnerTest', again: false })).toEqual({ prompt: 'Take the runner test', verb: 'Run' });
+  expect(useText({ kind: 'runnerTest', again: false })).toEqual({ prompt: 'Take the wayfinder trial', verb: 'Run' });
   expect(useText({ kind: 'runnerTest', again: true })).toEqual({ prompt: 'Run the course again', verb: 'Run' });
   expect(useText({ kind: 'chartBoard' })).toEqual({ prompt: 'Read the Chart House board', verb: 'Read' });
 });
@@ -586,9 +698,27 @@ test("touch mode's words: the journal footer, the page's close hint and the paus
 });
 
 test("the title and pause menus' reminder line: keys on a desktop, the touch controls in touch mode", () => {
-  expect(menuHint(false)).toBe(CONTROLS_LINE);
-  expect(menuHint(true)).toBe('Left thumb move · right thumb look · Use · Lantern · Journal · Pause');
+  const words = (line: string): string => line.replace(/\u00A0/g, ' ');
+  expect(words(menuHint(false))).toBe(CONTROLS_LINE);
+  expect(words(menuHint(true))).toBe('Left thumb move · right thumb look · Use · Lantern · Journal · Pause');
   expect(menuHint(true)).not.toMatch(/WASD|Shift|Esc|Tab/);
+});
+
+test('BS-10: the reminder line wraps only after a dot, so no line starts with the separator or with half a control', () => {
+  for (const line of [menuHint(false), menuHint(true)]) {
+    // A plain space is the only place a browser may wrap the line (the others are no-break spaces).
+    const lines = line.split(' ');
+    expect(lines.length, line).toBeGreaterThanOrEqual(6);
+    for (const part of lines) {
+      expect(part.startsWith('·'), part).toBe(false);
+      expect(part).toMatch(/^[^·]+$|^[^·]+\u00A0·$/); // one control whole, with its dot after it or none (the last)
+    }
+    for (const part of lines.slice(0, -1)) expect(part.endsWith('\u00A0·'), part).toBe(true);
+    expect(lines.at(-1)!.includes('·')).toBe(false);
+  }
+  // A control of several words stays in one piece: `M map pen`, `Left thumb move`.
+  expect(menuHint(false).split(' ')).toContain('M\u00A0map\u00A0pen\u00A0·');
+  expect(menuHint(true).split(' ')[0]).toBe('Left\u00A0thumb\u00A0move\u00A0·');
 });
 
 test('in touch mode the pages pane scrolls, so the hint text keeps its normal size', () => {

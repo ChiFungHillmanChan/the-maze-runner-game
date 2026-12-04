@@ -56,7 +56,7 @@
 }
 
 /* The tabs, in the italic serif on a faint rule, the open one in red pencil and underlined in it. The ✕ stands at the
-   row's right end, so the row leaves it room and wraps (never under the ✕) where a narrow book cannot hold six tabs
+   row's right end, so the row leaves it room and wraps (never under the ✕) where a narrow book cannot hold seven tabs
    and their counts. */
 .journal-tabs {
   display: flex;
@@ -469,3 +469,58 @@
   color: var(--c-journal-special);
 }
 
+
+/* The endings book (ui/bookPager, its pages in 23-book.css): the journal's Endings tab turns it page by page on paper;
+   the title's Endings layer draws the same pages on its panel. Journal.fitEndings shrinks the tab (--endings-fit) until
+   the page fits, while the text stays readable; a page too full for that keeps its full size and scrolls (`scrolls`):
+   by the wheel, which the journal hears under pointer lock too, or by finger in touch mode. */
+.journal-endings {
+  --fit: var(--endings-fit, 1);
+  font-size: calc(15px * var(--fit));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.touch-mode .journal-endings {
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+/* "Scroll for more", beside the page bar's keys: only while the journal's tab holds more than it shows. */
+.endings-more {
+  display: none;
+  font-weight: 400;
+  font-style: italic;
+  letter-spacing: 0;
+  opacity: 0.7;
+}
+
+.journal-endings.scrolls .endings-more {
+  display: inline;
+}
+
+/* The title's Endings: over the title (and its z-index, set later in the sheet), the book on the menu's panel. It
+   scrolls, as the pointer is free on the title. */
+.menu.menu-endings {
+  z-index: var(--z-settings);
+}
+
+.menu-endings .endings-box {
+  width: min(720px, 100%);
+  max-width: none;
+  max-height: 100%;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.menu-endings .endings-title {
+  margin: 0;
+  font: 500 28px/1.2 var(--font-serif);
+}
+
+.menu-endings .endings-book {
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

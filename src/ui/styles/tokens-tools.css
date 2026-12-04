@@ -1,0 +1,22 @@
+/* Role tokens owned by the tools lane (beta stage 10; one file per lane, so lanes never edit the same lines). The delete
+   tool is the dev's: its HUD writes in the dev's mono, cream on near-black, with missing-texture pink for the label the
+   dev forgot to change, and for a hit. The box's code is a paper scrap on the cork, in pencil. */
+:root {
+  --c-tool-bg: rgba(14, 13, 12, 0.86);
+  --c-tool-text: #f1e7cf;
+  --c-tool-dim: #a39a86;
+  --c-tool-pink: #ff5cb4;
+  --tool-size: 12px;
+  /* The ring the tool aims with, a little wider than the gun's, so the two are never confused. */
+  --tool-ring: 18px;
+  /* The scrap pinned at the Today tab's foot. */
+  --c-scrap: #efe6c8;
+  --c-scrap-ink: rgba(42, 29, 18, 0.72);
+}
+
+@media all and (max-height: 500px) {
+  :root {
+    --tool-size: 10px;
+    --tool-ring: 16px;
+  }
+}

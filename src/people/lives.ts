@@ -50,17 +50,34 @@ export function homeAtDusk(s: PeopleSave, id: NpcId, day: number): boolean {
   return (died === null || died > day) && !keptOut(s, id, day);
 }
 
+/** The flag a newcomer's coming sets (story/beats/newcomers): `came.<id>`, the day they were found at a gate. */
+export function cameFlag(id: NpcId): string {
+  return `came.${id}`;
+}
+
+/**
+ * Whether `id` has come to the base by `day`: always for one who was there from the start (no `arrivesOn`); a newcomer
+ * only once their `came.<id>` flag is set, from its day.
+ */
+export function arrived(s: PeopleSave, id: NpcId, day: number): boolean {
+  if (npcDef(id).arrivesOn === undefined) return true;
+  const came = cameFlag(id);
+  return hasFlag(s, came) && s.story.flags[came] <= day;
+}
+
 /** The dead, in cast order. */
 export function lost(s: PeopleSave): NpcId[] {
   return CAST.filter((d) => !isAlive(s, d.id)).map((d) => d.id);
 }
 
 /**
- * Whether `id` is out of the base at `cs` seconds into `day`. After a death, always. On the day of a death or a
- * keep-out, a runner is gone from the time the runners are due back (CONFIG.RUNNERS.back); anyone else began the day
- * in the base and stays until it ends, and a keep-out takes only the runners, who are the ones out of the base.
+ * Whether `id` is out of the base at `cs` seconds into `day`. A newcomer who has not come by `day` (arrived), all day.
+ * After a death, always. On the day of a death or a keep-out, a runner is gone from the time the runners are due back
+ * (CONFIG.RUNNERS.back); anyone else began the day in the base and stays until it ends, and a keep-out takes only the
+ * runners, who are the ones out of the base.
  */
 export function absentAt(s: PeopleSave, id: NpcId, day: number, cs: number): boolean {
+  if (!arrived(s, id, day)) return true;
   const died = diedOn(s, id);
   if (died !== null && day > died) return true;
   if (cs < CONFIG.RUNNERS.back || npcDef(id).gate === undefined) return false;

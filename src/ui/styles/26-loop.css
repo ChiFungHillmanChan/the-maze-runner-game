@@ -1,0 +1,26 @@
+/* Beta 15d, the daily loop: the veil while you sleep by day (ui/daySleepVeil, game/daySleep). Over the world and the
+   touch controls (a tap anywhere on it gets you up), under the HUD, whose clock runs fast above it. */
+.day-sleep {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-hud) - 1);
+  display: flex;
+  /* The line sits in the middle: low down it ran under the "Get up" prompt (the Use button's label by touch), which
+     stays at its own place at the foot. */
+  align-items: center;
+  justify-content: center;
+  background: var(--c-sleep-veil);
+  pointer-events: auto;
+}
+
+.day-sleep[hidden] {
+  display: none;
+}
+
+.day-sleep-line {
+  margin: 0 16px;
+  color: var(--c-sleep-text);
+  font: italic 500 var(--sleep-size) / 1.3 var(--font-serif);
+  letter-spacing: 0.02em;
+  text-align: center;
+}

@@ -22,6 +22,8 @@ export interface TouchFrame extends MoveInput {
   pause: boolean;
   /** The Skip button's finger is down (FingerTracker.skipHeld): in a scene, a hold skips it. */
   skipHeld: boolean;
+  /** Fire, once per tap: up only while the gun is (the 'aim' set). */
+  fire: boolean;
 }
 
 /** The touch controls as Input reads them. */
@@ -118,7 +120,7 @@ export function crouchLabel(crouched: boolean): 'Crouch' | 'Stand' {
 }
 
 /** A frame's taps on the touch buttons: TouchFrame's once-per-tap fields. */
-export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause'>;
+export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause' | 'fire'>;
 
 /**
  * A frame of the touch controls from the fingers (FingerTracker.take) and the taps since the last, as TouchSource.poll
@@ -138,16 +140,24 @@ export function shouldGate(env: { touch: boolean; portrait: boolean }): boolean 
   return env.touch && env.portrait;
 }
 
-/** Which of the touch controls are up: all of them, only the Skip button, or none. */
-export type ControlsShown = 'all' | 'skip' | 'none';
+/**
+ * Which of the touch controls are up: all of them, only the Skip button, the gun's set (`aim`: Fire, Use, Journal and
+ * Pause, with the look anywhere off a button and no stick), only Pause over the mission board (`board`), or none.
+ */
+export type ControlsShown = 'all' | 'skip' | 'aim' | 'board' | 'none';
 
 /**
  * Which touch controls are up: in touch mode, all of them while the run plays and under the journal while the pen
- * draws, and only Skip while a scene plays. Any other pause has a menu, the exit panel or the end screen up, and they hide.
+ * draws, the gun's set while the run plays with the gun up (`armed`, StoryRules.armed), and only Skip while a scene
+ * plays. The mission board holds the run as a menu does (`board`: it is what is open), and under it Pause alone stays
+ * up, to put it away as Esc does, so the board never rests on its Close button alone. Any other pause has a menu, the
+ * exit panel or the end screen up, and they hide.
  */
-export function controlsShown(touch: boolean, reason: PauseReason | null, drawing: boolean): ControlsShown {
+export function controlsShown(touch: boolean, reason: PauseReason | null, drawing: boolean, armed = false, board = false): ControlsShown {
   if (!touch) return 'none';
+  if (reason === null && armed) return 'aim';
   if (reason === null || (reason === 'menu' && drawing)) return 'all';
+  if (reason === 'menu' && board) return 'board';
   return reason === 'scene' ? 'skip' : 'none';
 }
 

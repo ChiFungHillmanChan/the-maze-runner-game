@@ -113,8 +113,10 @@ describe('the meal windows are the routine\'s', () => {
   test('MEAL_TIMES is the shared constants, and everyone in the base eats and moves on at them (within the jitter)', () => {
     expect(MEAL_TIMES).toEqual([[BREAKFAST_FROM, BREAKFAST_TO], [SUPPER_FROM, SUPPER_TO]]);
     const jitter = CONFIG.PEOPLE.jitter;
-    // Not the runners, who eat out of sight, nor the lookout, whose supper is early, nor an arrival on the day.
-    const eaters = CAST.filter((d) => d.gate === undefined && d.duty !== 'lookout' && d.arrivesOn === undefined);
+    // Not the runners, who eat out of sight, nor the lookout, whose supper is early. A newcomer's day is planned as
+    // anyone's, before they come too (whether they are there is people/lives absentAt's).
+    const eaters = CAST.filter((d) => d.gate === undefined && d.duty !== 'lookout');
+    expect(eaters.map((d) => d.id)).toEqual(expect.arrayContaining(['tove', 'arlo']));
     expect(eaters.length).toBeGreaterThan(5);
     for (const def of eaters) {
       for (const day of [1, 2, 3]) {
@@ -127,6 +129,19 @@ describe('the meal windows are the routine\'s', () => {
           expect(Math.abs(next.from - MEAL_TIMES[k][1]), `${def.name} meal ${k} end`).toBeLessThanOrEqual(jitter);
         });
       }
+    }
+  });
+});
+
+describe('a place at the table for twenty', () => {
+  test('Hollis, the last of the cast, eats at the cookhouse in its fourth row, and sits at the fire in his own seat', () => {
+    const hollis = CAST[CAST.length - 1];
+    expect(hollis.id).toBe('hollis');
+    for (const day of [1, 2, 3]) {
+      const stops = plannedStops(hollis, day, 4);
+      const meals = stops.filter((s) => s.activity === 'eat');
+      expect(meals.map((s) => [s.place, s.slot]), `day ${day}`).toEqual([['cookhouse', 18], ['cookhouse', 18]]);
+      expect(stops.filter((s) => s.activity === 'fire').map((s) => [s.place, s.slot]), `day ${day}`).toEqual([['campfire', 18]]);
     }
   });
 });

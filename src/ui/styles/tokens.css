@@ -65,7 +65,7 @@
   --z-journal: 5;
   --z-hud: 6;
   --z-panel: 10;
-  --z-toast: 15;
+  --z-toast: 14; /* beta 15b: one under the dev's caption, which is one under the endings' screens */
   --z-cutscene: 18;
   --z-handback: 19;
   --z-fade: 20;

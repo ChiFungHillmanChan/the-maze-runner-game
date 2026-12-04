@@ -6,13 +6,17 @@ import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, stationWork, type DutyId, type Repair, type StationId } from '../people/duties';
-import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords } from '../people/dutyBoard';
+import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords, type InBase } from '../people/dutyBoard';
+import { perkScale } from '../people/perks';
+import { presence, rosterOf, type RosterSave, type SlotWho } from '../people/roster';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
-import type { PlayerWork } from '../render/playerFigure';
+import type { DutyWork as PlayerWork } from '../render/playerFigure';
+import type { DevSave } from '../story/devlog';
+import { paintedRoster, paintedToday } from '../story/dutyBoard';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { DutyGuideView, FreeView, GuideTask } from './guide';
 import type { Interaction, UseAnchor } from './interact';
@@ -43,6 +47,23 @@ interface Named {
 
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const nameOf = (id: NpcId | null): string => (id ? npcDef(id).name : 'them');
+
+/**
+ * A start refused for want of logs says where logs come from (the beta's play-test, 2026-12-02: stacking took the base's
+ * logs, and the builder's day was a bare "Not enough logs." at the workbench). The tree station offers a tree any day
+ * while one stands, four logs each (TASKS 'wood.fell'); the other stores come from the day's own duties.
+ */
+export const REFUSAL_HINT: Readonly<Record<string, string>> = { 'Not enough logs.': 'Not enough logs. Fell a tree at the woods first.' };
+
+/**
+ * Where the Today card leads for the duty board: its face, the point E reads it at (DUTY_BOARD_FACE, within DUTIES.reach),
+ * not the spot out in front where people stand to read it, 1.2 m off (the play-test, 2026-12-02: come from the far side,
+ * "duty board · here" showed 2.4 m from the face, past its reach, and E did nothing).
+ */
+const BOARD_TARGET: Readonly<{ x: number; z: number }> = Object.freeze({ x: DUTY_BOARD_FACE.x, z: DUTY_BOARD_FACE.z });
+
+/** Where a tree is felled for logs: the Today card's way there when the day's work is short of them (guideView). */
+const FELL_AT: StationId = TASKS['wood.fell'].start as StationId;
 
 /** What E at a task's start begins. */
 const BEGIN: Readonly<Record<TaskId, (n: Named) => string>> = {
@@ -143,14 +164,83 @@ export interface DutyHost {
   dutyLine(text: string | null): void;
   /** A toast on the next HUD update. */
   notify(text: string): void;
+  /** The duty board read: the mission board opens (spec 9.8), with `today`, what the duty board says today, as its Today line. */
+  openBoard(today: string): void;
   readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
   /** The journal is open: no work is offered or counted until it closes (a task waits). */
   journalOpen(): boolean;
-  /** The board's words changed (a new day, today's duty, a runner day): the base paints them (BaseProps.showDutyBoard). */
+  /**
+   * The board's words changed (a new day, today's TODO, the roster): the base paints them (BaseProps.showDutyBoard). They
+   * are the beta's board (story/dutyBoard paintedToday, paintedRoster), read from `dev`, `idles` and the people's roster.
+   */
   boardWords(w: DutyBoardWords): void;
-  /** E at the board: its papers open to read (GameUi.openDutyBoard). */
-  readBoard(w: DutyBoardWords): void;
+  /** The run's dev log (BetaLog.dev): today's TODO and the dev's note are read from it. */
+  dev(): DevSave;
+  /** No Response's restarts (StorySave.idles): the third puts "Get up." on today's TODO. */
+  idles(): number;
 }
+
+/**
+ * What the yard's board is painted from, as it stood when last seen (DutySystem.tellBoard): the day, the dev log (its
+ * arrays, their lengths and the last entry's count, which a merged entry grows in place), the idles, and each roster
+ * slot's holder and the day of its cut. `changed` compares them field by field and makes nothing, so it can run every
+ * drawn frame (G2); any path that changes the roster or the log (a build's cut, A Week Late, an arrival, a deletion, a
+ * rollback) is seen without being told.
+ */
+class BoardInputs {
+  private day = 0;
+  private dev: DevSave | null = null;
+  private log: DevSave['log'] | null = null;
+  private logLength = -1;
+  private lastN = -1;
+  private notes: DevSave['notes'] | null = null;
+  private noteCount = -1;
+  private pass = -1;
+  private base = -1;
+  private idles = -1;
+  private roster: RosterSave | null = null;
+  private readonly who: SlotWho[] = [];
+  private readonly cutDay: number[] = [];
+
+  /** Whether anything differs from the last call (the first call: yes), and keeps what it saw. */
+  changed(day: number, dev: DevSave, idles: number, roster: RosterSave): boolean {
+    const last = dev.log.length > 0 ? dev.log[dev.log.length - 1].n : 0;
+    if (
+      day === this.day && dev === this.dev && dev.log === this.log && dev.log.length === this.logLength && last === this.lastN
+      && dev.notes === this.notes && dev.notes.length === this.noteCount && dev.pass === this.pass && dev.base === this.base
+      && idles === this.idles && roster === this.roster && this.sameSlots(roster)
+    ) return false;
+    this.day = day;
+    this.dev = dev;
+    this.log = dev.log;
+    this.logLength = dev.log.length;
+    this.lastN = last;
+    this.notes = dev.notes;
+    this.noteCount = dev.notes.length;
+    this.pass = dev.pass;
+    this.base = dev.base;
+    this.idles = idles;
+    this.roster = roster;
+    this.who.length = this.cutDay.length = roster.slots.length;
+    roster.slots.forEach((s, i) => {
+      this.who[i] = s.who;
+      this.cutDay[i] = s.cut?.day ?? 0;
+    });
+    return true;
+  }
+
+  private sameSlots(r: RosterSave): boolean {
+    if (r.slots.length !== this.who.length) return false;
+    for (let i = 0; i < r.slots.length; i++) {
+      const s = r.slots[i];
+      if (s.who !== this.who[i] || (s.cut?.day ?? 0) !== this.cutDay[i]) return false;
+    }
+    return true;
+  }
+}
+
+/** Whether two lists of lines say the same. */
+const sameLines = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i]);
 
 /**
  * The duty board, the duties' work and the task running now. The board and every station with work (people/tasks
@@ -184,10 +274,9 @@ export class DutySystem implements RunSystem {
   private duty: DutyId | null = null;
   /** That day's repair (people/duties repairToday). */
   private repair: Repair;
-  /** The day, duty and runner flag the board was last told (toldDay 0: none yet), so a frame with no change tells nothing. */
-  private toldDay = 0;
-  private toldDuty: DutyId | null = null;
-  private toldRunner = false;
+  /** What the board was last painted from, and the words it was last told (null: none yet). */
+  private readonly boardFrom = new BoardInputs();
+  private told: DutyBoardWords | null = null;
   /** The day the player learnt that day's duty, reading the board or beginning its work; the HUD names it from then. */
   private knownOn = 0;
   /** The day a task of that day's duty was done. */
@@ -233,7 +322,7 @@ export class DutySystem implements RunSystem {
   }
 
   /**
-   * The board says today's duty; a station with work starts its task (refused, consuming nothing, without the stores
+   * The board opens the mission board on today's duty (host.openBoard); a station with work starts its task (refused, consuming nothing, without the stores
    * it needs), a bandage for whoever lies hurt. The task's own target takes the press here so nobody else acts on it;
    * step() counts it.
    */
@@ -242,9 +331,7 @@ export class DutySystem implements RunSystem {
     if (t.kind === 'board') {
       const duty = this.dutyOn(day);
       if (duty) this.knownOn = day;
-      const runner = this.runsToday(day);
-      this.host.notify(noticeLine(duty, runner));
-      this.host.readBoard(dutyBoardWords(day, duty, runner));
+      this.host.openBoard(noticeLine(duty, this.runsToday(day), this.here));
       return true;
     }
     if (t.kind === 'task') return true;
@@ -258,10 +345,10 @@ export class DutySystem implements RunSystem {
     const def = TASKS[id], bed = bedOf(t.station);
     // On the time this frame steps to, so the beat grid and the opening grace start with the press.
     const now = this.now + f.dt;
-    const scale = hasFlag(st, 'special.ewan') ? D.sharpTools : 1;
+    const scale = (hasFlag(st, 'special.ewan') ? D.sharpTools : 1) * perkScale(id, st.story.flags);
     const refusal = this.runner.start(def, st, now, scale, bed, id === 'heal.bandage' ? patient : null);
     if (refusal) {
-      this.host.notify(refusal);
+      this.host.notify(REFUSAL_HINT[refusal] ?? refusal);
       return true;
     }
     this.startedAt = now;
@@ -400,18 +487,21 @@ export class DutySystem implements RunSystem {
   }
 
   /**
-   * Tells the board its words when its day, today's duty or the runner day changed since it was last told, so its page
-   * repaints only then (G2) and a frame with no change makes nothing. Nothing is told before the first step has worked
-   * the day's duty out. Knowing the duty is the HUD's and changes nothing on the board.
+   * Tells the board its words (the beta's board: the day, today's TODO as the Today tab words it, the roster as the
+   * Roster tab names it) when they changed since it was last told, so its page repaints only then (G2). A frame with
+   * nothing new to read makes nothing (BoardInputs), and a read that words the board the same (a log entry that changes
+   * no line) tells nothing; someone waiting or in reserve is off the ten, so nothing new to read. Nothing is told before
+   * the first step has worked the day out. Today's duty and a runner day are the HUD's and the mission board's, and
+   * change nothing painted.
    */
   private tellBoard(): void {
     if (this.day === 0) return;
-    const runner = this.runsToday(this.day);
-    if (this.day === this.toldDay && this.duty === this.toldDuty && runner === this.toldRunner) return;
-    this.toldDay = this.day;
-    this.toldDuty = this.duty;
-    this.toldRunner = runner;
-    this.host.boardWords(dutyBoardWords(this.day, this.duty, runner));
+    const dev = this.host.dev(), idles = this.host.idles(), people = this.host.people;
+    if (!this.boardFrom.changed(this.day, dev, idles, rosterOf(people))) return;
+    const words = dutyBoardWords(this.day, paintedToday(dev, this.day, idles), paintedRoster(people, this.day));
+    if (this.told && sameLines(this.told.notice, words.notice) && sameLines(this.told.roster, words.roster)) return;
+    this.told = words;
+    this.host.boardWords(words);
   }
 
   /**
@@ -436,13 +526,19 @@ export class DutySystem implements RunSystem {
         best = d;
         start = { x: at.x, z: at.z, station: id, prompt: BEGIN[task]({ patient, repair: this.repair }) };
       }
+      // Short of the logs the work needs, the card goes to the tree first (REFUSAL_HINT's way), while one stands.
+      const need = start && TASKS[taskAt(start.station, st, day, patient !== null)!].needs.logs;
+      if (need && st.stores.logs < need && taskAt(FELL_AT, st, day, false) === 'wood.fell') {
+        const at = this.spot(FELL_AT, tp);
+        start = { x: at.x, z: at.z, station: FELL_AT, prompt: `${BEGIN['wood.fell']({ patient, repair: this.repair })} (the repair needs ${need} logs)` };
+      }
     }
     const task: GuideTask | null = run && {
-      def: run.def, title: dutyLabel(run.def.duty), stepIndex: run.stepIndex, progress: run.progress, target: run.target,
+      def: run.def, title: dutyLabel(run.def.duty, this.here), stepIndex: run.stepIndex, progress: run.progress, target: run.target,
       carrying: run.carrying, spot: (at) => this.spot(this.resolve(at), tp), repair: this.repair.label,
     };
     return {
-      duty, label: duty && dutyLabel(duty), known, done, runDay: on && this.runsToday(day), task, start, board: this.spot('board', tp),
+      duty, label: duty && dutyLabel(duty, this.here), known, done, runDay: on && this.runsToday(day), task, start, board: BOARD_TARGET,
       free: this.freeView(tp),
     };
   }
@@ -512,8 +608,14 @@ export class DutySystem implements RunSystem {
     const tp = this.last;
     if (!tp || !working(tp) || !this.duty || this.day !== tp.day) return null;
     if (this.doneOn === tp.day) return 'Duty done';
-    return this.knownOn === tp.day ? `Duty: ${dutyLabel(this.duty)}` : null;
+    return this.knownOn === tp.day ? `Duty: ${dutyLabel(this.duty, this.here)}` : null;
   }
+
+  /**
+   * Whether `id` is in the base on the day worked out last (people/roster presence): a duty names its person only
+   * then, so a person cut from the roster (a Husk now) is never named by the board, the HUD or the guide.
+   */
+  private readonly here: InBase = (id) => presence(rosterOf(this.host.people), id, Math.max(1, this.day)) !== 'out';
 
   /** Whether the player is more than DUTIES.leave m from every station of the task and every carry's way between two. */
   private away(run: TaskRun, f: StepFrame): boolean {

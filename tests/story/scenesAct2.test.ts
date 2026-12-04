@@ -484,9 +484,26 @@ describe('dawnLost', () => {
     }
   });
 
-  test('says only what is true wherever the player is and wherever he was lost: no slab, no cache, nobody "here"', () => {
-    // It cuts away to where he was, wherever the player is (B2-M3), and plays for a loss in the cache or where he lay (A-M4).
-    for (const l of s.lines) expect(l.text, l.text).not.toMatch(/\b(here|slab|cache|stone|this)\b/i);
+  test('says only what is true wherever he was lost: no slab, no cache, and he is not dead, only gone', () => {
+    // It plays for a loss in the cache or where he lay (A-M4); Ivo never dies (spec 7.1), so the player only hopes.
+    for (const l of s.lines) expect(l.text, l.text).not.toMatch(/\b(slab|cache|stone|dead|died|killed)\b/i);
+    expect(s.lines.map((l) => [l.who, l.text])).toEqual([
+      ['you', "He isn't here."], ['you', "His map tube. He'd never leave that."], ['you', 'Let him have made it to a gate.'],
+    ]);
+  });
+
+  test('his map tube lies on the floor where he was, from the first frame', () => {
+    expect(s.cues.some((c) => c.kind === 'prop' && c.id === 'tube' && c.state === 'lying')).toBe(true);
+    for (const f of CACHES()) {
+      for (const site of [lostFromCache(f), lostWhereHeLay(f)]) {
+        const A = anchorsOf(FAR, site);
+        for (const t of [0, s.length / 2, s.length]) {
+          const tube = sceneFrame(s, t, A).props.find((p) => p.id === 'tube');
+          expect(tube?.state, `${f.label} at ${t}`).toBe('lying');
+          expect(dist(tube!, site.site!), `${f.label} at ${t}`).toBeLessThan(0.5);
+        }
+      }
+    }
   });
 });
 
@@ -549,8 +566,9 @@ describe('what the rescue says', () => {
 
   test('it restages no film or book scene: no ivy, no vines, no hatch, no closing doors, no lab', () => {
     for (const l of said) expect(l.text, `${l.id}: ${l.text}`).not.toMatch(/ivy|vine|hatch|closing|slam|\blab\b|\btest\b|creators?/i);
-    // The cache is a runners' hole with a heavy door, told as one: Ivo says so as he is settled in.
-    expect(scene('cacheSettle').lines.some((l) => l.who === 'ivo' && /runners' hole/i.test(l.text) && /\bdoor\b/i.test(l.text))).toBe(true);
+    // The cache is a wayfinders' hole with a heavy door, told as one: Ivo says so as he is settled in.
+    expect(scene('cacheSettle').lines.find((l) => l.who === 'ivo' && /hole/.test(l.text))?.text)
+      .toBe("Old wayfinders' hole. One bed, no window, and a door heavier than I am.");
   });
 
   test('it is true on every path into a scene: no night, no dark, no one credited, for Ivo comes home at dusk or the morning after', () => {

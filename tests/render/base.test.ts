@@ -7,10 +7,8 @@ import { dutyBoardWords } from '../../src/people/dutyBoard';
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
 import { WALK_GRAPH } from '../../src/people/walkGraph';
 import { CONFIG } from '../../src/config';
-import { CAR_H, CageView, FIRE_INTENSITY, ROPE_LAY, YOKE_TOP, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
+import { CageView, FIRE_INTENSITY, buildBase, propParts, propYaw } from '../../src/render/base';
 import { BASE_CALLS_HIGH, type BaseLook } from '../../src/render/base/compose';
-import { PULLEY_Y } from '../../src/render/base/lift';
-import { PLANK_BAND } from '../../src/render/base/materials';
 import type { BaseWords } from '../../src/render/base/words';
 import { awareIn } from '../../src/render/gfx/aware';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
@@ -142,10 +140,11 @@ describe('the base, built (spec §5.3)', () => {
 
   test("showDutyBoard paints the day's words on the board", () => {
     const g = buildBase(makeTextures());
-    g.showDutyBoard(dutyBoardWords(4, null, false));
+    g.showDutyBoard(dutyBoardWords(4, ['Return 5 mementos to their landmarks.'], ['Rook', 'Unnamed']));
     const painter = (g.getObjectByName('baseWords') as BaseWords).painter;
     expect(painter.painted).toContain('Day 4.');
-    expect(painter.painted).toContain('No duty today.');
+    expect(painter.painted).toContain('Return 5 mementos to their landmarks.');
+    expect(painter.painted).toContain('Unnamed');
   });
 
   test('setFelled fells the forest; update moves the wind and flickers the fire without chance', () => {
@@ -222,75 +221,63 @@ describe('the base, built (spec §5.3)', () => {
     }
   });
 
-  test('the hatch opens and the cage rises over liftSeconds; at rest it is closed', () => {
+  // SP-4 (spec 5.2: "There is no cage."): the old hatch is the stores' landing. Nothing rises there, at rest or on a
+  // wreck day: of what CageView holds, only the crates are ever drawn, and they are the tallest thing at the landing.
+  test('the landing draws only a wreck\'s crates: no leaves, no car, no rope, whatever the time it is posed for (SP-4)', () => {
     const { hatch, liftSeconds } = CONFIG.CAGE;
-    const shaft = footprint(one('cage'));
+    const landing = footprint(one('cage'));
     const v = new CageView();
-    const leaves = v.getObjectByName('cageLeaves') as THREE.InstancedMesh;
-    const car = v.getObjectByName('cageCar')!;
     const crates = v.getObjectByName('cageCrates')!;
-    /** The ground the two leaves cover, along the hatch's x, and the car's top, or null while it is not drawn. */
-    const shown = (s: number | null, withCrates = false) => {
+    /** The names of what a frame would draw of the view, posed for `s` with or without the crates. */
+    const drawn = (s: number | null, withCrates: boolean): string[] => {
       v.pose(s, withCrates);
-      v.updateMatrixWorld(true); // turned to the hatch's frame, as the scene would
-      const m = new THREE.Matrix4(), b = new THREE.Box3();
-      leaves.geometry.computeBoundingBox();
-      let cover = 0;
-      if (leaves.visible) {
-        for (let i = 0; i < leaves.count; i++) {
-          leaves.getMatrixAt(i, m);
-          b.copy(leaves.geometry.boundingBox!).applyMatrix4(m);
-          cover += b.max.x - b.min.x;
-        }
-      }
-      return { cover, top: car.visible ? box(car).max.y : null, crates: crates.visible };
+      const out: string[] = [];
+      v.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh) out.push(o.name); });
+      return out;
     };
-    // The opening inside the curb, which the leaves cover shut.
-    const opening = shown(null).cover;
-    expect(opening).toBeGreaterThan(shaft.maxX - shaft.minX - 1);
-    // At rest, and before the rise begins: shut, the cage down out of sight, no crates.
-    for (const s of [null, -5, 0]) expect(shown(s)).toEqual({ cover: opening, top: null, crates: false });
-    expect(cagePose(null)).toEqual({ open: 0, lift: 0 });
-    // The leaves slide apart over CAGE.hatch s, the cage still down.
-    expect(cagePose(hatch / 2).open).toBeCloseTo(0.5, 5);
-    expect(shown(hatch / 2).cover).toBeCloseTo(opening / 2, 1);
-    expect(shown(hatch / 2).top).toBeNull();
-    expect(shown(hatch).cover).toBe(0);
-    expect(cagePose(hatch)).toEqual({ open: 1, lift: 0 });
-    // Then it comes up the shaft over liftSeconds, steadily, its top above the ground once it is up.
-    let prev = -Infinity;
-    for (let k = 1; k <= 8; k++) {
-      const top = shown(hatch + (liftSeconds * k) / 8).top!;
-      expect(top, `lift ${k}/8`).toBeGreaterThan(prev);
-      prev = top;
+    // At rest, and at every time the old lift opened and rose at: nothing but the crates, on a wreck day.
+    for (const s of [null, -5, 0, hatch / 2, hatch, hatch + liftSeconds / 2, hatch + liftSeconds, hatch + liftSeconds + 100]) {
+      expect(drawn(s, false), `at ${s}`).toEqual([]);
+      expect(drawn(s, true), `at ${s}, a wreck day`).toEqual(['cageCrates']);
     }
-    expect(cagePose(hatch + liftSeconds / 2).lift).toBeCloseTo(0.5, 5);
-    const up = shown(hatch + liftSeconds, true);
-    expect(up.top).toBeGreaterThan(2);
-    expect(up.crates).toBe(true);
-    expect(shown(hatch + liftSeconds + 100, true)).toEqual(up); // and it stays up
-    // The car fits the shaft: inside the curb.
-    const carBox = box(car);
-    expect(carBox.min.x).toBeGreaterThan(shaft.minX);
-    expect(carBox.max.x).toBeLessThan(shaft.maxX);
-    expect(carBox.min.z).toBeGreaterThan(shaft.minZ);
-    expect(carBox.max.z).toBeLessThan(shaft.maxZ);
-    // The crates stand by the hatch, outside its curb, clear of the rim's slots, and are knee to waist high.
+    // Draws, against the two (the leaves, the rope) and the leaves' shadow that every frame had: none at rest, the
+    // crates and their shadow on a wreck day.
+    v.pose(null, false);
+    expect(drawCost(v)).toEqual({ draws: 0, casting: 0, triangles: 0 });
+    v.pose(null, true);
+    const day = drawCost(v);
+    expect([day.draws, day.casting]).toEqual([1, 1]);
+    // Nothing at the landing stands taller than the crates: its curb and deck (the base's own parts) stop under them.
     const c = box(crates);
+    const top = Math.max(...vertices(allParts(one('cage'))).map((q) => q.y));
+    expect(top).toBeCloseTo(0.45, 6);
+    expect(c.max.y).toBeGreaterThan(top);
+    // The crates stand by the landing, outside its curb, clear of the rim's slots, and are knee to waist high.
     expect(c.max.y).toBeLessThan(1.2);
-    expect(c.intersectsBox(new THREE.Box3(new THREE.Vector3(shaft.minX, 0, shaft.minZ), new THREE.Vector3(shaft.maxX, 2, shaft.maxZ)))).toBe(false);
+    expect(c.intersectsBox(new THREE.Box3(new THREE.Vector3(landing.minX, 0, landing.minZ), new THREE.Vector3(landing.maxX, 2, landing.maxZ)))).toBe(false);
     for (let i = 0; i < PLACE_SLOTS.cage; i++) {
       const s = placeSpot('cage', i);
       expect(c.distanceToPoint(new THREE.Vector3(s.x, 0.5, s.z)), `rim slot ${i}`).toBeGreaterThan(0.6);
     }
-    // By the hatch: tucked into the grass corner nearest it, where the two cross paths meet, so they read as the cage's
-    // load and not as something by the Chart House. Every spot nearer is path (the crates' own test keeps them off it).
-    const hatchAt = new THREE.Vector3(one('cage').x, 0, one('cage').z);
-    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - hatchAt.x, c.getCenter(new THREE.Vector3()).z - hatchAt.z)).toBeLessThan(8);
-    expect(c.distanceToPoint(hatchAt), 'nearest crate edge to the hatch').toBeLessThan(6.5);
-    // Back to rest: shut again.
-    expect(shown(null)).toEqual({ cover: opening, top: null, crates: false });
+    // By the landing: tucked into the grass corner nearest it, where the two cross paths meet, so they read as the
+    // stores set down there and not as something by the Chart House. Every spot nearer is path (the crates' own test
+    // keeps them off it).
+    const landingAt = new THREE.Vector3(one('cage').x, 0, one('cage').z);
+    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - landingAt.x, c.getCenter(new THREE.Vector3()).z - landingAt.z)).toBeLessThan(8);
+    expect(c.distanceToPoint(landingAt), 'nearest crate edge to the landing').toBeLessThan(6.5);
     v.dispose();
+  });
+
+  test('the landing\'s own parts: a stone curb and a timber deck, no post, beam, wheel or dark mouth (SP-4)', () => {
+    const { stone, plain } = propParts(one('cage'));
+    expect(stone).toHaveLength(4); // the curb's four sides
+    expect(plain).toHaveLength(1); // the deck
+    const deck = vertices(plain);
+    expect(Math.max(...deck.map((q) => q.y))).toBeLessThan(0.45);
+    expect(Math.max(...deck.map((q) => q.y))).toBeGreaterThan(0.35);
+    // Timber, not the near-black of the old shaft's mouth.
+    const col = new THREE.Color(plain[0].color);
+    expect(col.r + col.g + col.b).toBeGreaterThan(0.2);
   });
 
   test('the cage\'s storyPose at lift 0 is 40 m down with the hatch shut, and at lift 1 it is at the ground, the hatch open', () => {
@@ -309,9 +296,10 @@ describe('the base, built (spec §5.3)', () => {
     expect(box(car).min.y).toBeLessThan(0.5);
     v.storyPose(0.5, 0.5);
     expect(box(car).min.y).toBeCloseTo(-20, 0);
-    v.pose(null, false); // base life takes it back to rest
+    v.pose(null, false); // base life takes it back: nothing of the old lift is drawn
     expect(car.visible).toBe(false);
-    expect(leaves.visible).toBe(true);
+    expect(leaves.visible).toBe(false);
+    expect(v.getObjectByName('cageRope')!.visible).toBe(false);
     v.dispose();
   });
 
@@ -374,70 +362,16 @@ describe('the base, built (spec §5.3)', () => {
     v.dispose();
   });
 
-  test('the load rides in the car, inside its bars, clear of the gate and the way out; never with the car hidden', () => {
-    const { hatch, liftSeconds } = CONFIG.CAGE;
-    const up = hatch + liftSeconds, mid = hatch + 0.875 * liftSeconds;
-    const v = new CageView();
-    const crates = v.getObjectByName('cageCrates') as THREE.Mesh;
-    const car = v.getObjectByName('cageCar')!;
-    /** The crates' box in CageView's own frame (the group is turned to the hatch's front in the world). */
-    const local = () => {
-      crates.updateMatrix();
-      crates.geometry.computeBoundingBox();
-      return crates.geometry.boundingBox!.clone().applyMatrix4(crates.matrix);
-    };
-    const r3 = (n: number) => +n.toFixed(3);
-    // The corner, unchanged by the lashings but for 0.015 over the top crate's lid: the corner wins over the load.
-    v.pose(up, false, true);
-    expect(crates.visible).toBe(true);
-    v.pose(up, true, true);
-    const b = local();
-    expect([b.min.x, b.min.y, b.min.z, b.max.x, b.max.z].map(r3)).toEqual([-5.995, 0, 4.454, -4.414, 5.148]);
-    expect(b.max.y).toBeCloseTo(1.015, 3);
-    expect(crates.visible).toBe(true);
-    // In the car: on its floor against the +z bars, inside the bars, and its vertices clear of the way out (R11).
-    v.pose(mid, false, true);
-    expect(car.visible).toBe(true);
-    expect(crates.visible).toBe(true);
-    const l = local(), floorTop = car.position.y + 0.08;
-    expect(Math.max(-l.min.x, l.max.x, -l.min.z, l.max.z)).toBeLessThanOrEqual(0.95);
-    expect(l.min.z).toBeGreaterThanOrEqual(0.2);
-    expect(l.min.y).toBeCloseTo(floorTop, 3);
-    const pos = crates.geometry.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i) + crates.position.x, z = pos.getZ(i) + crates.position.z;
-      const inGap = x > -0.705 && x < 0.465 && z < 0.2;
-      expect(inGap, `vertex ${i}`).toBe(false);
-    }
-    // It rides the car: a later pose moves it with the floor.
-    v.pose(hatch + 0.95 * liftSeconds, false, true);
-    expect(local().min.y).toBeCloseTo(car.position.y + 0.08, 3);
-    expect(local().min.y).toBeGreaterThan(floorTop);
-    // Back to the corner, and the corner is the same box as before.
-    v.pose(up, true, false);
-    expect(local().min.x).toBeCloseTo(b.min.x, 6);
-    expect(local().max.y).toBeCloseTo(b.max.y, 6);
-    // Without the load, in the car's time, they are not shown; and never with the car hidden.
-    v.pose(mid, false, false);
-    expect(crates.visible).toBe(false);
-    v.pose(hatch / 2, false, true);
-    expect(car.visible).toBe(false);
-    expect(crates.visible).toBe(false);
-    v.pose(null, false, true);
-    expect(crates.visible).toBe(false);
-    v.dispose();
-  });
-
-  // Task 14: the cage's materials. Part 3 (base detail) adds the turning sheave and drum as one mesh; the rule still pins
-  // every mesh the cage draws and its shadow flags: the leaves (instanced), the car, the crates and the wheels cast and take
-  // shadows, the rope neither.
-  test('the cage draws five meshes, casting as pinned, in smooth standard materials', () => {
+  // Task 14: the cage's materials. Counted before the edit: four meshes (the leaves instanced), the leaves, the car and
+  // the crates casting and taking shadows, the rope neither. Since SP-4 only the crates are ever drawn in the game (the
+  // test above); the old lift's three stay for storyPose, hidden.
+  test('the cage holds the same four meshes, casting as before, in smooth standard materials', () => {
     const v = new CageView();
     const all: THREE.Mesh[] = [];
     v.traverse((o) => { if (o instanceof THREE.Mesh) all.push(o); });
-    expect(all.map((m) => m.name).sort()).toEqual(['cageCar', 'cageCrates', 'cageLeaves', 'cageRope', 'cageWheels']);
+    expect(all.map((m) => m.name).sort()).toEqual(['cageCar', 'cageCrates', 'cageLeaves', 'cageRope']);
     const flags = Object.fromEntries(all.map((m) => [m.name, [m.castShadow, m.receiveShadow]]));
-    expect(flags).toEqual({ cageLeaves: [true, true], cageCar: [true, true], cageCrates: [true, true], cageWheels: [true, true], cageRope: [false, false] });
+    expect(flags).toEqual({ cageLeaves: [true, true], cageCar: [true, true], cageCrates: [true, true], cageRope: [false, false] });
     for (const m of all) {
       for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
         expect(mat, m.name).toBeInstanceOf(THREE.MeshStandardMaterial);
@@ -447,144 +381,7 @@ describe('the base, built (spec §5.3)', () => {
     v.dispose();
   });
 
-  test("the cage's own draw cost: at rest 3 draws and 2 shadow calls, up with its crates 5 and 4", () => {
-    const v = new CageView();
-    const own = (): { draws: number; casting: number } => { const { draws, casting } = drawCost(v); return { draws, casting }; };
-    v.pose(null, false);
-    expect(own()).toEqual({ draws: 3, casting: 2 });
-    v.pose(CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 1, true);
-    expect(own()).toEqual({ draws: 5, casting: 4 });
-    // The load riding in the car: the car 2/2, the rope 1/0, the crates 1/1 and the wheels 1/1, the leaves gone.
-    v.pose(CONFIG.CAGE.hatch + 0.875 * CONFIG.CAGE.liftSeconds, false, true);
-    expect(own()).toEqual({ draws: 5, casting: 4 });
-    v.dispose();
-  });
-
-  test("the rope reaches the dark as soon as the leaves part, though the car is not yet drawn", () => {
-    const v = new CageView();
-    const rope = v.getObjectByName('cageRope') as THREE.Mesh, car = v.getObjectByName('cageCar')!;
-    for (const s of [0.5, 1, 1.5, 1.99]) {
-      v.pose(s, false); // the leaves part-open (open in (0,1)), and the car still hidden
-      expect(car.visible, `at ${s}`).toBe(false);
-      expect(box(rope).min.y, `at ${s}`).toBeLessThanOrEqual(0.05);
-    }
-    v.pose(0, false); // shut: the rope ends at the leaves
-    expect(box(rope).min.y).toBeGreaterThan(0.05);
-    v.dispose();
-  });
-
-  /** The car's iron, in its own frame (its floor's underside at y = 0): each part a box, 36 vertices of a non-indexed geometry in a row. */
-  const carIronBoxes = (car: THREE.Mesh): THREE.Box3[] => {
-    const geo = car.geometry, pos = geo.getAttribute('position'), iron = geo.groups[1], out: THREE.Box3[] = [];
-    expect(geo.index).toBeNull();
-    expect(iron.count % 36).toBe(0);
-    const p = new THREE.Vector3();
-    for (let at = iron.start; at < iron.start + iron.count; at += 36) {
-      const b = new THREE.Box3();
-      for (let i = at; i < at + 36; i++) b.expandByPoint(p.fromBufferAttribute(pos, i));
-      out.push(b);
-    }
-    return out;
-  };
-
-  test('the car: an iron cage of boxes, open at its way out, on a yoke and four chains', () => {
-    const v = new CageView();
-    v.storyPose(1, 1);
-    const car = v.getObjectByName('cageCar') as THREE.Mesh;
-    const iron = carIronBoxes(car), whole = new THREE.Box3();
-    for (const b of iron) whole.union(b);
-    const tris = car.geometry.groups[1].count / 3;
-    expect(tris).toBeLessThanOrEqual(4000);
-    expect(tris + car.geometry.groups[0].count / 3).toBeLessThanOrEqual(4000);
-    // Nothing is below the floor's underside, nor beyond 1.035 m of its middle, and the yoke is the highest point.
-    expect(whole.min.y).toBeGreaterThanOrEqual(-1e-6);
-    for (const n of [whole.min.x, whole.max.x, whole.min.z, whole.max.z]) expect(Math.abs(n)).toBeLessThanOrEqual(1.035 + 1e-6);
-    expect(whole.max.y).toBeCloseTo(CAR_H + YOKE_TOP, 6);
-    // The yoke's ends are the bar's, 0.08 under its top; a box of the iron lies at each of them and at each top corner.
-    const near = (x: number, y: number, z: number): number => Math.min(...iron.map((b) => b.distanceToPoint(new THREE.Vector3(x, y, z))));
-    for (const sx of [-1, 1]) {
-      expect(near(sx * 0.4, CAR_H + YOKE_TOP - 0.08, 0), `yoke end ${sx}`).toBeLessThanOrEqual(0.06);
-      for (const sz of [-1, 1]) expect(near(sx * 0.97, CAR_H, sz * 0.97), `corner ${sx} ${sz}`).toBeLessThanOrEqual(0.06);
-      // And each chain itself: a link lies at its midpoint, from the yoke's end to the top corner (the posts and the bar are no help here).
-      for (const sz of [-1, 1]) expect(near(sx * 0.685, (CAR_H + YOKE_TOP - 0.08 + CAR_H) / 2, sz * 0.485), `chain ${sx} ${sz}`).toBeLessThanOrEqual(0.03);
-    }
-    // The way out (R11): no iron box with its foot on the -z face, below the top band, crosses between the bars (-0.705..0.465).
-    // Between the bars' inner faces (x -0.705 and 0.465), less float dust: even a hinge a few mm proud of the bar stands in the gap.
-    const across = iron.filter((b) => b.min.z < -0.9 && b.min.y < CAR_H - 0.08 && b.max.x > -0.7049 && b.min.x < 0.4649);
-    expect(across.map((b) => [b.min.toArray(), b.max.toArray()])).toEqual([]);
-    // The gate stands open on the gap's west bar, lying in its line: its own boxes span from the hinge to z 0.1 and up the frame.
-    const inLine = iron.filter((b) => b.min.x >= -0.745 && b.max.x <= -0.695);
-    expect(Math.min(...inLine.map((b) => b.min.z))).toBeLessThanOrEqual(-0.9);
-    expect(Math.max(...inLine.map((b) => b.max.z))).toBeGreaterThanOrEqual(0.1);
-    expect(Math.min(...inLine.map((b) => b.min.y))).toBeLessThanOrEqual(0.2);
-    expect(Math.max(...inLine.map((b) => b.max.y))).toBeGreaterThanOrEqual(2);
-    // Without the bar itself (its z is -0.985 to -0.955): the gate alone does the same, and nothing of it passes x = -0.70.
-    const gate = inLine.filter((b) => b.min.z > -0.955);
-    expect(Math.max(...gate.map((b) => b.max.z))).toBeGreaterThanOrEqual(0.1);
-    expect(Math.min(...gate.map((b) => b.min.y))).toBeLessThanOrEqual(0.2);
-    expect(Math.max(...gate.map((b) => b.max.y))).toBeGreaterThanOrEqual(2);
-    expect(Math.max(...gate.map((b) => b.max.x))).toBeLessThanOrEqual(-0.7 + 1e-6);
-    // The iron is the one material of two groups, the yoke over it: the floor is the first group's.
-    expect(car.geometry.groups.map((g) => g.materialIndex)).toEqual([0, 1]);
-    v.dispose();
-  });
-
-  test('the rise starts with the whole car under the mouth', () => {
-    const v = new CageView();
-    const car = v.getObjectByName('cageCar')!;
-    v.pose(CONFIG.CAGE.hatch + 0.01, false);
-    expect(car.visible).toBe(true);
-    expect(box(car).max.y).toBeLessThan(0); // the yoke's top too
-    v.dispose();
-  });
-
-  test("the rope hangs on the shaft's axis, from the sheave to the yoke, its strands riding the car", () => {
-    const v = new CageView();
-    const car = v.getObjectByName('cageCar')!, rope = v.getObjectByName('cageRope') as THREE.Mesh;
-    v.pose(CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 1, false);
-    const r = box(rope), c = r.getCenter(new THREE.Vector3());
-    // The hatch's frame is the view's own: x along the front. The rope is on the shaft's axis, not beside it.
-    const local = rope.position;
-    expect([local.x, local.z]).toEqual([0, 0]);
-    expect(Math.abs(c.x - v.position.x)).toBeLessThan(1e-6);
-    expect(Math.abs(c.z - v.position.z)).toBeLessThan(1e-6);
-    expect(r.max.y).toBeCloseTo(PULLEY_Y, 6);
-    expect(r.min.y).toBeCloseTo(box(car).max.y, 6);
-    const map = (rope.material as THREE.MeshStandardMaterial).map as THREE.DataTexture;
-    expect(map).toBeInstanceOf(THREE.DataTexture);
-    expect([map.wrapS, map.wrapT]).toEqual([THREE.RepeatWrapping, THREE.RepeatWrapping]);
-    expect(map.repeat.y).toBeCloseTo((PULLEY_Y - r.min.y) / ROPE_LAY, 6);
-    expect(map.offset.y).toBe(0);
-    // The map is 8 x 8 diagonal strands, light and dark.
-    const data = map.image.data as Uint8Array;
-    expect(new Set(Array.from({ length: 64 }, (_, k) => data[k * 4]))).toEqual(new Set([255, 215]));
-    v.dispose();
-  });
-
-  test('each leaf has two straps over its plate, a bolt head at each end', () => {
-    const v = new CageView();
-    const leaves = v.getObjectByName('cageLeaves') as THREE.InstancedMesh;
-    leaves.geometry.computeBoundingBox();
-    expect(leaves.geometry.boundingBox!.min.y).toBeCloseTo(-0.03, 6); // the plate's underside is as it was
-    expect(leaves.geometry.boundingBox!.max.y).toBeCloseTo(0.06, 6); // still the ring handle's top: nothing new rises above today's leaf
-    // The straps are the iron over the plate's top (y 0.03) at z +-0.7: 0.015 thick, their tops at 0.045.
-    const pos = leaves.geometry.getAttribute('position');
-    for (const sg of [-1, 1]) {
-      const ys = new Set<number>(), xs: number[] = [];
-      for (let i = 0; i < pos.count; i++) {
-        if (Math.abs(pos.getZ(i) - sg * 0.7) < 0.04 && pos.getY(i) > 0.0299) {
-          ys.add(+pos.getY(i).toFixed(5));
-          if (pos.getY(i) < 0.0451) xs.push(pos.getX(i));
-        }
-      }
-      expect([...ys].sort((a, b) => a - b).slice(0, 2), `strap at ${sg * 0.7}`).toEqual([0.03, 0.045]);
-      expect(Math.max(...ys), `its bolt heads, a hair proud at ${sg * 0.7}`).toBeLessThan(0.0551);
-      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.9); // the strap runs the plate's length
-    }
-    v.dispose();
-  });
-
-  test("the cage's timber (the crates, the car's floor) wears the timber set; the floor is planks in one band, the crates' slats too", () => {
+  test("the cage's timber (the crates, the car's floor) wears the timber set, with UVs in metres", () => {
     const timber = sessionSurfaces().set('timber');
     const v = new CageView();
     const crates = v.getObjectByName('cageCrates') as THREE.Mesh;
@@ -599,28 +396,16 @@ describe('the base, built (spec §5.3)', () => {
     expect(mats[0].map).toBe(timber.map);
     expect(mats[1].map).toBeNull();
     expect(car.geometry.groups.map((g) => g.materialIndex)).toEqual([0, 1]);
-    // The floor is ten planks: every v inside one plank's band of the timber, and the top faces run the car's whole width in u.
-    // (The crates' slats map their short side into one plank's band too.)
-    const pos = car.geometry.getAttribute('position'), uv = car.geometry.getAttribute('uv'), nrm = car.geometry.getAttribute('normal');
+    // UVs in metres: the car's floor is one plain box, so along any of its edges the distance in uv is the distance in space.
+    // (The crates' slats map their short side into one plank's band, as the beams of the houses do.)
+    const pos = car.geometry.getAttribute('position'), uv = car.geometry.getAttribute('uv');
     expect(uv).toBeDefined();
-    const floorEnd = car.geometry.groups[0].start + car.geometry.groups[0].count;
-    expect(car.geometry.groups[0].start).toBe(0);
-    const spans = new Map<number, [number, number]>();
-    const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
-    for (let i = 0; i < floorEnd; i++) {
-      expect(uv.getY(i), `floor vertex ${i}`).toBeGreaterThanOrEqual(PLANK_BAND[0] - 1e-6);
-      expect(uv.getY(i), `floor vertex ${i}`).toBeLessThanOrEqual(PLANK_BAND[1] + 1e-6);
-      lo.min(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
-      hi.max(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
-      if (nrm.getY(i) > 0.99) {
-        const face = Math.floor(i / 6), at = spans.get(face) ?? [Infinity, -Infinity];
-        spans.set(face, [Math.min(at[0], uv.getX(i)), Math.max(at[1], uv.getX(i))]);
+    for (let i = 0; i + 2 < car.geometry.groups[0].count; i += 3) {
+      for (const [a, b] of [[i, i + 1], [i + 1, i + 2], [i, i + 2]]) {
+        const edge = Math.hypot(pos.getX(a) - pos.getX(b), pos.getY(a) - pos.getY(b), pos.getZ(a) - pos.getZ(b));
+        expect(Math.hypot(uv.getX(a) - uv.getX(b), uv.getY(a) - uv.getY(b)), `floor triangle ${i / 3}`).toBeCloseTo(edge, 3);
       }
     }
-    expect(spans.size).toBe(10); // one top face a plank
-    for (const [face, [u0, u1]] of spans) expect(Math.abs(u1 - u0 - 2 * 1.02), `plank top ${face}`).toBeLessThan(0.01);
-    expect([lo.y, hi.y]).toEqual([expect.closeTo(0, 6), expect.closeTo(0.08, 6)]);
-    expect([lo.x, hi.x, lo.z, hi.z].map((n) => +n.toFixed(6))).toEqual([-1.02, 1.02, -1.02, 1.02]);
     expect(Math.max(...Array.from({ length: crates.geometry.getAttribute('uv').count }, (_, i) => crates.geometry.getAttribute('uv').getX(i)))).toBeGreaterThan(0.5);
     v.dispose();
   });

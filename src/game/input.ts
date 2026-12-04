@@ -20,13 +20,28 @@ export interface InputFrame extends MoveInput {
    */
   skipHeld?: boolean;
   /**
+   * The left mouse button, once per press, while the pointer is locked and no scene is filmed, or the touch Fire button:
+   * a shot while the gun is up at the exit. Input.poll always sets it; a frame made by hand may leave it out, as no press.
+   */
+  fire?: boolean;
+  /**
    * The right mouse button held, only while the pointer is locked: in third person, the camera orbits round you and you
    * stand still (Game). Input.poll sets it only while held, so a frame made by hand may leave it out, as not held.
    */
   orbitHeld?: boolean;
+  /**
+   * Q held (beta stage 06): the call ring is open while it is, and the release calls the name picked. Input.poll sets it
+   * only while held, so a frame made by hand may leave it out, as not held. The touch mouth button is the ring's own.
+   */
+  callHeld?: boolean;
+  /**
+   * X, once per press (beta stage 10): the delete tool raised or lowered (game/deleteTool). Input.poll sets it only on a
+   * press, so a frame made by hand may leave it out, as none. The touch Raise / Lower is the tool's own button.
+   */
+  tool?: boolean;
 }
 
-const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
+const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC', 'KeyX'] as const;
 type EdgeKey = (typeof EDGE_KEYS)[number];
 const isEdgeKey = (code: string): code is EdgeKey => (EDGE_KEYS as readonly string[]).includes(code);
 
@@ -48,8 +63,11 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     pause: keys.pause || t.pause,
     pen: keys.pen,
     skipHeld: (keys.skipHeld ?? false) || t.skipHeld,
+    fire: (keys.fire ?? false) || t.fire,
   };
   if (keys.orbitHeld) frame.orbitHeld = true; // the glass has no right button: the mouse's alone
+  if (keys.callHeld) frame.callHeld = true;
+  if (keys.tool) frame.tool = true;
   return frame;
 }
 
@@ -70,6 +88,8 @@ export class Input {
   private readonly pressed = new Set<EdgeKey>();
   private dx = 0;
   private dy = 0;
+  /** The left button pressed under the lock since the last poll. */
+  private fired = false;
   /** The right button went down while locked and has not come up, nor the lock gone, nor the window blurred. */
   private orbit = false;
 
@@ -102,6 +122,7 @@ export class Input {
   flush(): void {
     this.pressed.clear();
     this.dx = this.dy = 0;
+    this.fired = false;
     this.touch?.poll(); // its taps and look travel go the same way; a held stick holds on
   }
 
@@ -131,9 +152,13 @@ export class Input {
       pause: this.pressed.has('Escape'),
       pen: this.pressed.has('KeyM'),
       skipHeld: k.has('Space') || k.has('Escape'),
+      fire: this.fired,
     };
     if (this.orbit) frame.orbitHeld = true;
+    if (k.has('KeyQ')) frame.callHeld = true;
+    if (this.pressed.has('KeyX')) frame.tool = true;
     this.dx = this.dy = 0;
+    this.fired = false;
     this.pressed.clear();
     return this.touch ? withTouch(frame, this.touch.poll()) : frame;
   }
@@ -168,8 +193,12 @@ export class Input {
     this.dy += e.movementY;
   };
 
-  /** The right button, pressed in play (the lock held): the orbit, until it comes up. Any other button is not it. */
+  /**
+   * Under the lock, the left button is a shot (the gun at the exit), and the right is the orbit until it comes up
+   * (third person). The click that takes the lock is not a shot, as it is not yet held. Any other button is neither.
+   */
   private readonly onMouseDown = (e: MouseEvent): void => {
+    if (e.button === 0 && this.locked && !this.filming) this.fired = true;
     if (e.button === 2 && this.locked) this.orbit = true;
   };
 
@@ -182,11 +211,12 @@ export class Input {
     if (this.locked) e.preventDefault();
   };
 
-  /** The lock gone (Esc), no button-up may ever come: the orbit lets go with it. */
+  /** The lock gone (Esc), no button-up may ever come: the orbit lets go with it, and a shot not yet polled is dropped. */
   private readonly onLockChange = (): void => {
     this.locked = this.doc.pointerLockElement === this.element;
     if (!this.locked) {
       this.dx = this.dy = 0;
+      this.fired = false;
       this.orbit = false;
     }
   };

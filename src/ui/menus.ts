@@ -1,62 +1,33 @@
 import { CONFIG } from '../config';
-import { CAST } from '../people/cast';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
 import {
-  CONTROLS_LINE, DEBUG_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_GROUPS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
-  capKind, groupOf, type KeyGroup,
+  CONTROLS_LINE, DEBUG_CONTROLS, GUN_CONTROLS, KEYPAD_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_GROUPS, TOUCH_GUN_CONTROLS,
+  TOUCH_KEYPAD_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, TOUCH_TRUCK_CONTROLS, TRUCK_CONTROLS, capKind, groupOf, type KeyGroup,
 } from './controls';
+import { S18V } from '../story/script/s18v';
 import { BUILD } from './build';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 import { TitleReel, type ReelMotion } from './titleReel';
+import type { TitleLook } from '../story/titleLook';
+import { TitleMarks } from './titleMarks';
 
-// The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
-// of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
-
-/** How a run ended, for the end screen. */
-export interface RunSummary {
-  won: boolean;
-  /** The day as the HUD showed it at the end. */
-  day: number;
-  pages: number;
-  nightsOutside: number;
-  caught: number;
-  seed: number;
-  /** After the final run: who went out, who stayed and who was lost, as names (or cast ids). Absent on any other end. */
-  ending?: { out: readonly string[]; stayed: readonly string[]; lost: readonly string[] };
-}
-
-export function endTitle(s: Pick<RunSummary, 'won' | 'day'>): string {
-  return s.won ? `Escaped on day ${s.day}` : 'The maze kept you.';
-}
-
-/** The run in three lines, as [label, value]. */
-export function endStats(s: RunSummary): [string, string][] {
-  return [
-    ['Pages found', `${s.pages} / ${CONFIG.PAGES}`],
-    ['Nights survived outside', String(s.nightsOutside)],
-    ['Times caught', String(s.caught)],
-  ];
-}
-
-/** "Rook", "Rook and Mara" or "Rook, Mara and Ivo". */
-const joinNames = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
-
-/** A cast id shown as the cast's name; anything else (a name already written) is left as it is. */
-const shownName = (who: string): string => CAST.find((d) => d.id === who)?.name ?? who;
-
-/** The end screen's roll call: a line each for who went out, who stayed and who was lost. A list with nobody in it has no line. */
-export function rollCall(e: NonNullable<RunSummary['ending']>): string[] {
-  return ([['Went out', e.out], ['Stayed', e.stayed], ['Lost', e.lost]] as const)
-    .filter(([, who]) => who.length > 0)
-    .map(([label, who]) => `${label}: ${joinNames(who.map(shownName))}.`);
-}
+// The menus around a run: the title screen, the pause menu and settings. Each is a full-screen layer of #ui, hidden
+// until shown. main.ts decides which is up; none of them knows about the others.
 
 /** The game's name, as a reader meets it: the tab, the title, the README. */
-export const GAME_NAME = 'The Maze of Forgotten Names';
-/** The name on the title, in two lines: a small first line over the large one. Together they are GAME_NAME in capitals. */
-export const LOGO_LEAD = 'THE MAZE OF';
-export const LOGO_NAME = 'FORGOTTEN NAMES';
+export const GAME_NAME = 'UNSUPERVISED';
+/**
+ * The name on the title, in two lines: a small first line over the large one. The large line is GAME_NAME; the small
+ * one is the test's number, as the opening types it ("Test #001 started."). The owner named the game on 2026-12-04.
+ */
+export const LOGO_LEAD = 'TEST #001';
+export const LOGO_NAME = GAME_NAME;
+/**
+ * The line under the name. The owner's own words from the trailer's notes (2026-12-02), picked for the title that day:
+ * it says what the beta is about, a test whose maze is patched whenever the bot finds a way.
+ */
+export const TITLE_TAG = 'Once it finds the way, the maze changes it.';
 
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
 /** New Game or Import on a slot that is not empty (a run, or one that can't be read) asks for a second tap, in the button itself. */
@@ -81,8 +52,8 @@ export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
 export const slotLabel = (s: SlotState, slot: number): string =>
   `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
 
-/** The pause menu's Export save file: `forgotten-names-slot2-day14.json`. */
-export const exportFileName = (s: SlotSummary): string => `forgotten-names-slot${s.slot}-day${s.day}.json`;
+/** The pause menu's Export save file: `unsupervised-slot2-day14.json`. */
+export const exportFileName = (s: SlotSummary): string => `unsupervised-slot${s.slot}-day${s.day}.json`;
 
 /**
  * Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is. A slot that
@@ -159,8 +130,13 @@ export function downloadText(doc: Document, name: string, text: string): void {
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
 export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
 
-/** The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. */
-export const menuHint = (touch: boolean): string => (touch ? TOUCH_LINE : CONTROLS_LINE);
+/**
+ * The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. Where the
+ * menu is too narrow for one line it wraps only after a dot: every other space is a no-break one, so each control stays
+ * whole (`M map pen`) with its dot after it, and no line starts with the separator.
+ */
+export const menuHint = (touch: boolean): string =>
+  (touch ? TOUCH_LINE : CONTROLS_LINE).split(' · ').map((control) => control.replace(/ /g, '\u00A0')).join('\u00A0· ');
 
 /**
  * An in-page "are you sure" (M8), never a browser dialog: ask() holds an action until yes() runs it or no() drops
@@ -237,6 +213,12 @@ function confirmBox(doc: Document, text: string, yes: string, replaces: HTMLElem
 export class Layer {
   readonly root: HTMLElement;
   protected readonly doc: Document;
+  /**
+   * What Escape does while the layer is up (its Back or its Close), for a layer that sets one before it reveals
+   * itself. Null, as on most menus, leaves the key alone and listens for nothing.
+   */
+  protected onEscape: (() => void) | null = null;
+  private escapeHeard = false;
 
   constructor(uiRoot: HTMLElement, className: string) {
     this.doc = uiRoot.ownerDocument;
@@ -251,13 +233,28 @@ export class Layer {
   hide(): void {
     if (this.root.hidden) return;
     this.root.hidden = true;
+    this.hearEscape(false);
     const active = this.doc.activeElement;
     if (active instanceof HTMLElement && this.root.contains(active)) active.blur();
   }
 
   protected reveal(): void {
     this.root.hidden = false;
+    this.hearEscape(this.onEscape !== null);
   }
+
+  /** Escape is heard on the document, wherever the focus is, and only while the layer is up with an onEscape. */
+  private hearEscape(on: boolean): void {
+    if (on === this.escapeHeard) return;
+    this.escapeHeard = on;
+    if (on) this.doc.addEventListener('keydown', this.escapeKey);
+    else this.doc.removeEventListener('keydown', this.escapeKey);
+  }
+
+  /** A press of Escape; a key still held from before (its repeats) is none. */
+  private readonly escapeKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && !e.repeat) this.onEscape?.();
+  };
 }
 
 export interface TitleActions {
@@ -269,6 +266,10 @@ export interface TitleActions {
   /** The slots as stored now, 1..SLOTS in order. */
   slots(): SlotState[];
   settings(): void;
+  /** The browser's endings book, over the title (endingsTab EndingsBookLayer). */
+  endings(): void;
+  /** The content notice again, over the title (contentNotice ContentNotice). */
+  notice(): void;
   /** The Report a Problem panel, over the title (ui/reportPanel). */
   report(): void;
 }
@@ -278,7 +279,7 @@ export type TitlePane = 'main' | 'new' | 'load';
 
 /** The main menu's entries, top to bottom. Continue is there only with a run to continue, and the first entry is the primary one. */
 export function titleEntries(recent: number | null): string[] {
-  return [...(recent === null ? [] : ['Continue']), 'New Game', 'Load Game', 'Settings', 'Report a Problem'];
+  return [...(recent === null ? [] : ['Continue']), 'New Game', 'Load Game', 'Settings', 'Endings', 'Content notice', 'Report a Problem'];
 }
 
 /** A row's button in the New Game pane. Over a slot that is not empty the first tap arms it (OVERWRITE_PROMPT). */
@@ -305,9 +306,9 @@ interface SlotRow {
 
 /**
  * The title: the game's name and the main menu down the left, over a reel of the game (ui/titleReel) with a tile per scene at
- * the bottom right. The menu is Continue (the furthest run: recentSlot), New Game, Load Game, Settings and Report a
- * Problem; the first of them is the primary entry. New Game and Load Game each open a pane in the menu's place, with a
- * row per save slot and Back:
+ * the bottom right. The menu is Continue (the furthest run: recentSlot), New Game, Load Game, Settings, Endings (the
+ * browser's endings book), Content notice and Report a Problem; the first of them is the primary entry. New Game and
+ * Load Game each open a pane in the menu's place, with a row per save slot and Back:
  * - New Game: Start here on each slot, and the seed. Enter in the seed field starts in the first empty slot.
  * - Load Game: Continue on a slot with a run (the recent one first), and Import on every slot, which reads a file from a
  *   hidden file input; one that is refused leaves the slot as it was and says so under its row.
@@ -316,6 +317,8 @@ interface SlotRow {
  */
 export class TitleScreen extends Layer {
   private readonly reel: TitleReel;
+  /** The marks an ending leaves on the title (beta stage 13: ui/titleMarks). */
+  private readonly marks: TitleMarks;
   private readonly seed: HTMLInputElement;
   private readonly hint: HTMLElement;
   private readonly legacy: HTMLElement;
@@ -366,9 +369,13 @@ export class TitleScreen extends Layer {
     const logo = el(doc, 'h1', 'menu-logo');
     logo.setAttribute('aria-label', GAME_NAME);
     logo.append(el(doc, 'span', 'menu-logo-lead', LOGO_LEAD), el(doc, 'span', 'menu-logo-name', LOGO_NAME));
+    this.marks = new TitleMarks(doc);
+    logo.append(this.marks.folder, this.marks.sticker);
+    this.reel.root.append(this.marks.grass);
     form.append(
       logo,
-      el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
+      this.marks.reinstalled,
+      el(doc, 'p', 'menu-tag', TITLE_TAG),
       this.status,
       this.legacy,
       this.menu,
@@ -383,7 +390,7 @@ export class TitleScreen extends Layer {
     this.file = Object.assign(el(doc, 'input', 'menu-file'), { type: 'file', accept: '.json,application/json', tabIndex: -1 });
     this.file.setAttribute('aria-hidden', 'true');
     this.file.addEventListener('change', () => this.onFile());
-    this.root.append(this.reel.root, form, this.reel.picker, foot, this.file);
+    this.root.append(this.reel.root, form, this.reel.picker, foot, this.file, this.marks.test);
     // A click or tap on the picture itself, the layer's own ground where the reel shows through and nothing else is,
     // pauses the reel on its frame, or plays it on (TitleReel.toggle). The menu, the tiles and the foot take their own.
     this.root.addEventListener('click', (e) => {
@@ -395,6 +402,12 @@ export class TitleScreen extends Layer {
 
   get seedText(): string {
     return this.seed.value;
+  }
+
+  /** The marks the last ending leaves (story/titleLook), and the test's number at the bottom right; none: the title as it is. */
+  setLook(look: TitleLook | null, test: number): void {
+    this.marks.set(look, test);
+    this.reel.setEmpty(look === 'empty');
   }
 
   /** Touch mode: the reminder line names the thumbs and buttons, not the keys. */
@@ -477,6 +490,8 @@ export class TitleScreen extends Layer {
       'New Game': () => this.showPane('new', true),
       'Load Game': () => this.showPane('load', true),
       Settings: () => this.a.settings(),
+      Endings: () => this.a.endings(),
+      'Content notice': () => this.a.notice(),
       'Report a Problem': () => this.a.report(),
     };
     this.entries = new Map(titleEntries(recent).map((text, i) => [text, button(this.doc, text, acts[text], i === 0 ? 'title-item title-primary' : 'title-item')]));
@@ -683,6 +698,12 @@ export function keyGroups(debug: boolean, touch = false): KeyGroup[] {
   const groups: KeyGroup[] = touch
     ? [...TOUCH_GROUPS, groupOf('Map pen', TOUCH_PEN_CONTROLS), groupOf('At the exit panel', TOUCH_PANEL_CONTROLS)]
     : [...KEY_GROUPS, groupOf('Map pen', PEN_CONTROLS), groupOf('At the exit panel', PANEL_CONTROLS)];
+  // What a player meets late, each in a table of its own as the exit panel is: the truck, the box's keypad and the gun.
+  groups.push(
+    groupOf('In the truck', touch ? TOUCH_TRUCK_CONTROLS : TRUCK_CONTROLS),
+    groupOf("At the box's keypad", touch ? TOUCH_KEYPAD_CONTROLS : KEYPAD_CONTROLS),
+    groupOf('With the gun', touch ? TOUCH_GUN_CONTROLS : GUN_CONTROLS),
+  );
   if (debug) groups.push(groupOf('Debug keys (?debug=1)', Object.entries(DEBUG_CONTROLS).map(([keys, action]) => ({ keys, action }))));
   return groups;
 }
@@ -812,6 +833,16 @@ export class SettingsPanel extends Layer {
     const thirdRow = el(doc, 'label', 'menu-setting', 'Third person');
     thirdRow.append(third);
     panes.game.append(thirdRow);
+    // The dev's captions whole at once instead of typed (beta §17.1), off by default.
+    const instant = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    this.sync.push(() => (instant.checked = settings.instantText));
+    instant.addEventListener('change', () => {
+      settings.instantText = instant.checked;
+      onChange(settings);
+    });
+    const instantRow = el(doc, 'label', 'menu-setting', S18V['settings.instant']);
+    instantRow.append(instant);
+    panes.game.append(instantRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
     const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
@@ -898,43 +929,5 @@ export class SettingsPanel extends Layer {
     if (!this.isOpen) return;
     super.hide();
     this.onClose();
-  }
-}
-
-export interface EndActions {
-  newGame(): void;
-  title(): void;
-}
-
-/** "Escaped on day N" or "The maze kept you.", the roll call after the final run, the run's stats and seed, then New Game or Title. */
-export class EndScreen extends Layer {
-  private readonly heading: HTMLElement;
-  private readonly stats: HTMLElement;
-  private readonly roll: HTMLElement;
-  private readonly seedText: HTMLElement;
-
-  constructor(uiRoot: HTMLElement, a: EndActions) {
-    super(uiRoot, 'menu-end');
-    const doc = this.doc;
-    const box = el(doc, 'div', 'menu-box');
-    this.heading = el(doc, 'h2', 'menu-heading menu-end-title');
-    this.stats = el(doc, 'dl', 'menu-stats');
-    this.roll = el(doc, 'div', 'menu-roll');
-    this.seedText = el(doc, 'p', 'menu-seed-text');
-    const row = el(doc, 'div', 'menu-row');
-    row.append(button(doc, 'New Game', () => a.newGame(), 'menu-button menu-primary'), button(doc, 'Title', () => a.title()));
-    box.append(this.heading, this.roll, this.stats, this.seedText, row);
-    this.root.append(box);
-  }
-
-  show(s: RunSummary): void {
-    this.root.classList.toggle('won', s.won);
-    this.heading.textContent = endTitle(s);
-    this.stats.replaceChildren(...endStats(s).flatMap(([k, v]) => [el(this.doc, 'dt', '', k), el(this.doc, 'dd', '', v)]));
-    const lines = s.ending ? rollCall(s.ending) : [];
-    this.roll.replaceChildren(...lines.map((line) => el(this.doc, 'p', 'menu-roll-line', line)));
-    this.roll.hidden = lines.length === 0;
-    this.seedText.textContent = `Seed ${s.seed}`;
-    this.reveal();
   }
 }
