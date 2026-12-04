@@ -206,7 +206,7 @@ describe('the furniture (part 6.5)', () => {
     const atlas = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
     v.furnish(new Map([['cot', new THREE.BoxGeometry(2, 1, 4)]]), atlas);
     expect(v.models).not.toBeNull();
-    expect((v.models!.material as THREE.ShaderMaterial).uniforms.uMap.value).toBe(atlas.map);
+    expect((v.models![0].material as THREE.ShaderMaterial).uniforms.uMap.value).toBe(atlas.map);
     const f = buildFurniture(new Map([['cot', new THREE.BoxGeometry(2, 1, 4)]]));
     expect(f.counts.models).toBe(beds);
     expect(f.counts.placeholders).toBe(all.length - beds);
@@ -214,11 +214,46 @@ describe('the furniture (part 6.5)', () => {
     const pos = f.models!.getAttribute('position');
     for (let i = 0; i < pos.count; i++) expect(pos.getY(i)).toBeLessThanOrEqual(0.55 + 1e-4);
     // A second file rebuilds them, freeing the first.
-    const old = v.placeholders!.geometry, spy = vi.spyOn(old, 'dispose');
+    const old = v.placeholders![0].geometry, spy = vi.spyOn(old, 'dispose');
     v.furnish(new Map(), atlas);
     expect(spy).toHaveBeenCalled();
     expect(v.models).toBeNull();
     expect(v.placeholders).not.toBeNull();
+  });
+
+  test('the furniture is drawn a house at a time: a mesh a furnished house over one set of buffers, each its run, shown with its room', () => {
+    const v = view();
+    const atlas = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+    v.furnish(new Map([['cot', new THREE.BoxGeometry(2, 1, 4)]]), atlas);
+    const f = buildFurniture(new Map([['cot', new THREE.BoxGeometry(2, 1, 4)]]));
+    for (const [set, g, spans] of [[v.placeholders!, f.placeholders!, f.spans.placeholders], [v.models!, f.models!, f.spans.models]] as const) {
+      // the runs tile the index, in house order, and each mesh draws its own
+      let at = 0;
+      for (const [start, count] of spans) {
+        expect(start).toBe(at);
+        at += count;
+      }
+      expect(at).toBe(g.getIndex()!.count);
+      expect(set.length).toBe(spans.filter(([, n]) => n > 0).length);
+      const index = set[0].geometry.getIndex(), position = set[0].geometry.getAttribute('position');
+      for (const m of set) {
+        const [start, count] = spans[m.userData.house as number];
+        expect([m.geometry.drawRange.start, m.geometry.drawRange.count]).toEqual([start, count]);
+        expect(m.geometry.getIndex()).toBe(index); // one index, one set of attributes: uploaded once
+        expect(m.geometry.getAttribute('position')).toBe(position);
+        // every vertex of its run is of its house
+        const house = m.geometry.getAttribute('aHouse'), ix = m.geometry.getIndex()!;
+        for (let k = start; k < start + count; k += 7) expect(house.getX(ix.getX(k))).toBe(m.userData.house);
+      }
+    }
+    // each shown with its room alone: from 5 m off hut2, looking at it on Low, hut2's are drawn and only the shown rooms'
+    const hut = WALKIN_HOUSES.findIndex((p) => p.id === 'hut2'), at = ROOM_FORMS[hut].frame.elements;
+    tell(v, LOW);
+    v.update(frame(camAt(at[12] + 5, at[14], at[12], at[14]), 300));
+    const all = [...v.placeholders!, ...v.models!];
+    expect(all.filter((m) => m.userData.house === hut).every((m) => m.visible)).toBe(true);
+    for (const m of all) expect(m.visible, m.name).toBe(v.life.shown[m.userData.house as number]);
+    expect(all.some((m) => !m.visible)).toBe(true);
   });
 
   test('a modelled lantern glows as the placeholder\'s glass does, across its glass band (LANTERN_GLASS) alone', () => {
@@ -241,7 +276,7 @@ describe('the furniture (part 6.5)', () => {
   test('every interior mesh is one program: the same shaders, casting no shadow', () => {
     const v = view();
     v.furnish(new Map(), null);
-    const ms = [...v.shells, v.placeholders!];
+    const ms = [...v.shells, ...v.placeholders!];
     const first = ms[0].material as THREE.ShaderMaterial;
     for (const m of ms) {
       const mat = m.material as THREE.ShaderMaterial;

@@ -389,6 +389,11 @@ export interface Furniture {
   readonly models: THREE.BufferGeometry | null;
   /** How many items each holds. */
   readonly counts: { readonly placeholders: number; readonly models: number };
+  /**
+   * Each house's run of each one's index (ROOM_FORMS order: [start, count]), so a house is drawn alone (its drawRange):
+   * the rooms not shown cost nothing, not even their vertices.
+   */
+  readonly spans: { readonly placeholders: readonly (readonly [number, number])[]; readonly models: readonly (readonly [number, number])[] };
 }
 
 /**
@@ -397,7 +402,9 @@ export interface Furniture {
  */
 export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry> | null): Furniture {
   const ph = new Build(), md = new Build(), counts = { placeholders: 0, models: 0 };
+  const spans = { placeholders: [] as [number, number][], models: [] as [number, number][] };
   for (const r of ROOM_FORMS) {
+    const at = [ph.idx.length, md.idx.length];
     for (const i of roomItems(r.prop.id, r.prop.kind)) {
       const id = FURNITURE_MODEL[i.kind], model = id ? models?.get(id) : undefined;
       if (model) {
@@ -431,8 +438,10 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
       ph.absorb(s.geometry('glass'), 0, -1, pull);
       counts.placeholders++;
     }
+    spans.placeholders.push([at[0], ph.idx.length - at[0]]);
+    spans.models.push([at[1], md.idx.length - at[1]]);
   }
-  const out = { placeholders: ph.geometry(), models: md.geometry(), counts };
+  const out = { placeholders: ph.geometry(), models: md.geometry(), counts, spans };
   if (out.placeholders) bake(out.placeholders, true);
   if (out.models) bake(out.models, true);
   return out;
