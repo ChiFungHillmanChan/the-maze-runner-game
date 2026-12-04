@@ -31,6 +31,11 @@ export interface Bed {
   stage: BedStage;
   growth: number;
   wateredOn: number;
+  /**
+   * A bare bed that was harvested, standing in its stubble until it is tilled again (base detail part 5): harvest sets it,
+   * till clears it. Only ever true when present; a save from before it reads as uncut.
+   */
+  cut?: boolean;
 }
 
 /** What the player can carry about the base. */
@@ -245,9 +250,10 @@ function readBeds(raw: unknown): Bed[] | null {
   const beds: Bed[] = [];
   for (const b of raw) {
     if (!isObject(b)) return null;
-    const { stage, growth, wateredOn } = b;
+    const { stage, growth, wateredOn, cut } = b;
     if (!STAGES.includes(stage as BedStage) || !isWhole(growth, 0, LAST_DAY) || !isWhole(wateredOn, 0, LAST_DAY)) return null;
-    beds.push({ stage: stage as BedStage, growth, wateredOn });
+    // `cut` is kept only as true (an old save has none, and anything but true reads as uncut).
+    beds.push({ stage: stage as BedStage, growth, wateredOn, ...(cut === true ? { cut: true } : {}) });
   }
   return beds;
 }
