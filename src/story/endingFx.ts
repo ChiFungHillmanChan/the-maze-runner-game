@@ -52,11 +52,12 @@ export type FxActive = Partial<Record<EndingFx, FxOn>>;
 
 /**
  * S5.2's text `id` as a screen prints it: the parts the script cell puts in backticks, in order (the cell's other words
- * say how it is shown). `bin.bar` is one part with `{n}` in it; `first.credits` four.
+ * say how it is shown), in the language on. `bin.bar` is one part with `{n}` in it; `first.credits` four.
  */
 export function scriptTexts(id: string): string[] {
-  const cell = S5_TEXTS[id];
-  if (cell === undefined) throw new Error(`S5.2 has no text "${id}"`);
+  const en = S5_TEXTS[id];
+  if (en === undefined) throw new Error(`S5.2 has no text "${id}"`);
+  const cell = tr(en); // the translation keeps the cell's backticks: the parts are taken from it
   return [...cell.matchAll(/`([^`]*)`/g)].map((m) => m[1]!);
 }
 
