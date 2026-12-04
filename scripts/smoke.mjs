@@ -1134,8 +1134,8 @@ function steps(S, G) {
       await G.both('notice');
       await S.press('button', 'Continue', true);
       await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
-      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES'), 'Continue brings the title, and it carries the name');
-      G.check((await S.eval('document.title')) === 'The Maze of Forgotten Names', "the tab's name is The Maze of Forgotten Names");
+      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('UNSUPERVISED'), 'Continue brings the title, and it carries the name');
+      G.check((await S.eval('document.title')) === 'UNSUPERVISED', "the tab's name is UNSUPERVISED");
       G.check((await stored(KEYS.notice)) === '1', 'the notice is marked seen');
       G.check(!(await S.has('.title-test')) && !(await S.has('.title-sticker')), 'before any test the title has no test number and no mark');
       await hint('on the title');
@@ -1515,7 +1515,7 @@ function steps(S, G) {
       G.check((await S.has('.menu-notice')) && (await S.text()).includes('Before you play'), 'a first visit meets the content notice');
       await S.press('button', 'Continue', true);
       await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
-      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES') && (await S.eval('document.title')) === 'The Maze of Forgotten Names', 'the title comes up, the name on it and on the tab');
+      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('UNSUPERVISED') && (await S.eval('document.title')) === 'UNSUPERVISED', 'the title comes up, the name on it and on the tab');
       await G.both('built-title');
       await G.slot('New Game');
       const first = await S.wait(`__smoke.find('button', 'Play', true) ? 'card' : __smoke.find('button', 'Start', true) ? 'who' : null`, 240, 'the first-start card or Who are you?');

@@ -175,10 +175,10 @@ test("the old name is on no page a reader opens: the credits, every page's title
   expect(dev.length).toBeGreaterThan(0);
   for (const f of dev) for (const t of playerText(f)) if (OLD.test(t)) hits.push(`${f}: ${t}`);
   expect(hits).toEqual([]);
-  for (const f of pages.slice(1)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>The Maze of Forgotten Names(?: · [^<]+)?<\/title>/);
+  for (const f of pages.slice(1)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>UNSUPERVISED(?: · [^<]+)?<\/title>/);
 });
 
-// The game's name is The Maze of Forgotten Names. It was Shiftwall before, and the player meets the old word nowhere:
+// The game's name is UNSUPERVISED (2026-12-04; The Maze of Forgotten Names before that). It was Shiftwall first, and the player meets the old word nowhere:
 // not in a string the game shows, not in the README or the credits, not on a page's tab.
 
 /** The old name as a word a reader would meet: not inside an id, a key, a file name or a console call's [tag]. */
@@ -207,7 +207,7 @@ test('the player never reads the old name: no string the game or a dev page show
   }
   expect(hits).toEqual([]);
   // Every page's tab carries the name, and the README and the manifest open with it.
-  for (const f of pages.slice(3)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>The Maze of Forgotten Names(?: · [^<]+)?<\/title>/);
-  expect(readFileSync('README.md', 'utf8')).toMatch(/^# The Maze of Forgotten Names\n/);
-  expect(JSON.parse(readFileSync(join('public', 'manifest.webmanifest'), 'utf8'))).toMatchObject({ name: 'The Maze of Forgotten Names', short_name: 'Forgotten Names' });
+  for (const f of pages.slice(3)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>UNSUPERVISED(?: · [^<]+)?<\/title>/);
+  expect(readFileSync('README.md', 'utf8')).toMatch(/^# UNSUPERVISED\n/);
+  expect(JSON.parse(readFileSync(join('public', 'manifest.webmanifest'), 'utf8'))).toMatchObject({ name: 'UNSUPERVISED', short_name: 'UNSUPERVISED' });
 });

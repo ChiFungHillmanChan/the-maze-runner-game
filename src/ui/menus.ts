@@ -16,13 +16,16 @@ import { TitleMarks } from './titleMarks';
 // until shown. main.ts decides which is up; none of them knows about the others.
 
 /** The game's name, as a reader meets it: the tab, the title, the README. */
-export const GAME_NAME = 'The Maze of Forgotten Names';
-/** The name on the title, in two lines: a small first line over the large one. Together they are GAME_NAME in capitals. */
-export const LOGO_LEAD = 'THE MAZE OF';
-export const LOGO_NAME = 'FORGOTTEN NAMES';
+export const GAME_NAME = 'UNSUPERVISED';
+/**
+ * The name on the title, in two lines: a small first line over the large one. The large line is GAME_NAME; the small
+ * one is the test's number, as the opening types it ("Test #001 started."). The owner named the game on 2026-12-04.
+ */
+export const LOGO_LEAD = 'TEST #001';
+export const LOGO_NAME = GAME_NAME;
 /**
  * The line under the name. The owner's own words from the trailer's notes (2026-12-02), picked for the title that day:
- * it keeps the maze in it and says what the beta is about, a test whose maze is patched whenever the bot finds a way.
+ * it says what the beta is about, a test whose maze is patched whenever the bot finds a way.
  */
 export const TITLE_TAG = 'Once it finds the way, the maze changes it.';
 
@@ -49,8 +52,8 @@ export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
 export const slotLabel = (s: SlotState, slot: number): string =>
   `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
 
-/** The pause menu's Export save file: `forgotten-names-slot2-day14.json`. */
-export const exportFileName = (s: SlotSummary): string => `forgotten-names-slot${s.slot}-day${s.day}.json`;
+/** The pause menu's Export save file: `unsupervised-slot2-day14.json`. */
+export const exportFileName = (s: SlotSummary): string => `unsupervised-slot${s.slot}-day${s.day}.json`;
 
 /**
  * Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is. A slot that

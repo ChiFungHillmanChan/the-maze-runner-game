@@ -1,0 +1,11 @@
+// The game's second address, retired on 2026-12-04: the "maze-of-forgotten-names" Worker, now only a redirect to the
+// game's address (worker.js). CI never deploys this; the owner deploys it once by hand from the repo's root:
+//   npx wrangler@4.162.0 deploy -c deploy/retired-address/wrangler.forgotten.jsonc
+// No account ID (see the root wrangler.jsonc).
+{
+  "name": "maze-of-forgotten-names",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false
+}

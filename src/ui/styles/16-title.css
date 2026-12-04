@@ -117,16 +117,16 @@
   animation: title-in 0.5s ease-out both;
 }
 
-/* The name, in two lines: THE MAZE OF small and widely spaced, over FORGOTTEN NAMES, which runs the column's whole
-   width (at this spacing it is 11.3 times its font size wide), up to 48px. The first size is for a browser without
+/* The name, in two lines: TEST #001 small and widely spaced, over UNSUPERVISED, which runs the column's whole
+   width (at this spacing it is about 9.6 times its font size wide), up to 60px. The first size is for a browser without
    container units. */
 .menu-title .menu-logo {
   display: flex;
   flex-direction: column;
   gap: 0.2em;
   margin: 0;
-  font-size: clamp(24px, 3.3vw, 48px);
-  font-size: min(100cqi / 11.4, 48px);
+  font-size: clamp(28px, 3.9vw, 60px);
+  font-size: min(100cqi / 9.8, 60px);
   letter-spacing: 0.1em;
   white-space: nowrap;
 }

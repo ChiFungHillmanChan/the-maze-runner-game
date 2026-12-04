@@ -1,4 +1,4 @@
-# The Maze of Forgotten Names
+# UNSUPERVISED
 
 An original maze game that runs in the browser, seen from behind and above your own body (third person, the standard view) or through your eyes (first person). A huge living maze has swallowed you. You wake on your back in one of its corridors, with no name and no memory, and the people of the base find you and bring you in: a walled clearing in the middle of the maze, where seventeen people already live. None of them remembers how they got there either. By day you work beside them, help them remember who they were, and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
 
@@ -6,7 +6,7 @@ With you and the two who come later, there are twenty people in the maze. Twenty
 
 Find the six pages. Together they spell the code for the way out.
 
-The Maze of Forgotten Names plays on a desktop with keyboard and mouse, and on phones and iPads with touch, held sideways. It contains violence and deals with suicide: see the [content notice](#content-notice).
+UNSUPERVISED plays on a desktop with keyboard and mouse, and on phones and iPads with touch, held sideways. It contains violence and deals with suicide: see the [content notice](#content-notice).
 
 ## The world
 
@@ -277,9 +277,9 @@ Some checks need a person and a real device. These are still open:
 
 ## About the name
 
-The Maze of Forgotten Names, in Chinese 《忘名迷宮》, is named for what the maze does: it eats memories, and the people inside it lose their names.
+UNSUPERVISED is named for the test at its heart: a maze left running overnight with nobody watching, and a test bot inside it that starts to do things nobody told it to. It was called The Maze of Forgotten Names until 2026-12-04, and the same name is used in every language.
 
-The Maze of Forgotten Names is an original game. Its world, names and creatures are its own. It is not affiliated with, or endorsed by, the *Maze Runner* books or films.
+UNSUPERVISED is an original game. Its world, names and creatures are its own. It is not affiliated with, or endorsed by, the *Maze Runner* books or films.
 
 The game was first called Shiftwall. Its saves, its storage keys and the names in its code still carry that word, so a save made under the old name loads as before.
 

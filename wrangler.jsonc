@@ -5,10 +5,11 @@
 // No account ID: the repo is public. CI passes it as the CLOUDFLARE_ACCOUNT_ID secret, and a local
 // `npx wrangler deploy` takes it from the `wrangler login` session.
 //
-// The name is the Worker's, and the first part of its workers.dev address. It was "shiftwall", the game's first name;
-// that Worker is not removed by a deploy under this one, and saves made at its address stay in the browser there.
+// The name is the Worker's, and the first part of its workers.dev address. It was "shiftwall", the game's first name,
+// then "maze-of-forgotten-names" (until 2026-12-04). Those Workers are not removed by a deploy under this one, and saves
+// made at their addresses stay in the browser there.
 {
-  "name": "maze-of-forgotten-names",
+  "name": "unsupervised",
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./dist"

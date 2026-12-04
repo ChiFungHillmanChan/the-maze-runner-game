@@ -14,7 +14,7 @@ export const STRIKE_ERROR = 'ERROR  All characters unresponsive.';
 /** bin.bar: the `_cut/` progress bar (Recycle Bin's tunnel ceiling; Release's sky, §11.2). */
 export const CUT_BAR = 'Emptying _cut/ ({n} items)';
 /** scare.window: the uninstall window's title, body and bar label; the bar moves 1% every 1.5 s. */
-export const UNINSTALL = Object.freeze({ title: 'Uninstalling', body: 'Removing The Maze of Forgotten Names…', bar: '{pct}%' });
+export const UNINSTALL = Object.freeze({ title: 'Uninstalling', body: 'Removing UNSUPERVISED…', bar: '{pct}%' });
 /** scare.window: real seconds the uninstall bar takes per 1%. */
 export const UNINSTALL_STEP = 1.5;
 /** axed.folder: the folder's name and its line. */

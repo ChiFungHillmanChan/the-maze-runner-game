@@ -56,7 +56,7 @@ export const S5_TEXTS: Readonly<Record<string, string>> = {
   'strike.error': '`ERROR  All characters unresponsive.`',
   'bin.bar': '`Emptying _cut/ ({n} items)`',
   'crash.text': '`Level_01 is not responding.`',
-  'scare.window': 'Title `Uninstalling` · body `Removing The Maze of Forgotten Names…` · bar label `{pct}%` (moves 1% every 1.5 s, then the card)',
+  'scare.window': 'Title `Uninstalling` · body `Removing UNSUPERVISED…` · bar label `{pct}%` (moves 1% every 1.5 s, then the card)',
   'axed.folder': 'Folder name `forgotten_names_final_v3` · `Last modified: 3 days ago`',
   'out.log': '`Bot disconnected. Test ran a lot faster.`',
   'first.credits': '`MAZE!!` · `Made by mzkid99` · `Thanks for playing!` · `(c) 2009`',
