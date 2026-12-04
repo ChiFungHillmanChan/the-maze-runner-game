@@ -1,6 +1,8 @@
 import { CONFIG } from '../config';
 import { BASE_PROPS, TREES, doorStep, footprint, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
 import { SIDE_UNIT, cellCenter, cellIdx, type Dir } from '../core/grid';
+import { isWalkIn } from '../core/houseForm';
+import { MATTRESS_TOP, bedPlaces, roomItems } from '../core/houseRooms';
 import baked from './baked/spots.json';
 
 // Where people stand in the base (spec §6): each place is a few numbered slots, each a spot and the way it faces, in
@@ -13,7 +15,8 @@ export type PlaceId =
   | 'cookhouse' | 'campfire' | 'hut1' | 'hut2' | 'hut3' | 'hut4' | 'hut5' | 'hut6'
   | 'gateN' | 'gateE' | 'gateS' | 'gateW' | 'outN' | 'outE' | 'outS' | 'outW'
   | 'chartHouse' | 'bellTower' | 'healer' | 'workshop' | 'pen' | 'fields' | 'forestEdge' | 'cage'
-  | 'meetForest' | 'meetWorkshop' | 'meetCrops';
+  | 'meetForest' | 'meetWorkshop' | 'meetCrops'
+  | 'hut1Beds' | 'hut2Beds' | 'hut3Beds' | 'hut4Beds' | 'hut5Beds' | 'hut6Beds' | 'workshopCot' | 'healerCots';
 
 /** Where someone stands and the way they face: the player's yaw, 0 facing -z, forward (sin yaw, -cos yaw). */
 export interface Spot {
@@ -205,6 +208,39 @@ function amongPoles(): Spot[] {
   return huddle(toWorld(p, 0, rows % 2 === 0 ? 0 : 0.5), frame(p).right, 0.65, 0.2);
 }
 
+/** A walk-in house's prop and its kind. */
+function house(id: string): BaseProp & { kind: Parameters<typeof roomItems>[1] } {
+  const p = prop(id);
+  if (!isWalkIn(p.kind)) throw new Error(`${id} is not a walk-in house`);
+  return p as BaseProp & { kind: Parameters<typeof roomItems>[1] };
+}
+
+/** A point in house `id`'s own frame (core/houseRooms: x along its front, z out of it) in world metres. */
+const inHouse = (id: string, x: number, z: number): Pt => toWorld(prop(id), x, z);
+
+/**
+ * Beside each of a house's beds (part 6b), named by their spots (`bed.0`, `cot.hollis`), facing it: where its sleeper
+ * stands as they come to bed and as they get up, or the hurt before they lie down on the healer's cot.
+ */
+function besideBeds(id: string, spots: readonly string[]): Spot[] {
+  const p = house(id);
+  return spots.map((spot) => {
+    const { stand } = bedPlaces(id, p.kind, spot), at = inHouse(id, stand.x, stand.z);
+    return { ...at, yaw: yawToward(at, inHouse(id, stand.toward.x, stand.toward.z)) };
+  });
+}
+
+/** How far from the bell rope's foot the ringer stands, inside the tower's ground room, facing it (part 6b). */
+const AT_ROPE = 0.5;
+/** The bell tower's one slot: by the rope in its ground room, where the lookout rings the dusk bell, facing it. */
+function byRope(): Spot[] {
+  const rope = roomItems('bellTower', 'bellTower').find((i) => i.spot === 'rope')!;
+  const at = inHouse('bellTower', rope.x, rope.z + AT_ROPE);
+  return [{ ...at, yaw: yawToward(at, inHouse('bellTower', rope.x, rope.z)) }];
+}
+
+const HUT_BEDS = ['bed.0', 'bed.1', 'bed.2'] as const;
+
 /** Each place's spots, built from the layout by its own function: the bake's source. */
 const BUILDERS: Readonly<Record<PlaceId, () => readonly Spot[]>> = {
   cookhouse: eatingArc,
@@ -214,7 +250,7 @@ const BUILDERS: Readonly<Record<PlaceId, () => readonly Spot[]>> = {
   gateN: () => byGate('N', true), gateE: () => byGate('E', true), gateS: () => byGate('S', true), gateW: () => byGate('W', true),
   outN: () => byGate('N', false), outE: () => byGate('E', false), outS: () => byGate('S', false), outW: () => byGate('W', false),
   chartHouse: () => atDoor('chartHouse', frontAlong(3)),
-  bellTower: () => atDoor('bellTower', [0]),
+  bellTower: byRope,
   healer: () => atDoor('healer', frontAlong(3)),
   workshop: () => atDoor('workshop', frontAlong(4)),
   pen: () => atDoor('pen', frontAlong(3)),
@@ -224,6 +260,10 @@ const BUILDERS: Readonly<Record<PlaceId, () => readonly Spot[]>> = {
   meetForest: () => huddle(forestClearing(), { x: 1, z: 0 }),
   meetWorkshop: behindWorkshop,
   meetCrops: amongPoles,
+  hut1Beds: () => besideBeds('hut1', HUT_BEDS), hut2Beds: () => besideBeds('hut2', HUT_BEDS), hut3Beds: () => besideBeds('hut3', HUT_BEDS),
+  hut4Beds: () => besideBeds('hut4', HUT_BEDS), hut5Beds: () => besideBeds('hut5', HUT_BEDS), hut6Beds: () => besideBeds('hut6', HUT_BEDS),
+  workshopCot: () => besideBeds('workshop', ['cot.hollis']),
+  healerCots: () => besideBeds('healer', ['cot.0', 'cot.1']),
 };
 
 /** Every place's spots, built from the base's geometry now (what the bake writes down, and what the tests check the baked data against). */
@@ -283,3 +323,44 @@ export function sharedSpot(place: PlaceId, slot: number): Readonly<Spot> {
   return all[slot];
 }
 const NO_SPOTS: readonly Spot[] = [];
+
+/** Where someone lies in a bed: their feet (the figure's root) at (x, z), facing the pillow along `yaw`, `y` m up on its mattress. */
+export interface Lie extends Spot {
+  y: number;
+}
+
+/** The houses and bed spots of the places beside beds, slot by slot. */
+const BEDS_OF: Partial<Readonly<Record<PlaceId, readonly [house: string, spots: readonly string[]]>>> = {
+  hut1Beds: ['hut1', HUT_BEDS], hut2Beds: ['hut2', HUT_BEDS], hut3Beds: ['hut3', HUT_BEDS], hut4Beds: ['hut4', HUT_BEDS],
+  hut5Beds: ['hut5', HUT_BEDS], hut6Beds: ['hut6', HUT_BEDS], workshopCot: ['workshop', ['cot.hollis']], healerCots: ['healer', ['cot.0', 'cot.1']],
+};
+const LIES = new Map<PlaceId, readonly Readonly<Lie>[]>();
+
+/**
+ * Where whoever comes to slot `slot` of a place beside beds (hut1Beds, workshopCot, healerCots) lies down: on the bed
+ * the slot stands beside (part 6b), the same frozen object every call; null for any other place. Made on first use
+ * from the rooms' layout (a few numbers), not baked: people/routine reads it for everyone asleep or hurt, every frame.
+ */
+export function lieSpot(place: PlaceId, slot: number): Readonly<Lie> | null {
+  const of = BEDS_OF[place];
+  if (of === undefined) return null;
+  let lies = LIES.get(place);
+  if (!lies) {
+    const [id, spots] = of, p = house(id);
+    LIES.set(place, (lies = Object.freeze(spots.map((spot) => {
+      const { lie } = bedPlaces(id, p.kind, spot), at = inHouse(id, lie.x, lie.z);
+      return Object.freeze({ ...at, yaw: yawToward(at, inHouse(id, lie.toward.x, lie.toward.z)), y: MATTRESS_TOP });
+    }))));
+  }
+  return lies[slot] ?? null;
+}
+
+/**
+ * Where `hut` and `hutSlot` (people/cast) sleep: the place beside their bed in that hut, and its slot. Hollis's hut is
+ * the workshop's cot itself, beside which he gets up.
+ */
+export function bedOf(hut: PlaceId, hutSlot: number): { place: PlaceId; slot: number } {
+  if (hut === 'workshopCot') return { place: 'workshopCot', slot: hutSlot };
+  if (!/^hut[1-6]$/.test(hut)) throw new RangeError(`nobody sleeps at ${hut}`);
+  return { place: `${hut as 'hut1'}Beds`, slot: hutSlot };
+}

@@ -7,7 +7,7 @@ import { rngFor } from '../../src/core/rng';
 import { isYard } from '../../src/core/sectors';
 import { CAST, npcDef, type NpcDef } from '../../src/people/cast';
 import { FLYING_END, RUN_FROM, ownPace, paceFor, topPace, walkSeconds } from '../../src/people/gait';
-import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
+import { MEETING_PLACES, bedOf, lieSpot, placeSpot, type PlaceId } from '../../src/people/places';
 import {
   CYCLE, cycleSeconds, hurtToday, meetingPlace, plannedStops, poseAt, stopsFor, type NpcPose, type Stop,
 } from '../../src/people/routine';
@@ -27,6 +27,9 @@ type Pt = { x: number; z: number };
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
 const pointBox = (p: Pt, b: BaseBox) => Math.hypot(Math.max(b.minX - p.x, 0, p.x - b.maxX), Math.max(b.minZ - p.z, 0, p.z - b.maxZ));
 const spotOf = (s: { place: PlaceId; slot: number }) => placeSpot(s.place, s.slot);
+/** Where someone rests at a stop: asleep or hurt beside a bed, on it (part 6b: places lieSpot); else on its slot. */
+const restOf = (s: { place: PlaceId; slot: number; activity: string }) =>
+  ((s.activity === 'sleep' || s.activity === 'hurt') && lieSpot(s.place, s.slot)) || spotOf(s);
 /** The fastest `def` ever goes. */
 const speedOf = (def: NpcDef) => topPace(def);
 /** Everyone is in bed by 100 s into the night, the player's hold-ups allowed for. */
@@ -149,7 +152,7 @@ describe('routines (spec §6.3)', () => {
           const p = poseAt(def, at(day, next - 2 * YIELD_MAX), seed, null, 0, home);
           const job = jobFor(def, stop);
           if (job === null) {
-            if (!(p.gait === 'still' && p.speed === 0 && dist(p, spotOf(stop)) < EPS)) bad.push(`${where}: not there ${2 * YIELD_MAX} s before ${next}`);
+            if (!(p.gait === 'still' && p.speed === 0 && dist(p, restOf(stop)) < EPS)) bad.push(`${where}: not there ${2 * YIELD_MAX} s before ${next}`);
           } else {
             if (!about(job, p)) bad.push(`${where}: not about their job ${2 * YIELD_MAX} s before ${next}`);
             const last = poseAt(def, at(day, next - 1e-3), seed, null, 0, home);
@@ -205,7 +208,8 @@ describe('routines (spec §6.3)', () => {
   });
 
   test('no NPC ever stands inside a BASE_SOLID', () => {
-    const clear = (p: NpcPose) => BASE_SOLIDS.every((b) => pointBox(p, b) >= R - EPS);
+    // Lying on a bed (part 6b: lift) is lying in its box, which is solid to anyone walking.
+    const clear = (p: NpcPose) => p.lift !== undefined || BASE_SOLIDS.every((b) => pointBox(p, b) >= R - EPS);
     const bad: string[] = [];
     // Cycles 1..3, a wreck day and a newcomer's old day, every 2 s; the whisperers' meeting cut on the way in and once there.
     for (const day of [1, 2, 3, 7, 18]) {
@@ -266,7 +270,8 @@ describe('routines (spec §6.3)', () => {
             const p = poseAt(def, tp, 7, cut);
             // From the last moment of one day (dawn t 15) to the first of the next is no time at all.
             const dt = cs === 0 ? 0 : STEP;
-            if (p && last) {
+            // Lying down on a bed from beside it, or getting up (part 6b: lift), puts them on it or off it.
+            if (p && last && (p.lift === undefined) === (last.lift === undefined)) {
               const moved = dist(p, last);
               if (!(moved <= speedOf(def) * dt + 1e-6)) bad.push(`${def.id} day ${day} at ${cs} cut ${cut}: ${moved} m in ${dt} s`);
             }
@@ -331,7 +336,12 @@ describe('routines (spec §6.3)', () => {
     for (const seed of SEEDS) for (const day of DAYS) {
       const night = posesAt({ day, phase: 'night', t: 100 }, seed);
       expect(night.length).toBeGreaterThanOrEqual(16);
-      for (const p of night) expect(p, `${p.id} day ${day}`).toMatchObject({ onStage: false, activity: 'sleep' });
+      for (const p of night) {
+        // In their own bed (part 6b), lying on it: off stage, but drawn there asleep.
+        const def = npcDef(p.id), bed = bedOf(def.hut, def.hutSlot), lie = lieSpot(bed.place, bed.slot)!;
+        expect(p, `${p.id} day ${day}`).toMatchObject({ onStage: false, asleep: true, activity: 'sleep', place: bed.place, lift: lie.y, gait: 'still' });
+        expect(dist(p, lie)).toBeLessThan(EPS);
+      }
       const dawn = posesAt({ day, phase: 'dawn', t: 5 }, seed);
       expect(dawn).toHaveLength(night.length);
       for (const p of dawn) {
@@ -445,21 +455,25 @@ describe('the hurt at the healer\'s (Task 11)', () => {
     expect(id).not.toBeNull();
     const def = npcDef(id!);
     const noon = poseAt(def, at(day, 300), seed);
-    expect(noon).toMatchObject({ activity: 'hurt', place: 'healer', gait: 'still', onStage: true });
-    expect(dist(noon, placeSpot('healer', 1))).toBeLessThan(EPS);
-    // The lie falls forward along the way they face (render/characters 'lie'), so they face out from the healer's:
-    // their whole length, LIE m of it, lies out in the yard, clear of every wall and trunk.
-    const LIE = 1.8;
+    // On the cot at the room's end (part 6b), up on its mattress, feet at its foot.
+    expect(noon).toMatchObject({ activity: 'hurt', place: 'healerCots', gait: 'still', onStage: true, lift: lieSpot('healerCots', 1)!.y });
+    expect(noon.asleep).toBeUndefined();
+    expect(dist(noon, lieSpot('healerCots', 1)!)).toBeLessThan(EPS);
+    // The lie falls forward along the way they face (render/characters 'lie'): their whole length, LIE m of it, lies on
+    // the cot (one solid box) and in no wall.
+    const LIE = 1.6;
+    const cot = BASE_SOLIDS.filter((b) => pointBox(noon, b) === 0);
+    expect(cot).toHaveLength(1);
     for (let d = 0; d <= LIE; d += 0.1) {
       const p = { x: noon.x + Math.sin(noon.yaw) * d, z: noon.z - Math.cos(noon.yaw) * d };
-      expect(BASE_SOLIDS.every((b) => pointBox(p, b) > 0), `${d.toFixed(1)} m along`).toBe(true);
+      expect(pointBox(p, cot[0]), `${d.toFixed(1)} m along`).toBe(0);
     }
     // Their work stops became one hurt stop, from the first one's time to supper; the rest of the day is as planned.
     const plan = plannedStops(def, day, seed), stops = stopsFor(def, day, seed);
     const work = plan.filter((s) => s.activity === 'work');
     expect(work.length).toBeGreaterThan(0);
     expect(stops.filter((s) => s.activity === 'work')).toEqual([]);
-    expect(stops.filter((s) => s.activity === 'hurt')).toEqual([{ from: work[0].from, place: 'healer', slot: 1, activity: 'hurt' }]);
+    expect(stops.filter((s) => s.activity === 'hurt')).toEqual([{ from: work[0].from, place: 'healerCots', slot: 1, activity: 'hurt' }]);
     expect(stops.filter((s) => s.activity !== 'hurt')).toEqual(plan.filter((s) => s.activity !== 'work'));
     // Bandaged at noon, they are back at the work of that hour.
     const cutAt = 300;

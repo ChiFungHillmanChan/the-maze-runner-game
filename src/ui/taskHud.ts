@@ -36,8 +36,8 @@ const TITLE: Readonly<Record<TaskId, string>> = {
 export const PLACE: Readonly<Record<StationId, string>> = {
   bed1: 'the field', bed2: 'the field', bed3: 'the field', bed4: 'the field', board: 'the duty board', trough: 'the trough',
   store: 'the store', hearth: 'the hearth', serve: 'the serving table', woodpile: 'the woodpile', fellTree: 'the tree',
-  resin: 'the tree', herbBed: 'the herb bed', healerDoor: "the healer's door", workbench: 'the workbench', repair: 'the repair',
-  penFeed: 'the feed trough', penFence: 'the pen fence',
+  resin: 'the tree', herbBed: 'the herb bed', healerDoor: "the healer's worktable", workbench: 'the workbench', repair: 'the repair',
+  penFeed: 'the feed trough', penFence: 'the pen fence', pantry: 'the pantry', chopTable: 'the chopping table',
 };
 
 /**

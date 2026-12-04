@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
-import { WALKIN_HOUSES } from '../../../src/core/baseLayout';
+import { WALKIN_HOUSES, roomAt } from '../../../src/core/baseLayout';
 import { FLOOR_Y } from '../../../src/core/houseForm';
 import { GONE_HUT, roomItems } from '../../../src/core/houseRooms';
 import { DOOR_NEAR, HouseDoors, SHUT_AFTER_S, SWING_S, type Comer } from '../../../src/render/base/doors';
@@ -10,7 +10,13 @@ import { HouseView } from '../../../src/render/base/houseView';
 import { baseMaterials } from '../../../src/render/base/materials';
 import { windowGlow } from '../../../src/render/base/pure/glow';
 import { BED_AT, DUSK_AT, HUT_LATE, WAKE_AT, curtainsDrawn, fireLevel, lampLevel } from '../../../src/render/base/pure/roomLight';
+import { HURT_LIFE, LIFE, LIFE_BEDS, SLEEP_LIFE, buildLife, lifeOfBeds, lifeOfKitchen, type LifePose } from '../../../src/render/base/life';
+import { STEAM, STEAM_PUFFS } from '../../../src/render/base/steam';
+import { BREAKFAST_FROM, SUPPER_FROM } from '../../../src/people/mealTimes';
+import { LIFE_SLOTS } from '../../../src/render/base/interior';
 import { LANTERN_GLASS, ROOM_FORMS, buildFurniture, buildShells } from '../../../src/render/base/rooms';
+import { CAST } from '../../../src/people/cast';
+import { bedOf } from '../../../src/people/places';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { skyAt } from '../../../src/render/sky';
 import { HIGH, LOW, tell, tellSky } from '../drawCost';
@@ -31,7 +37,7 @@ function camAt(x: number, z: number, tx: number, tz: number): THREE.PerspectiveC
   return c;
 }
 const NOBODY: Comer[] = [];
-const frame = (camera: THREE.Camera, cycle: number, comers: readonly Comer[] = NOBODY, dt = 1 / 60) => ({ camera, cycle, seconds: 3, dt, comers, n: comers.length });
+const frame = (camera: THREE.Camera, cycle: number, comers: readonly Comer[] = NOBODY, dt = 1 / 60, people: readonly LifePose[] = []) => ({ camera, cycle, seconds: 3, dt, comers, n: comers.length, people });
 
 describe('the shells', () => {
   const shells = buildShells();
@@ -202,7 +208,8 @@ describe('the furniture (part 6.5)', () => {
     const v = view();
     expect(v.placeholders).toBeNull();
     expect(v.models).toBeNull();
-    const all = WALKIN_HOUSES.flatMap((p) => roomItems(p.id, p.kind)), beds = all.filter((i) => i.kind === 'bed').length;
+    // The bell rope is not furniture: it hangs with the rooms' life (render/base/life), hidden while it is pulled.
+    const all = WALKIN_HOUSES.flatMap((p) => roomItems(p.id, p.kind)).filter((i) => i.kind !== 'bellRope'), beds = all.filter((i) => i.kind === 'bed').length;
     const atlas = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
     v.furnish(new Map([['cot', new THREE.BoxGeometry(2, 1, 4)]]), atlas);
     expect(v.models).not.toBeNull();
@@ -276,7 +283,7 @@ describe('the furniture (part 6.5)', () => {
   test('every interior mesh is one program: the same shaders, casting no shadow', () => {
     const v = view();
     v.furnish(new Map(), null);
-    const ms = [...v.shells, ...v.placeholders!];
+    const ms = [...v.shells, ...v.placeholders!, v.living];
     const first = ms[0].material as THREE.ShaderMaterial;
     for (const m of ms) {
       const mat = m.material as THREE.ShaderMaterial;
@@ -285,4 +292,120 @@ describe('the furniture (part 6.5)', () => {
       expect(m.castShadow).toBe(false);
     }
   });
+});
+
+describe("the rooms' life (render/base/life, part 6b)", () => {
+  test('a blanket for each of the 21 beds people lie in, each of the ten in a bed of their own, the slots within the shader\'s', () => {
+    expect(LIFE_BEDS).toHaveLength(21);
+    expect(LIFE.rope + 1).toBeLessThanOrEqual(LIFE_SLOTS);
+    // Every bed named is a real bed in its house.
+    for (const b of LIFE_BEDS) {
+      const h = WALKIN_HOUSES.find((p) => p.id === b.house)!;
+      expect(roomItems(h.id, h.kind).some((i) => i.spot === b.spot && (i.kind === 'bed' || i.kind === 'bedBare'))).toBe(true);
+    }
+    // Each of the ten has their own (people/places bedOf), none shared, and the hurt's cot is nobody's.
+    CAST.forEach((d, i) => {
+      const b = bedOf(d.hut, d.hutSlot);
+      expect(LIFE_BEDS[SLEEP_LIFE[i]]).toMatchObject({ place: b.place, slot: b.slot });
+    });
+    expect(new Set(SLEEP_LIFE).size).toBe(CAST.length);
+    expect(SLEEP_LIFE).not.toContain(HURT_LIFE);
+    expect(LIFE_BEDS[HURT_LIFE]).toMatchObject({ place: 'healerCots', slot: 1 });
+  });
+
+  test('one geometry, every vertex tagged with its life slot and its own house, inside that room', () => {
+    const g = buildLife(), life = g.getAttribute('aLife'), house = g.getAttribute('aHouse'), pos = g.getAttribute('position');
+    const seen = new Set<number>();
+    for (let i = 0; i < life.count; i++) {
+      const slot = life.getX(i) - 1;
+      expect(slot).toBeGreaterThanOrEqual(0);
+      expect(slot).toBeLessThan(LIFE_SLOTS);
+      seen.add(slot);
+      const r = ROOM_FORMS[house.getX(i)], q = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(r.frame.clone().invert());
+      expect(Math.abs(q.x)).toBeLessThan(r.ix + 1e-3);
+      expect(Math.abs(q.z)).toBeLessThan(r.iz + 1e-3);
+      expect(q.y).toBeLessThan(r.top + 1e-3);
+    }
+    expect(seen.size).toBe(LIFE.rope + 1);
+  });
+
+  test('a sleeper\'s blanket shows over their own bed, the hurt\'s over the cot, the rope folds while it is pulled', () => {
+    const life = new Array<number>(LIFE_SLOTS).fill(0);
+    const asleep = (k: number): LifePose => ({ id: CAST[k].id, place: 'hut1Beds', activity: 'sleep', lift: 0.44, gait: 'still' });
+    lifeOfBeds([asleep(0), asleep(3), { id: CAST[5].id, place: 'fields', activity: 'work', gait: 'walk' }], life);
+    LIFE_BEDS.forEach((_, i) => expect(life[i]).toBe(i === SLEEP_LIFE[0] || i === SLEEP_LIFE[3] ? 1 : 0));
+    expect(life[LIFE.rope]).toBe(1);
+    lifeOfBeds([{ id: CAST[2].id, place: 'healerCots', activity: 'hurt', lift: 0.44, gait: 'still' }, { id: 'kit', place: 'bellTower', activity: 'ring', task: 'ring', gait: 'still' }], life);
+    LIFE_BEDS.forEach((_, i) => expect(life[i]).toBe(i === HURT_LIFE ? 1 : 0));
+    expect(life[LIFE.rope]).toBe(0);
+  });
+
+  test('the houses\' frame writes the blankets into the shared uniform, and the life mesh shows with the rooms', () => {
+    const v = view(), hut = WALKIN_HOUSES.findIndex((p) => p.id === 'hut2'), at = ROOM_FORMS[hut].frame.elements;
+    tell(v, HIGH);
+    const mara = CAST.findIndex((d) => d.id === 'mara');
+    v.update(frame(camAt(at[12] + 5, at[14], at[12], at[14]), BED_AT + 60, NOBODY, 1 / 60, [{ id: 'mara', place: 'hut2Beds', activity: 'sleep', lift: 0.44, gait: 'still' }]));
+    const u = (v.living.material as THREE.ShaderMaterial).uniforms.uLife.value as number[];
+    expect(u[SLEEP_LIFE[mara]]).toBe(1);
+    expect(v.living.visible).toBe(true);
+    v.update(frame(camAt(at[12], at[14] - 300, at[12], at[14] - 400), BED_AT + 60));
+    expect(u[SLEEP_LIFE[mara]]).toBe(0);
+    expect(v.living.visible).toBe(false);
+  });
+});
+
+describe("the kitchen's life and the pot's steam (render/base/life, render/base/steam, part 6b)", () => {
+  const cook = WALKIN_HOUSES.findIndex((p) => p.kind === 'cookhouse'), at = ROOM_FORMS[cook].frame.elements;
+  const tamsin = (task: string, gait = 'still'): LifePose => ({ id: 'tamsin', place: 'cookhouse', activity: 'work', task, gait });
+
+  test("your board's pieces with your chopping, the cook's with hers, the stew with the hearth's fire and the bowls through the meals", () => {
+    const life = new Array<number>(LIFE_SLOTS).fill(0);
+    lifeOfKitchen([tamsin('pound')], 300, true, life);
+    expect([life[LIFE.board0], life[LIFE.board1], life[LIFE.pot], life[LIFE.bowls]]).toEqual([1, 1, 1, 0]);
+    // Walking past her board, or stirring, she is not chopping; supper is on.
+    lifeOfKitchen([tamsin('pound', 'walk')], SUPPER_FROM + 10, false, life);
+    expect([life[LIFE.board0], life[LIFE.board1], life[LIFE.pot], life[LIFE.bowls]]).toEqual([0, 0, 1, 1]);
+    lifeOfKitchen([tamsin('bench')], BREAKFAST_FROM + 10, false, life);
+    expect(life[LIFE.board1]).toBe(0);
+    expect(life[LIFE.bowls]).toBe(1);
+    // The night: the hearth is embers, the pot off it.
+    lifeOfKitchen([], BED_AT + 30, false, life);
+    expect(life[LIFE.pot]).toBe(0);
+  });
+
+  test('the steam is one small draw over the pot, shown only while the cookhouse is drawn and its pot is on', () => {
+    const v = view();
+    tell(v, HIGH);
+    expect(v.steam.geometry.getIndex()!.count).toBe(STEAM_PUFFS * 6);
+    const m = v.steam.material as THREE.ShaderMaterial;
+    expect(m.transparent).toBe(true);
+    expect(m.depthWrite).toBe(false);
+    expect(v.steam.castShadow).toBe(false);
+    const look = camAt(at[12] + 6, at[14], at[12], at[14]);
+    v.update(frame(look, 300));
+    expect(v.steam.visible).toBe(true);
+    expect(m.uniforms.uOn.value).toBe(1);
+    v.update(frame(look, BED_AT + 30)); // the pot off the fire
+    expect(v.steam.visible).toBe(false);
+    v.update(frame(camAt(at[12], at[14] - 300, at[12], at[14] - 400), 300)); // the room not drawn
+    expect(v.steam.visible).toBe(false);
+    // Over the pot: its foot inside the cookhouse's room, above the hearth.
+    const foot = m.uniforms.uFoot.value as THREE.Vector3;
+    expect(roomAt(foot.x, foot.z)).toBe(cook);
+    expect(foot.y).toBeGreaterThan(0.5);
+    expect(STEAM.rise).toBeLessThan(1.5);
+  });
+});
+
+test('every interior mesh has each attribute for every vertex: a short one is read past its end on the GPU', async () => {
+  const { buildShells: shells, buildFurniture: furniture } = await import('../../../src/render/base/rooms');
+  const { buildLife: life } = await import('../../../src/render/base/life');
+  const s = shells() as unknown as Record<string, THREE.BufferGeometry>;
+  const all: [string, THREE.BufferGeometry][] = [...Object.entries(s), ['life', life()]];
+  const f = furniture(new Map()) as unknown as Record<string, THREE.BufferGeometry | null>;
+  for (const [k, g] of Object.entries(f)) if (g instanceof THREE.BufferGeometry) all.push([`furniture.${k}`, g]);
+  for (const [name, g] of all) {
+    const n = g.getAttribute('position').count;
+    for (const [attr, a] of Object.entries(g.attributes)) expect(a.count, `${name} ${attr}`).toBe(n);
+  }
 });

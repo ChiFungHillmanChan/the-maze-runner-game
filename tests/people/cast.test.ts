@@ -42,7 +42,7 @@ describe('the cast (spec §6.2)', () => {
   test('Hollis, the builder and mender: the last row, at the workshop by day and by night', () => {
     expect(npcDef('hollis')).toEqual({
       id: 'hollis', name: 'Hollis', body: 'OldClassy_Male', duty: 'builder', dutyLabel: 'Builder and mender',
-      work: 'workshop', workSlot: 2, hut: 'workshop', hutSlot: 0, trustStart: 10,
+      work: 'workshop', workSlot: 2, hut: 'workshopCot', hutSlot: 0, trustStart: 10,
     });
     for (const key of ['arrivesOn', 'gate', 'whisperer']) expect(Object.hasOwn(npcDef('hollis'), key), key).toBe(false);
   });
@@ -71,8 +71,8 @@ describe('the cast (spec §6.2)', () => {
     });
     // None of the ten runs out through a gate: Mara's run days went with her old job.
     for (const id of ROSTER_START) expect(npcDef(id).gate, id).toBeUndefined();
-    // Hollis still sleeps at his bench; the rest keep their huts.
-    expect(ROSTER_START.map((id) => npcDef(id).hut)).toEqual(['hut1', 'hut2', 'hut1', 'hut1', 'workshop', 'hut6', 'hut4', 'hut5', 'hut6', 'hut5']);
+    // Hollis sleeps on the cot in the workshop (part 6b); the rest keep their huts.
+    expect(ROSTER_START.map((id) => npcDef(id).hut)).toEqual(['hut1', 'hut2', 'hut1', 'hut1', 'workshopCot', 'hut6', 'hut4', 'hut5', 'hut6', 'hut5']);
     // Where one of the ten took a cut person's work, the cut one gave it up: one healer's round, one farmer's side.
     expect(CAST.filter((d) => d.work === 'healer').map((d) => d.id)).toEqual(['mara']);
     expect(CAST.filter((d) => d.work === 'fields').map((d) => [d.id, d.workSlot])).toEqual([['sol', 0], ['wren', 1]]);
@@ -83,7 +83,7 @@ describe('the cast (spec §6.2)', () => {
   test('huts hold three each, and only Hollis sleeps outside one', () => {
     const huts: readonly string[] = ['hut1', 'hut2', 'hut3', 'hut4', 'hut5', 'hut6'];
     const beds = new Set<string>();
-    expect(CAST.filter((d) => !huts.includes(d.hut)).map((d) => [d.id, d.hut])).toEqual([['hollis', 'workshop']]);
+    expect(CAST.filter((d) => !huts.includes(d.hut)).map((d) => [d.id, d.hut])).toEqual([['hollis', 'workshopCot']]);
     for (const d of CAST) {
       expect(Number.isInteger(d.hutSlot)).toBe(true);
       expect(d.hutSlot).toBeGreaterThanOrEqual(0);

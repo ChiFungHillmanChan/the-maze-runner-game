@@ -155,6 +155,11 @@ function hut(id: string): RoomItem[] {
   return out;
 }
 
+/** The pot on the hearth slab, in the cookhouse's frame: near its front edge, where whoever stirs it can reach (part 6b). */
+export const POT = { x: 4.3, z: 0 } as const;
+/** The chopping boards on the chopping table, in the cookhouse's frame: yours, then the cook's. */
+export const BOARDS: readonly { readonly x: number; readonly z: number }[] = [{ x: 1.5, z: -2.35 }, { x: 2.65, z: -2.35 }];
+
 /**
  * The cookhouse, 12 × 8 m (inside 11.4 × 7.4): the big hearth on the right end under the chimney, its pot on a chain and
  * a pan by it; the chopping table between it and the front-right window with board, knife, vegetables and bread; shelves
@@ -163,14 +168,16 @@ function hut(id: string): RoomItem[] {
  */
 function cookhouse(): RoomItem[] {
   return [
-    it('cookPot', 4.7, 0, 0, { y: HEARTH_TOP, spot: 'hearth' }),
-    it('potChain', 4.7, 0, 0, { y: 0.7 }),
-    it('pan', 3.98, 0.72, 0.5, { y: HEARTH_TOP }),
+    it('cookPot', POT.x, POT.z, 0, { y: HEARTH_TOP, spot: 'hearth' }),
+    it('potChain', POT.x, POT.z, 0, { y: 0.7 }),
+    it('pan', 3.98, 0.82, 0.5, { y: HEARTH_TOP }),
     it('tableLong', 2.4, -2.4, 0, { size: [2.0, 0.8, 0.86], spot: 'choppingTable' }),
-    it('choppingBoard', 2.1, -2.4, 0.1, { y: 0.86 }),
-    it('knife', 2.15, -2.3, 0.6, { y: 0.9 }),
-    it('vegPile', 2.85, -2.45, 0, { y: 0.86 }),
-    it('bread', 1.7, -2.55, 0.2, { y: 0.86 }),
+    // Two boards: the near one is yours (people/duties chopTable), the far one the cook's (people/work).
+    it('choppingBoard', BOARDS[0].x, BOARDS[0].z, 0.1, { y: 0.86 }),
+    it('choppingBoard', BOARDS[1].x, BOARDS[1].z, -0.08, { y: 0.86 }),
+    it('knife', 1.9, -2.25, 0.6, { y: 0.9 }),
+    it('vegPile', 3.15, -2.55, 0, { y: 0.86 }),
+    it('bread', 1.95, -2.62, 0.2, { y: 0.86 }),
     it('shelfJars', -1.6, -3.48, 0), it('shelfJars', 0.4, -3.48, 0),
     it('tableLong', -1.6, 0.35, 0, { spot: 'diningTable' }),
     it('bench', -1.6, -0.45, 0), it('bench', -1.6, 1.15, 0),
@@ -201,7 +208,7 @@ function healer(): RoomItem[] {
     it('tableLong', -2.4, -0.6, 0, { size: [1.8, 0.8, 0.8], spot: 'worktable' }),
     it('mortar', -2.1, -0.55, 0, { y: 0.8 }), it('book', -2.9, -0.4, 0.2, { y: 0.8 }), it('bowl', -1.7, -0.75, 0, { y: 0.8 }),
     it('lantern', -2.6, -0.75, 0, { y: 0.8, spot: 'lamp' }),
-    it('chair', -2.4, 0.15, Math.PI),
+    it('chair', -3.0, 0.2, Math.PI - 0.3),
     it('basinStand', -4.35, 1.2, -Q), it('towels', -4.62, 1.9, -Q, { y: 1.15 }),
     it('waterJug', -4.35, 0.55, 0),
   ];
@@ -307,3 +314,53 @@ export function roomLights(id: string, kind: WalkInKind): readonly RoomLight[] {
 
 /** The room's inside, from inner face to inner face (core/houseForm roomBox). */
 export { roomBox };
+
+/**
+ * The walk graph's nodes inside each kind of house (part 6b; people/walkGraph), in its frame: the first just inside the
+ * door (its pair outside is the door step, a way node already), the rest on the room's open floor. Each stands a
+ * person's radius and more clear of the walls and the solid furniture, so people walk in at the door and round the
+ * tables, never through them.
+ */
+export const ROOM_WAYS: Readonly<Record<WalkInKind, readonly (readonly [number, number])[]>> = {
+  hut: [[0, 1.3], [0, 0]],
+  cookhouse: [[0, 3.0], [2.6, -0.5], [-3.6, 2.3], [-4.5, 0], [-4.0, -1.9]],
+  healer: [[0, 2.5], [0.3, -0.4], [-1.0, -1.75], [2.5, -0.6]],
+  workshop: [[0, 3.4], [0.2, -1.2], [-3.4, -1.8]],
+  chartHouse: [[0, 2.5], [-1.8, 1.6]],
+  bellTower: [[0, 1.15]],
+};
+
+/** A bed's mattress top over the floor, where a sleeper lies (render/base/furniture bed: the straw's top). */
+export const MATTRESS_TOP = 0.44;
+/** How far from the bed's side its sleeper stands before lying down, and how far from its foot. */
+const BESIDE_BED = 0.45;
+const FOOT_IN = 0.3;
+/** How far in from its foot a sleeper's feet lie (the figure's root: render/characters' lie ends a body's length forward). */
+const FEET_IN = 0.18;
+
+/** A bed's two places, in its house's frame: beside it (`stand`, facing it) and on it (`lie`, the feet, facing the pillow). */
+export interface BedPlaces {
+  readonly stand: { readonly x: number; readonly z: number; readonly toward: { readonly x: number; readonly z: number } };
+  readonly lie: { readonly x: number; readonly z: number; readonly toward: { readonly x: number; readonly z: number } };
+}
+
+/**
+ * Where the sleeper of the bed (or cot) named `spot` in house `id` stands and lies (part 6b): beside it on the side
+ * toward the room's middle, a little toward its foot, facing it; and lying on it, feet at its foot, head on the pillow
+ * (a bed's head is its own −x: render/base/furniture). Throws for a spot the room has not.
+ */
+export function bedPlaces(id: string, kind: WalkInKind, spot: string): BedPlaces {
+  const b = roomItems(id, kind).find((i) => i.spot === spot && (i.kind === 'bed' || i.kind === 'bedBare'));
+  if (!b) throw new Error(`${id} has no bed ${spot}`);
+  // Its own axes in the house's frame (three's turn about y: own +x goes to (cos, −sin), own +z to (sin, cos)).
+  const c = Math.cos(b.rot), s = Math.sin(b.rot), foot = { x: c, z: -s }, side = { x: s, z: c };
+  const [w, d] = b.size;
+  // The side toward the room's middle.
+  const k = side.x * -b.x + side.z * -b.z >= 0 ? 1 : -1;
+  const sx = b.x + side.x * k * (d / 2 + BESIDE_BED) + foot.x * FOOT_IN, sz = b.z + side.z * k * (d / 2 + BESIDE_BED) + foot.z * FOOT_IN;
+  const fx = b.x + foot.x * (w / 2 - FEET_IN), fz = b.z + foot.z * (w / 2 - FEET_IN);
+  return {
+    stand: { x: sx, z: sz, toward: { x: b.x + foot.x * FOOT_IN, z: b.z + foot.z * FOOT_IN } },
+    lie: { x: fx, z: fz, toward: { x: b.x - foot.x * w, z: b.z - foot.z * w } },
+  };
+}

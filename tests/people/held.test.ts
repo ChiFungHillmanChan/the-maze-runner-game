@@ -18,12 +18,13 @@ test('every row of the table', () => {
   expect(heldByPerson(at('tend', 'forestEdge'))).toBe('axe');
   expect(heldByPerson(at('pound', 'workshop'))).toBe('hammer');
   expect(heldByPerson(at('pound', 'pen'))).toBe('hammer');
+  expect(heldByPerson(at('pound', 'cookhouse'))).toBe('knife'); // part 6b: the cook chops at her board inside
   expect(heldByPerson(at('bench', 'workshop'))).toBe('hammer');
   expect(heldByPerson(at('bench', 'cookhouse'))).toBe('ladle');
   expect(heldByPerson(at('bench', 'healer'))).toBe('mortar');
   expect(heldByPerson(at('bench', 'pen'))).toBe('bucket');
   // Everything else: none.
-  const rows = new Set(['tend@fields', 'tend@forestEdge', 'pound@workshop', 'pound@pen', 'bench@workshop', 'bench@cookhouse', 'bench@healer', 'bench@pen']);
+  const rows = new Set(['tend@fields', 'tend@forestEdge', 'pound@workshop', 'pound@pen', 'pound@cookhouse', 'bench@workshop', 'bench@cookhouse', 'bench@healer', 'bench@pen']);
   const tasks: Task[] = ['tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart', 'rest'];
   for (const task of tasks) {
     for (const place of PLACE_IDS) {
@@ -34,10 +35,16 @@ test('every row of the table', () => {
   expect(heldByPerson({ place: 'fields', activity: 'work', gait: 'still' })).toBeNull(); // at no step of the job
 });
 
+test('eating, standing, a bowl in hand; walking to or from the meal, none (part 6b)', () => {
+  expect(heldByPerson({ place: 'cookhouse', activity: 'eat', gait: 'still' })).toBe('bowl');
+  expect(heldByPerson({ place: 'campfire', activity: 'eat', gait: 'still' })).toBe('bowl');
+  expect(heldByPerson({ place: 'cookhouse', activity: 'eat', gait: 'walk' })).toBeNull();
+});
+
 test('nothing is held walking, at rest, asleep, or away', () => {
   for (const gait of ['walk', 'jog'] as const) expect(heldByPerson(at('tend', 'fields', { gait })), gait).toBeNull();
   expect(heldByPerson(at('rest', 'workshop'))).toBeNull();
-  const others: Activity[] = ['eat', 'meet', 'fire', 'sleep', 'away', 'idle', 'watch', 'ring', 'hurt'];
+  const others: Activity[] = ['meet', 'fire', 'sleep', 'away', 'idle', 'watch', 'ring', 'hurt'];
   for (const activity of others) {
     expect(heldByPerson(at('tend', 'fields', { activity })), activity).toBeNull();
     expect(heldByPerson(at('bench', 'healer', { activity })), activity).toBeNull();

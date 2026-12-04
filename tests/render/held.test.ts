@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { BASE_PROPS, doorStep, toWorld } from '../../src/core/baseLayout';
+import { BASE_PROPS, WALKIN_HOUSES, roomAt, toWorld } from '../../src/core/baseLayout';
+import { TOWER_CEILING } from '../../src/core/houseForm';
+import { roomItems } from '../../src/core/houseRooms';
+import { placeSpot } from '../../src/people/places';
 import { carriedByPlayer, heldByPerson, heldByPlayer } from '../../src/people/held';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CAST, type NpcId } from '../../src/people/cast';
@@ -781,21 +784,19 @@ test("the rope is a thin cylinder a metre long up +Y from its foot, and every uv
   expect(ROPE_CELL).toEqual([7, 7, 1]);
 });
 
-test("the rope point hangs off the belfry's floor over the bell tower's door, out past its cornice", () => {
+test("the rope point is the hole in the bell tower's ground-room ceiling, over the rope, and the ringer stands inside by it", () => {
+  // Part 6b: the ringer moved inside, to the rope (people/places byRope); it hangs from the ground room's ceiling.
   const tower = BASE_PROPS.find((p) => p.kind === 'bellTower')!;
-  // In the tower's own frame (along its front, out of it): the middle of the front, past the cornice (the wall's face,
-  // d/2 - 0.1, and its 0.2 m overhang), at the belfry's floor, 9.9 m up (render/base/houses bellTower).
-  const mid = toWorld(tower, 0, 0), out = toWorld(tower, 0, 1), along = toWorld(tower, 1, 0);
-  const o = (BELL_ROPE.x - mid.x) * (out.x - mid.x) + (BELL_ROPE.z - mid.z) * (out.z - mid.z);
-  const a = (BELL_ROPE.x - mid.x) * (along.x - mid.x) + (BELL_ROPE.z - mid.z) * (along.z - mid.z);
-  expect(a).toBeCloseTo(0, 9);
-  expect(o).toBeGreaterThan(tower.d / 2 - 0.1 + 0.2);
-  expect(o).toBeLessThan(tower.d / 2 + 0.3);
-  expect(BELL_ROPE.y).toBe(9.9);
-  // The ringer stands at the door step, further out: the rope slants out and down to her, clear of the wall.
-  const step = doorStep(tower);
-  const os = (step.x - mid.x) * (out.x - mid.x) + (step.z - mid.z) * (out.z - mid.z);
-  expect(os - 0.4).toBeGreaterThan(o); // her fists come at most 0.4 m toward the tower in the ring motion
+  const rope = roomItems(tower.id, 'bellTower').find((i) => i.spot === 'rope')!;
+  const at = toWorld(tower, rope.x, rope.z);
+  expect(BELL_ROPE.x).toBeCloseTo(at.x, 9);
+  expect(BELL_ROPE.z).toBeCloseTo(at.z, 9);
+  expect(BELL_ROPE.y).toBeCloseTo(TOWER_CEILING, 9);
+  expect(roomAt(BELL_ROPE.x, BELL_ROPE.z)).toBe(WALKIN_HOUSES.findIndex((h) => h.id === tower.id));
+  // She stands half a metre off it, inside the same room: the rope comes down to her near straight.
+  const ring = placeSpot('bellTower', 0);
+  expect(Math.hypot(ring.x - BELL_ROPE.x, ring.z - BELL_ROPE.z)).toBeCloseTo(0.5, 6);
+  expect(roomAt(ring.x, ring.z)).toBe(roomAt(BELL_ROPE.x, BELL_ROPE.z));
 });
 
 // ---- per frame
