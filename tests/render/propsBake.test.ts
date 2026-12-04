@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { beforeAll, expect, test } from 'vitest';
 import { PROPS_PATH, assignCells, bakedProps, parseCleanGlb } from '../../scripts/bakeProps';
-import { PROP_IDS, ROPE_CELL, decodeProps, type Props } from '../../src/render/propsFile';
+import { PROP_IDS, ROPE_CELL, TOOL_IDS, decodeProps, type Props } from '../../src/render/propsFile';
 import prompts from '../../scripts/props/prompts.json';
 
 // The committed props file (src/render/baked/props.bin) against the cleaned models (assets/props/clean): it is what they
@@ -76,8 +76,11 @@ test('no two objects share an atlas cell', () => {
 });
 
 test('cells go to the 2-blocks first, then the 1-blocks, first free block, row by row', () => {
-  const all = prompts.map((p) => ({ id: p.id as (typeof PROP_IDS)[number], span: p.cell as 1 | 2 }));
+  // Part 4's tools as they were baked first: batch 2's objects take cells only as their models come.
+  const all = prompts.slice(0, TOOL_IDS.length).map((p) => ({ id: p.id as (typeof PROP_IDS)[number], span: p.cell as 1 | 2 }));
   const cells = assignCells(all);
+  // Every object listed, all present at once, still fits: 61 cells of the 63.
+  expect(() => assignCells(prompts.map((p) => ({ id: p.id as (typeof PROP_IDS)[number], span: p.cell as 1 | 2 })))).not.toThrow();
   expect(cells.get('wateringCan')).toEqual([0, 0, 2]);
   expect(cells.get('log')).toEqual([2, 0, 2]);
   expect(cells.get('hoe')).toEqual([4, 0, 1]);
