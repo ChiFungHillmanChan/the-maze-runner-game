@@ -52,6 +52,7 @@ for (const e of todo) {
   } else if (e.upright) argv.push('--upright');
   if (e.turn && !e.rig) argv.push('--turn', String(e.turn));
   if (e.remesh && !e.rig) argv.push('--remesh', String(e.remesh));
+  if (e.lift) argv.push('--lift', String(e.lift));
   const run = spawnSync(blender, argv, { encoding: 'utf8' });
   const line = (run.stdout ?? '').split('\n').find((l) => l.startsWith('CLEAN '));
   if (run.status === 0 && line) console.log(line);

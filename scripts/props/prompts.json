@@ -213,6 +213,7 @@
     "tris": 6000,
     "turn": -90,
     "rig": "goat_rigged",
+    "lift": 170,
     "cell": 2
   },
   {

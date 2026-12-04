@@ -3,7 +3,7 @@
 # ground are set by the bake (scripts/bakeProps.ts), which reads the joints and clips too.
 # blender -b -P clean_rig.py -- in.glb out.glb <tris> [tex_px=512]
 # Run it through clean.mjs (npm run props:clean): an entry with `rig` in prompts.json is cleaned from raw/<rig>.glb.
-import sys, bpy
+import os, sys, bpy
 
 a = sys.argv[sys.argv.index('--') + 1:]
 src, dst, tris = a[0], a[1], int(a[2])
@@ -50,6 +50,13 @@ for mat in ob.data.materials:
         if n.type == 'TEX_IMAGE' and n != keep: nt.nodes.remove(n)
     for n in list(nt.nodes):
         if n.type == 'NORMAL_MAP': nt.nodes.remove(n)
+# the black uv gutters filled from the islands first, at full size (pad.py), so neither the shrink nor the atlas's
+# mipmaps blend them into the colour
+sys.dont_write_bytecode = True  # no __pycache__ left beside pad.py
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pad import pad_images
+lift = float(a[a.index('--lift') + 1]) / 255 if '--lift' in a else None
+for name, (share, g) in pad_images(ob, lift).items(): print(f'PAD {name}: {share:.0%} of its texels on the uvs, gamma {g:.2f}')
 for img in bpy.data.images:
     if img.size[0] > tex: img.scale(tex, tex)
 

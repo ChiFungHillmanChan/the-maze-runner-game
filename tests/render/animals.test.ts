@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
 import {
-  COATS, GOAT_COUNT, GOAT_KEY, GREY_GOAT, Goats, MODEL_TINTS, PART, SPEED_SPAN, STRIDE, TURN_RATE, WALK_FROM, WALK_TO, goatGeometry, goatLife,
+  BROWN_GOAT, COATS, GOAT_COUNT, GOAT_KEY, GREY_GOAT, Goats, MODEL_TINTS, PART, SPEED_SPAN, STRIDE, TURN_RATE, WALK_FROM, WALK_TO, goatGeometry, goatLife,
   goatMood, goatSpeed, goatSpot, smoothYaw, strideStep, turnBetween, type GoatLife, type GoatMood,
 } from '../../src/render/animals';
 import { readFileSync } from 'node:fs';
@@ -439,9 +439,13 @@ describe("the goats' pose, pure", () => {
     atlas.dispose();
   });
 
-  test('the modelled goats are tinted near white, so the texture shows, each a little warmer or cooler', () => {
+  test('the modelled goats are tinted near white, each a little warmer or cooler, but for one brown', () => {
     expect(MODEL_TINTS.length).toBe(GOAT_COUNT);
-    for (const t of MODEL_TINTS) for (const c of t) expect(c >= 0.85 && c <= 1).toBe(true);
+    MODEL_TINTS.forEach((t, i) => {
+      // near white, but for the one brown goat: warmer (red over blue) and darker
+      if (i === BROWN_GOAT) expect(t[0] > t[2] && Math.max(...t) < 0.85).toBe(true);
+      else for (const c of t) expect(c >= 0.85 && c <= 1).toBe(true);
+    });
     expect(new Set(MODEL_TINTS.map((t) => t.join())).size).toBe(GOAT_COUNT);
   });
 

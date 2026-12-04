@@ -1,7 +1,7 @@
 # Blender headless: cut a Tripo GLB to its triangle budget, size it in metres, origin at its base centre, texture shrunk.
 # blender -b -P clean.py -- in.glb out.glb <tris> <size_m> <axis: long|height> [tex_px=512] [--upright] [--turn <deg>] [--remesh <share>]
 # Run it through clean.mjs (npm run props:clean), which finds Blender and reads the sizes from prompts.json.
-import sys, bpy, bmesh
+import os, sys, bpy, bmesh
 from mathutils import Vector
 
 a = sys.argv[sys.argv.index('--') + 1:]
@@ -187,6 +187,13 @@ cy = (min(v.y for v in bb) + max(v.y for v in bb)) / 2
 bz = min(v.z for v in bb)
 for v in ob.data.vertices: v.co -= Vector((cx, cy, bz))
 
+# the black uv gutters filled from the islands first, at full size (pad.py), so neither the shrink nor the atlas's
+# mipmaps blend them into the colour
+sys.dont_write_bytecode = True  # no __pycache__ left beside pad.py
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pad import pad_images
+lift = float(a[a.index('--lift') + 1]) / 255 if '--lift' in a else None
+for name, (share, g) in pad_images(ob, lift).items(): print(f'PAD {name}: {share:.0%} of its texels on the uvs, gamma {g:.2f}')
 for img in bpy.data.images:
     if img.size[0] > tex: img.scale(tex, tex)
 

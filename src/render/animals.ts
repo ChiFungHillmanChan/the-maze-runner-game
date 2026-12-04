@@ -192,12 +192,14 @@ export const COATS = [0xe8e2d4, 0x8a6a4a, 0xd8c8a8, 0x5a4a40, 0xa9a59e] as const
 /** Which goat is the grey one, its left ear torn. */
 export const GREY_GOAT = 4;
 /**
- * The modelled goats' tints over its texture: each near white, so its own grey-brown shows, with a slight shift a goat
- * (warm, cool, neutral, warmer, cooler). Linear multipliers.
+ * The modelled goats' tints over its texture (light grey and white fur, lifted at the clean: scripts/props/pad.py): four
+ * near white with a slight shift a goat (warm, cool, warmer, neutral) and one brown. Linear multipliers.
  */
 export const MODEL_TINTS: readonly (readonly [number, number, number])[] = [
-  [1, 0.96, 0.9], [0.9, 0.94, 1], [0.97, 0.97, 0.97], [1, 0.92, 0.85], [0.88, 0.92, 0.96],
+  [1, 0.96, 0.9], [0.93, 0.95, 0.98], [1, 0.92, 0.85], [0.74, 0.56, 0.4], [0.97, 0.96, 0.94],
 ];
+/** Which modelled goat is the brown one. */
+export const BROWN_GOAT = 3;
 
 const M = new THREE.Matrix4();
 const Q = new THREE.Quaternion();
