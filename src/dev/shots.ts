@@ -30,6 +30,7 @@ import { placeSpot, type Spot } from '../people/places';
 import { PeopleSim } from '../people/sim';
 import { newPeople, setFlag, type PeopleState } from '../people/state';
 import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/tasks';
+import { segmentClear } from '../people/walkGraph';
 import type { PlaceId } from '../people/places';
 import { TASK_BEATS, TASK_SECONDS, workMotion, type Task } from '../people/work';
 import { EYE_LINE } from '../render/characters';
@@ -469,9 +470,8 @@ export type HeldView = (typeof HELD_VIEWS)[number];
 
 /**
  * Part 4's movement in pictures (base detail part 4, Task 11's views), appended after HELD_VIEWS. held-cook is Tamsin,
- * the cook, at the box under her window on the cookhouse's front (her bench step, people/work cook), seen from her east
- * side with the front's west corner beyond her, where the serving spot is (people/duties `serve`): shot as the held
- * views are (heldView), in first person on any page. carry-you is you, in third person, walking west away from the
+ * the cook, at her pot on the hearth inside the cookhouse (her bench step, people/work kitchen, since part 6b), seen
+ * from beside her in the room: shot as the held views are (heldView), in first person on any page. carry-you is you, in third person, walking west away from the
  * serving spot with a meal's bowl hanging in your hand (CARRY_AT); dust-run is you sprinting south down the
  * north-south cross path, the dust your feet kick up on its dirt trailing behind you (DUST_AT). Those two are
  * third-person views (thirdOnly: skipped without ?view=third), each with the orbit held ahead of you to your right
@@ -1978,14 +1978,12 @@ export interface HeldAt {
  * hoe's blade in the ground at the first beat of the stroke it is swung with (pound's, people/work workMotion), the eye
  * 2 m off, from his side (his front is the bed), on the middle of the haft between his hands and the blade.
  * held-ringer: Kit, the lookout, pulls the dusk bell's rope from dusk's first second (people/work ring), at the bottom
- * of a pull; the eye 3.2 m to her left along the tower's face (her front is the tower's door), its back to the low dusk
- * sun in the west, looking above her hands so the rope's first metres show.
- * held-cook: Tamsin, the cook, at work at the cookhouse all day; from the afternoon's start (as the farmer's), at the box
- * under her window, a stroke of her hands on the sill landing (bench's first beat). Her front is the cookhouse's wall, so
- * the eye stands 2.2 m out on her east side, a little behind her (the first turn on open ground), at a standing eye,
- * looking at her hands just over the sill: the front's west corner, the serving spot, beyond her. The cook's tools have
- * no models in the props file yet (the bench's ladle, the task's knife: Tripo makes them in a later task), so her hands
- * show empty for now; the view waits for the ladle only once the file holds it (heldView).
+ * of a pull, inside the tower's ground room by the rope (part 6b); the eye 1.3 m to her side inside the room (heldEye:
+ * the first turn clear in it), looking above her hands so the rope's lowest part shows.
+ * held-cook: Tamsin, the cook, at work in her kitchen all day (part 6b: people/work kitchen); from the afternoon's start
+ * (as the farmer's), at her pot on the hearth, a stroke of the ladle landing (bench's first beat). The eye stands 2.2 m
+ * off inside the cookhouse, beside her and a little behind (the first turn clear in the room), at a standing eye,
+ * looking at her hands over the pot. The view waits for the ladle once the props file holds it (heldView).
  */
 export const HELD_AT: Readonly<Record<WorkView, HeldAt>> = {
   'held-farmer': {
@@ -1994,11 +1992,11 @@ export const HELD_AT: Readonly<Record<WorkView, HeldAt>> = {
   },
   'held-ringer': {
     who: 'kit', task: 'ring', place: 'bellTower', from: { day: 1, phase: 'dusk', t: 0 }, span: 7, beat: TASK_BEATS.ring[0],
-    dist: 3.2, turns: [-Math.PI / 2, Math.PI / 2, -1.9, 1.9, -2.3, 2.3], crouch: false, reach: 0.3, hands: 1.3, look: 2.1,
+    dist: 1.3, turns: [Math.PI / 2, -Math.PI / 2, 2.0, -2.0, 2.4, -2.4, 1.2, -1.2], crouch: false, reach: 0.3, hands: 1.3, look: 1.9,
   },
   'held-cook': {
-    who: 'tamsin', task: 'bench', place: 'cookhouse', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 60, beat: TASK_BEATS.bench[0],
-    dist: 2.2, turns: [-1.9, -1.6, -2.2, 1.9, 1.6, 2.2], crouch: false, reach: 0.55, hands: 1.05, look: 1.15,
+    who: 'tamsin', task: 'bench', place: 'cookhouse', from: { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, span: 90, beat: TASK_BEATS.bench[0],
+    dist: 2.2, turns: [-1.9, -1.6, -2.2, 1.9, 1.6, 2.2, -2.6, 2.6], crouch: false, reach: 0.55, hands: 1.05, look: 1.15,
   },
 };
 
@@ -2029,9 +2027,12 @@ export function workMoment(seed: number, who: NpcId, task: Task, place: PlaceId,
 export function heldEye(name: WorkView, who: { x: number; z: number; yaw: number }): Eye {
   const at = HELD_AT[name], eyeY = at.crouch ? CONFIG.CROUCH.eye : CONFIG.PLAYER.eye;
   const hx = who.x + Math.sin(who.yaw) * at.reach, hz = who.z - Math.cos(who.yaw) * at.reach;
+  // Someone at work inside a walk-in house (part 6b) is seen from inside the same room, clear of its walls and things.
+  const room = roomAt(who.x, who.z);
+  const open = (x: number, z: number): boolean => (room < 0 ? openGround(x, z) : roomAt(x, z) === room && segmentClear(x, z, x, z));
   for (const turn of at.turns) {
     const a = who.yaw + turn, x = who.x + Math.sin(a) * at.dist, z = who.z - Math.cos(a) * at.dist;
-    if (!openGround(x, z)) continue;
+    if (!open(x, z)) continue;
     return { x, z, yaw: yawToward(x, z, hx, hz), pitch: Math.atan2(at.look - eyeY, Math.hypot(hx - x, hz - z)) };
   }
   throw new Error(`no open ground ${at.dist} m from ${at.who} for ${name}`);

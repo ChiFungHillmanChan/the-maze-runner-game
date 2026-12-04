@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
-import { BEDROLL_ANCHOR, SHELTER, footprint } from '../core/baseLayout';
+import { BEDROLL_ANCHOR, SHELTER, footprint, roomAt } from '../core/baseLayout';
 import type { RunState } from '../core/rules';
 import type { TruckAct } from '../core/truck';
 import type { World } from '../core/world';
@@ -103,8 +103,12 @@ export function findInteraction(
   // The sealed door has no anchor of its own: the Husk's core opens it, at its socket (the story's use, Task 26).
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
   if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, REACH, 0)) best = { kind: 'bedroll' };
+  // A walk-in house's walls stand between its room and the yard (part 6b): an anchor answers only from the same room
+  // as it, or both outside, so nothing indoors is used, or anyone talked to, through a wall.
+  const room = roomAt(p.x, p.z);
   for (let i = 0; i < extra.length; i++) {
     const a = extra[i];
+    if (roomAt(a.x, a.z) !== room) continue;
     if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
   }
   return best;

@@ -3,7 +3,8 @@ import { newStory } from '../../src/story/state';
 import { describe, expect, test, vi } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
-import { BASE_PROPS, BASE_SOLIDS, footprint } from '../../src/core/baseLayout';
+import { BASE_PROPS, BASE_SOLIDS, WALKIN_HOUSES, footprint, roomAt, toWorld } from '../../src/core/baseLayout';
+import { POT } from '../../src/core/houseRooms';
 import { CONFIG } from '../../src/config';
 import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, cellXY, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
@@ -2549,14 +2550,16 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
     expect(Math.abs(seen.ny)).toBeLessThan(0.1);
   });
 
-  test('held-ringer: her hands and the rope above them both in the frame, from open ground beside her', () => {
+  test("held-ringer: her hands and the rope above them both in the frame, from beside her in the tower's ground room (part 6b)", () => {
     const at = HELD_AT['held-ringer'];
     const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
     const eye = heldEye('held-ringer', p);
     expect(at.crouch).toBe(false);
     const dist = Math.hypot(eye.x - p.x, eye.z - p.z);
-    expect(dist).toBeGreaterThanOrEqual(2);
-    expect(dist).toBeLessThanOrEqual(3.5);
+    expect(dist).toBeCloseTo(1.3, 6);
+    const tower = WALKIN_HOUSES.findIndex((h) => h.kind === 'bellTower');
+    expect(roomAt(p.x, p.z)).toBe(tower);
+    expect(roomAt(eye.x, eye.z)).toBe(tower);
     const hands = { x: p.x + Math.sin(p.yaw) * at.reach, y: at.hands, z: p.z - Math.cos(p.yaw) * at.reach };
     const inFrame = (x: number, y: number, z: number): boolean => {
       const q = project(eye, ASPECT, x, z, y);
@@ -2569,12 +2572,15 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
     }
   });
 
-  test('both eyes stand on open ground, clear of every prop of the base', () => {
+  test('both eyes stand clear of every solid: on open ground outside, or inside the room their person works in', () => {
     for (const name of HELD_VIEWS) {
       const at = HELD_AT[name];
       const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
       const eye = heldEye(name, p);
       for (const b of BASE_SOLIDS) expect(eye.x >= b.minX && eye.x <= b.maxX && eye.z >= b.minZ && eye.z <= b.maxZ, `${name} in a solid`).toBe(false);
+      const room = roomAt(p.x, p.z);
+      expect(roomAt(eye.x, eye.z), name).toBe(room);
+      if (room >= 0) continue;
       for (const prop of BASE_PROPS) {
         const f = footprint(prop);
         expect(eye.x >= f.minX && eye.x <= f.maxX && eye.z >= f.minZ && eye.z <= f.maxZ, `${name} in ${prop.id}`).toBe(false);
@@ -2583,7 +2589,7 @@ describe('the tools in hand in pictures (R12): a farmer tending with the hoe, an
   });
 });
 
-describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by the serving spot, you carrying a bowl, and the dust of your run", () => {
+describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her pot inside, you carrying a bowl, and the dust of your run", () => {
   /** scripts/shots.mjs's picture, by default 1512 x 945. */
   const ASPECT = 1512 / 945;
   /** The angle `a` wrapped to (−π, π]. */
@@ -2623,7 +2629,7 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     for (const v of MOVE_THIRD) expect(body).toMatch(new RegExp(`'${v}': thirdOnly\\(asked, `));
   });
 
-  test("held-cook's moment: Tamsin, the cook, at the box under her window on the cookhouse's front, a stroke of her hands on the sill landing; her tool there the ladle", () => {
+  test("held-cook's moment: Tamsin, the cook, at her pot on the hearth inside the cookhouse, a stroke of the ladle landing (part 6b)", () => {
     const at = HELD_AT['held-cook'];
     expect(CAST.find((c) => c.id === at.who)!.duty).toBe('cook');
     expect(at).toMatchObject({ who: 'tamsin', task: 'bench', place: 'cookhouse', from: { day: 1, phase: 'day' }, crouch: false });
@@ -2636,12 +2642,11 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     expect(p).toMatchObject({ onStage: true, gait: 'still', activity: 'work', task: 'bench', place: 'cookhouse' });
     const loop = TASK_SECONDS[workMotion(at.task, at.place)], into = ((p.since! % loop) + loop) % loop;
     expect(Math.abs(into - at.beat), `${into} s into the loop`).toBeLessThanOrEqual(0.125);
-    // At the cookhouse's front (its north face, toward the cross path), within its length, facing its wall.
-    expect(p.z).toBeLessThan(cookhouse.minZ);
-    expect(p.z).toBeGreaterThan(cookhouse.minZ - 1.2);
-    expect(p.x).toBeGreaterThan(cookhouse.minX);
-    expect(p.x).toBeLessThan(cookhouse.maxX);
-    expect(off(p.yaw - Math.PI)).toBeCloseTo(0, 6);
+    // Inside the cookhouse, by the pot, facing it (people/work kitchen).
+    const cook = BASE_PROPS.find((q) => q.id === 'cookhouse')!, pot = toWorld(cook, POT.x, POT.z);
+    expect(roomAt(p.x, p.z)).toBe(WALKIN_HOUSES.findIndex((h) => h.id === 'cookhouse'));
+    expect(Math.hypot(p.x - pot.x, p.z - pot.z)).toBeLessThan(1.6);
+    expect(off(p.yaw - Math.atan2(pot.x - p.x, -(pot.z - p.z)))).toBeCloseTo(0, 6);
     // The ladle at the bench (people/held): no model of it in the props file yet, so the view does not wait for it.
     expect(heldByPerson(p)).toBe('ladle');
     const text = source('dev/shots.ts');
@@ -2652,28 +2657,19 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her sill by th
     expect(held.indexOf('!held.holding')).toBeLessThan(held.indexOf('held.has(tool)'));
   });
 
-  test("held-cook's eye: on open ground beside her and a little behind, at a standing eye, her hands in the middle of the frame, the serving spot in it beyond her", () => {
+  test("held-cook's eye: inside the cookhouse beside her and a little behind, at a standing eye, her hands in the middle of the frame", () => {
     const at = HELD_AT['held-cook'];
     const p = poseAt(at.who, workMoment(BENCH_SEED, at.who, at.task, at.place, at.from, at.span, at.beat)!);
     const eye = heldEye('held-cook', p);
     const dx = eye.x - p.x, dz = eye.z - p.z;
     expect(Math.hypot(dx, dz)).toBeCloseTo(2.2, 6);
-    expect(ahead(dx, dz, p.yaw)).toBeLessThan(0); // her front is the wall
-    expect(rightOf(dx, dz, p.yaw)).toBeLessThan(0); // her left: east, the serving spot (west) on her right, beyond her
+    expect(ahead(dx, dz, p.yaw)).toBeLessThan(0); // behind her: her front is the pot
     expect(inSolid(eye.x, eye.z)).toBe(false);
-    for (const prop of BASE_PROPS) {
-      const f = footprint(prop);
-      expect(eye.x >= f.minX && eye.x <= f.maxX && eye.z >= f.minZ && eye.z <= f.maxZ, prop.id).toBe(false);
-    }
+    expect(roomAt(eye.x, eye.z)).toBe(WALKIN_HOUSES.findIndex((h) => h.id === 'cookhouse'));
     const hands = { x: p.x + Math.sin(p.yaw) * at.reach, z: p.z - Math.cos(p.yaw) * at.reach };
     const seen = project(eye, ASPECT, hands.x, hands.z, at.hands)!;
     expect(Math.abs(seen.nx)).toBeLessThan(0.1);
     expect(Math.abs(seen.ny)).toBeLessThan(0.1);
-    const serve = stationSpot('serve', 1, BENCH_SEED, 0), there = project(eye, ASPECT, serve.x, serve.z, 0.9)!;
-    expect(there).not.toBeNull();
-    expect(Math.abs(there.nx)).toBeLessThan(0.9);
-    expect(Math.abs(there.ny)).toBeLessThan(0.9);
-    expect(there.depth).toBeGreaterThan(seen.depth + 5);
   });
 
   test('holdMove: each frame the page\'s own input with the walk laid over it (W, and Shift for a sprint); let go, the run\'s own poll again', async () => {

@@ -18,12 +18,13 @@ test('every row of the table', () => {
   expect(heldByPerson(at('tend', 'forestEdge'))).toBe('axe');
   expect(heldByPerson(at('pound', 'workshop'))).toBe('hammer');
   expect(heldByPerson(at('pound', 'pen'))).toBe('hammer');
+  expect(heldByPerson(at('pound', 'cookhouse'))).toBe('knife'); // part 6b: the cook chops at her board inside
   expect(heldByPerson(at('bench', 'workshop'))).toBe('hammer');
   expect(heldByPerson(at('bench', 'cookhouse'))).toBe('ladle');
   expect(heldByPerson(at('bench', 'healer'))).toBe('mortar');
   expect(heldByPerson(at('bench', 'pen'))).toBe('bucket');
   // Everything else: none.
-  const rows = new Set(['tend@fields', 'tend@forestEdge', 'pound@workshop', 'pound@pen', 'bench@workshop', 'bench@cookhouse', 'bench@healer', 'bench@pen']);
+  const rows = new Set(['tend@fields', 'tend@forestEdge', 'pound@workshop', 'pound@pen', 'pound@cookhouse', 'bench@workshop', 'bench@cookhouse', 'bench@healer', 'bench@pen']);
   const tasks: Task[] = ['tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart', 'rest'];
   for (const task of tasks) {
     for (const place of PLACE_IDS) {

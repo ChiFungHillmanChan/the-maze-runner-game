@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { ClockEvent } from '../../src/core/clock';
-import { DUTY_WITH, FELL_ORDER, type StationId } from '../../src/people/duties';
+import { DUTY_WITH, FELL_ORDER, stationSpot, type StationId } from '../../src/people/duties';
 import { DutyRunner, TASKS, TaskRun, minSeconds, taskAt, type TaskDef, type TaskId } from '../../src/people/tasks';
 import {
   SPECIALS, applyTrust, hasFlag, livePeople, newPeople, setFlag, trustLevel, type PeopleState, type Stores,
@@ -133,9 +133,10 @@ describe('a hold counts held at the station, and held on it goes on counting', (
     const t = runOf('cook.meal', { bed: 1 });
     t.skip(1);
     const press = (at: StationId) => t.go({ pressed: true, at });
+    // Part 6b: the crops go to the pantry, and are chopped at the chopping table, both inside.
     press('store');
-    expect(press('hearth')).toBe('step');
-    for (let i = 0; i < TASKS['cook.meal'].steps[1].count; i++) press('hearth');
+    expect(press('pantry')).toBe('step');
+    for (let i = 0; i < TASKS['cook.meal'].steps[1].count; i++) press('chopTable');
     expect(t.run.stepIndex).toBe(2);
     press('trough'); press('hearth'); press('trough');
     expect(t.go({ pressed: true, held: true, at: 'hearth' })).toBe('step'); // the last load down, and E stays down
@@ -258,6 +259,15 @@ describe('every task takes 1 to 3 minutes', () => {
       }
     }
     expect(bad.slice(0, 10), `${bad.length} failing`).toEqual([]);
+  });
+
+  test('a walk to or from an indoor station is the walk through the door, not through the wall (part 6b)', () => {
+    // The herbs, from the bed behind the healer's to her worktable inside: round the house and in at the front.
+    const bed = stationSpot('herbBed', 1, 1, 0), table = stationSpot('healerDoor', 1, 1, 0);
+    const straight = Math.hypot(bed.x - table.x, bed.z - table.z);
+    const herbs = TASKS['heal.herbs'], [pick, carry] = herbs.steps;
+    const walked = minSeconds(herbs) - pick.count * (D.hold + D.holdRest);
+    expect(walked).toBeGreaterThan((carry.count * 2 * straight) / D.walkFor + 1);
   });
 
   test('scaled counts never fall below one, and a smaller scale never takes longer', () => {
@@ -542,7 +552,8 @@ describe('the task table', () => {
     const shape = (id: TaskId) => TASKS[id].steps.map((s) => `${s.gesture} ${s.from ? `${s.from}>` : ''}${s.at}`);
     expect(shape('wood.fell')).toEqual(['hold fellTree', 'carry fellTree>woodpile', 'rhythm woodpile']);
     expect(shape('wood.resin')).toEqual(['hold resin', 'carry resin>workbench']);
-    expect(shape('cook.meal')).toEqual(['carry store>hearth', 'tap hearth', 'carry trough>hearth', 'hold hearth']);
+    // Part 6b: the same four steps, the crops into the pantry and chopped at the chopping table, inside.
+    expect(shape('cook.meal')).toEqual(['carry store>pantry', 'tap chopTable', 'carry trough>hearth', 'hold hearth']);
     expect(shape('heal.herbs')).toEqual(['hold herbBed', 'carry herbBed>healerDoor']);
     expect(shape('heal.bandage')).toEqual(['rhythm healerDoor', 'tap healerDoor']);
     expect(shape('build.repair')).toEqual(['carry woodpile>workbench', 'hold workbench', 'carry workbench>repair', 'rhythm repair']);

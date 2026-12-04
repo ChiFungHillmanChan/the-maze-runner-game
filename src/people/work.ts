@@ -1,4 +1,5 @@
 import { BASE_PROPS, TREES, doorStep, toWorld, type BaseProp } from '../core/baseLayout';
+import { BOARDS, POT } from '../core/houseRooms';
 import type { NpcDef, NpcId } from './cast';
 import { strideAt, walkSeconds, type Stride } from './gait';
 import { sharedSpot, type PlaceId, type Spot } from './places';
@@ -6,9 +7,9 @@ import { wayBetween } from './walkGraph';
 
 // What people do at their work (spec §6.3). A stop at work is not one spot and one motion: it is a round of real steps
 // at things that stand in the base already. A farmer weeds a stretch of the first row, moves along it and round the
-// plot's corner; the cook goes between her window sill and her stores; the builder fetches from the woodpile and fits
-// at the workshop's front; the lookout walks a beat between the tower and the east gate and rings the bell from the
-// tower's door. Hands hold the tool of the job while working, and are empty otherwise (people/held heldByPerson, by the
+// plot's corner; the cook goes in to her pantry, board, pot and table (part 6b: the healer and the mender work inside
+// too); the builder fetches from the woodpile and fits at the workshop's front; the lookout walks a beat between the
+// tower and the east gate and rings the bell at the rope in the tower's ground room. Hands hold the tool of the job while working, and are empty otherwise (people/held heldByPerson, by the
 // task and the place: a farmer's hoe, a builder's hammer), so every step reads with that tool or bare-handed. A round is
 // fitted into the time the stop has, whole steps only, so it starts at the stop's slot and is back on it as the stop
 // ends; the routine (people/routine poseAt) asks where its person is at a second of it. All of it is a pure function of
@@ -261,10 +262,15 @@ function build(slot: Readonly<Spot>, slotIndex: number): Job {
   const at = (u: number, v: number): Pt => toWorld(w, u, v);
   const wall = (u: number): Pt => at(u, w.d / 2);
   if (slotIndex > 1) {
-    // Hollis, the mender (the redesign's, at the third slot): round the north corner to the sill of the end window there,
-    // off the slots (Rook's round stands on his) and clear of the builder's and his hand's steps.
-    const corner = at(-(hw + AT_HAND), face);
-    return jobOf(slot, [step(at(-(hw + AT_SILL), 0), at(0, 0), 'bench', 3, [corner])], { close: [corner], idle: 'rest', idleYaw: slot.yaw });
+    // Hollis, the mender (the redesign's, at the third slot), inside the workshop (part 6b): at the workbench on the back
+    // wall beside the newcomer's place at it (people/duties workbench), across to saw at the sawhorse, and over to the
+    // grindstone, through the door from his slot and back (the walk graph's way in).
+    const bench = toWorld(w, 1.0, -2.62), saw = toWorld(w, -2.45, 1.0), stone = toWorld(w, 2.7, 1.4);
+    return jobOf(slot, [
+      step(bench, toWorld(w, 1.0, -3.62), 'bench', 3),
+      step(saw, toWorld(w, -2.6, 0.2), 'pound', 3),
+      step(stone, toWorld(w, 3.6, 1.4), 'bench', 2),
+    ], { idle: 'rest', idleYaw: slot.yaw });
   }
   if (slotIndex === 1) {
     const corner = at(hw + AT_HAND, face);
@@ -286,34 +292,50 @@ function build(slot: Readonly<Spot>, slotIndex: number): Job {
 }
 
 /**
- * The cookhouse. The cook works at the box under the window nearer her stores and fetches from the foot of that end's
- * wall; the hand works at the other window's box and fetches from the other end. Each goes round their own corner, and
- * neither stands on the door step, where the newcomer cooks.
+ * The cookhouse. The cook works inside, in her kitchen (part 6b: kitchen); the hand works at the box under the window
+ * on the front's right and fetches from the foot of that end's wall, round its corner, off the door step.
  */
 function cook(slot: Readonly<Spot>, hand: boolean): Job {
-  const c = prop('cookhouse'), face = c.d / 2 + AT_SILL, s = hand ? 1 : -1;
+  if (!hand) return kitchen(slot);
+  const c = prop('cookhouse'), face = c.d / 2 + AT_SILL;
   const at = (u: number, v: number): Pt => toWorld(c, u, v);
-  const end = s * (c.w / 2 + AT_FOOT), corner = at(end, face);
+  const end = c.w / 2 + AT_FOOT, corner = at(end, face);
   return jobOf(slot, [
-    step(at(s * 3.2, face), at(s * 3.2, c.d / 2), 'bench', 3),
+    step(at(3.2, face), at(3.2, c.d / 2), 'bench', 3),
     step(at(end, 2.2), at(0, 2.2), 'gather', 2, [corner]),
   ], { close: [corner], idle: 'rest', idleYaw: slot.yaw });
 }
 
 /**
- * The healer's: the herb box under the window by her slot, then round the hut's end to the herb bed, picking along its
- * near edge at two places, and back the same way (the other end's front is where the hurt lie and the newcomer works).
+ * The cook in her kitchen (part 6b): in through the door from her slot to the shelves on the back wall for the jars,
+ * to her board on the chopping table to cut (a knife: people/held), to the pot on the hearth to stir it (the ladle), then
+ * to the dining table's end to ladle the bowls; and round again, and out to her slot as the stop ends. Her steps are
+ * clear of the newcomer's places at the hearth, the pantry and the near board (people/duties INDOOR).
+ */
+function kitchen(slot: Readonly<Spot>): Job {
+  const c = prop('cookhouse');
+  const at = (u: number, v: number): Pt => toWorld(c, u, v);
+  return jobOf(slot, [
+    step(at(-1.6, -2.15), at(-1.6, -3.48), 'gather', 2),
+    step(at(BOARDS[1].x + 0.3, -1.4), at(BOARDS[1].x, BOARDS[1].z), 'pound', 4),
+    step(at(3.25, -0.95), at(POT.x, POT.z), 'bench', 3),
+    step(at(0.5, 0.35), at(-0.5, 0.35), 'bench', 2),
+  ], { idle: 'rest', idleYaw: slot.yaw });
+}
+
+/**
+ * The healer in her house (part 6b): in through the door to the worktable from behind, grinding at the mortar; across
+ * to the herb rack on the right end to take down herbs; to the foot of the end cot, where the hurt lie, to tend; and
+ * round again, and out to her slot as the stop ends. The worktable's front is the newcomer's (people/duties healerDoor).
  */
 function heal(slot: Readonly<Spot>): Job {
-  const h = prop('healer'), bed = prop('herbBed'), face = h.d / 2 + AT_SILL;
-  const end = -(h.w / 2 + 0.7), front = toWorld(h, end, face), back = toWorld(h, end, -(h.d / 2 + 0.8));
-  const edge = bed.d / 2 + BESIDE;
-  const box = toWorld(h, -3.4, face);
+  const h = prop('healer');
+  const at = (u: number, v: number): Pt => toWorld(h, u, v);
   return jobOf(slot, [
-    step(box, toWorld(h, -3.4, h.d / 2), 'bench', 3),
-    step(toWorld(bed, -2.2, edge), toWorld(bed, -2.2, 0), 'tend', 2, [front, back]),
-    step(toWorld(bed, 2.4, edge), toWorld(bed, 2.4, 0), 'tend', 2),
-  ], { close: [back, front] });
+    step(at(-2.6, -1.6), at(-2.6, -0.6), 'bench', 3),
+    step(at(3.55, 0.6), at(4.4, 0.6), 'gather', 2),
+    step(at(3.4, 0.0), at(3.4, -1.2), 'tend', 2),
+  ]);
 }
 
 /**

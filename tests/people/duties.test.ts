@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { BASE_PROPS, BASE_SOLIDS, SPAWN, TREES, footprint, type BaseBox } from '../../src/core/baseLayout';
+import { BASE_PROPS, BASE_SOLIDS, SPAWN, TREES, WALKIN_HOUSES, footprint, roomAt, type BaseBox } from '../../src/core/baseLayout';
 import {
-  BOARD_DUTIES, DUTY_WITH, FELL_ORDER, FIXED_STATIONS, REPAIRS, RESIN_TREES, boardDutyFrom, boardDuty, repairToday, stationSpot, stationWork,
+  BOARD_DUTIES, DUTY_WITH, FELL_ORDER, FIXED_STATIONS, INDOOR_STATIONS, REPAIRS, RESIN_TREES, boardDutyFrom, boardDuty, repairToday, stationSpot, stationWork,
   type DutyId,
 } from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot, type PlaceId } from '../../src/people/places';
@@ -221,22 +221,31 @@ describe('what a station is worked at (stationWork): the thing its place stands 
     const on: Record<string, string> = {
       bed1: 'field1', bed2: 'field2', bed3: 'field3', bed4: 'field4', board: 'dutyBoard', trough: 'pen', hearth: 'cookhouse',
       store: 'cookhouse', serve: 'cookhouse', woodpile: 'woodpile', herbBed: 'herbBed', healerDoor: 'healer', workbench: 'workshop',
-      penFeed: 'pen', penFence: 'pen',
+      penFeed: 'pen', penFence: 'pen', pantry: 'cookhouse', chopTable: 'cookhouse',
     };
     expect(Object.keys(on).sort()).toEqual([...FIXED_STATIONS].sort());
     for (const id of FIXED_STATIONS) {
       const work = stationWork(id, 1, 1, 0), spot = stationSpot(id, 1, 1, 0);
       expect(inBox(work, boxOf(on[id])), id).toBe(true);
+      // Part 6b: an indoor station is stood at and worked at inside its own house's room.
+      const house = INDOOR_STATIONS[id];
+      if (house !== undefined) {
+        const room = WALKIN_HOUSES.findIndex((h) => h.id === house);
+        expect(roomAt(spot.x, spot.z), id).toBe(room);
+        expect(roomAt(work.x, work.z), id).toBe(room);
+      } else expect(roomAt(spot.x, spot.z), id).toBe(-1);
       expect(far(work, spot), id).toBeGreaterThan(0.3);
       expect(far(work, spot), id).toBeLessThan(6);
       // The same every day and in every world, and a fresh point each time.
       expect(stationWork(id, 7, 99, 3)).toEqual(work);
       expect(stationWork(id, 1, 1, 0)).not.toBe(work);
     }
-    // A bed and the herb bed are worked into their own middle; a door step at the middle of its front.
+    // A bed and the herb bed are worked into their own middle; a door step at the middle of its front (the trough's: the
+    // hearth, the healer's and the workbench moved inside in part 6b).
     const field = BASE_PROPS.find((p) => p.id === 'field2')!;
     expect(stationWork('bed2', 1, 1, 0)).toEqual({ x: field.x, z: field.z });
-    for (const [id, prop] of [['hearth', 'cookhouse'], ['healerDoor', 'healer'], ['workbench', 'workshop'], ['trough', 'pen']] as const) {
+    expect(Object.keys(INDOOR_STATIONS).sort()).toEqual(['chopTable', 'healerDoor', 'hearth', 'pantry', 'workbench']);
+    for (const [id, prop] of [['trough', 'pen']] as const) {
       const work = stationWork(id, 1, 1, 0), spot = stationSpot(id, 1, 1, 0), b = boxOf(prop);
       // On the wall's line, straight in from the door step.
       expect(Math.min(Math.abs(work.x - b.minX), Math.abs(work.x - b.maxX), Math.abs(work.z - b.minZ), Math.abs(work.z - b.maxZ)), id).toBeLessThan(1e-9);

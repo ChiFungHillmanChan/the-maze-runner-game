@@ -42,7 +42,7 @@ const PLAYER: Readonly<Record<TaskId, readonly (HeldId | null)[]>> = Object.free
 
 /**
  * What a person's hand holds: the tool of the task their hands are at (tend at the fields a hoe, at the forest's edge an
- * axe; pound at the workshop or the pen a hammer; bench by its place, BENCH), standing at a step of their work, and
+ * axe; pound at the workshop or the pen a hammer, at the cookhouse a knife; bench by its place, BENCH), standing at a step of their work, and
  * nothing walking, at rest, or at anything but their work (asleep, away, eating, at the bell). It makes nothing: it is
  * read for every figure, every frame.
  */
@@ -52,7 +52,8 @@ export function heldByPerson(pose: Pick<NpcPose, 'task' | 'place' | 'activity' |
     case 'tend':
       return pose.place === 'fields' ? 'hoe' : pose.place === 'forestEdge' ? 'axe' : null;
     case 'pound':
-      return pose.place === 'workshop' || pose.place === 'pen' ? 'hammer' : null;
+      // The cook chops at her board inside (part 6b): a knife's strokes are the fist's, coming down.
+      return pose.place === 'workshop' || pose.place === 'pen' ? 'hammer' : pose.place === 'cookhouse' ? 'knife' : null;
     case 'bench':
       return BENCH[pose.place] ?? null;
     default:

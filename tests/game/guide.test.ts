@@ -336,7 +336,7 @@ describe('free time says what there is to do now', () => {
     expect(later.steps.map((s) => s.text)).toEqual([
       "Bandage Sol at the healer's", "Talk to someone you haven't today (1 left)", 'Supper at the cookhouse in 2 min',
     ]);
-    expect(later.target).toEqual({ x: 5, z: 6, label: "healer's door" });
+    expect(later.target).toEqual({ x: 5, z: 6, label: "healer's worktable" });
     expect(free({ meal: { in: 400, x: 1, z: 2 } }).steps.map((s) => s.text)).toEqual(['Explore the base, or rest']); // too far off to wait for
     const dusk = free({ untalked: 2 }, { day: LATE, phase: 'dusk', t: 10 });
     expect(dusk.steps.map((s) => s.text)).toEqual(['Sit by the campfire with the others', "Talk to someone you haven't today (2 left)"]);

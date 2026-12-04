@@ -216,6 +216,20 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(p, world, newRun(), day, two)).toEqual({ kind: 'hide', spot: 99 });
   });
 
+  test("a walk-in house's anchors answer only from inside its room, and the yard's only from outside (part 6b)", () => {
+    const cook = BASE_PROPS.find((q) => q.id === 'cookhouse')!;
+    // Either side of the front wall, a pace apart, facing across it: the anchor in reach and in view, the wall between.
+    const inside = toWorld(cook, 1.5, cook.d / 2 - 0.6), outside = toWorld(cook, 1.5, cook.d / 2 + 0.6);
+    const fromOut = at(outside.x, outside.z, yawTo(outside, inside)), fromIn = at(inside.x, inside.z, yawTo(inside, outside));
+    const ROOM = { kind: 'hide', spot: 99 } as const;
+    expect(findInteraction(fromOut, only({}), newRun(), day, [anchor(inside)])).toBeNull();
+    expect(findInteraction(fromIn, only({}), newRun(), day, [anchor(outside)])).toBeNull();
+    // The same anchors from their own side.
+    const inRoom = toWorld(cook, 1.5, cook.d / 2 - 1.6), outYard = toWorld(cook, 1.5, cook.d / 2 + 1.6);
+    expect(findInteraction(at(inRoom.x, inRoom.z, yawTo(inRoom, inside)), only({}), newRun(), day, [anchor(inside)])).toEqual(ROOM);
+    expect(findInteraction(at(outYard.x, outYard.z, yawTo(outYard, outside)), only({}), newRun(), day, [anchor(outside)])).toEqual(ROOM);
+  });
+
   test('an extra anchor behind the player, or past its reach, is ignored', () => {
     const p = atPage();
     expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1, 180))])).toEqual(PAGE);
