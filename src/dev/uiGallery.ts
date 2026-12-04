@@ -1,9 +1,13 @@
 import '../ui/styles.css';
+import { isLang, setLang } from '../core/i18n';
+import { installDomTranslator } from '../i18n/dom';
 import { GALLERY_BACKGROUNDS, GALLERY_SCREENS, isTouch, type GalleryScreen } from './uiGalleryFixtures';
 
 // The UI gallery (dev only, uigallery.html): one screen of the game drawn from fixtures over a still, with no WebGL.
 //   uigallery.html?screen=<id>&touch=0|1   one screen; touch=1 is touch mode, as main.ts sets it on <html>
 //   uigallery.html?screen=index            links to every screen, in both modes where it has both
+//   …&lang=zh-Hant|zh-Hans                  the screen in that language (the fixtures are English: the page translator
+//                                          and the screens' own tr turn them, as in the game)
 // Once the screen is up, the fonts are in, two frames have passed and every fade has been run to its end, it logs
 // `UISHOT ready <id>` (an unknown id or a throw logs `UISHOT failed <id> <why>`), and scripts/ui-shots.mjs takes the
 // picture. It reads and writes no storage.
@@ -86,6 +90,11 @@ async function main(): Promise<void> {
       return;
     }
     if (screen.touchOnly && !isTouch(document)) console.warn(`[gallery] ${id} is a touch screen: add &touch=1`);
+    const lang = params.get('lang');
+    if (isLang(lang) && lang !== 'en') {
+      await setLang(lang);
+      installDomTranslator(document);
+    }
     await Promise.all([showBackground(screen), loadFonts()]);
     screen.mount(ui, document);
   }

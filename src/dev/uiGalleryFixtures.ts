@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import { DaySleepVeil } from '../ui/daySleepVeil';
 import { LOOP_UI } from '../story/script/s18loop';
@@ -476,10 +477,12 @@ function titleLookScreen(id: string, look: TitleLook): GalleryScreen {
 // --- The dev's layer (beta stage 03) ------------------------------------------------------------------------------
 
 /** The longest of the dev's lunch and dusk reactions at any stage, as typed (filled with the longest name): the caption's long string. */
-export const LONG_DEV_LINE: string = [LUNCH_REACTIONS, DUSK_REACTIONS]
+export const longDevLine = (): string => [LUNCH_REACTIONS, DUSK_REACTIONS]
   .flatMap((t) => Object.values(t).flatMap((l) => Object.values(l as Record<string, string>)))
-  .map((t) => finalText(t, { person: LONG_NAME, n: 12, zone: 'North', husk: LONG_NAME }))
+  .map((t) => finalText(tr(t), { person: LONG_NAME, n: 12, zone: 'North', husk: LONG_NAME }))
   .reduce((a, b) => (b.length > a.length ? b : a), '');
+/** The same in English (the gallery's own language unless ?lang= asks for another). */
+export const LONG_DEV_LINE: string = longDevLine();
 
 /** A night's first build on day 3: a line of yours, a person's lines, a cut, the KNOWN line. */
 export const GALLERY_NOTE: PatchNote = {
@@ -760,7 +763,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   runScreen('dev-caption', 'day', 'day', 'both', (l, s) => {
     // The dev's longest line, typed through, the lunch glyph; three toasts joined, pushed down out of its way.
     drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory, toast: TOASTS_JOINED } });
-    new DevCaption(l.root).show(LONG_DEV_LINE, 'lunch', true);
+    new DevCaption(l.root).show(longDevLine(), 'lunch', true);
   }),
   runScreen('dev-opening', 'day', 'day', 'desktop', (l, s) => {
     // A New Game's black, `Test #004 started.` typed in the middle of it.

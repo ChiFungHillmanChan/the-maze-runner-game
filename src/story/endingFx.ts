@@ -1,5 +1,6 @@
+import { tr } from '../core/i18n';
 import { S5_TEXTS } from './script/s5';
-import { planLine, type Fills } from './typer';
+import { columns, planLine, type Fills } from './typer';
 
 // The endings' special screens and effects (beta spec §17.10; beta stage 11): what an ending's scene turns on and off
 // with its `fx` cues (story/scene), and what the screens show at a moment of the scene. The scene is data; the game's
@@ -51,11 +52,12 @@ export type FxActive = Partial<Record<EndingFx, FxOn>>;
 
 /**
  * S5.2's text `id` as a screen prints it: the parts the script cell puts in backticks, in order (the cell's other words
- * say how it is shown). `bin.bar` is one part with `{n}` in it; `first.credits` four.
+ * say how it is shown), in the language on. `bin.bar` is one part with `{n}` in it; `first.credits` four.
  */
 export function scriptTexts(id: string): string[] {
-  const cell = S5_TEXTS[id];
-  if (cell === undefined) throw new Error(`S5.2 has no text "${id}"`);
+  const en = S5_TEXTS[id];
+  if (en === undefined) throw new Error(`S5.2 has no text "${id}"`);
+  const cell = tr(en); // the translation keeps the cell's backticks: the parts are taken from it
   return [...cell.matchAll(/`([^`]*)`/g)].map((m) => m[1]!);
 }
 
@@ -69,8 +71,8 @@ export const DEV_HOLD = Object.freeze({ min: 2.5, max: 6, perChar: 0.055, gap: 0
 
 /** Seconds the dev's caption takes over `text`: typed (story/typer), held to be read, and the gap before the next line. */
 export function devSpan(text: string, fills: Fills = {}): number {
-  const plan = planLine(text, fills);
-  const hold = Math.min(DEV_HOLD.max, Math.max(DEV_HOLD.min, plan.final.length * DEV_HOLD.perChar));
+  const plan = planLine(tr(text), fills);
+  const hold = Math.min(DEV_HOLD.max, Math.max(DEV_HOLD.min, columns(plan.final) * DEV_HOLD.perChar));
   return plan.length / 1000 + hold + DEV_HOLD.gap;
 }
 

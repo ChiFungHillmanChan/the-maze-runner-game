@@ -1,3 +1,4 @@
+import { listOf } from '../../core/i18n';
 import { cellCenter } from '../../core/grid';
 import { SECTORS } from '../../core/sectors';
 import { FIT_POINT, TRUCK_HOME } from '../../core/truck';
@@ -104,8 +105,11 @@ function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void
   }
 }
 
+/** A part as a prompt names it. */
+const PART_NAME: Readonly<Record<PartId, string>> = { wheel: 'the wheel', battery: 'the battery' };
+
 function fitPrompt(carried: readonly PartId[]): string {
-  return `Fit the ${carried.join(' and the ')} to the truck`;
+  return `Fit ${listOf(carried.map((p) => PART_NAME[p]))} to the truck`;
 }
 
 function uses(c: StoryCtx): readonly StoryUse[] {
@@ -114,7 +118,7 @@ function uses(c: StoryCtx): readonly StoryUse[] {
   for (const p of PARTS) {
     if (!lying(c, p)) continue;
     const at = partAt(c, p);
-    list.push({ use: 'partTake', x: at.x, z: at.z, reach: PART_REACH, priority: PART_PRIORITY, prompt: `Pick up the ${p}`, verb: 'Pick up' });
+    list.push({ use: 'partTake', x: at.x, z: at.z, reach: PART_REACH, priority: PART_PRIORITY, prompt: `Pick up ${PART_NAME[p]}`, verb: 'Pick up' });
   }
   const carried = PARTS.filter((p) => held(c, p));
   if (carried.length > 0) {

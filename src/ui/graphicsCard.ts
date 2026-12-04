@@ -1,3 +1,4 @@
+import { lang, tr, trf } from '../core/i18n';
 import { PRESET_LABEL } from '../render/gfx/copy';
 import type { Preset } from '../render/gfx/settings';
 import { Layer, button, el } from './menus';
@@ -47,20 +48,25 @@ export interface CardFacts {
  */
 export function cardLine(f: CardFacts): string {
   if (f.testing) return TESTING_LINE;
-  return choiceLine(f) + (f.inForce ? ` Right now it runs at ${PRESET_LABEL[f.inForce]}.` : '');
+  const now = f.inForce ? trf('Right now it runs at {preset}.', { preset: tr(PRESET_LABEL[f.inForce]) }) : '';
+  return [choiceLine(f), now].filter(Boolean).join(lang() === 'en' ? ' ' : '');
 }
 
-/** The sentence on who chose what, before any "Right now" (cardLine). */
+/** The sentence on who chose what, before any "Right now" (cardLine). Whole sentences, so each language words its own. */
 function choiceLine(f: CardFacts): string {
-  const name = f.preset === 'custom' ? 'Custom' : PRESET_LABEL[f.preset];
-  const soFar = f.stopped ? ' so far' : '';
+  const name = tr(f.preset === 'custom' ? 'Custom' : PRESET_LABEL[f.preset]);
+  const chip = f.chip;
   if (f.source === 'auto') {
-    return f.measured
-      ? `We tested this computer${soFar}: ${f.chip}. We picked ${name}${f.stopped ? ' for now' : ''}.`
-      : `We couldn't test this computer yet, so we picked ${name} for now.`;
+    if (!f.measured) return trf("We couldn't test this computer yet, so we picked {name} for now.", { name });
+    return f.stopped
+      ? trf('We tested this computer so far: {chip}. We picked {name} for now.', { chip, name })
+      : trf('We tested this computer: {chip}. We picked {name}.', { chip, name });
   }
-  const tested = f.measured ? `We tested this computer${soFar}: ${f.chip}.` : "We couldn't test this computer yet.";
-  return `${tested} ${f.source === 'kept' ? `We kept your earlier choice: ${name}.` : `You chose ${name}.`}`;
+  const tested = !f.measured
+    ? tr("We couldn't test this computer yet.")
+    : f.stopped ? trf('We tested this computer so far: {chip}.', { chip }) : trf('We tested this computer: {chip}.', { chip });
+  const chose = f.source === 'kept' ? trf('We kept your earlier choice: {name}.', { name }) : trf('You chose {name}.', { name });
+  return tested + (lang() === 'en' ? ' ' : '') + chose;
 }
 
 /**

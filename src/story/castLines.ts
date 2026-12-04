@@ -1,3 +1,4 @@
+import { listOf, tr } from '../core/i18n';
 import type { Phase } from '../core/clock';
 import type { NpcId } from '../people/cast';
 import { zoneLetter } from '../people/runnerTypes';
@@ -36,7 +37,7 @@ export interface LeadCtx {
 export function zonesTonight(next: { night: number; zones: readonly number[] } | null, day: number): string | null {
   if (!next || next.night !== day || next.zones.length === 0) return null;
   const l = next.zones.map(zoneLetter);
-  return l.length === 1 ? `zone ${l[0]}` : `zones ${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`;
+  return tr(l.length === 1 ? `zone ${l[0]}` : `zones ${listOf(l)}`);
 }
 
 /** Rook warns below this trust. */
@@ -54,9 +55,9 @@ export const COPY_KINDS: readonly { id: 'climb' | 'doors' | 'sunset' | 'talk'; k
   { id: 'talk', kinds: ['talk'] },
 ]);
 
-/** A TODO line as Rook reads it: its parenthesis and full stop dropped, its first letter lower case. */
+/** A TODO line as Rook reads it: its parenthesis and full stop dropped (a Chinese line's too), its first letter lower case. */
 export function spokenTodo(text: string): string {
-  const t = text.replace(/\s*\([^)]*\)\s*$/, '').replace(/\.$/, '').trim();
+  const t = text.replace(/\s*(?:\([^)]*\)|（[^）]*）)\s*$/, '').replace(/[.。]$/, '').trim();
   return t.charAt(0).toLowerCase() + t.slice(1);
 }
 
@@ -88,7 +89,7 @@ export function leadLine(c: LeadCtx): string | null {
       if (unnamedCame(c.roster, c.day)) return S9['rook.unnamed'];
       if (devNote(c.dev, c.day) !== null) return S9['rook.todo_none'];
       const todo = nextTodo(c.dev, c.day, c.idles);
-      return todo === null ? null : fill(S9['rook.todo'], { todo: spokenTodo(todo) });
+      return todo === null ? null : fill(tr(S9['rook.todo']), { todo: spokenTodo(tr(todo)) }); // translated here: the TODO is reworded
     }
     case 'mara':
       return first && chasedSince(c.dev, c.day) ? S9['mara.patch'] : null;
@@ -97,7 +98,7 @@ export function leadLine(c: LeadCtx): string | null {
     case 'tamsin':
       return S9['tamsin.tea'];
     case 'dace':
-      return c.phase === 'dusk' && c.zone !== null ? fill(S9['dace.build'], { zone: c.zone }) : null;
+      return c.phase === 'dusk' && c.zone !== null ? fill(tr(S9['dace.build']), { zone: tr(c.zone) }) : null;
     case 'tove': {
       if (!Object.hasOwn(c.flags, 'met.tove')) return S9['tove.arrive'];
       const copy = first ? toveCopy(c.dev, c.day) : null;

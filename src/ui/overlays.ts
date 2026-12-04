@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import type { ScriptPage } from '../story/script/s14';
 import { glyphCanvas } from './glyphs';
@@ -9,7 +10,7 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
 
 /** The line under a page on how to put it away. In touch mode the sheet takes taps (see .touch-mode .page-overlay). */
-export const pageCloseHint = (touch: boolean): string => `${touch ? 'Tap' : 'E'} or move to put it away`;
+export const pageCloseHint = (touch: boolean): string => (touch ? 'Tap or move to put it away' : 'E or move to put it away');
 
 /** A collected page, read in full: its glyph, its place in the code and its hint. In touch mode a tap closes it. */
 export class PageOverlay {
@@ -30,7 +31,7 @@ export class PageOverlay {
       ...(script ? [div(doc, 'page-script-title', `"${script.title}"`), div(doc, 'page-script', script.text)] : []),
       mark,
       div(doc, 'page-code', `In your own hand. Glyph ${page} of ${CONFIG.PAGES} for the way out.`),
-      div(doc, 'page-hint', scrub(hint)), // beta stage 10: a deleted name is blank squares on a page too
+      div(doc, 'page-hint', scrub(tr(hint))), // beta stage 10: a deleted name is blank squares on a page too
       div(doc, 'page-close', closeHint),
     );
     root.replaceChildren(sheet);

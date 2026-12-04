@@ -1,3 +1,4 @@
+import { LANGS, LANG_NAMES, onLangChange, trIn } from '../core/i18n';
 import { CONFIG } from '../config';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
@@ -50,7 +51,7 @@ export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
 
 /** A title row's label: `Slot 2 · Day 14`, `Slot 2 · Day 14 · evening` for a dusk save, `Slot 1 · Can't be read`, or `Slot 3 · Empty`. */
 export const slotLabel = (s: SlotState, slot: number): string =>
-  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
+  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? (s.evening === true ? `Day ${s.day} · evening` : `Day ${s.day}`) : "Can't be read"}`;
 
 /** The pause menu's Export save file: `unsupervised-slot2-day14.json`. */
 export const exportFileName = (s: SlotSummary): string => `unsupervised-slot${s.slot}-day${s.day}.json`;
@@ -128,7 +129,7 @@ export function downloadText(doc: Document, name: string, text: string): void {
 }
 
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
-export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
+export const resumeHeading = (touch: boolean): string => (touch ? 'Tap to resume' : 'Click to resume');
 
 /**
  * The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. Where the
@@ -721,7 +722,9 @@ export function keyTable(doc: Document, group: KeyGroup): HTMLElement {
     keys.setAttribute('scope', 'row');
     const caps = el(doc, 'span', 'menu-caps');
     row.caps.forEach((cap, i) => {
-      const kbd = el(doc, 'kbd', `menu-cap menu-cap-${capKind(cap)}`, cap);
+      // A cap reads as its button does: the keypad's Back is the key that takes a letter away (trIn 'keypad').
+      const kbd = el(doc, 'kbd', `menu-cap menu-cap-${capKind(cap)}`, cap === 'Back' ? trIn('keypad', cap) : cap);
+      if (cap === 'Back') kbd.translate = false;
       if (i === 0 || !row.join) return void caps.append(kbd);
       // The join word goes with the cap after it, so a row that wraps never ends on a bare `or`.
       const next = el(doc, 'span', 'menu-cap-next');
@@ -843,6 +846,27 @@ export class SettingsPanel extends Layer {
     const instantRow = el(doc, 'label', 'menu-setting', S18V['settings.instant']);
     instantRow.append(instant);
     panes.game.append(instantRow);
+    // The language, first in the Game tab: each choice in its own words (translate="no"), the one on lit.
+    const langs = el(doc, 'div', 'gfx-seg menu-lang');
+    langs.setAttribute('role', 'group');
+    langs.setAttribute('aria-label', 'Language');
+    const langButtons = LANGS.map((l) => {
+      const b = button(doc, LANG_NAMES[l], () => {
+        settings.language = l;
+        for (const o of langButtons) o.b.setAttribute('aria-pressed', String(o.l === l));
+        onChange(settings);
+      }, '');
+      b.setAttribute('translate', 'no');
+      b.lang = l;
+      langs.append(b);
+      return { l, b };
+    });
+    this.sync.push(() => {
+      for (const o of langButtons) o.b.setAttribute('aria-pressed', String(o.l === settings.language));
+    });
+    const langRow = el(doc, 'div', 'menu-setting menu-setting-lang');
+    langRow.append(el(doc, 'span', '', 'Language'), langs);
+    panes.game.prepend(langRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
     const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
@@ -892,6 +916,8 @@ export class SettingsPanel extends Layer {
     this.root.append(this.box);
     this.showControls();
     this.select('game');
+    // The key tables cut each control's words into a title and the rest: they are drawn again in a new language.
+    onLangChange(() => this.showControls());
   }
 
   /** Touch mode: the slider is "Look sensitivity", and the lists name the thumbs and buttons, not the keys. */

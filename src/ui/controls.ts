@@ -1,6 +1,7 @@
 // Every key the game answers to, in one place: the Settings panel lists them all, the menus' one-line reminder is
 // built from the same list, and the debug overlay takes its labels from here.
 
+import { hasWide, tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import { TOOL_UI } from '../story/script/s18tools';
 
@@ -216,6 +217,8 @@ const CROUCHED = 'You walk slowly and quietly, a Husk behind you senses you only
 const EATING = 'Eat at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and talk to someone to give it to them.';
 const HOLDING = 'For a step such as picking a crop: each one counts once held long enough. Keep holding and it goes on to the next, until the step is done.';
 const BEATING = 'For a step such as digging or hammering: press as the dot on the task panel lights. A press off the beat counts nothing.';
+/** BEATING on a touch screen: a tap, not a press (its own sentence, so it has its own translation). */
+const BEATING_TOUCH = 'For a step such as digging or hammering: tap as the dot on the task panel lights. A tap off the beat counts nothing.';
 const TALKING = 'Time stands still while you talk. Once you have talked with someone, their name shows over their head.';
 const MISSIONS = "Your missions are on the journal's Missions tab. The Today card under the clock says what to do now.";
 /** The Missions tab's Pin button, on a keyboard and on touch alike. */
@@ -336,7 +339,7 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
     rows: [
       { caps: ['Use'], title: 'Use what you face', detail: 'Read the duty board and work at your duty. Also carry and set things down, and swing what you hold. The button names what it will do.', of: ['Use'] },
       { caps: ['Use'], how: 'hold', title: 'Hold a step', detail: HOLDING, of: ['Use (hold)'] },
-      { caps: ['Use'], how: 'to the beat', title: 'Tap in time', detail: BEATING.replace('press as the dot', 'tap as the dot').replace('A press off', 'A tap off'), of: ['Use (to the beat)'] },
+      { caps: ['Use'], how: 'to the beat', title: 'Tap in time', detail: BEATING_TOUCH, of: ['Use (to the beat)'] },
       { caps: ['Use'], how: 'at the serving table', title: 'Eat, or take a bowl', detail: EATING, of: ['Use (cookhouse)'] },
     ],
   },
@@ -403,13 +406,15 @@ export function groupOf(title: string, list: readonly Control[]): KeyGroup {
       const keys = c.keys.replace(/\s*\([^)]+\)\s*$/, '');
       const plus = /^[A-Za-z]+\+./.test(keys);
       const caps = plus ? keys.split('+') : keys.split(/\s*(?:\/|,|\bor\b)\s*/).filter(Boolean);
-      const cut = /[:.] /.exec(c.action);
-      const title = cut ? c.action.slice(0, cut.index) : c.action;
-      const rest = cut ? c.action.slice(cut.index + 2) : '';
-      const detail = rest && `${rest[0].toUpperCase()}${rest.slice(1)}${/[.!?]$/.test(rest) ? '' : '.'}`;
+      // The words in the language on now, cut where a translation cuts them too (a full-width colon or stop).
+      const action = tr(c.action);
+      const cut = /[:.] |[：。](?=.)/.exec(action);
+      const title = cut ? action.slice(0, cut.index) : action;
+      const rest = cut ? action.slice(cut.index + cut[0].length) : '';
+      const detail = rest && `${rest[0]!.toUpperCase()}${rest.slice(1)}${/[.!?。！？]$/.test(rest) ? '' : hasWide(rest) ? '。' : '.'}`;
       return {
         caps, title: `${title[0].toUpperCase()}${title.slice(1)}`, of: [c.keys],
-        ...(caps.length > 1 ? { join: plus ? '+' : 'or' } : {}), ...(how ? { how } : {}), ...(detail ? { detail } : {}),
+        ...(caps.length > 1 ? { join: plus ? '+' : 'or' } : {}), ...(how ? { how: tr(how) } : {}), ...(detail ? { detail } : {}),
       };
     }),
   };

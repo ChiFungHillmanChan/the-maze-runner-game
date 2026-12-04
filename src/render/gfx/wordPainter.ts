@@ -1,3 +1,4 @@
+import { isWide, lang, onLangChange, tr } from '../../core/i18n';
 import * as THREE from 'three';
 import { SET_ANISOTROPY } from './surfaces';
 
@@ -151,6 +152,8 @@ export class WordPainter {
   private words: readonly string[] = [];
   private count = 0;
   private gone = false;
+  /** Stops repainting at a change of language. */
+  private readonly offLang: () => void;
 
   constructor(
     scale = 1,
@@ -158,6 +161,10 @@ export class WordPainter {
   ) {
     this.scale = scale;
     this.texture = this.makeTexture();
+    // The words are painted in the language on now (tr), and again in a new one.
+    this.offLang = onLangChange(() => {
+      if (this.page && !this.gone) this.paint();
+    });
     // With no canvas there is no face to wait for: a paint only records, so it records at once.
     if (!this.canvas) this.state = 'in';
     // A font call that throws at once (no `document.fonts`) is a font that failed, as a rejected load is.
@@ -210,6 +217,7 @@ export class WordPainter {
   /** Frees the texture; a face or the wait arriving after this does nothing. */
   dispose(): void {
     this.gone = true;
+    this.offLang();
     this.texture.dispose();
     this.canvas = null;
     this.ctx = null;
@@ -272,8 +280,14 @@ export class WordPainter {
   }
 }
 
+/** The system's Chinese faces, after the Latin ones (which hold none), Traditional or Simplified by the language on. */
+const CJK_FACES = {
+  hant: '"PingFang TC", "Hiragino Sans TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC"',
+  hans: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC"',
+};
+
 function fontOf(em: number, hand?: boolean, bold?: boolean): string {
-  return `${hand ? 'italic ' : ''}${bold ? '700 ' : ''}${em}px "EB Garamond", Georgia, serif`;
+  return `${hand ? 'italic ' : ''}${bold ? '700 ' : ''}${em}px "EB Garamond", Georgia, ${lang() === 'zh-Hans' ? CJK_FACES.hans : CJK_FACES.hant}, serif`;
 }
 
 /** A small deterministic random run for a sheet's tearing and grain, seeded from two numbers (never `Math.random`). */
@@ -398,7 +412,7 @@ function paintLines(ctx: CanvasRenderingContext2D, sheet: Sheet): void {
       const em = line.em * shrink;
       const font = fontOf(em, line.hand, line.bold);
       ctx.font = font;
-      for (const piece of wrap(ctx, line.text, room)) {
+      for (const piece of wrap(ctx, tr(line.text), room)) {
         const x = line.centre ? pad + Math.max(0, (room - ctx.measureText(piece).width) / 2) : pad;
         rows.push({ text: piece, font, x, y: y + em });
         y += em * LINE_HEIGHT;
@@ -414,12 +428,15 @@ function paintLines(ctx: CanvasRenderingContext2D, sheet: Sheet): void {
   }
 }
 
-/** `text` split into the fewest rows (greedily) that each measure within `room`; a single long word keeps a row to itself. */
+/**
+ * `text` split into the fewest rows (greedily) that each measure within `room`; a single long word keeps a row to
+ * itself. Chinese (no spaces) may break between any two characters, though not before closing punctuation.
+ */
 function wrap(ctx: CanvasRenderingContext2D, text: string, room: number): string[] {
   const out: string[] = [];
   let row = '';
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const next = row ? `${row} ${word}` : word;
+  for (const { word, space } of wrapUnits(text)) {
+    const next = row ? `${row}${space ? ' ' : ''}${word}` : word;
     if (row && ctx.measureText(next).width > room) {
       out.push(row);
       row = word;
@@ -472,5 +489,35 @@ function paintMark(ctx: CanvasRenderingContext2D, mark: Mark): void {
   ctx.fillStyle = mark.ink;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(mark.text, mark.x, mark.y);
+  ctx.fillText(tr(mark.text), mark.x, mark.y);
+}
+
+/** The pieces a line may break between: words at spaces, and each CJK character (closing punctuation kept with the one before). */
+export function wrapUnits(text: string): { word: string; space: boolean }[] {
+  const out: { word: string; space: boolean }[] = [];
+  let word = '';
+  let space = false;
+  const flush = (): void => {
+    if (!word) return;
+    out.push({ word, space });
+    word = '';
+    space = false;
+  };
+  for (const ch of text) {
+    if (/\s/.test(ch)) {
+      flush();
+      if (out.length > 0) space = true;
+    } else if (isWide(ch)) {
+      const closing = /[。，、！？；：）」』…]/.test(ch);
+      if (closing && word !== '') word += ch;
+      else if (closing && !space && out.length > 0) out[out.length - 1]!.word += ch;
+      else {
+        flush();
+        out.push({ word: ch, space });
+        space = false;
+      }
+    } else word += ch;
+  }
+  flush();
+  return out;
 }

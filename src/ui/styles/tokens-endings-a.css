@@ -7,7 +7,7 @@
   --c-endfx-white: #fff;
 
   /* Not Responding: a system's message, not the game's type. */
-  --font-endfx-os: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-endfx-os: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, var(--font-cjk), sans-serif;
   --endfx-crash-size: 16px;
 
   /* Sunset's photo-mode camera. */

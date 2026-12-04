@@ -1043,7 +1043,9 @@ export class Journal {
       const [name, line, footer] = this.pageSeven;
       const card = div(doc, 'journal-page journal-page-seven');
       const text = div(doc, 'journal-page-text');
-      text.append(div(doc, 'journal-page-title', 'Page 7'), div(doc, 'journal-page-script', name), div(doc, 'journal-page-script', line),
+      const typed = [div(doc, 'journal-page-script', name), div(doc, 'journal-page-script', line)];
+      for (const t of typed) t.setAttribute('translate', 'no'); // the player's own words
+      text.append(div(doc, 'journal-page-title', 'Page 7'), ...typed,
         div(doc, 'journal-page-footer', footer));
       card.append(text);
       this.panes.pages.append(card);

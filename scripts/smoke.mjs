@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The browser smoke (dev only): it plays the real game page in headless Chrome. Usage:
-//   node scripts/smoke.mjs --out <dir> [--port 5187] [--only <step,step>] [--yield-to <name>] [--chrome <path>] [--repl <dir>]
+//   node scripts/smoke.mjs --out <dir> [--port 5187] [--only <step,step>] [--yield-to <name>] [--chrome <path>] [--repl <dir>] [--lang zh-Hant]
 //   node scripts/smoke.mjs --out <dir> --built [--port 5187] [--yield-to <name>] [--chrome <path>]
 //
 // Starts its own dev server on the port (it refuses one that is taken, and the ports of other sessions), opens headless
@@ -37,6 +37,10 @@
 // reached'. The name is a pattern, and this process's own command line holds it: written as '[g]ame' it matches the
 // program 'game' and not this command line, for a session that looks for the game in full command lines.
 //
+// --lang <en|zh-Hant|zh-Hans>: every page load starts with that language in the settings, so the steps play and their
+// pictures show the game in it (the English checks of words may then fail: the pictures are the point). It writes
+// <dir>/i18n-misses.json too: the text a dev build met in English with no translation (src/core/i18n misses).
+//
 // --built (after `npm run build`): the boot check of the production build. It serves dist with `vite preview` on the
 // port and plays one step, `built`, in place of the twelve: a first visit's notice and title, New Game in slot 3 (the
 // first-start card, Who are you?), the black's first line, 12:00 on day 1, a walk, the journal, and an Export. A build
@@ -54,7 +58,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** Other sessions' ports: never used. */
 const NOT_OURS = [5391, 5197, 5198, 5199];
-const USAGE = 'usage: node scripts/smoke.mjs --out <dir> [--port 5187] [--only <step,step>] [--yield-to <name>] [--chrome <path>] [--repl <dir>]\n       node scripts/smoke.mjs --out <dir> --built [--port 5187] [--yield-to <name>] [--chrome <path>]';
+const USAGE = 'usage: node scripts/smoke.mjs --out <dir> [--port 5187] [--only <step,step>] [--yield-to <name>] [--chrome <path>] [--repl <dir>] [--lang zh-Hant]\n       node scripts/smoke.mjs --out <dir> --built [--port 5187] [--yield-to <name>] [--chrome <path>]';
 /** The two sizes: the desktop's, and a small phone held sideways. */
 const BIG = { w: 1512, h: 945 };
 const SMALL = { w: 568, h: 320 };
@@ -68,6 +72,8 @@ const KEYS = {
   // A build under way when the page went (src/game/buildGuard BUILDING_KEY): a Continue of that run opens broken.
   building: 'shiftwall.building.v1',
 };
+/** The player's settings: --lang seeds its language. */
+const SETTINGS_KEY = 'shiftwall.settings.v1';
 const KEPT_CLEAR = { [KEYS.names]: null, [KEYS.room]: null, [KEYS.test]: null, [KEYS.played]: null, [KEYS.building]: null };
 
 function usage(problem) {
@@ -77,7 +83,7 @@ function usage(problem) {
 
 function parseArgs(argv) {
   const o = {
-    out: null, port: 5187, only: null, repl: null, yieldTo: null, built: false,
+    out: null, port: 5187, only: null, repl: null, yieldTo: null, built: false, lang: null,
     chrome: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   };
   for (let i = 0; i < argv.length; i++) {
@@ -95,11 +101,13 @@ function parseArgs(argv) {
       case '--repl': o.repl = resolve(value()); break;
       case '--yield-to': o.yieldTo = value(); break;
       case '--built': o.built = true; break;
+      case '--lang': o.lang = value(); break;
       case '-h': case '--help': console.log(USAGE); process.exit(0); break;
       default: usage(`unknown option '${flag}'`);
     }
   }
   if (!o.out) usage('--out <dir> is needed');
+  if (o.lang !== null && !['en', 'zh-Hant', 'zh-Hans'].includes(o.lang)) usage('--lang is en, zh-Hant or zh-Hans');
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) usage('--port must be a port number');
   if (NOT_OURS.includes(o.port)) usage(`port ${o.port} belongs to another session`);
   if (!existsSync(o.chrome)) usage(`no Chrome at ${o.chrome} (set --chrome or CHROME)`);
@@ -360,8 +368,10 @@ function pageHelpers(seed, tag) {
     find(sel, text, exact) {
       for (const el of document.querySelectorAll(sel)) {
         if (!shown(el)) continue;
+        // In a translated page (--lang) the element's English, as the page translator keeps it, is matched too.
         const t = (el.textContent || '').trim();
-        if (text === undefined || text === null || (exact ? t === text : t.includes(text))) return el;
+        const en = (window.__i18nText?.(el) ?? t).trim();
+        if (text === undefined || text === null || (exact ? t === text || en === text : t.includes(text) || en.includes(text))) return el;
       }
       return null;
     },
@@ -472,7 +482,7 @@ async function openSession() {
   /** The page's console lines, the last few hundred, for a failure's report. */
   const consoleLog = tail(400);
   const S = {
-    c, send, chrome, profile, downloads, errors, consoleLog, step: 'boot', size: BIG, shots: [], leads: [], seedScript: null, loads: 0,
+    c, send, chrome, profile, downloads, errors, consoleLog, step: 'boot', size: BIG, shots: [], leads: [], misses: new Set(), seedScript: null, loads: 0,
     /** Files the page downloaded, as they finish: { name, path }. */
     downloaded: [],
     /** Every text the page showed, with the step it first showed in; `sawNow` is the step's own. */
@@ -631,6 +641,7 @@ async function openSession() {
     const { data } = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(opts.out, file), Buffer.from(data, 'base64'));
     S.shots.push(file);
+    if (opts.lang) for (const m of await S.eval('[...(globalThis.__i18nMisses ?? [])]').catch(() => [])) S.misses.add(m);
     const leads = await S.eval('__smoke.layout()').catch(() => []);
     for (const l of leads) S.leads.push({ shot: file, ...l });
     console.log(`  shot  ${file}${leads.length ? `  (${leads.length} layout leads)` : ''}`);
@@ -660,6 +671,8 @@ async function openSession() {
 
   /** Loads the game's page (with `query`), `seed` put in storage before its scripts run, once for this `tag`. */
   S.load = async (query = '', seed = {}, tag = `load${++S.loads}`) => {
+    // --lang: the settings hold that language before the page's scripts run (the rest of the settings default).
+    if (opts.lang && !(SETTINGS_KEY in seed)) seed = { ...seed, [SETTINGS_KEY]: JSON.stringify({ language: opts.lang }) };
     for (const k of Object.keys(seed)) if (/slot[12]$/.test(k)) throw new Error(`the smoke never writes ${k}`);
     // The game reads the endings book once, at a run's start, and keeps it in memory: a book written behind a running
     // page would not be seen. So it is only ever seeded here, before the page's own scripts run, and the step says so.
@@ -764,8 +777,8 @@ function player(S) {
      */
     slot: async (name) => {
       const pane = name === 'New Game' ? 'New Game' : 'Load Game', label = name === 'New Game' ? 'Start here' : name;
-      const where = `(() => { const row = [...document.querySelectorAll('.menu-slot')].find((r) => __smoke.shown(r) && (r.querySelector('.menu-slot-label')?.textContent ?? '').startsWith('Slot ${SLOT}'));
-        const b = row && [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === ${q(label)} && __smoke.shown(b)); if (!b) return null;
+      const where = `(() => { const row = [...document.querySelectorAll('.menu-slot')].find((r) => __smoke.shown(r) && ((r.querySelector('.menu-slot-label') && (window.__i18nText?.(r.querySelector('.menu-slot-label')) ?? r.querySelector('.menu-slot-label').textContent)) ?? '').startsWith('Slot ${SLOT}'));
+        const b = row && [...row.querySelectorAll('button')].find((b) => (window.__i18nText?.(b) ?? b.textContent).trim() === ${q(label)} && __smoke.shown(b)); if (!b) return null;
         const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
       // The title's list can take a moment to answer after a load: the pane is asked for again until its rows show.
       let at = null;
@@ -1688,6 +1701,7 @@ try {
   const words = [];
   for (const [text, step] of S.words) for (const [why, re] of BANNED) if (re.test(text)) words.push({ why, step, text });
   if (!opts.repl) {
+    if (opts.lang) writeFileSync(join(opts.out, 'i18n-misses.json'), `${JSON.stringify([...S.misses].sort(), null, 1)}\n`);
     writeFileSync(join(opts.out, 'smoke.json'), `${JSON.stringify({ steps: results, errors: S.errors, warnings: S.warnings, words, leads: S.leads, texts: S.words.size }, null, 1)}\n`);
     for (const e of S.errors) console.log(`ERROR in ${e.step} (${e.kind}): ${e.text}\n${e.stack}`);
     for (const w of words) console.log(`WORD  ${w.why} in ${w.step}: ${w.text.slice(0, 160)}`);

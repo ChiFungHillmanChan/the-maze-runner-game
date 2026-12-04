@@ -6,7 +6,7 @@
   gap: 12px;
   width: 100%;
   text-align: left;
-  font: 14px/1.4 system-ui, sans-serif;
+  font: 14px/1.4 system-ui, var(--font-cjk), sans-serif;
   color: var(--c-text-soft);
 }
 
@@ -101,7 +101,7 @@
   background: var(--c-button);
   color: var(--c-button-text);
   cursor: pointer;
-  font: 13px system-ui, sans-serif;
+  font: 13px system-ui, var(--font-cjk), sans-serif;
 }
 
 .gfx-undo:hover,
@@ -133,7 +133,7 @@
   border-radius: 3px;
   background: var(--c-panel-2);
   color: var(--c-muted);
-  font: 600 10.5px system-ui, sans-serif;
+  font: 600 10.5px system-ui, var(--font-cjk), sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   vertical-align: 1px;
@@ -216,7 +216,7 @@
 .gfx-cost {
   padding: 2px 6px;
   border-radius: 3px;
-  font: 600 10.5px system-ui, sans-serif;
+  font: 600 10.5px system-ui, var(--font-cjk), sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -253,7 +253,7 @@
   background: var(--c-panel-2);
   color: var(--c-text-soft);
   cursor: pointer;
-  font: 13px system-ui, sans-serif;
+  font: 13px system-ui, var(--font-cjk), sans-serif;
 }
 
 .gfx-seg button + button {
@@ -340,7 +340,7 @@
 .gfx-pct {
   min-width: 3.4em;
   text-align: right;
-  font: 13px ui-monospace, Menlo, monospace;
+  font: 13px ui-monospace, Menlo, var(--font-cjk), monospace;
   color: var(--c-muted);
 }
 

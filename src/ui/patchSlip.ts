@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import type { PatchNote } from '../story/devlog';
 import { noteHeader, tagOf } from '../story/patches';
 import { scrub } from './scrub';
@@ -34,9 +35,10 @@ export class PatchSlip {
     this.list.replaceChildren(
       ...note.lines.map((l) => {
         const li = Object.assign(doc.createElement('li'), { className: `patch-slip-line${l.mine ? ' mine' : ''}` });
-        const tag = tagOf(l.text);
+        const full = tr(l.text); // the tags stay as they are in every language
+        const tag = tagOf(full);
         if (tag) li.append(Object.assign(doc.createElement('span'), { className: 'patch-slip-tag', textContent: tag }));
-        const text = scrub(tag ? l.text.slice(tag.length).trimStart() : l.text); // beta stage 10: a deleted name is blank squares
+        const text = scrub(tag ? full.slice(tag.length).trimStart() : full); // beta stage 10: a deleted name is blank squares
         li.append(Object.assign(doc.createElement('span'), { className: 'patch-slip-text', textContent: text }));
         return li;
       }),
