@@ -107,7 +107,7 @@ void main() {
     warm += l.w * facing / (1.0 + 0.55 * r2);
   }
   light += uWarm * warm;
-  // Embers and a lit lamp's glass glow by their light's strength: aGlow > 0 the fire's (slot 0), < 0 the lamp's (slot 1).
+  // Embers and a lit lamp glass glow by the strength of their light: aGlow positive for the fire (slot 0), negative for the lamp (slot 1).
   float glow = vGlow > 0.0 ? vGlow * uLamp[h].w : -vGlow * uLamp[h + 1].w;
   vec3 col = albedo * light * uDim + uWarm * glow * 1.6 * uDim;
   gl_FragColor = vec4(col, 1.0);
