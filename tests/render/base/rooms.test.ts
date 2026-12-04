@@ -344,3 +344,16 @@ describe("the kitchen's life and the pot's steam (render/base/life, render/base/
     expect(STEAM.rise).toBeLessThan(1.5);
   });
 });
+
+test('every interior mesh has each attribute for every vertex: a short one is read past its end on the GPU', async () => {
+  const { buildShells: shells, buildFurniture: furniture } = await import('../../../src/render/base/rooms');
+  const { buildLife: life } = await import('../../../src/render/base/life');
+  const s = shells() as unknown as Record<string, THREE.BufferGeometry>;
+  const all: [string, THREE.BufferGeometry][] = [...Object.entries(s), ['life', life()]];
+  const f = furniture(new Map()) as unknown as Record<string, THREE.BufferGeometry | null>;
+  for (const [k, g] of Object.entries(f)) if (g instanceof THREE.BufferGeometry) all.push([`furniture.${k}`, g]);
+  for (const [name, g] of all) {
+    const n = g.getAttribute('position').count;
+    for (const [attr, a] of Object.entries(g.attributes)) expect(a.count, `${name} ${attr}`).toBe(n);
+  }
+});

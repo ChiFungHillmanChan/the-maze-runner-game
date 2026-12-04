@@ -102,6 +102,10 @@ export class Build {
     g.setAttribute('aGlow', new THREE.Float32BufferAttribute(this.glow, 1));
     g.setAttribute('aTex', new THREE.Float32BufferAttribute(this.tex, 1));
     g.setAttribute('aPull', new THREE.Float32BufferAttribute(this.pull, 3));
+    // Every vertex writer pushes one of each: a short attribute would be read past its end on the GPU (6b's shells went missing so).
+    for (const [name, arr, size] of [['nor', this.nor, 3], ['uv', this.uv, 2], ['col', this.col, 3], ['house', this.house, 1], ['glow', this.glow, 1], ['tex', this.tex, 1], ['pull', this.pull, 3], ['life', this.life, 1]] as const) {
+      if (arr.length !== this.count * size) throw new Error(`rooms: ${name} has ${arr.length / size} of ${this.count} vertices`);
+    }
     g.setAttribute('aLife', new THREE.Float32BufferAttribute(this.life, 1));
     g.setIndex(new THREE.BufferAttribute(this.count > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx), 1));
     g.computeBoundingBox();
@@ -125,7 +129,7 @@ class Planes {
     _n.copy(n).applyMatrix3(this.rot).normalize();
     const b = this.b;
     b.pos.push(_p.x, _p.y, _p.z); b.nor.push(_n.x, _n.y, _n.z); b.uv.push(u, v); b.col.push(c.r, c.g, c.b);
-    b.house.push(this.house); b.glow.push(glow); b.tex.push(glow > 0 ? 0 : 1); b.pull.push(0, 0, 0);
+    b.house.push(this.house); b.glow.push(glow); b.tex.push(glow > 0 ? 0 : 1); b.pull.push(0, 0, 0); b.life.push(0);
   }
 
   /**
