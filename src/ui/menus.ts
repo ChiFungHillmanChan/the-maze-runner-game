@@ -1,4 +1,4 @@
-import { LANGS, LANG_NAMES, onLangChange } from '../core/i18n';
+import { LANGS, LANG_NAMES, onLangChange, trIn } from '../core/i18n';
 import { CONFIG } from '../config';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
@@ -722,7 +722,9 @@ export function keyTable(doc: Document, group: KeyGroup): HTMLElement {
     keys.setAttribute('scope', 'row');
     const caps = el(doc, 'span', 'menu-caps');
     row.caps.forEach((cap, i) => {
-      const kbd = el(doc, 'kbd', `menu-cap menu-cap-${capKind(cap)}`, cap);
+      // A cap reads as its button does: the keypad's Back is the key that takes a letter away (trIn 'keypad').
+      const kbd = el(doc, 'kbd', `menu-cap menu-cap-${capKind(cap)}`, cap === 'Back' ? trIn('keypad', cap) : cap);
+      if (cap === 'Back') kbd.translate = false;
       if (i === 0 || !row.join) return void caps.append(kbd);
       // The join word goes with the cap after it, so a row that wraps never ends on a bare `or`.
       const next = el(doc, 'span', 'menu-cap-next');

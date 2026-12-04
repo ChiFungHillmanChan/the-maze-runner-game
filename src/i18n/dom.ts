@@ -46,7 +46,7 @@ function doAttr(el: Element, name: string): void {
   const kept = map?.get(name);
   if (kept !== undefined && value === kept.shown) return;
   if (kept === undefined && (lang() === 'en' || !LATIN.test(value))) return;
-  if (leftAlone(el)) return;
+  if (leftAlone(FIELDS.has(el.tagName) ? el.parentElement : el)) return; // a field's own labels, not its value
   const shown = tr(value);
   if (!map) attrs.set(el, (map = new Map()));
   map.set(name, { en: value, shown });
