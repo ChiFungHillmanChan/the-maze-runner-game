@@ -3,10 +3,17 @@
 // (~40 ms each), which is how a text-only narrator shows feeling. `{name}`, `{n}`, `{day}`, `{zone}`, `{husk}` and
 // `{person}` are filled in (a mark with no fill stays as written). A line is planned once into its steps, each the text
 // on show from a moment on; the caption and its key clicks read the plan by the real milliseconds since the line began.
-// Pure.
+// Chinese types at half the speed per character, and wraps by width (wrapCaption). Pure.
+
+import { hasWide, isWide } from '../core/i18n';
 
 /** Milliseconds per typed character: about 28 a second. */
 export const CHAR_MS = 1000 / 28;
+/**
+ * A Chinese (CJK) character: half as fast, about 14 a second. One holds about what a short English word does, so a
+ * translated line takes about as long to type, and to read, as the English.
+ */
+export const WIDE_CHAR_MS = CHAR_MS * 2;
 /** The pause after a "…" (S1: 300 ms on its own) and after a comma. */
 export const ELLIPSIS_MS = 300;
 export const COMMA_MS = 150;
@@ -55,7 +62,7 @@ export function planLine(text: string, fills: Fills = {}): TypePlan {
       shown += c;
       steps.push({ at: t, text: shown, key: c === ' ' ? 'space' : 'key' });
       last = t;
-      t += CHAR_MS + (c === '…' ? ELLIPSIS_MS : c === ',' ? COMMA_MS : 0);
+      t += (isWide(c) ? WIDE_CHAR_MS : CHAR_MS) + (c === '…' ? ELLIPSIS_MS : c === ',' || c === '，' || c === '、' ? COMMA_MS : 0);
     }
   };
   let at = 0;
@@ -105,8 +112,24 @@ export function finalText(text: string, fills: Fills = {}): string {
   return planLine(text, fills).final;
 }
 
-/** `text` broken into lines of at most `cols` characters at spaces (a word longer than `cols` gets a line of its own). */
+/** Punctuation that never starts a line, and that never ends one (Chinese line-breaking rules). */
+const CLOSING = new Set([...'。，、！？；：）」』〕】》〉…—.,!?;:)]}%']);
+const OPENING = new Set([...'（「『〔【《〈([{']);
+
+/** How many columns `s` takes: a CJK character two, anything else one. */
+export function columns(s: string): number {
+  let n = 0;
+  for (const ch of s) n += isWide(ch) ? 2 : 1;
+  return n;
+}
+
+/**
+ * `text` broken into lines of at most `cols` characters at spaces (a word longer than `cols` gets a line of its own).
+ * Text with Chinese in it is measured in columns (a CJK character takes two) and may break between any two CJK
+ * characters, though never before closing punctuation or after opening punctuation, which hang on rather than move.
+ */
 export function wrapCaption(text: string, cols = CAPTION_COLS): string[] {
+  if (hasWide(text)) return wrapWide(text, cols);
   const lines: string[] = [];
   let line = '';
   for (const word of text.split(' ')) {
@@ -126,4 +149,59 @@ export function fillMarks(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(MARK)) if (m[2] === undefined && m[1] !== 'p' && m[1] !== 'p2' && !out.includes(m[1]!)) out.push(m[1]!);
   return out;
+}
+
+/** wrapCaption for text holding CJK: units are Latin words and single CJK characters, punctuation glued to its side. */
+function wrapWide(text: string, cols: number): string[] {
+  // Each unit, and whether a space came before it.
+  const units: { s: string; space: boolean }[] = [];
+  let word = '';
+  let space = false;
+  const flush = (): void => {
+    if (word === '') return;
+    units.push({ s: word, space });
+    word = '';
+    space = false;
+  };
+  for (const ch of text) {
+    if (ch === ' ') {
+      flush();
+      space = true;
+    } else if (isWide(ch) || CLOSING.has(ch) || OPENING.has(ch)) {
+      flush();
+      units.push({ s: ch, space });
+      space = false;
+    } else word += ch;
+  }
+  flush();
+  // Closing punctuation joins the unit before it; opening punctuation the unit after it.
+  const glued: { s: string; space: boolean }[] = [];
+  let open = '';
+  let openSpace = false;
+  for (const u of units) {
+    if (CLOSING.has([...u.s][0]!) && [...u.s].length === 1 && !u.space && glued.length > 0 && open === '') glued[glued.length - 1]!.s += u.s;
+    else if (OPENING.has(u.s)) {
+      if (open === '') openSpace = u.space;
+      open += u.s;
+    } else {
+      glued.push(open !== '' ? { s: open + u.s, space: openSpace } : u);
+      open = '';
+    }
+  }
+  if (open !== '') glued.push({ s: open, space: openSpace });
+  const lines: string[] = [];
+  let line = '';
+  for (const u of glued) {
+    if (line === '') line = u.s;
+    else {
+      const next = (u.space ? ' ' : '') + u.s;
+      if (columns(line) + columns(next) <= cols) line += next;
+      else {
+        lines.push(line);
+        line = u.s;
+      }
+    }
+  }
+  if (line !== '' || lines.length === 0) lines.push(line);
+  return lines;
 }

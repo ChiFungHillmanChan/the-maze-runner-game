@@ -1,3 +1,4 @@
+import { lang, tr } from '../core/i18n';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
@@ -211,13 +212,14 @@ export class WorldLooksView {
     for (const p of plates) {
       const canvas = this.makeCanvas(512, 64), g = canvas.getContext('2d');
       if (!g) continue;
-      g.font = `${PLATE_PX}px ui-monospace, Menlo, Consolas, monospace`;
-      const w = Math.min(512, Math.ceil(g.measureText(p.text).width) + 24);
+      g.font = `${PLATE_PX}px ui-monospace, Menlo, Consolas, ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, monospace`;
+      const text = tr(p.text); // painted once, in the language on when the plates go up
+      const w = Math.min(512, Math.ceil(g.measureText(text).width) + 24);
       g.fillStyle = 'rgba(10, 10, 12, 0.85)';
       g.fillRect(0, 0, w, 64);
       g.fillStyle = p.pink ? '#ff5cb4' : '#efe6cf';
       g.textBaseline = 'middle';
-      g.fillText(p.text, 12, 32);
+      g.fillText(text, 12, 32);
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.repeat.set(w / 512, 1);

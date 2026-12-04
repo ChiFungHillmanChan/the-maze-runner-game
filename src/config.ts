@@ -433,5 +433,7 @@ export const CONFIG = {
     view: 'third' as 'first' | 'third',
     /** The dev's captions whole at once, untyped (Settings › Game, beta §17.1). */
     instantText: false,
+    /** The language (Settings › Game) when nothing is stored and the browser names none we have: a first start picks by the browser's languages. */
+    language: 'en' as 'en' | 'zh-Hant' | 'zh-Hans',
   },
 } as const;

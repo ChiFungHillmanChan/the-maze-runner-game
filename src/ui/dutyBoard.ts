@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import type { NpcId } from '../people/cast';
 import { BOARD_TAB_IDS, type BoardTab, type DutyBoardView, type RosterCard } from '../story/dutyBoard';
 import type { NightSixChoice, NightSixView } from '../story/nightSix';
@@ -155,7 +156,7 @@ export class DutyBoardPanel {
       const el = div(doc, 'duty-todo');
       el.append(div(doc, 'duty-todo-head', card.head), ...card.lines.map((l) => {
         const line = div(doc, `duty-todo-line${l.done ? ' done' : ''}${l.ticked ? ' ticked' : ''}`);
-        line.append(div(doc, 'duty-tick', l.ticked ? TICK : ''), div(doc, 'duty-todo-text', scrub(l.text)));
+        line.append(div(doc, 'duty-tick', l.ticked ? TICK : ''), div(doc, 'duty-todo-text', scrub(tr(l.text))));
         return line;
       }));
       parts.push(el);
@@ -252,7 +253,7 @@ export class DutyBoardPanel {
     }));
     const pinned = m.pinned.map((p) => {
       const el = div(doc, 'duty-msg');
-      el.append(div(doc, 'duty-msg-text', scrub(p.text)));
+      el.append(div(doc, 'duty-msg-text', scrub(tr(p.text))));
       if (p.reply !== null) el.append(div(doc, 'duty-reply', p.reply));
       return el;
     });

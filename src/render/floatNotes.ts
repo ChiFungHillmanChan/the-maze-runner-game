@@ -1,3 +1,4 @@
+import { lang, tr } from '../core/i18n';
 import * as THREE from 'three';
 import type { FloatNote } from '../story/floatNotes';
 
@@ -48,15 +49,16 @@ export class FloatNotesView {
     this.key = key;
     const canvas = this.makeCanvas!(ATLAS_W, Math.max(1, notes.length) * ROW_H);
     const g = canvas.getContext('2d')!;
-    g.font = `${FONT_PX}px ui-monospace, Menlo, Consolas, monospace`;
+    g.font = `${FONT_PX}px ui-monospace, Menlo, Consolas, ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, monospace`;
     g.textBaseline = 'middle';
     const pos: number[] = [], uv: number[] = [], H = canvas.height;
     notes.forEach((n, row) => {
-      const w = Math.min(ATLAS_W, Math.ceil(g.measureText(n.text).width) + PAD * 2), top = row * ROW_H;
+      const text = tr(n.text); // painted once, in the language on when the notes are built
+      const w = Math.min(ATLAS_W, Math.ceil(g.measureText(text).width) + PAD * 2), top = row * ROW_H;
       g.fillStyle = BACK;
       g.fillRect(0, top, w, ROW_H);
       g.fillStyle = n.pink ? PINK : CREAM;
-      g.fillText(n.text, PAD, top + ROW_H / 2);
+      g.fillText(text, PAD, top + ROW_H / 2);
       // Facing the centre: its normal toward (0, 0), or south over the centre itself.
       const d = Math.hypot(n.x, n.z), nx = d > 1 ? -n.x / d : 0, nz = d > 1 ? -n.z / d : 1;
       const rx = nz, rz = -nx, hw = (NOTE_H * (w / ROW_H)) / 2, hh = NOTE_H / 2;

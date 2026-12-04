@@ -1,3 +1,4 @@
+import { tr } from '../core/i18n';
 import type { EndingId } from '../story/ids';
 import { KEEPSAKES } from '../story/script/s12';
 import { BOOK_UI } from '../story/script/s18book';
@@ -30,6 +31,7 @@ export class KeepsakeCloseUp {
     box.setAttribute('aria-modal', 'true');
     this.name = el(doc, 'h2', 'keepsake-closeup-name');
     this.hint = el(doc, 'p', 'keepsake-closeup-hint');
+    this.hint.setAttribute('translate', 'no');
     this.hint.setAttribute('aria-live', 'off');
     this.back = button(doc, BOOK_UI.back.button, () => this.close(), 'menu-button keepsake-closeup-back');
     const foot = el(doc, 'div', 'keepsake-closeup-foot');
@@ -52,8 +54,9 @@ export class KeepsakeCloseUp {
     const k = KEEPSAKES[id];
     this.onDone = onDone;
     this.name.textContent = scrub(k.name);
-    this.hint.setAttribute('aria-label', scrub(k.hint));
-    this.plan = planLine(scrub(k.hint));
+    // The hint is typed letter by letter (translate="no" on it): it is put into the language here, whole, first.
+    this.hint.setAttribute('aria-label', scrub(tr(k.hint)));
+    this.plan = planLine(scrub(tr(k.hint)));
     this.ms = 0;
     this.hint.textContent = '';
     this.root.hidden = false;

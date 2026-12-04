@@ -1,3 +1,4 @@
+import { lang, tr } from '../core/i18n';
 import { FRAME_FIT_MS, GPU_FIT_MS } from '../render/gfx/auto';
 import type { GraphicsController, ReadonlyAutoRecord } from '../render/gfx/controller';
 import { PRESET_LABEL, SETTING_LABEL } from '../render/gfx/copy';
@@ -135,7 +136,8 @@ export function testedLine(r: ReadonlyAutoRecord | null): string {
       if (!m.gpu) return `${fps(m.ms)} fps on ${on}`;
       return m.ms <= GPU_FIT_MS ? `smooth on ${on}` : `too slow on ${on}`;
     })
-    .join(', ');
+    .map(tr)
+    .join(lang() === 'en' ? ', ' : '、');
   return `Tested at first start: ${runs}. Auto chose ${chose}.`;
 }
 

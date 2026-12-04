@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The UI gallery's pictures (dev only). Usage:
 //   node scripts/ui-shots.mjs --out <dir> [--port 5330] [--only <id,id>] [--sizes 1440x900,1180x820t,844x390t] [--dpr 1]
-//                             [--chrome <path>]
+//                             [--chrome <path>] [--lang zh-Hant|zh-Hans]
 //
 // Starts its own dev server on the port (it refuses one that is taken, and 5391, another session's), opens headless
 // Chrome on a fresh temporary profile (removed after), reads the screens off uigallery.html?screen=index, and for each
@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** Another session's port: never used. */
 const NOT_OURS = 5391;
-const USAGE = 'usage: node scripts/ui-shots.mjs --out <dir> [--port 5330] [--only <id,id>] [--sizes 1440x900,1180x820t,844x390t] [--dpr 1] [--chrome <path>]';
+const USAGE = 'usage: node scripts/ui-shots.mjs --out <dir> [--port 5330] [--only <id,id>] [--sizes 1440x900,1180x820t,844x390t] [--dpr 1] [--chrome <path>] [--lang zh-Hant|zh-Hans]';
 /** Seconds a screen may take from its navigation to its ready line; the index, the first page, compiles the modules too. */
 const SCREEN_S = 20;
 const INDEX_S = 60;
@@ -38,7 +38,7 @@ function usage(problem) {
 
 function parseArgs(argv) {
   const o = {
-    out: null, port: 5330, only: null, sizes: '1440x900,1180x820t,844x390t', dpr: 1,
+    out: null, port: 5330, only: null, sizes: '1440x900,1180x820t,844x390t', dpr: 1, lang: null,
     chrome: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   };
   for (let i = 0; i < argv.length; i++) {
@@ -54,6 +54,7 @@ function parseArgs(argv) {
       case '--only': o.only = value().split(',').map((s) => s.trim()).filter(Boolean); break;
       case '--sizes': o.sizes = value(); break;
       case '--dpr': o.dpr = Number(value()); break;
+      case '--lang': o.lang = value(); break;
       case '--chrome': o.chrome = value(); break;
       case '-h': case '--help': console.log(USAGE); process.exit(0); break;
       default: usage(`unknown option '${flag}'`);
@@ -63,6 +64,7 @@ function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) usage('--port must be a port number');
   if (o.port === NOT_OURS) usage(`port ${NOT_OURS} belongs to another session`);
   if (!Number.isFinite(o.dpr) || o.dpr < 0.25 || o.dpr > 4) usage('--dpr must be a number from 0.25 to 4');
+  if (o.lang !== null && !['en', 'zh-Hant', 'zh-Hans'].includes(o.lang)) usage('--lang is en, zh-Hant or zh-Hans');
   if (o.only && o.only.length === 0) usage('--only names no screen');
   o.sizes = o.sizes.split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
     const m = /^(\d+)x(\d+)(t?)$/.exec(s);
@@ -275,7 +277,7 @@ function plan(screens) {
     for (const s of screens) {
       if (opts.only && !opts.only.includes(s.id)) continue;
       if (size.touch ? !(s.touchToo || s.touchOnly) : s.touchOnly) continue;
-      shots.push({ id: s.id, size, file: `${s.id}-${size.w}x${size.h}${size.touch ? '-touch' : ''}.png` });
+      shots.push({ id: s.id, size, file: `${s.id}-${size.w}x${size.h}${size.touch ? '-touch' : ''}${opts.lang ? `-${opts.lang}` : ''}.png` });
     }
   }
   return shots;
@@ -319,7 +321,7 @@ async function shootAll() {
       try {
         const data = await within((async () => {
           if (shot.size !== size) await t.metrics((size = shot.size));
-          await t.go(`${base}/uigallery.html?screen=${encodeURIComponent(shot.id)}&touch=${shot.size.touch ? 1 : 0}`, shot.id, SCREEN_S);
+          await t.go(`${base}/uigallery.html?screen=${encodeURIComponent(shot.id)}&touch=${shot.size.touch ? 1 : 0}${opts.lang ? `&lang=${opts.lang}` : ''}`, shot.id, SCREEN_S);
           return (await c.send('Page.captureScreenshot', { format: 'png' }, t.sessionId)).data;
         })(), SHOT_S, shot.file);
         writeFileSync(join(opts.out, shot.file), Buffer.from(data, 'base64'));

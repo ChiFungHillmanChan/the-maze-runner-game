@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
+import { listOf } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import { DIRS, type Dir } from '../core/grid';
 import {
@@ -57,7 +58,8 @@ export const LOOK_DAY = 'Only Lio drives the truck. Find him by day and ask.';
 export const HAUL_LOADED_TOAST = "The wreck's crates are on the truck. Take them to the store by the cookhouse.";
 /** What setting the crates down says; `glad` names whoever of the two it pleased is alive to be. */
 export const HAUL_DONE_TOAST = (glad: readonly string[]): string => {
-  const thanks = glad.length === 0 ? '' : ` ${glad.join(' and ')} ${glad.length > 1 ? 'are' : 'is'} glad of it.`;
+  const names = listOf(glad);
+  const thanks = glad.length === 0 ? '' : glad.length > 1 ? ` ${names} are glad of it.` : ` ${names} is glad of it.`;
   return `The crates are in the store, with one more of each thing than hands could carry.${thanks}`;
 };
 

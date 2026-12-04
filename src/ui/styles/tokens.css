@@ -36,9 +36,12 @@
   --c-dawn: #c88aa0;
 
   /* Type */
-  --font-serif: 'EB Garamond', Georgia, 'Times New Roman', serif;
-  --font-ui: 'Figtree', system-ui, sans-serif;
-  --font-mono: ui-monospace, Menlo, monospace;
+  /* Chinese: the system's own CJK faces, after the Latin ones (which hold no CJK), so names, keys and numbers keep
+     the game's faces. Traditional by default; <html lang="zh-Hans"> takes the Simplified faces (below). No web font. */
+  --font-cjk: 'PingFang TC', 'Hiragino Sans TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Noto Sans TC', 'Source Han Sans TC';
+  --font-serif: 'EB Garamond', Georgia, 'Times New Roman', var(--font-cjk), serif;
+  --font-ui: 'Figtree', system-ui, var(--font-cjk), sans-serif;
+  --font-mono: ui-monospace, Menlo, var(--font-cjk), monospace;
 
   /* Space, radius */
   --s-1: 4px;
@@ -78,4 +81,9 @@
   --z-entering: 90;
   --z-lost: 95;
   --z-rotate: 100;
+}
+
+/* 简体中文: the Simplified faces (the same characters drawn the Mainland way). */
+:root:lang(zh-Hans) {
+  --font-cjk: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC';
 }
