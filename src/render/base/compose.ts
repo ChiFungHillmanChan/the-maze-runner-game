@@ -29,9 +29,10 @@ import { YARD_KINDS, addBedroll, addSeats, addYardThing } from './yard';
  * the grass (1); the paths (1); the fire's flames, sparks and haze (3); the board's and the Chart House's words (1, casting
  * none); and the bell, drawn and casting (2), which base.ts keeps. Base detail part 6a adds the walk-in houses' rooms:
  * their shells (3, casting none), their furniture (2, casting none), the door leaves and the shutters (each 1 and 1
- * shadow call): 9, where the spec allowed 10 (the glass was already counted).
+ * shadow call): 9, where the spec allowed 10 (the glass was already counted). Part 6b adds the rooms' life (1, casting
+ * none: render/base/life, the blankets over sleepers, the cook's pieces and stew, the hanging bell rope).
  */
-export const BASE_CALLS_HIGH = 38;
+export const BASE_CALLS_HIGH = 39;
 
 export interface BaseLook extends THREE.Group {
   /** The forest: felling is `forest.fell(count)`. */

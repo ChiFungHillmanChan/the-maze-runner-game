@@ -1,4 +1,4 @@
-import { BASE_PROPS, TREES, toWorld, type BaseProp } from '../core/baseLayout';
+import { BASE_PROPS, TREES, doorStep, toWorld, type BaseProp } from '../core/baseLayout';
 import type { NpcDef, NpcId } from './cast';
 import { strideAt, walkSeconds, type Stride } from './gait';
 import { sharedSpot, type PlaceId, type Spot } from './places';
@@ -344,32 +344,35 @@ function charts(slot: Readonly<Spot>): Job {
 }
 
 /**
- * The lookout's beat: from the tower's foot, looking over the base; to the east gate, looking out through it; to the
- * tower's far corner, looking along the wall; and back.
+ * The lookout's beat, out of the tower's ground room where her slot is, by the rope (part 6b): from the tower's foot at
+ * its door step, looking over the base; to the east gate, looking out through it; to the tower's far corner, looking
+ * along the wall; and back, and in by the door to the rope as the stop ends.
  */
 function beat(slot: Readonly<Spot>): Job {
   const t = prop('bellTower'), hw = t.w / 2;
-  const out = toWorld(t, 0, t.d / 2 + 30);
+  const foot = doorStep(t), out = toWorld(t, 0, t.d / 2 + 30);
   const gate = sharedSpot('gateE', 1);
   const by = { x: gate.x - 1.5, z: gate.z + 1.2 };
   const far = toWorld(t, hw + 0.75, -(t.d / 2 + 0.75)), near = toWorld(t, hw + 0.75, t.d / 2 + 0.75);
   return jobOf(slot, [
-    onSlot(slot, 'scan', 2, out),
+    step(foot, out, 'scan', 2),
     step(by, { x: gate.x + 30, z: by.z }, 'scan', 2),
     step(far, toWorld(t, hw + 20, -(t.d / 2 + 40)), 'scan', 2),
-  ], { close: [near] });
+  ], { close: [near], home: [near, foot] });
 }
 
 /**
- * The dusk bell: a pull on the rope at the tower's door to each toll, the rope at the bottom of its pull as the bell
- * sounds (so she reaches for it a moment after dusk begins), then she turns and watches the dusk come on.
+ * The dusk bell, rung from the tower's ground room (part 6b): a pull on the rope where it comes down through the
+ * ceiling to each toll, the rope at the bottom of its pull as the bell sounds (so she reaches for it a moment after dusk
+ * begins), then she turns about and watches the dusk come on through the door.
  */
 function ring(slot: Readonly<Spot>): Job {
-  const t = prop('bellTower');
+  // Straight out from the rope, through her slot: her back to it.
+  const out = { x: slot.x - Math.sin(slot.yaw) * 40, z: slot.z + Math.cos(slot.yaw) * 40 };
   return jobOf(slot, [
     onSlot(slot, 'rest', (BELL_TOLLS[0] - TASK_BEATS.ring[0]) / TASK_SECONDS.rest),
     onSlot(slot, 'ring', BELL_TOLLS.length),
-    onSlot(slot, 'scan', 1, toWorld(t, 0, t.d / 2 + 30)),
+    onSlot(slot, 'scan', 1, out),
   ], { once: true });
 }
 

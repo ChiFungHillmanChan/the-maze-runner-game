@@ -1922,7 +1922,7 @@ export class Game {
       k.x = q.x; k.z = q.z;
       k.dx = going ? Math.sin(q.yaw) : 0; k.dz = going ? -Math.cos(q.yaw) : 0;
     }
-    this.base.houses.update({ camera: this.view.camera, cycle: cycleSeconds(tp), seconds: this.windSeconds, dt, comers: c, n });
+    this.base.houses.update({ camera: this.view.camera, cycle: cycleSeconds(tp), seconds: this.windSeconds, dt, comers: c, n, people: poses });
   }
 
   private draw(dt: number, realDt: number, paused: boolean): void {

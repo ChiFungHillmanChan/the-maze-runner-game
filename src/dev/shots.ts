@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, WALKIN_HOUSES, footprint, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
+import { BASE_PROPS, WALKIN_HOUSES, footprint, roomAt, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import { GLOW } from '../core/glow';
 import type { ViewSetting } from '../core/save';
@@ -123,6 +123,7 @@ export type ShotName =
   | 'held-farmer' | 'held-ringer'
   | 'held-cook' | 'carry-you' | 'dust-run'
   | 'house-day' | 'house-night' | 'house-bed' | 'room-hut' | 'room-hut-dusk' | 'room-cook' | 'room-workshop' | 'room-healer' | 'room-chart' | 'room-tower' | 'door-third'
+  | (typeof LIFE_VIEWS)[number]
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
@@ -490,6 +491,14 @@ export const HOUSE_VIEWS = [
   'house-day', 'house-night', 'house-bed', 'room-hut', 'room-hut-dusk', 'room-cook', 'room-workshop', 'room-healer', 'room-chart', 'room-tower', 'door-third',
 ] as const satisfies readonly ShotName[];
 
+/**
+ * Base detail part 6b's people living in the houses: hut 1 at night with Rook, Pell and Kit asleep in their beds;
+ * inside the cookhouse as Tamsin cooks; Mara at her worktable; Hollis at his bench; and Kit by the rope in the bell
+ * tower's ground room. Each waits for the props file (the rooms' furniture) and for its people to be where the routine
+ * puts them. After the houses, before the sights.
+ */
+export const LIFE_VIEWS = ['life-sleep', 'life-cook', 'life-healer', 'life-workshop', 'life-bell'] as const;
+
 /** A view of someone at a step of their work, by HELD_AT: the held views, and the cook's. */
 export type WorkView = HeldView | 'held-cook';
 
@@ -524,6 +533,7 @@ export const SHOTS: readonly ShotName[] = [
   ...HELD_VIEWS,
   ...MOVE_VIEWS,
   ...HOUSE_VIEWS,
+  ...LIFE_VIEWS,
   ...SIGHT_VIEWS,
   ...BEYOND_VIEWS,
 ];
@@ -4413,6 +4423,12 @@ function views(): Record<ShotName, View> {
     'room-chart': roomView('chartHouse', [4.0, 2.4], [-3.6, -0.3], -0.12, AFTERNOON_POINT),
     'room-tower': roomView('bellTower', [1.3, 1.35], [0.2, -1.1], 0.3, AFTERNOON_POINT),
     'door-third': thirdOnly(asked, doorThird),
+    // Part 6b's people in the houses (LIFE_VIEWS).
+    'life-sleep': lifeView('hut1', [0.75, 1.65], [-0.5, -0.9], -0.42, LIFE_SLEEP, ['rook', 'pell', 'kit']),
+    'life-cook': lifeView('cookhouse', [-0.6, 2.6], [3.0, -1.0], -0.2, LIFE_COOK, ['tamsin']),
+    'life-healer': lifeView('healer', [0.6, 2.2], [-2.4, -0.8], -0.22, LIFE_HEALER, ['mara']),
+    'life-workshop': lifeView('workshop', [2.6, 1.6], [0.2, -3.4], -0.2, LIFE_WORKSHOP, ['hollis']),
+    'life-bell': lifeView('bellTower', [1.2, 1.4], [-0.3, -0.5], 0.05, LIFE_BELL, ['kit']),
   };
 }
 
@@ -4444,6 +4460,31 @@ const roomView = (id: string, from: readonly [number, number], to: readonly [num
   const p = propById(id), at = toWorld(p, from[0], from[1]), look = toWorld(p, to[0], to[1]);
   stand(game, at.x, at.z, yawToward(at.x, at.z, look.x, look.z), pitch);
   await until(() => game.houses.placeholders !== null, HELD_WAIT_MS, 'the props file never came in, so the rooms were never furnished');
+};
+
+// --- Part 6b's people in the houses (LIFE_VIEWS) ------------------------------------------------------------------
+
+/** At people/routine's BED_BY, 100 s into the night: everyone asleep, the hut's lamp not yet out (render/base/pure/roomLight HUT_LATE). */
+const LIFE_SLEEP: TimePoint = { day: DAY, phase: 'night', t: 100 };
+/** Mid-morning, everyone at their work: Tamsin's round in the cookhouse, Mara's at the healer's, Hollis's at his bench. */
+const LIFE_COOK: TimePoint = { day: DAY, phase: 'day', t: 260 };
+const LIFE_HEALER: TimePoint = { day: DAY, phase: 'day', t: 250 };
+const LIFE_WORKSHOP: TimePoint = { day: DAY, phase: 'day', t: 255 };
+/** Dusk's second toll: Kit at the rope in the tower's ground room (people/work BELL_TOLLS). */
+const LIFE_BELL: TimePoint = { day: DAY, phase: 'dusk', t: 3 };
+
+/**
+ * Inside house `id` at `tp` as roomView stands you, once each of `who` is in that house's room where the routine puts
+ * them (core/baseLayout roomAt), so a picture never shows an empty room by mistake.
+ */
+const lifeView = (id: string, from: readonly [number, number], to: readonly [number, number], pitch: number, tp: TimePoint, who: readonly NpcId[]): View => async (game) => {
+  await roomView(id, from, to, pitch, tp)(game);
+  const house = WALKIN_HOUSES.findIndex((h) => h.id === id);
+  await until(() => who.every((w) => {
+    const p = game.peopleSystem.poses.find((q) => q.id === w);
+    return p !== undefined && roomAt(p.x, p.z) === house;
+  }), HELD_WAIT_MS, `${who.join(', ')} not all in ${id}`);
+  await frames(PROGRAM_FRAMES);
 };
 
 /**

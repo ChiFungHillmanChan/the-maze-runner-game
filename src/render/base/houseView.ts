@@ -7,17 +7,20 @@ import type { HouseGlass } from './glass';
 import { HouseLife, type HouseFrame } from './houseLife';
 import { interiorMaterial, interiorShared, type InteriorShared } from './interior';
 import { SLOT_SETS, type BaseMaterials } from './materials';
+import { buildLife } from './life';
 import { SHELL_SLOTS, buildFurniture, buildShells } from './rooms';
 
 // The walk-in houses' insides and moving parts (base detail part 6a), as one group under the base's look: the rooms'
 // shells (three draws, casting nothing), their furniture once the props file is in (two draws: the code-built
-// placeholders and the file's models, casting nothing), and the doors' leaves and the shutters (render/base/doors: one
-// draw and one shadow call each). HouseLife runs them each frame. Built at load.
+// placeholders and the file's models, casting nothing), the rooms' life (part 6b, render/base/life: one draw, casting
+// nothing), and the doors' leaves and the shutters (render/base/doors: one draw and one shadow call each). HouseLife runs them each frame. Built at load.
 
 export class HouseView extends THREE.Group {
   readonly doors: HouseDoors;
   readonly life: HouseLife;
   readonly shells: readonly THREE.Mesh[];
+  /** The rooms' life (render/base/life): blankets over sleepers, the cook's work, the hanging bell rope. One draw, built at load. */
+  readonly living: THREE.Mesh;
   /** The furniture: the placeholders' mesh and the models', each null until the props file is in (furnish). */
   placeholders: THREE.Mesh | null = null;
   models: THREE.Mesh | null = null;
@@ -42,7 +45,10 @@ export class HouseView extends THREE.Group {
     this.woodMetres = wood.metres;
     this.doors = new HouseDoors(m.wood);
     this.life = new HouseLife(this.shared, this.dimU, glass, this.doors);
-    this.add(...this.shells, this.doors);
+    this.living = new THREE.Mesh(buildLife(), interiorMaterial(this.shared, this.woodMap, this.woodMetres, this.dimU));
+    this.living.name = 'rooms:life';
+    this.living.castShadow = this.living.receiveShadow = false;
+    this.add(...this.shells, this.living, this.doors);
     makeAware(this, this.life);
   }
 
@@ -52,6 +58,7 @@ export class HouseView extends THREE.Group {
     this.life.update(f);
     const on = this.life.anyShown;
     for (const m of this.shells) m.visible = on;
+    this.living.visible = on;
     if (this.placeholders) this.placeholders.visible = on;
     if (this.models) this.models.visible = on;
   }

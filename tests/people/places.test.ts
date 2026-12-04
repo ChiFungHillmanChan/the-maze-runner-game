@@ -10,7 +10,9 @@ function fnv(text: string): number {
 }
 
 // Update this only when the base's layout is changed on purpose. A lazier build must give these same spots, bit for bit.
-const PINNED_SPOTS = 737843566;
+// Part 6b: a place beside each bed (six huts' three, Hollis's cot, the healer's two cots), and the bell tower's one moved
+// inside by the rope.
+const PINNED_SPOTS = 519744858;
 
 test('the places are pinned: every spot of every place, bit for bit', () => {
   let text = '';
@@ -58,14 +60,14 @@ test('loading the modules that read places builds none, and the duties\' tree li
 
 test('PLACE_SLOTS reads as a plain table: every place once, whole numbers, copied by JSON', () => {
   const ids = Object.keys(PLACE_SLOTS) as PlaceId[];
-  expect(ids).toHaveLength(27);
-  expect(new Set(ids).size).toBe(27);
+  expect(ids).toHaveLength(35);
+  expect(new Set(ids).size).toBe(35);
   for (const id of ids) {
     expect(Number.isInteger(PLACE_SLOTS[id])).toBe(true);
     expect(() => placeSpot(id, PLACE_SLOTS[id] - 1)).not.toThrow();
     expect(() => placeSpot(id, PLACE_SLOTS[id])).toThrow(RangeError);
   }
-  expect(Object.entries(PLACE_SLOTS)).toHaveLength(27);
+  expect(Object.entries(PLACE_SLOTS)).toHaveLength(35);
   expect(JSON.parse(JSON.stringify(PLACE_SLOTS))).toEqual(PLACE_SLOTS);
 });
 

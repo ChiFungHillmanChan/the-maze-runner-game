@@ -53,7 +53,7 @@ export const ROOM_FORMS: readonly RoomForm[] = WALKIN_HOUSES.map((p, index) => {
 export const ceilingAt = (r: RoomForm, z: number): number => r.top + r.slope * Math.max(0, r.iz - Math.abs(z));
 
 /** The arrays a mesh is built into: every interior attribute, in the world. */
-class Build {
+export class Build {
   readonly pos: number[] = [];
   readonly nor: number[] = [];
   readonly uv: number[] = [];
@@ -62,13 +62,14 @@ class Build {
   readonly glow: number[] = [];
   readonly tex: number[] = [];
   readonly pull: number[] = [];
+  readonly life: number[] = [];
   readonly idx: number[] = [];
   get count(): number {
     return this.pos.length / 3;
   }
 
   /** Appends `g` (a Solid's slot, in the world), with this texture share and glow for every vertex, and each one's pull. */
-  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number, pull?: (at: THREE.Vector3, out: THREE.Vector3) => void): void {
+  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number, pull?: (at: THREE.Vector3, out: THREE.Vector3) => void, life = 0): void {
     if (!g) return;
     const base = this.count, p = g.getAttribute('position'), n = g.getAttribute('normal'), u = g.getAttribute('uv'), c = g.getAttribute('color'), h = g.getAttribute('aHouse');
     for (let i = 0; i < p.count; i++) {
@@ -82,6 +83,7 @@ class Build {
       if (pull) pull(_p.set(p.getX(i), p.getY(i), p.getZ(i)), _n);
       else _n.set(0, 0, 0);
       this.pull.push(_n.x, _n.y, _n.z);
+      this.life.push(life);
     }
     const ix = g.getIndex()!;
     for (let i = 0; i < ix.count; i++) this.idx.push(base + ix.getX(i));
@@ -100,6 +102,7 @@ class Build {
     g.setAttribute('aGlow', new THREE.Float32BufferAttribute(this.glow, 1));
     g.setAttribute('aTex', new THREE.Float32BufferAttribute(this.tex, 1));
     g.setAttribute('aPull', new THREE.Float32BufferAttribute(this.pull, 3));
+    g.setAttribute('aLife', new THREE.Float32BufferAttribute(this.life, 1));
     g.setIndex(new THREE.BufferAttribute(this.count > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx), 1));
     g.computeBoundingBox();
     g.computeBoundingSphere();
@@ -330,7 +333,7 @@ export function buildShells(): Shells {
 }
 
 /** An item's frame in the world: its house's, then its place and turn. */
-function itemFrame(r: RoomForm, i: RoomItem): THREE.Matrix4 {
+export function itemFrame(r: RoomForm, i: RoomItem): THREE.Matrix4 {
   return r.frame.clone().multiply(new THREE.Matrix4().makeTranslation(i.x, i.y, i.z)).multiply(new THREE.Matrix4().makeRotationY(i.rot));
 }
 
@@ -372,6 +375,8 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
   const ph = new Build(), md = new Build(), counts = { placeholders: 0, models: 0 };
   for (const r of ROOM_FORMS) {
     for (const i of roomItems(r.prop.id, r.prop.kind)) {
+      // The bell rope hangs with the rooms' life (render/base/life): hidden while someone pulls it.
+      if (i.kind === 'bellRope') continue;
       const id = FURNITURE_MODEL[i.kind], model = id ? models?.get(id) : undefined;
       if (model) {
         const g = fitted(model, r, i), n = g.getAttribute('position').count;
@@ -427,7 +432,7 @@ const INV: readonly THREE.Matrix4[] = ROOM_FORMS.map((r) => r.frame.clone().inve
  * Bakes each vertex's share of the day's light (aDay: from each opening of its house, by its area, how squarely each
  * sees the other, and the distance) and its shade into its colour (near the floor and the walls; low things more).
  */
-function bake(g: THREE.BufferGeometry, things: boolean): void {
+export function bake(g: THREE.BufferGeometry, things: boolean): void {
   const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), col = g.getAttribute('color'), house = g.getAttribute('aHouse'), day = g.getAttribute('aDay');
   const p = new THREE.Vector3(), n = new THREE.Vector3(), d = new THREE.Vector3(), rot = new THREE.Matrix3();
   for (let i = 0; i < pos.count; i++) {

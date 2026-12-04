@@ -142,6 +142,7 @@ export function motionFor(pose: NpcPose): Motion {
     case 'meet':
       return 'talk';
     case 'hurt':
+    case 'sleep':
       return 'lie';
     default:
       return 'idle';
@@ -365,9 +366,10 @@ export class PeopleView extends THREE.Group {
 
   /**
    * Plays `motion` on a figure, crossfading FADE s from what it played; a motion the kit has no clip for yet plays
-   * idle. Sit and lie play once and hold their last frame (HOLD_LAST).
+   * idle. Sit and lie play once and hold their last frame (HOLD_LAST). Lying down `settled` (in a bed: part 6b) starts
+   * at the clip's last frame, so a sleeper is laid down in the fade, never falling onto the mattress.
    */
-  setMotion(id: NpcId, motion: Motion): void {
+  setMotion(id: NpcId, motion: Motion, settled = false): void {
     const f = this.figures.get(id), kit = this.kit;
     if (!f || !kit) return;
     const own = kit.clips.get(motion);
@@ -375,6 +377,7 @@ export class PeopleView extends THREE.Group {
     if (!clip || clip === f.clip) return;
     const next = f.mixer.clipAction(clip);
     fadeInto(f.action, next, FADE, own !== undefined && HOLD_LAST.has(motion));
+    if (settled && own !== undefined && motion === 'lie') next.time = clip.duration;
     f.action = next;
     f.clip = clip;
   }
@@ -382,7 +385,7 @@ export class PeopleView extends THREE.Group {
   /**
    * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, turning to face
    * its way (turn) and playing its `motion`, if it names one; else, on the way, the stride for its speed at the rate
-   * that speed asks (stride), and standing, motionFor(pose). Everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
+   * that speed asks (stride), and standing, motionFor(pose); asleep in bed, lying on it (lift). Everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
    * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
    * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
    * Each mixer step is followed by the proportions. Then, nearest first: on High (the tier the graphics values told)
@@ -420,7 +423,8 @@ export class PeopleView extends THREE.Group {
       if (!f) continue;
       f.posedAt = this.frame;
       f.pace = null;
-      if (!pose.onStage) {
+      // Asleep in bed (part 6b) they are off stage but drawn, lying there.
+      if (!pose.onStage && pose.asleep !== true) {
         this.hide(f);
         continue;
       }
@@ -432,7 +436,7 @@ export class PeopleView extends THREE.Group {
       f.stagedAt = this.frame;
       f.x = pose.x;
       f.z = pose.z;
-      f.root.position.set(pose.x, 0, pose.z);
+      f.root.position.set(pose.x, pose.lift ?? 0, pose.z);
       this.turn(f, talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw, put ? Infinity : TURN * dt);
       let motion: Motion, rate = 1, count = -1;
       if (talking || pose.motion !== undefined || pose.gait === 'still') {
@@ -444,7 +448,7 @@ export class PeopleView extends THREE.Group {
         rate = this.stride(f, pose.speed);
         motion = f.stride;
       }
-      this.setMotion(pose.id, motion);
+      this.setMotion(pose.id, motion, pose.lift !== undefined);
       if (f.action !== null) f.action.timeScale = rate;
       if (moved || pose.gait === 'still' || talking) f.pending += dt;
 
