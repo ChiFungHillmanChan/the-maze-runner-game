@@ -241,7 +241,7 @@
  "{innerWidth} × {innerHeight} at {2}×": "{innerWidth} × {innerHeight}，縮放 {2}×",
  "Touch": "觸控",
  "Keyboard and mouse": "鍵盤和滑鼠",
- "Slot {slot} · Day {day} · seed {seed}": "欄位 {slot} · 第 {day} 天 · 種子 {seed}",
+ "Slot {slot} · Day {day} · seed {seed}": "存檔 {slot} · 第 {day} 天 · 種子 {seed}",
  "None": "無",
  "You broke {n}.": "你打破了{n}。",
  "You set {n} alight.": "你點燃了{n}。",

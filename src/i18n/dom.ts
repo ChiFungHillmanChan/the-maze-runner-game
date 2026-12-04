@@ -9,6 +9,8 @@ import { lang, misses, onLangChange, tr, type Lang } from '../core/i18n';
 /** The attributes a player reads or hears. */
 const ATTRS = ['aria-label', 'title', 'placeholder', 'alt'] as const;
 const LEAVE = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'CODE', 'NOSCRIPT']);
+/** Fields whose value is the player's own: left alone, but their placeholder and labels are translated. */
+const FIELDS = new Set(['TEXTAREA', 'INPUT']);
 const LATIN = /[A-Za-z]/;
 
 interface Kept {
@@ -61,7 +63,10 @@ function doTree(root: Node): void {
   if (root.nodeType === 1 && leftAlone(root as Element)) return;
   const doc = root.ownerDocument ?? (root as Document);
   const walker = doc.createTreeWalker(root, 0x1 | 0x4, {
-    acceptNode: (n) => (n.nodeType === 1 && LEAVE.has((n as Element).tagName)) || (n.nodeType === 1 && (n as Element).getAttribute('translate') === 'no') ? 2 : 1,
+    acceptNode: (n) => {
+      if (n.nodeType === 1 && FIELDS.has((n as Element).tagName)) for (const a of ATTRS) if ((n as Element).hasAttribute(a)) doAttr(n as Element, a);
+      return (n.nodeType === 1 && LEAVE.has((n as Element).tagName)) || (n.nodeType === 1 && (n as Element).getAttribute('translate') === 'no') ? 2 : 1;
+    },
   });
   for (let n: Node | null = walker.currentNode; n !== null; n = walker.nextNode()) {
     if (n.nodeType === 3) doText(n as Text);
@@ -69,11 +74,29 @@ function doTree(root: Node): void {
   }
 }
 
+/** An element's read-aloud attributes back into their English, then into `l`. */
+function redoAttrs(el: Element, l: Lang): void {
+  for (const a of ATTRS) {
+    const value = el.getAttribute(a);
+    if (value === null) continue;
+    let map = attrs.get(el);
+    const kept = map?.get(a);
+    const en = kept !== undefined && value === kept.shown ? kept.en : value;
+    const shown = l === 'en' ? en : tr(en);
+    if (!map) attrs.set(el, (map = new Map()));
+    map.set(a, { en, shown });
+    if (value !== shown) el.setAttribute(a, shown);
+  }
+}
+
 /** Puts every kept node back into its English, then into `l` (a change of language). */
 function redo(root: Node, l: Lang): void {
   const doc = root.ownerDocument ?? (root as Document);
   const walker = doc.createTreeWalker(root, 0x1 | 0x4, {
-    acceptNode: (n) => (n.nodeType === 1 && LEAVE.has((n as Element).tagName)) || (n.nodeType === 1 && (n as Element).getAttribute('translate') === 'no') ? 2 : 1,
+    acceptNode: (n) => {
+      if (n.nodeType === 1 && FIELDS.has((n as Element).tagName)) redoAttrs(n as Element, l);
+      return (n.nodeType === 1 && LEAVE.has((n as Element).tagName)) || (n.nodeType === 1 && (n as Element).getAttribute('translate') === 'no') ? 2 : 1;
+    },
   });
   for (let n: Node | null = walker.currentNode; n !== null; n = walker.nextNode()) {
     if (n.nodeType === 3) {
@@ -84,20 +107,7 @@ function redo(root: Node, l: Lang): void {
       const shown = l === 'en' ? en : tr(en);
       texts.set(t, { en, shown });
       if (t.data !== shown) t.data = shown;
-    } else if (n.nodeType === 1) {
-      const el = n as Element;
-      for (const a of ATTRS) {
-        const value = el.getAttribute(a);
-        if (value === null) continue;
-        let map = attrs.get(el);
-        const kept = map?.get(a);
-        const en = kept !== undefined && value === kept.shown ? kept.en : value;
-        const shown = l === 'en' ? en : tr(en);
-        if (!map) attrs.set(el, (map = new Map()));
-        map.set(a, { en, shown });
-        if (value !== shown) el.setAttribute(a, shown);
-      }
-    }
+    } else if (n.nodeType === 1) redoAttrs(n as Element, l);
   }
 }
 
