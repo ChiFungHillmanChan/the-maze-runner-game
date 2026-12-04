@@ -19,6 +19,12 @@ export interface ShapeOpts {
   band?: readonly [number, number];
   /** Euler angles (XYZ order), radians, about the shape's centre, applied before the frame: a lying log of radius r and length h rests on the ground at y = r - h/2. */
   rot?: readonly [number, number, number];
+  /**
+   * For a box cut from a bigger one (a piece of a wall round its openings, a plinth's ring), that box as x0, x1, y0, y1,
+   * z0, z1 in the same frame: each face's uvs are the bigger box's on that face, so the pieces wear one unbroken texture
+   * (not with `band`, `rot` or `turnY`).
+   */
+  uvOf?: readonly [number, number, number, number, number, number];
 }
 
 /** The turn of each front, as render/base.ts's propYaw gives it. */
@@ -33,7 +39,7 @@ export function frameOf(p: BaseProp): THREE.Matrix4 {
 }
 
 /** A slot's growing buffers. */
-interface Buf { pos: number[]; nor: number[]; uv: number[]; col: number[]; idx: number[] }
+interface Buf { pos: number[]; nor: number[]; uv: number[]; col: number[]; idx: number[]; tag: number[] }
 
 const GABLE_OVER = 0.35;
 const ROOF_THICK = 0.14;
@@ -46,12 +52,17 @@ const _a = new THREE.Vector3(), _c = new THREE.Vector3(), _u = new THREE.Vector3
 const _e = new THREE.Euler(), _q = new THREE.Quaternion();
 
 export class Solid {
-  private readonly bufs: Record<Slot, Buf> = Object.fromEntries(SLOTS.map((s) => [s, { pos: [], nor: [], uv: [], col: [], idx: [] } as Buf])) as Record<Slot, Buf>;
+  private readonly bufs: Record<Slot, Buf> = Object.fromEntries(SLOTS.map((s) => [s, { pos: [], nor: [], uv: [], col: [], idx: [], tag: [] } as Buf])) as Record<Slot, Buf>;
   private readonly frame = new THREE.Matrix4();
   private readonly propInv = new THREE.Matrix4();
   private readonly toProp = new THREE.Matrix4();
   private bound: number[] = [];
   private tris = 0;
+  /**
+   * The number written with every vertex from now on (the glass's `aHouse`: which walk-in house a pane lights from, −1
+   * for a door's lamp). 0 until set.
+   */
+  tag = 0;
 
   get triangles(): number { return this.tris; }
 
@@ -141,6 +152,24 @@ export class Solid {
     return box;
   }
 
+  /**
+   * One slot's geometry as built (position, normal, uv, colour, and each vertex's `tag` as `aHouse`), or null when it
+   * holds nothing: for a mesh of another material family (render/base/rooms).
+   */
+  geometry(slot: Slot): THREE.BufferGeometry | null {
+    const b = this.bufs[slot];
+    if (b.idx.length === 0) return null;
+    const g = new THREE.BufferGeometry(), count = b.pos.length / 3;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+    g.setAttribute('aHouse', new THREE.Float32BufferAttribute(b.tag, 1));
+    g.setIndex(new THREE.BufferAttribute(count > 65535 ? new Uint32Array(b.idx) : new Uint16Array(b.idx), 1));
+    g.computeBoundingBox(); g.computeBoundingSphere();
+    return g;
+  }
+
   /** One mesh per slot in use, named `base:<slot>`. Every one casts and takes shadows except glass, which does neither. */
   meshes(materials: Readonly<Record<Slot, THREE.Material>>): THREE.Mesh[] {
     const out: THREE.Mesh[] = [];
@@ -152,6 +181,7 @@ export class Solid {
       g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
       g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+      if (slot === 'glass') g.setAttribute('aHouse', new THREE.Float32BufferAttribute(b.tag, 1));
       g.setIndex(new THREE.BufferAttribute(count > 65535 ? new Uint32Array(b.idx) : new Uint16Array(b.idx), 1));
       g.computeBoundingBox(); g.computeBoundingSphere();
       const m = new THREE.Mesh(g, materials[slot]);
@@ -167,12 +197,16 @@ export class Solid {
   /** A box with its own matrix `M` (in the frame), standing on y. */
   private boxM(slot: Slot, x: number, y: number, z: number, w: number, h: number, d: number, M: THREE.Matrix4 | null, o: ShapeOpts): this {
     const x0 = x - w / 2, x1 = x + w / 2, y0 = y, y1 = y + h, z0 = z - d / 2, z1 = z + d / 2, V = (a: number, b: number, c: number): THREE.Vector3 => new THREE.Vector3(a, b, c);
-    this.face(slot, [V(x0, y0, z1), V(x1, y0, z1), V(x1, y1, z1), V(x0, y1, z1)], M, o); // +z
-    this.face(slot, [V(x1, y0, z0), V(x0, y0, z0), V(x0, y1, z0), V(x1, y1, z0)], M, o); // -z
-    this.face(slot, [V(x1, y0, z1), V(x1, y0, z0), V(x1, y1, z0), V(x1, y1, z1)], M, o); // +x
-    this.face(slot, [V(x0, y0, z0), V(x0, y0, z1), V(x0, y1, z1), V(x0, y1, z0)], M, o); // -x
-    this.face(slot, [V(x0, y1, z1), V(x1, y1, z1), V(x1, y1, z0), V(x0, y1, z0)], M, o); // +y
-    this.face(slot, [V(x0, y0, z0), V(x1, y0, z0), V(x1, y0, z1), V(x0, y0, z1)], M, o); // -y
+    const faces = (a0: number, a1: number, b0: number, b1: number, c0: number, c1: number): THREE.Vector3[][] => [
+      [V(a0, b0, c1), V(a1, b0, c1), V(a1, b1, c1), V(a0, b1, c1)], // +z
+      [V(a1, b0, c0), V(a0, b0, c0), V(a0, b1, c0), V(a1, b1, c0)], // -z
+      [V(a1, b0, c1), V(a1, b0, c0), V(a1, b1, c0), V(a1, b1, c1)], // +x
+      [V(a0, b0, c0), V(a0, b0, c1), V(a0, b1, c1), V(a0, b1, c0)], // -x
+      [V(a0, b1, c1), V(a1, b1, c1), V(a1, b1, c0), V(a0, b1, c0)], // +y
+      [V(a0, b0, c0), V(a1, b0, c0), V(a1, b0, c1), V(a0, b0, c1)], // -y
+    ];
+    const own = faces(x0, x1, y0, y1, z0, z1), u = o.uvOf, ref = u ? faces(u[0], u[1], u[2], u[3], u[4], u[5]) : null;
+    for (let i = 0; i < 6; i++) this.face(slot, own[i], M, o, ref ? ref[i] : null);
     return this;
   }
 
@@ -180,7 +214,7 @@ export class Solid {
    * A flat polygon (3 or more corners, counter-clockwise seen from outside) in the frame, turned by `M` first. Its UVs
    * are metres along its first edge and across it; with a band its short side maps into the band instead.
    */
-  private face(slot: Slot, pts: readonly THREE.Vector3[], M: THREE.Matrix4 | null, o: ShapeOpts): void {
+  private face(slot: Slot, pts: readonly THREE.Vector3[], M: THREE.Matrix4 | null, o: ShapeOpts, ref: readonly THREE.Vector3[] | null = null): void {
     const buf = this.bufs[slot], col = colourOf(o), k = pts.length;
     _a.subVectors(pts[1], pts[0]); _c.subVectors(pts[2], pts[0]);
     const nrm = new THREE.Vector3().crossVectors(_a, _c);
@@ -191,6 +225,9 @@ export class Solid {
     const va = new THREE.Vector3().crossVectors(nrm, ua);
     const us = pts.map((p) => _b.subVectors(p, pts[0]).dot(ua)), vs = pts.map((p) => _b.subVectors(p, pts[0]).dot(va));
     const umin = Math.min(...us), umax = Math.max(...us), vmin = Math.min(...vs), vmax = Math.max(...vs), ue = umax - umin, ve = vmax - vmin;
+    // A piece of a bigger box: its uvs measured from that box's face (uvOf), so the pieces join up.
+    const su = ref ? umin - Math.min(...ref.map((p) => _b.subVectors(p, pts[0]).dot(ua))) : 0;
+    const sv = ref ? vmin - Math.min(...ref.map((p) => _b.subVectors(p, pts[0]).dot(va))) : 0;
     const band = o.band, base = buf.pos.length / 3;
     for (let i = 0; i < k; i++) {
       let u = us[i] - umin, v = vs[i] - vmin;
@@ -198,6 +235,9 @@ export class Solid {
         const [v0, v1] = band;
         if (ue >= ve) v = v0 + (ve > 1e-12 ? v / ve : 0) * (v1 - v0);
         else { const f = ue > 1e-12 ? 1 - u / ue : 0; u = v; v = v0 + f * (v1 - v0); }
+      } else {
+        u += su;
+        v += sv;
       }
       this.vert(buf, pts[i], nrm, M, u, v, col);
     }
@@ -211,7 +251,7 @@ export class Solid {
     _b.copy(_v).applyMatrix4(this.toProp);
     this.bound.push(_b.x, _b.y, _b.z);
     _v.applyMatrix4(this.frame); _u.transformDirection(this.frame);
-    buf.pos.push(_v.x, _v.y, _v.z); buf.nor.push(_u.x, _u.y, _u.z); buf.uv.push(u, v); buf.col.push(col.r, col.g, col.b);
+    buf.pos.push(_v.x, _v.y, _v.z); buf.nor.push(_u.x, _u.y, _u.z); buf.uv.push(u, v); buf.col.push(col.r, col.g, col.b); buf.tag.push(this.tag);
   }
 }
 

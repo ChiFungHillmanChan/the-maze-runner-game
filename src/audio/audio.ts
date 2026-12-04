@@ -1206,6 +1206,50 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * A house's door (base detail part 6.3), from `pos`: opening, its latch's click and a short creak of its hinges as it
+   * swings; shutting, the creak and then the latch dropping with a knock of the leaf on its frame. Synthesized and quiet:
+   * the repo has no door samples, and nothing is generated for it.
+   */
+  door(open: boolean, pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const out = panner(ctx, TOOL_FALLOFF, pos, g.master);
+    const r = (lo: number, hi: number): number => lo + Math.random() * (hi - lo);
+    const click = (at: number, peak: number): void => {
+      const env = gain(ctx, 0, out);
+      const src = noise(ctx, g.white);
+      src.connect(filter(ctx, 'bandpass', r(2600, 3200), 4)).connect(env);
+      pulse(env.gain, at, peak, 0.0008, 0.007);
+      src.start(at, Math.random(), 0.06);
+    };
+    // The creak: a buzz through a narrow band, its pitch wandering as the hinge turns.
+    const creakAt = open ? t + 0.08 : t, len = open ? 0.42 : 0.3;
+    const o = osc(ctx, 'sawtooth', r(140, 170));
+    const band = filter(ctx, 'bandpass', r(900, 1100), 9);
+    const env = gain(ctx, 0, out);
+    o.connect(band).connect(env);
+    env.gain.setValueAtTime(0, creakAt);
+    env.gain.linearRampToValueAtTime(0.022, creakAt + 0.05);
+    env.gain.setValueAtTime(0.022, creakAt + len - 0.08);
+    env.gain.linearRampToValueAtTime(0, creakAt + len);
+    for (let k = 0; k < 5; k++) o.frequency.setTargetAtTime(r(120, 200), creakAt + (k * len) / 5, 0.03);
+    o.start(creakAt);
+    o.stop(creakAt + len + 0.05);
+    if (open) click(t, 0.12);
+    else {
+      click(t + len + 0.05, 0.16);
+      const k = osc(ctx, 'sine', 120), ke = gain(ctx, 0, out);
+      k.frequency.setValueAtTime(120, t + len + 0.05);
+      k.frequency.exponentialRampToValueAtTime(60, t + len + 0.15);
+      k.connect(ke);
+      pulse(ke.gain, t + len + 0.05, 0.12, 0.002, 0.04);
+      k.start(t + len + 0.05);
+      k.stop(t + len + 0.5);
+    }
+  }
+
   /** A burst of two to four sharp clicks from `pos`. */
   huskClick(pos: SoundPos): void {
     const g = this.live;

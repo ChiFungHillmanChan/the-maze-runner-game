@@ -5,6 +5,7 @@ import { BASE_PROPS, SHELTER_WALL, frontOf, type BaseProp } from '../core/baseLa
 import type { Dir } from '../core/grid';
 import type { DutyBoardWords } from '../people/dutyBoard';
 import { composeBase, type BaseLook } from './base/compose';
+import type { HouseView } from './base/houseView';
 import { OAK, PLANK_BAND, baseMaterials } from './base/materials';
 import { fireFlicker } from './base/pure/flicker';
 import { Solid } from './base/solid';
@@ -666,6 +667,11 @@ export class BaseProps extends THREE.Group {
    */
   setFelled(count: number): void {
     this.look.forest.fell(count);
+  }
+
+  /** The walk-in houses' rooms, doors and shutters (render/base/houseView): Game runs them each frame. */
+  get houses(): HouseView {
+    return this.look.houses;
   }
 
   /** Paints the day's words on the duty board (and leaves the Chart House map's as it is); the same words twice paint nothing. */

@@ -4,6 +4,7 @@ import { BASE_PROPS, SHELTER, shelterWalls, type BaseProp } from '../../../src/c
 import {
   BELL_PIVOT, DOOR_H, FLOWERS, HOUSE_KINDS, PARCHMENT, SIGN_GREEN, THRESHOLD, addHouse, chartSheet, chimneyTops, glassAware, type HouseKind,
 } from '../../../src/render/base/houses';
+import { HouseDoors } from '../../../src/render/base/doors';
 import { baseMaterials } from '../../../src/render/base/materials';
 import { windowGlow } from '../../../src/render/base/pure/glow';
 import { SLOTS, Solid, frameOf, type Slot } from '../../../src/render/base/solid';
@@ -201,38 +202,47 @@ describe('the houses', () => {
     expect(BELL_PIVOT).toBe(12.08);
   });
 
-  test('open shutters flank the cookhouse\'s front windows, the healer\'s and the Chart House\'s tall one, within the footprint, at no extra draw', () => {
+  test('open shutters flank the cookhouse\'s front windows, the healer\'s and the Chart House\'s tall one, within the footprint: hinged instances of one mesh (render/base/doors)', () => {
     /** The flagged windows: their middles along the front and their widths and heights. */
     const flagged: Record<string, readonly { u: number; w: number; h: number; y: number }[]> = {
       cookhouse: [{ u: -3.2, w: 1.0, h: 0.9, y: 1.75 }, { u: 3.2, w: 1.0, h: 0.9, y: 1.75 }],
       healer: [{ u: -2.6, w: 0.9, h: 0.9, y: 1.75 }],
       chartHouse: [{ u: -2.8, w: 0.8, h: 1.5, y: 1.75 }],
     };
+    const doors = new HouseDoors(baseMaterials(new Surfaces('high', null)).wood), mesh = doors.shutters;
+    mesh.geometry.computeBoundingBox();
+    // Each instance's box in the frame of the house it stands nearest.
+    const boxes = Array.from({ length: mesh.count }, (_, i) => {
+      const m = new THREE.Matrix4();
+      mesh.getMatrixAt(i, m);
+      const world = mesh.geometry.boundingBox!.clone().applyMatrix4(m), mid = world.getCenter(new THREE.Vector3());
+      const p = HOUSES.reduce((a, b) => (Math.hypot(b.x - mid.x, b.z - mid.z) < Math.hypot(a.x - mid.x, a.z - mid.z) ? b : a));
+      return { p, box: world.applyMatrix4(frameOf(p).invert()) };
+    });
+    let n = 0;
     for (const [kind, wins] of Object.entries(flagged)) {
-      const p = first(kind), face = p.d / 2 - INSET, shut = (vertsOf(p).wood ?? []).filter((q) => sameColour(q.c, SHUTTER));
-      for (const q of shut) {
-        expect(q.p.z, kind).toBeGreaterThan(face); // on the front, off the plaster
-        expect(q.p.z, kind).toBeLessThanOrEqual(face + 0.065 + 1e-6); // within the footprint (0.1 m out of the plaster)
+      const p = first(kind), face = p.d / 2 - INSET, mine = boxes.filter((b) => b.p === p).map((b) => b.box);
+      for (const b of mine) {
+        expect(b.min.z, kind).toBeGreaterThan(face); // on the front, off the plaster
+        expect(b.max.z, kind).toBeLessThanOrEqual(face + 0.1 + 1e-6); // within the footprint (0.1 m out of the plaster)
       }
-      for (const w of wins) {
-        for (const side of [-1, 1]) {
-          // One shutter each side, w / 2 + 0.05 wide, its inner edge just past the frame, w h + 0.1 tall about the pane's middle.
-          const these = shut.filter((q) => side * (q.p.x - w.u) > w.w / 2 && side * (q.p.x - w.u) < w.w + 0.2);
-          expect(these.length, `${kind} ${w.u} ${side}`).toBeGreaterThan(0);
-          const xs = these.map((q) => side * (q.p.x - w.u)), ys = these.map((q) => q.p.y);
-          expect(Math.max(...xs) - Math.min(...xs), `${kind} ${w.u} ${side}`).toBeCloseTo(w.w / 2 + 0.05, 4);
-          expect(Math.max(...ys) - Math.min(...ys), `${kind} ${w.u} ${side}`).toBeCloseTo(w.h + 0.1, 4);
-          expect((Math.max(...ys) + Math.min(...ys)) / 2, `${kind} ${w.u} ${side}`).toBeCloseTo(w.y, 4);
-        }
+      for (const w of wins) for (const side of [-1, 1]) {
+        // One shutter each side, w / 2 + 0.05 wide, its inner edge just past the frame, h + 0.1 tall about the pane's middle.
+        const these = mine.filter((b) => side * ((b.min.x + b.max.x) / 2 - w.u) > w.w / 2 && side * ((b.min.x + b.max.x) / 2 - w.u) < w.w + 0.3);
+        expect(these.length, `${kind} ${w.u} ${side}`).toBe(1);
+        const [b] = these;
+        expect(b.max.x - b.min.x, `${kind} ${w.u} ${side}`).toBeCloseTo(w.w / 2 + 0.05, 4);
+        expect(b.max.y - b.min.y, `${kind} ${w.u} ${side}`).toBeCloseTo(w.h + 0.1, 4);
+        expect((b.max.y + b.min.y) / 2, `${kind} ${w.u} ${side}`).toBeCloseTo(w.y, 4);
+        n++;
       }
-      expect(shut.length, kind).toBe(wins.length * 2 * 24); // two boxes a window, 24 vertices a box: nothing more
     }
-    // None on the hut (they would meet its corner post and door jamb), the workshop, or any end wall.
-    for (const kind of ['hut', 'workshop'] as const) expect(all(vertsOf(first(kind))).filter((q) => sameColour(q.c, SHUTTER)), kind).toEqual([]);
-    // Wood and no new slot: the cookhouse is still 5 draws, and the whole base still at most 6.
+    // None more: not on the huts (they would meet the corner post and the door's jamb), the workshop, or any end wall.
+    expect(mesh.count).toBe(n);
+    // One draw and one shadow call; none of it in the houses' own slots.
+    expect(mesh.castShadow).toBe(true);
+    for (const kind of ['cookhouse', 'healer', 'chartHouse', 'hut', 'workshop']) expect(all(vertsOf(first(kind))).filter((q) => sameColour(q.c, SHUTTER)), kind).toEqual([]);
     expect(slotsOf('cookhouse').length).toBe(5);
-    const s = new Solid(); for (const p of HOUSES) addHouse(s, p);
-    expect(s.meshes(mats).length).toBeLessThanOrEqual(6);
   });
 
   test("the Chart House keeps its map board on its front, and its east face's middle clear for the runners' board (P2)", () => {
@@ -340,6 +350,14 @@ describe('the houses', () => {
     expect(checked).toBeGreaterThan(40);
   });
 
+
+  test('a house built twice is the same, and building one sets its own frame', () => {
+    const p = first('hut'), s = new Solid().at(frameOf(BASE_PROPS[0])).box('stone', 40, 0, 40, 1, 1, 1);
+    addHouse(s, p);
+    expect(s.bounds(2).max.x).toBeLessThan(p.w / 2 + 0.2); // bounds start again at the house
+    const a = built(p).meshes(mats), b = built(p).meshes(mats);
+    expect(a.map((m) => Array.from(m.geometry.getAttribute('position').array))).toEqual(b.map((m) => Array.from(m.geometry.getAttribute('position').array)));
+  });
   test('glassAware lights the windows and lamps from the sky alone', () => {
     const m = baseMaterials(new Surfaces('high', null)), a = glassAware(m);
     for (const tp of [{ day: 1, phase: 'day', t: 300 }, { day: 1, phase: 'dusk', t: 20 }, { day: 1, phase: 'night', t: 75 }] as const) {
@@ -364,13 +382,5 @@ describe('the houses', () => {
     a.dim!(0.05);
     a.sky!(night); // the next frame with no scene: the sky's glow alone
     expect(m.glass.emissiveIntensity).toBe(glow);
-  });
-
-  test('a house built twice is the same, and building one sets its own frame', () => {
-    const p = first('hut'), s = new Solid().at(frameOf(BASE_PROPS[0])).box('stone', 40, 0, 40, 1, 1, 1);
-    addHouse(s, p);
-    expect(s.bounds(2).max.x).toBeLessThan(p.w / 2 + 0.2); // bounds start again at the house
-    const a = built(p).meshes(mats), b = built(p).meshes(mats);
-    expect(a.map((m) => Array.from(m.geometry.getAttribute('position').array))).toEqual(b.map((m) => Array.from(m.geometry.getAttribute('position').array)));
   });
 });

@@ -3,7 +3,7 @@ import type { AudioEngine } from '../audio/audio';
 import type { MusicDirector, MusicFrame } from '../audio/musicDirector';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
-import { ROOM_WAKE } from '../core/baseLayout';
+import { HOUSE_ROOMS, ROOM_WAKE, roomAt } from '../core/baseLayout';
 import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
@@ -22,6 +22,9 @@ import { huskIdsOut, type HuskOwner } from '../people/husks';
 import { becomeRunner, copyRunner, grantForecast, hasMap, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
 import { REACH } from '../people/work';
+import { cycleSeconds } from '../people/routine';
+import type { Comer } from '../render/base/doors';
+import type { HouseView } from '../render/base/houseView';
 import { knownByName } from '../ui/nameTags';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, type MazeMeshes } from '../render/maze';
@@ -536,6 +539,10 @@ export class Game {
   private readonly exitProp: ExitProp;
   /** The base's buildings, fields, forest and campfire. */
   private readonly base: BaseProps;
+  /** The walk-in houses' rooms, doors and shutters (render/base/houseView): the dev views read them. */
+  get houses(): HouseView {
+    return this.base.houses;
+  }
   /** The exit door's escape and the core door. */
   private readonly doors: Doors;
   /** The pointer lock, touch mode and engagement, and the pause they make. */
@@ -557,6 +564,13 @@ export class Game {
    * talk, and hold only while the view is held.
    */
   private windSeconds = 0;
+  /**
+   * Who may open a house's door this frame (render/base/doors): you, then each of the people on stage, written in place
+   * each frame (never made anew); and where you were the frame before, for which way you are going.
+   */
+  private readonly comers: Comer[] = Array.from({ length: 32 }, () => ({ x: 0, z: 0, dx: 0, dz: 0 }));
+  private lastX = Number.NaN;
+  private lastZ = Number.NaN;
   /** The fog's colour as this frame draws it, for the wall dust's haze: written each frame (placedFogColor), made once. */
   private readonly dustFog = new Color();
   /** The camera's height: down while crouched, easing (eyeHeight). */
@@ -624,6 +638,8 @@ export class Game {
       this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
       this.exitProp = buildExit(this.world.exit);
       this.base = buildBase(tex);
+      // A house's door creaks and its latch clicks as it swings (render/base/doors, audio door).
+      this.base.houses.doors.sound = Game.doorSound(this.audio);
       this.view.scene.add(
         buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), buildBurrows(this.world.burrows, tex), this.exitProp, this.base, ...this.pageProps,
       );
@@ -996,6 +1012,7 @@ export class Game {
       this.breaks = new BreakSystem({
         seed: this.seed, world: this.world, scene: this.view.scene, people: this.people, player: this.player, crowd: this.peopleSystem,
         timePoint: () => this.clock.timePoint(),
+        doorShown: (prop, broken) => this.base.houses.setBroken(prop, broken),
         brand: { count: () => this.story.items.swings, spend: () => void (this.story.items.swings = Math.max(0, this.story.items.swings - 1)) },
         remembers: (id) => (id === 'bram' || id === 'cass') && remembers(this.people.story.flags, id),
         audio: this.audio, notify, journalOpen,
@@ -1177,12 +1194,19 @@ export class Game {
    * closure made there shares that scope's context, which holds the run itself, and the session's listener list would
    * keep every run ever started alive.
    */
+  /** A house door's sound on `audio`, made apart from the constructor's scope (as propsTo is), so it holds the audio alone. */
+  private static doorSound(audio: Game['audio']): (open: boolean, x: number, z: number) => void {
+    return (open, x, z) => audio.door?.(open, { x, z });
+  }
+
   private static propsTo(run: WeakRef<Game>): (props: Props, atlas: PropsAtlas) => void {
     return (props, atlas) => run.deref()?.propsArrived(props, atlas);
   }
 
   /** The props file is in (onProps): the tools in hand are built on it, held until the compile it asks for has run. */
   private propsArrived(props: Props, atlas: PropsAtlas): void {
+    // The rooms' things: the file's models where it has them, else their code-built placeholders (render/base/houseView).
+    this.base.houses.furnish(props.geometry, atlas.material);
     if (!this.heldThings.arrive(props, atlas)) return;
     let compiled!: (done: PromiseLike<unknown>) => void;
     this.heldThings.holdUntil(new Promise<unknown>((settle) => (compiled = settle)));
@@ -1879,6 +1903,28 @@ export class Game {
    * (clamped as dt is), which the run systems and the base's wind and fire animate by even while time stands still (a
    * scene, a talk), and 0 while the view is held (pause viewHeld: every pause but a scene and a talk).
    */
+  /**
+   * The walk-in houses' frame (render/base/houseLife): their rooms shown by the camera, lit by the cycle's time, and their
+   * doors opened by you and the people near them, going toward them. Writes numbers in place; makes nothing.
+   */
+  private houseFrame(dt: number, tp: TimePoint): void {
+    const p = this.player, c = this.comers, you = c[0];
+    const mx = Number.isNaN(this.lastX) ? 0 : p.x - this.lastX, mz = Number.isNaN(this.lastZ) ? 0 : p.z - this.lastZ, step = Math.hypot(mx, mz);
+    you.x = p.x; you.z = p.z;
+    you.dx = step > 1e-4 ? mx / step : 0; you.dz = step > 1e-4 ? mz / step : 0;
+    this.lastX = p.x; this.lastZ = p.z;
+    let n = 1;
+    const poses = this.peopleSystem.sim.poses;
+    for (let i = 0; i < poses.length && n < c.length; i++) {
+      const q = poses[i];
+      if (!q.onStage) continue;
+      const k = c[n++], going = q.speed > 0.05;
+      k.x = q.x; k.z = q.z;
+      k.dx = going ? Math.sin(q.yaw) : 0; k.dz = going ? -Math.cos(q.yaw) : 0;
+    }
+    this.base.houses.update({ camera: this.view.camera, cycle: cycleSeconds(tp), seconds: this.windSeconds, dt, comers: c, n });
+  }
+
   private draw(dt: number, realDt: number, paused: boolean): void {
     const { scene } = this.view;
     const tp = this.clock.timePoint();
@@ -1907,6 +1953,7 @@ export class Game {
     // a pure sum of sines (fireFlicker), so the same second always looks the same.
     this.windSeconds += realDt;
     this.base.update(this.windSeconds);
+    this.houseFrame(dt, tp);
     this.night.animate(dt, realDt); // the burn's Husk on the scene's real seconds
     // The lantern is the camera's own light, so it is held off while a scene films (BG-3), but for a film's eye below,
     // where the cave has no light of its own (game/below lanternShown). Its state is the player's still, back with play.
@@ -2100,7 +2147,10 @@ export class Game {
     this.talkFramed = talk !== null;
     // Up on a top (beta stage 05) the chase is lifted with you, and no wall down there cuts its arm.
     const rules = this.storySystem.rules(), lift = liftOf(rules);
-    return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, lift);
+    if (talk) return rig.talk(p, this.eye, talk.x, talk.z, boxes);
+    // Inside a walk-in house (base detail part 6.7) the camera keeps under its ceiling, and the doorway's guard holds.
+    const room = lift > 0 ? -1 : roomAt(p.x, p.z);
+    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, lift, room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling);
   }
 
   /**

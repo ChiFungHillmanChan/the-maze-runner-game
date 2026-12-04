@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BASE_PROPS, SHELTER_WALL, type BaseProp } from '../../core/baseLayout';
+import { BASE_PROPS, SHELTER_WALL, WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
+import { DOOR_HEAD, HOUSE_FORMS, PLINTH_H, SILL_Y, TOWER_CEILING, WALL_INSET, isWalkIn, type Side, type WalkInKind } from '../../core/houseForm';
 import type { Aware } from '../gfx/aware';
 import { OAK, PLANK_BAND, type BaseMaterials } from './materials';
 import { windowGlow } from './pure/glow';
@@ -15,6 +16,13 @@ import type { Quad, Vec3 } from './vec3';
 //
 // Every house is built in its prop's frame (x along its front, +z out of it); each wall's things in a frame of that wall
 // (x to the right seen from outside, z out of its plaster face), so a window or a stud is written once for any wall.
+//
+// The eleven walk-in houses are hollow (base detail part 6.2): their walls are core/houseForm's thickness, both faces,
+// cut round the door and the windows so the jambs and reveals show; the plinth is a ring round a floor at 0.02 m, the
+// threshold flush; the gables are thin ends under the roof. Outside they are the approved look C as before. Their
+// rooms (floors, plaster between timber, ceilings, hearths, furniture) are render/base/rooms', their door leaves and
+// shutters render/base/doors' (hinged, instanced), their glass a material of its own (render/base/glass). Every pane
+// and lamp is tagged with its house's index (WALKIN_HOUSES) for the glass's glow.
 
 export const HOUSE_KINDS = ['cookhouse', 'healer', 'workshop', 'chartHouse', 'bellTower', 'hut', 'shelter'] as const;
 export type HouseKind = (typeof HOUSE_KINDS)[number];
@@ -22,21 +30,21 @@ export type HouseKind = (typeof HOUSE_KINDS)[number];
 /** Height of the bell's hanging point: render/base.ts's own BELL_PIVOT (a test pins them together). */
 export const BELL_PIVOT = 12.08;
 /**
- * A door's leaf, and the stone threshold it stands on: 2.05 m clear, so the tallest of the people (about 1.80 m with the
- * walk's head bob, the re-baked 1.75 m on average) passes with a quarter metre to spare. The opening's head is 2.2 m up.
+ * A door's leaf, and the threshold it stands on: flush with the floor (part 6.2), and the opening's head 2.2 m up as
+ * before, so the leaf is 2.17 m and the tallest of the people (about 1.80 m with the walk's head bob) passes with room.
  */
-export const DOOR_H = 2.05;
-export const THRESHOLD = 0.15;
+export const THRESHOLD = SILL_Y;
+export const DOOR_H = DOOR_HEAD - SILL_Y;
 /** The Chart House's map, the healer's sign, and the flowers in the window boxes (vertex colours, sRGB as written). */
 export const PARCHMENT = 0xd8c9a0;
 export const SIGN_GREEN = 0x5f8a4a;
 export const FLOWERS: readonly number[] = [0xff6b8b, 0xffd84a, 0xf4f0e8, 0xff8a3a];
 
 /** The stone plinth's height, and how far it stands proud of the walls. */
-export const PLINTH = 0.55;
+export const PLINTH = PLINTH_H;
 const LEDGE = 0.12;
 /** The walls' plaster face stands this far inside the footprint, so beams and the door stay within 0.12 m of it. */
-const INSET = 0.1;
+const INSET = WALL_INSET;
 /** How far the plinth's face stands outside the footprint: what is fixed to a house's foot is placed from it (the box's staple). */
 export const PLINTH_FACE = LEDGE - INSET;
 /** Posts, sill and head beams; studs and the rail. Every member stands PROUD of the plaster and is sunk SUNK into it. */
@@ -47,17 +55,16 @@ const SUNK = 0.08;
 /** Studs stand about this far apart, and the rail runs at this height, under the windows. */
 const BAY = 1.4;
 const RAIL: Range = [1.05, 1.21];
-/** A door's jambs and lintel, how far its leaf stands out of the wall, and the width of its planks. */
+/** A door's jambs and lintel, and how far its leaf stands out of the wall (render/base/doors hangs it there). */
 const JAMB = 0.14;
 const LINTEL = 0.2;
-const LEAF_OUT = 0.06;
-const DOOR_PLANK = 0.2;
+export const LEAF_OUT = 0.06;
 /** A window's frame, and its pane's distance out of the plaster. */
 const FR = 0.09;
 const PANE_Z = 0.02;
 /** Open shutters, flat to the wall either side of a window (the mockup's windowAt): their thickness and how far out they stand. */
-const SHUTTER_T = 0.05;
-const SHUTTER_OUT = 0.015;
+export const SHUTTER_T = 0.05;
+export const SHUTTER_OUT = 0.015;
 /** The lamp: a glass box LAMP a side, its middle LAMP_Y up and LAMP_OUT out, LAMP_SIDE beyond the door's jamb. */
 const LAMP = 0.18;
 const LAMP_Y = 2.36;
@@ -80,11 +87,11 @@ const POT = 0.22;
 /** The timber set's planks: 2 m a copy, five planks (render/gfx/paint/buildingSets.ts). */
 const PLANK_PITCH = 0.4;
 
-const IRON = 0x3a3c3e;
+export const IRON = 0x3a3c3e;
 const SOIL = 0x4e3a28;
 const PALE = 0xece6d6;
 const DARK_OAK = 0x9c8068;
-const DOOR = 0xf0e0d0;
+export const DOOR = 0xf0e0d0;
 /** The shutters' planks (the mockup's M.shutter). */
 export const SHUTTER = 0x8a9e86;
 const PLANKS = 0xf2ece4;
@@ -92,32 +99,37 @@ const LEAVES: readonly number[] = [0x4f7a3a, 0x5f8a45];
 const HERBS: readonly number[] = [0x6f9a4a, 0x8a9a5a, 0x8a7aa8, 0xa89a5a];
 
 type Range = readonly [number, number];
-type Side = 'front' | 'back' | 'left' | 'right';
 const SIDES: readonly Side[] = ['front', 'back', 'left', 'right'];
 
 /** A window on a wall: its pane's middle `u` along the wall and `y` up, `w` × `h`; a flower box and open shutters if asked. */
 interface Win { readonly u: number; readonly y: number; readonly w: number; readonly h: number; readonly flowers?: boolean; readonly shutters?: boolean }
 /** A part of a wall (u0..u1 along it, y0..y1 up it) the frame's studs and rail keep out of. */
 interface Area { readonly u0: number; readonly u1: number; readonly y0: number; readonly y1: number }
-/** One wall's windows, the areas kept clear, and anything else on it, built in the wall's frame. */
-interface Face { readonly windows?: readonly Win[]; readonly keep?: readonly Area[]; readonly extra?: (s: Solid) => void }
+/** One wall's areas kept clear, and anything else on it, built in the wall's frame (its windows are core/houseForm's). */
+interface Face { readonly keep?: readonly Area[]; readonly extra?: (s: Solid) => void }
 /** The door in the middle of the front: its width (both leaves together), its leaves, height and colour. */
 interface Door { readonly w: number; readonly leaves?: 1 | 2; readonly h?: number; readonly color?: number }
-/** A cottage: its walls `wallH` over the plinth, its roof's rise, door, lamp side (1 right of the door), walls and chimney. */
-interface Cottage {
-  readonly wallH: number;
+/** A cottage's own look: its walls, roof, door's colour, lamp side (1 right of the door), faces and chimney. Its sizes are core/houseForm's. */
+interface CottageLook {
   readonly walls: 'plaster' | 'planks';
   readonly wallColor?: number;
   readonly roof: 'tile' | 'thatch';
   readonly roofColor?: number;
-  readonly rise: number;
-  readonly door: Door;
+  readonly doorColor?: number;
   readonly lamp: 1 | -1;
   readonly faces: Partial<Record<Side, Face>>;
   /** The rail through the walls (the plank-walled workshop has none). */
   readonly rails?: boolean;
   /** A chimney astride the ridge at this end (1 the right end, seen from the front). */
   readonly chimney?: 1 | -1;
+}
+/** A cottage: its look, with core/houseForm's walls' height, roof's rise, door and windows. */
+interface Cottage extends CottageLook {
+  readonly wallH: number;
+  readonly rise: number;
+  readonly door: Door;
+  readonly windows: Partial<Record<Side, readonly Win[]>>;
+  readonly wallT: number;
 }
 
 /**
@@ -175,7 +187,7 @@ function pieces(a: number, b: number, cuts: readonly Range[], min = 0.05): Range
 }
 
 /** The frame of one wall of a house `W` × `D` (half sizes of its plaster): x to the right seen from outside, z out of it. */
-function faceFrame(F: THREE.Matrix4, side: Side, W: number, D: number): THREE.Matrix4 {
+export function faceFrame(F: THREE.Matrix4, side: Side, W: number, D: number): THREE.Matrix4 {
   const m = new THREE.Matrix4();
   if (side === 'front') m.makeTranslation(0, 0, D);
   else if (side === 'back') m.makeRotationY(Math.PI).setPosition(0, 0, -D);
@@ -184,45 +196,53 @@ function faceFrame(F: THREE.Matrix4, side: Side, W: number, D: number): THREE.Ma
   return F.clone().multiply(m);
 }
 
-/** The stone plinth round walls W × D (half sizes), cut at the door (`door` either side of the middle) down to the threshold. */
-function plinth(s: Solid, W: number, D: number, door: number): void {
-  const X = W + LEDGE, Z = D + LEDGE, back = D - 0.1;
-  span(s, 'stone', -X, X, 0, PLINTH, -Z, back);
-  span(s, 'stone', -X, -door, 0, PLINTH, back, Z);
-  span(s, 'stone', door, X, 0, PLINTH, back, Z);
+/**
+ * The stone plinth round walls W × D (half sizes), cut at the door (`door` either side of the middle) down to the
+ * threshold: a ring `t` deep from its outer face in to the walls' inner face, round the room's floor. Its back and ends
+ * are pieces of the solid block it was (uvOf), so its stone reads as before from outside.
+ */
+function plinth(s: Solid, W: number, D: number, door: number, t: number, h = PLINTH): void {
+  const X = W + LEDGE, Z = D + LEDGE, back = D - 0.1, ix = W - t, iz = D - t, whole = { uvOf: [-X, X, 0, h, -Z, back] as const };
+  span(s, 'stone', -X, X, 0, h, -Z, -iz, whole);
+  span(s, 'stone', ix, X, 0, h, -iz, back, whole);
+  span(s, 'stone', -X, -ix, 0, h, -iz, back, whole);
+  span(s, 'stone', -X, -door, 0, h, back, Z);
+  span(s, 'stone', door, X, 0, h, back, Z);
   span(s, 'stone', -door, door, 0, THRESHOLD, back, Z);
+  // Under the front wall, behind the outer pieces, to the room's face.
+  span(s, 'stone', -ix, -door, 0, h, iz, back);
+  span(s, 'stone', door, ix, 0, h, iz, back);
+  span(s, 'stone', -door, door, 0, THRESHOLD, iz, back);
+}
+
+/**
+ * One wall in its frame, `t` thick behind its face (z −t..0), u0..u1 along it and y0..y1 up, less each opening (an area
+ * of u and y): the pieces left, each a box wearing the whole wall's texture (`whole`, the box the wall was cut from).
+ */
+function wallCut(s: Solid, slot: Slot, u0: number, u1: number, y0: number, y1: number, t: number, holes: readonly Area[], o: ShapeOpts, whole: readonly [number, number, number, number, number, number]): void {
+  const cuts = holes.map((h): Area => ({ u0: Math.max(u0, h.u0), u1: Math.min(u1, h.u1), y0: Math.max(y0, h.y0), y1: Math.min(y1, h.y1) })).filter((h) => h.u1 > h.u0 && h.y1 > h.y0);
+  const us = [...new Set([u0, u1, ...cuts.flatMap((h) => [h.u0, h.u1])])].sort((a, b) => a - b);
+  for (let i = 0; i + 1 < us.length; i++) {
+    const a = us[i], b = us[i + 1], m = (a + b) / 2;
+    for (const [c, d] of pieces(y0, y1, cuts.filter((h) => h.u0 < m && h.u1 > m).map((h): Range => [h.y0, h.y1]), 1e-3)) {
+      span(s, slot, a, b, c, d, -t, 0, { ...o, uvOf: whole });
+    }
+  }
 }
 
 /** Half the door's opening, jambs included. */
 const doorHalf = (d: Door): number => d.w / 2 + JAMB;
 
-/** The door in the middle of a wall (its frame): plank leaves on the threshold, jambs and a lintel; the area it fills. */
+/**
+ * The door's frame in the middle of a wall (its frame): oak jambs from the flush threshold and a lintel over the head.
+ * Its leaves hang in it from render/base/doors (hinged, instanced). The area it fills.
+ */
 function doorAt(s: Solid, d: Door): Area {
-  const dw = d.w, dh = d.h ?? DOOR_H, leaves = d.leaves ?? 1, foot = THRESHOLD, head = foot + dh, colour = d.color ?? DOOR;
+  const dw = d.w, dh = d.h ?? DOOR_H, foot = THRESHOLD, head = foot + dh;
   oakSpan(s, -dw / 2 - JAMB, -dw / 2, foot, head, -SUNK, 0.08);
   oakSpan(s, dw / 2, dw / 2 + JAMB, foot, head, -SUNK, 0.08);
   const reach = dw / 2 + JAMB + 0.1;
   oakSpan(s, -reach, reach, head, head + LINTEL, -SUNK, 0.08);
-  for (let l = 0; l < leaves; l++) {
-    const l0 = leaves === 1 || l === 0 ? -dw / 2 : 0.01, l1 = leaves === 1 || l === 1 ? dw / 2 : -0.01;
-    const n = Math.max(2, Math.round((l1 - l0) / DOOR_PLANK)), pw = (l1 - l0) / n;
-    // Upright planks, every other one a little less proud, so the joints read.
-    for (let i = 0; i < n; i++) span(s, 'wood', l0 + i * pw, l0 + (i + 1) * pw, foot, head, -0.02, LEAF_OUT - (i % 2) * 0.008, { band: plank(i + 2 * l), color: colour });
-    if (leaves === 2) {
-      // A wide leaf: two ledges across it and a brace between, rising from the hinge side.
-      const yb = foot + 0.35, yt = head - 0.45;
-      for (const y of [yb, yt]) oakSpan(s, l0 + 0.06, l1 - 0.06, y, y + 0.14, LEAF_OUT, LEAF_OUT + 0.04);
-      const hinge = l === 0 ? l0 : l1, latch = l === 0 ? l1 : l0, dir = Math.sign(latch - hinge);
-      const x0 = hinge + dir * 0.12, x1 = latch - dir * 0.12, y0 = yb + 0.14, len = Math.hypot(x1 - x0, yt - y0);
-      s.box('wood', (x0 + x1) / 2, (y0 + yt) / 2 - 0.07, LEAF_OUT + 0.0175, len, 0.14, 0.035, { ...oak(x0, y0, 1), rot: [0, 0, Math.atan2(yt - y0, x1 - x0)] });
-      span(s, 'stone', latch - dir * 0.18 - 0.03, latch - dir * 0.18 + 0.03, foot + dh * 0.47, foot + dh * 0.47 + 0.1, LEAF_OUT + 0.04, LEAF_OUT + 0.07, { color: IRON });
-    }
-  }
-  if (leaves === 1) {
-    // Iron straps from the hinge side, and a ring to pull.
-    for (const y of [foot + 0.45, head - 0.45]) span(s, 'stone', -dw / 2 + 0.03, -dw / 2 + 0.03 + dw * 0.72, y - 0.03, y + 0.03, LEAF_OUT - 0.002, LEAF_OUT + 0.012, { color: IRON });
-    span(s, 'stone', dw * 0.3 - 0.03, dw * 0.3 + 0.03, foot + dh * 0.47, foot + dh * 0.47 + 0.1, LEAF_OUT, LEAF_OUT + 0.035, { color: IRON });
-  }
   return { u0: -reach, u1: reach, y0: foot, y1: head + LINTEL };
 }
 
@@ -263,21 +283,29 @@ function windowAt(s: Solid, w: Win): Area[] {
   oakSpan(s, x0 - out, x1 + out, sill - 0.08, sill, -0.02, 0.2);
   const foot = w.flowers ? flowerBox(s, x0 - FR, x1 + FR, sill - 0.08) : sill - 0.08, areas: Area[] = [{ u0: x0 - out, u1: x1 + out, y0: foot, y1: y1 + FR }];
   if (w.shutters) {
-    // Two shutters folded back flat to the wall, each half the window and a little more, a plank of the timber set.
-    const half = ww / 4 + 0.025, off = ww / 2 + FR + ww / 4 + 0.05, sy0 = y - wh / 2 - 0.05, sy1 = y + wh / 2 + 0.05;
-    for (const side of [-1, 1]) {
-      const c = u + side * off;
-      span(s, 'wood', c - half, c + half, sy0, sy1, SHUTTER_OUT, SHUTTER_OUT + SHUTTER_T, { band: plank(side > 0 ? 1 : 3), color: SHUTTER });
-      areas.push({ u0: c - half, u1: c + half, y0: sy0, y1: sy1 });
-    }
+    // Two shutters folded back flat to the wall (hinged and drawn by render/base/doors): the studs keep out of them.
+    for (const sh of shutterLeaves(w)) areas.push({ u0: sh.c - sh.half, u1: sh.c + sh.half, y0: sh.y0, y1: sh.y1 });
   }
   return areas;
 }
 
-/** The lamp by a door, `u` along the wall: a glass box on an iron (stone-slot) base, under a cap, hung from an arm. */
+/**
+ * A window's two shutters, open flat to the wall either side of it (the mockup's windowAt), in the wall's frame: each
+ * one's middle `c` along the wall, half its width, its foot and top, its hinge `hinge` at the window frame's outer
+ * edge, and which side it stands (−1 left, 1 right). Each is half the window and a little more, a plank of the timber set.
+ */
+export function shutterLeaves(w: Win): { c: number; half: number; y0: number; y1: number; hinge: number; side: -1 | 1 }[] {
+  const { u, y, w: ww, h: wh } = w, half = ww / 4 + 0.025, off = ww / 2 + FR + ww / 4 + 0.05, y0 = y - wh / 2 - 0.05, y1 = y + wh / 2 + 0.05;
+  return ([-1, 1] as const).map((side) => ({ c: u + side * off, half, y0, y1, hinge: u + side * (ww / 2 + FR + 0.025), side }));
+}
+
+/** The lamp by a door, `u` along the wall: a glass box on an iron (stone-slot) base, under a cap, hung from an arm; a candle in it. */
 function lampAt(s: Solid, u: number): void {
-  const y0 = LAMP_Y - LAMP / 2, y1 = LAMP_Y + LAMP / 2, z = LAMP_OUT, iron = { color: IRON };
+  const y0 = LAMP_Y - LAMP / 2, y1 = LAMP_Y + LAMP / 2, z = LAMP_OUT, iron = { color: IRON }, tag = s.tag;
+  s.tag = -1; // a door's lamp glows by the sky's dark, not its room's
   s.box('glass', u, y0, z, LAMP, LAMP, LAMP);
+  s.tag = tag;
+  s.cyl('plaster', u, y0, z, 0.025, 0.09, 6, { color: 0xf4ecd8 });
   span(s, 'stone', u - 0.1, u + 0.1, y0 - 0.03, y0, z - 0.1, z + 0.1, iron);
   span(s, 'stone', u - 0.12, u + 0.12, y1, y1 + 0.04, z - 0.12, z + 0.12, iron);
   span(s, 'stone', u - 0.02, u + 0.02, y1 + 0.04, y1 + 0.16, z - 0.02, z + 0.02, iron);
@@ -349,21 +377,29 @@ function chimneyAt(s: Solid, at: Vec3, top: number): void {
 // ---------------------------------------------------------------------------------------------------------------
 // The cottages
 
-/** The cottage of look C, for a house of footprint p.w × p.d in its frame F. */
+/**
+ * The cottage of look C, for a house of footprint p.w × p.d in its frame F: hollow, its walls `wallT` thick with both
+ * faces, cut round the door and the windows; thin gable ends under the roof.
+ */
 function cottage(s: Solid, F: THREE.Matrix4, p: BaseProp, c: Cottage): void {
-  const W = p.w / 2 - INSET, D = p.d / 2 - INSET, top = PLINTH + c.wallH, wall: Slot = c.walls === 'plaster' ? 'plaster' : 'wood';
+  const W = p.w / 2 - INSET, D = p.d / 2 - INSET, top = PLINTH + c.wallH, wall: Slot = c.walls === 'plaster' ? 'plaster' : 'wood', t = c.wallT;
   const walls = { color: c.wallColor };
-  plinth(s, W, D, doorHalf(c.door));
-  span(s, wall, -W, W, PLINTH, top, -D, D, walls);
-  s.gable(wall, 0, top, 0, 2 * W, c.rise, 2 * D, walls);
+  plinth(s, W, D, doorHalf(c.door), t);
+  // The gable ends: the walls' thickness, their outer faces where the whole gable's were.
+  for (const sx of [-1, 1]) s.gable(wall, sx * (W - t / 2), top, 0, t, c.rise, 2 * D, walls);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const x0 = sx > 0 ? W + PROUD - BEAM : -W - PROUD, z0 = sz > 0 ? D + PROUD - BEAM : -D - PROUD;
     oakSpan(s, x0, x0 + BEAM, PLINTH, top, z0, z0 + BEAM);
   }
   for (const side of SIDES) {
     s.at(faceFrame(F, side, W, D), true);
-    const f = c.faces[side] ?? {}, cut: Area[] = [...(f.keep ?? [])];
-    for (const w of f.windows ?? []) cut.push(...windowAt(s, w));
+    const f = c.faces[side] ?? {}, cut: Area[] = [...(f.keep ?? [])], wins = c.windows[side] ?? [];
+    // The wall: the front and back run the whole width, the ends between them; its openings the panes and the door.
+    const ends = side === 'left' || side === 'right', whole = ends ? D : W, run = ends ? D - t : W;
+    const holes = wins.map((w): Area => ({ u0: w.u - w.w / 2, u1: w.u + w.w / 2, y0: w.y - w.h / 2, y1: w.y + w.h / 2 }));
+    if (side === 'front') holes.push({ u0: -c.door.w / 2, u1: c.door.w / 2, y0: 0, y1: THRESHOLD + (c.door.h ?? DOOR_H) });
+    wallCut(s, wall, -run, run, PLINTH, top, t, holes, walls, [-whole, whole, PLINTH, top, -t, 0]);
+    for (const w of wins) cut.push(...windowAt(s, w));
     if (side === 'front') {
       cut.push(doorAt(s, c.door));
       lampAt(s, c.lamp * (doorHalf(c.door) + LAMP_SIDE));
@@ -429,52 +465,41 @@ function runnerBacking(s: Solid): void {
   span(s, 'wood', -0.8, 0.8, 1.2, 2.3, -0.02, INSET, { color: DARK_OAK });
 }
 
-const COTTAGES: Readonly<Record<'cookhouse' | 'healer' | 'workshop' | 'chartHouse' | 'hut', Cottage>> = {
+/** Each cottage's own look; its walls' height, roof's rise, door and windows are core/houseForm's (HOUSE_FORMS). */
+const LOOKS: Readonly<Record<'cookhouse' | 'healer' | 'workshop' | 'chartHouse' | 'hut', CottageLook>> = {
   // Today: stone walls 3.4 m, a tiled roof rising 2.4 m, two front windows and one on the left end, the chimney at the
   // right end (today on the back slope, here astride the ridge).
-  cookhouse: {
-    wallH: 2.85, walls: 'plaster', wallColor: 0xf6efe4, roof: 'tile', rise: 2.4, door: { w: 1.3 }, lamp: 1, chimney: 1,
-    faces: {
-      front: {
-        windows: [{ u: -3.2, y: 1.75, w: 1.0, h: 0.9, flowers: true, shutters: true }, { u: 3.2, y: 1.75, w: 1.0, h: 0.9, flowers: true, shutters: true }],
-      },
-      left: { windows: [{ u: 0, y: 1.75, w: 1.0, h: 0.9 }] },
-    },
-  },
+  cookhouse: { walls: 'plaster', wallColor: 0xf6efe4, roof: 'tile', lamp: 1, chimney: 1, faces: {} },
   // Today: walls 3.0 m, a roof rising 2.0 m, a green door and a sign by it.
-  healer: {
-    wallH: 2.45, walls: 'plaster', roof: 'tile', roofColor: 0xcfd3d6, rise: 2.0, door: { w: 1.1, color: 0xc8e0b0 }, lamp: -1,
-    faces: { front: { windows: [{ u: -2.6, y: 1.75, w: 0.9, h: 0.9, flowers: true, shutters: true }], extra: healerFront } },
-  },
-  // Today: plank walls 3.6 m, a roof rising 2.4 m, a braced double door with a board over it, a window at each end. Its
-  // footprint is solid, so it stays closed (P2).
+  healer: { walls: 'plaster', roof: 'tile', roofColor: 0xcfd3d6, doorColor: 0xc8e0b0, lamp: -1, faces: { front: { extra: healerFront } } },
+  // Today: plank walls 3.6 m, a roof rising 2.4 m, a braced double door with a board over it, a window at each end.
   workshop: {
-    wallH: 3.05, walls: 'planks', wallColor: PLANKS, roof: 'tile', roofColor: 0xe6d2c0, rise: 2.4, lamp: 1, rails: false,
-    door: { w: 2.6, leaves: 2, h: 2.55, color: 0xf0e0d0 },
-    faces: {
-      front: { keep: [{ u0: -1.15, u1: 1.15, y0: 2.95, y1: 3.35 }], extra: workshopFront },
-      left: { windows: [{ u: 0, y: 1.75, w: 1.2, h: 0.9 }] },
-      right: { windows: [{ u: 0, y: 1.75, w: 1.2, h: 0.9 }] },
-    },
+    walls: 'planks', wallColor: PLANKS, roof: 'tile', roofColor: 0xe6d2c0, lamp: 1, rails: false, doorColor: 0xf0e0d0,
+    faces: { front: { keep: [{ u0: -1.15, u1: 1.15, y0: 2.95, y1: 3.35 }], extra: workshopFront } },
   },
   // Today: walls 3.6 m, a roof rising 2.2 m, the map board right of the door, a window on the front and one on the west
   // end; the east end's middle carries the runners' board.
   chartHouse: {
-    wallH: 3.05, walls: 'plaster', wallColor: 0xeef0ec, roof: 'tile', rise: 2.2, door: { w: 1.2 }, lamp: 1, chimney: -1,
+    walls: 'plaster', wallColor: 0xeef0ec, roof: 'tile', lamp: 1, chimney: -1,
     faces: {
-      front: {
-        windows: [{ u: -2.8, y: 1.75, w: 0.8, h: 1.5, shutters: true }], keep: [{ u0: MAP_U - 1.1, u1: MAP_U + 1.1, y0: MAP_Y - 0.75, y1: MAP_Y + 0.75 }], extra: mapBoard,
-      },
-      left: { windows: [{ u: 0, y: 1.75, w: 1.0, h: 0.9 }] },
+      front: { keep: [{ u0: MAP_U - 1.1, u1: MAP_U + 1.1, y0: MAP_Y - 0.75, y1: MAP_Y + 0.75 }], extra: mapBoard },
       right: { keep: [RUNNER_BOARD], extra: runnerBacking },
     },
   },
   // Today: walls 2.6 m under thatch rising 1.6 m. The eave is 2.75 m here, so the door's lintel and the head beam fit over
-  // a door people clear. No shutters: the window's would meet the corner post on one side and the door's jamb on the other.
-  hut: {
-    wallH: 2.2, walls: 'plaster', wallColor: 0xf2ead8, roof: 'thatch', rise: 1.6, door: { w: 0.95 }, lamp: -1,
-    faces: { front: { windows: [{ u: 1.45, y: 1.75, w: 0.7, h: 0.7, flowers: true }] } },
-  },
+  // a door people clear. No shutters: the window's would meet the corner post on one side and the door's jamb on the
+  // other; its curtains are inside (render/base/rooms). Its door is 1.1 m clear (part 6.2; it was 0.95 m).
+  hut: { walls: 'plaster', wallColor: 0xf2ead8, roof: 'thatch', lamp: -1, faces: {} },
+};
+
+/** A cottage of `kind`: its look with core/houseForm's sizes, door and windows. */
+function cottageOf(kind: keyof typeof LOOKS): Cottage {
+  const f = HOUSE_FORMS[kind], look = LOOKS[kind], windows: Partial<Record<Side, Win[]>> = {};
+  for (const w of f.windows) (windows[w.side] ??= []).push(w);
+  return { ...look, wallH: f.wallH, rise: f.rise, wallT: f.wallT, windows, door: { w: f.door.w, leaves: f.door.leaves, h: f.door.head - THRESHOLD, color: look.doorColor } };
+}
+const COTTAGES: Readonly<Record<keyof typeof LOOKS, Cottage>> = {
+  cookhouse: cottageOf('cookhouse'), healer: cottageOf('healer'), workshop: cottageOf('workshop'), chartHouse: cottageOf('chartHouse'), hut: cottageOf('hut'),
 };
 
 const isCottage = (k: BaseProp['kind']): k is keyof typeof COTTAGES => Object.hasOwn(COTTAGES, k);
@@ -490,7 +515,9 @@ function slit(s: Solid, y: number): void {
 }
 
 /** The bell tower's door. */
-const BELL_DOOR: Door = { w: 1.1 };
+const BELL_DOOR: Door = { w: HOUSE_FORMS.bellTower.door.w, h: HOUSE_FORMS.bellTower.door.head - SILL_Y };
+/** The bell tower's ground room's ceiling: a slab of the shaft's stone this thick over TOWER_CEILING (its boards are render/base/rooms'). */
+const TOWER_SLAB = 0.25;
 
 /**
  * The bell tower (today's): a stone shaft to 9.9 m with slits up it, an open belfry of four oak posts with a rail round
@@ -498,9 +525,18 @@ const BELL_DOOR: Door = { w: 1.1 };
  * 14 m up. No lamp and no glass.
  */
 function bellTower(s: Solid, F: THREE.Matrix4, p: BaseProp): void {
-  const W = p.w / 2 - INSET, D = p.d / 2 - INSET, shaft = 9.6, floor = 9.9, tint = { color: 0xf0e8dc }, door = BELL_DOOR;
-  plinth(s, W, D, doorHalf(door));
-  span(s, 'stone', -W, W, PLINTH, shaft, -D, D, tint);
+  const W = p.w / 2 - INSET, D = p.d / 2 - INSET, shaft = 9.6, floor = 9.9, tint = { color: 0xf0e8dc }, door = BELL_DOOR, t = HOUSE_FORMS.bellTower.wallT;
+  plinth(s, W, D, doorHalf(door), t);
+  // The shaft: hollow walls round the ground room up to its ceiling's slab, solid stone over it; one stone throughout.
+  const room = TOWER_CEILING + TOWER_SLAB, whole = [-W, W, PLINTH, shaft, -D, D] as const, stone = { ...tint, uvOf: whole };
+  span(s, 'stone', -W, W, room, shaft, -D, D, stone);
+  span(s, 'stone', -W, W, PLINTH, room, -D, -D + t, stone);
+  span(s, 'stone', -W, -W + t, PLINTH, room, -D + t, D - t, stone);
+  span(s, 'stone', W - t, W, PLINTH, room, -D + t, D - t, stone);
+  const dw = door.w / 2, head = THRESHOLD + (door.h ?? DOOR_H);
+  span(s, 'stone', -W, -dw, PLINTH, room, D - t, D, stone);
+  span(s, 'stone', dw, W, PLINTH, room, D - t, D, stone);
+  span(s, 'stone', -dw, dw, head, room, D - t, D, stone);
   span(s, 'stone', -W - 0.2, W + 0.2, shaft, floor, -D - 0.2, D + 0.2, tint);
   s.at(faceFrame(F, 'front', W, D), true);
   doorAt(s, door);
@@ -569,15 +605,42 @@ function shelter(s: Solid, p: BaseProp): void {
 
 // ---------------------------------------------------------------------------------------------------------------
 
-/** House `p`, built on `s` in its own frame (which this sets, so `s.bounds` then reads the house alone). */
+/**
+ * House `p`, built on `s` in its own frame (which this sets, so `s.bounds` then reads the house alone). Its glass is
+ * tagged with its index among the walk-in houses (core/baseLayout WALKIN_HOUSES), its door's lamp with −1.
+ */
 export function addHouse(s: Solid, p: BaseProp): void {
-  const F = frameOf(p);
+  const F = frameOf(p), tag = s.tag;
   s.at(F);
+  s.tag = WALKIN_HOUSES.findIndex((h) => h.id === p.id);
   if (p.kind === 'bellTower') bellTower(s, F, p);
   else if (p.kind === 'shelter') shelter(s, p);
   else if (isCottage(p.kind)) cottage(s, F, p, COTTAGES[p.kind]);
   else throw new Error(`addHouse: ${p.id} is a ${p.kind}, not a house`);
+  s.tag = tag;
 }
+
+/** A walk-in house's door as it hangs: its leaves' total width, height and foot, the wall face's z, its colour, and its leaves. */
+export interface DoorHang { w: number; h: number; foot: number; face: number; color: number; leaves: 1 | 2 }
+
+/** The door of walk-in house `p` in its own frame (doorOf, with its leaves). */
+export function doorHang(p: BaseProp & { kind: WalkInKind }): DoorHang {
+  const d = p.kind === 'bellTower' ? BELL_DOOR : COTTAGES[p.kind].door;
+  return { w: d.w, h: d.h ?? DOOR_H, foot: THRESHOLD, face: p.d / 2 - INSET, color: d.color ?? DOOR, leaves: d.leaves ?? 1 };
+}
+
+/**
+ * Every shutter of walk-in house `p`, in its own frame: the wall it is on, the window's place, and its two leaves
+ * (shutterLeaves). The houses that have shutters are today's: the cookhouse's and the healer's front windows and the
+ * Chart House's front window.
+ */
+export function shuttersOf(p: BaseProp & { kind: WalkInKind }): { side: Side; W: number; D: number; win: Win }[] {
+  const W = p.w / 2 - INSET, D = p.d / 2 - INSET;
+  return HOUSE_FORMS[p.kind].windows.filter((w) => w.shutters).map((win) => ({ side: win.side, W, D, win }));
+}
+
+/** Whether `kind` is one of the walk-in houses (core/houseForm). */
+export const walksIn = (kind: string): kind is WalkInKind => isWalkIn(kind);
 
 /**
  * The door on p's front in its own frame (x along the front, +z out): its width (both leaves together) and height, its
@@ -604,7 +667,8 @@ export function chimneyTops(): readonly Vec3[] {
 }
 
 /**
- * The windows and lamps (the glass slot) lit from the sky: dark by day, 9 at dusk, 12 at night (windowGlow); in a story
+ * The windows and lamps (the glass slot) of a standard glass material (the houses exhibit's; the base's own is
+ * render/base/glass, lit by HouseLife) lit from the sky: dark by day, 9 at dusk, 12 at night (windowGlow); in a story
  * scene's dark, that glow × the scene's k (dim, after the sky on the same frame), written from the sky's glow, never
  * multiplied in, so two calls never compound and a frame with no scene is the sky's alone. Writes one number; makes nothing.
  */

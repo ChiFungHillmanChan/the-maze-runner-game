@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
-import { BASE_PROPS, SHELTER, type BaseProp } from '../../src/core/baseLayout';
+import { BASE_PROPS, SHELTER, WALKIN_HOUSES, type BaseProp } from '../../src/core/baseLayout';
 import { CELL_COUNT, cellCenter } from '../../src/core/grid';
 import { BASE_BREAKABLES, DOOR_W, PEN_EDGE, PEN_GATE as PEOPLE_PEN_GATE, breakable, type BreakLook } from '../../src/people/breakables';
 import { BreakablesView, CHAR, addPiece, addWreck, wreckYaw, type PieceShown } from '../../src/render/breakables';
+import { HouseDoors } from '../../src/render/base/doors';
 import { addHouse, doorOf } from '../../src/render/base/houses';
 import type { BaseMaterials } from '../../src/render/base/materials';
 import { SLOTS, Solid, frameOf, type Slot } from '../../src/render/base/solid';
@@ -46,21 +47,32 @@ const hexes = (m: THREE.Mesh | undefined): number[] => {
 const channels = (c: number): number[] => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
 
 describe('doorOf', () => {
-  test('is the real door: the leaf of every house with one, its width, foot, height and face', () => {
+  test('is the real door: the hinged leaf of every house with one (render/base/doors), its width, foot, height and face', () => {
     const doored = BASE_PROPS.filter((p) => doorOf(p) !== null);
     expect(doored.length).toBe(11);
+    const doors = new HouseDoors(new THREE.MeshStandardMaterial()), mesh = doors.leaves;
+    mesh.geometry.computeBoundingBox();
+    let leaf = 0;
     for (const p of doored) {
-      const d = doorOf(p)!, s = new Solid();
-      addHouse(s, p);
-      // Within the jambs (0.14 m each side): the wall's frame stands 0.04 m proud too, and its posts and studs stand
-      // outside them, clear of the door. The leaf's planks run from its foot to its head, so both ends count.
-      const leaf = woodIn(s, p).filter((v) => v.z >= d.face + 0.04 - 1e-6 && v.z <= d.face + 0.07 + 1e-6 && v.y >= d.foot - 1e-6 && v.y <= d.foot + d.h + 1e-6 && Math.abs(v.x) < d.w / 2 + 0.14);
-      expect(leaf.length, p.id).toBeGreaterThan(0);
-      const xs = leaf.map((v) => v.x);
-      expect(Math.abs(Math.min(...xs) + d.w / 2), p.id).toBeLessThanOrEqual(0.02);
-      expect(Math.abs(Math.max(...xs) - d.w / 2), p.id).toBeLessThanOrEqual(0.02);
+      const d = doorOf(p)!, inv = frameOf(p).invert(), boxes: THREE.Box3[] = [];
+      for (const _ of Array.from({ length: d.w > 2 ? 2 : 1 })) {
+        const m = new THREE.Matrix4();
+        mesh.getMatrixAt(leaf++, m);
+        boxes.push(mesh.geometry.boundingBox!.clone().applyMatrix4(m).applyMatrix4(inv));
+      }
+      const all = boxes.reduce((a, b) => a.union(b), new THREE.Box3());
+      // Shut, the leaves span the opening (their far edge 0.03 m into the latch jamb, their ironwork a little more) ...
+      expect(Math.abs(all.min.x + d.w / 2), p.id).toBeLessThanOrEqual(0.04);
+      expect(Math.abs(all.max.x - d.w / 2), p.id).toBeLessThanOrEqual(0.04);
+      // ... from the flush threshold to the head, standing in the wall's face.
+      expect(all.min.y, p.id).toBeCloseTo(d.foot, 3);
+      expect(all.max.y, p.id).toBeCloseTo(d.foot + d.h, 2);
+      expect(all.min.z, p.id).toBeGreaterThanOrEqual(d.face - 0.1 - 1e-6);
+      expect(all.max.z, p.id).toBeLessThan(d.face + 0.15);
       expect(DOOR_W[p.kind as keyof typeof DOOR_W], p.id).toBe(d.w);
+      expect(d.w, p.id).toBeGreaterThanOrEqual(1.1); // part 6.2: every door at least 1.1 m clear
     }
+    expect(leaf).toBe(doors.count);
   });
 
   test('the open shelter and the pen have none', () => {
@@ -151,15 +163,24 @@ describe('BreakablesView', () => {
     expect(meshNamed(v, 'breakPieces:plaster').visible).toBe(false);
   });
 
-  test("a broken door shows the dark of its doorway over the healer's door", () => {
+  test("a broken door shows no dark panel: its doorway stays open to the room behind (part 6), its planks hang and lie in front", () => {
     const v = new BreakablesView(mats());
     expect(v.apply(shown((id) => (id === 'door.healer' ? 'broken' : 'intact')), null)).toBe(true);
-    const plaster = meshNamed(v, 'breakPieces:plaster');
-    expect(plaster.visible).toBe(true);
-    const box = plaster.geometry.boundingBox!;
-    expect(box.containsPoint(new THREE.Vector3(-42, 1.2, 12.5))).toBe(true);
-    expect(box.min.z).toBeGreaterThanOrEqual(12.5 - 0.03);
-    expect(box.max.z).toBeLessThanOrEqual(12.5 + 0.03);
+    expect(meshNamed(v, 'breakPieces:plaster').visible).toBe(false);
+    const wood = meshNamed(v, 'breakPieces:wood');
+    expect(wood.visible).toBe(true);
+    expect(wood.geometry.boundingBox!.containsPoint(new THREE.Vector3(-42, 0.03, 11.5))).toBe(true);
+  });
+
+  test("a broken door's hinged leaves are hidden while it is broken, and hang again when it is mended (render/base/doors)", () => {
+    const doors = new HouseDoors(new THREE.MeshStandardMaterial()), m = new THREE.Matrix4(), healer = WALKIN_HOUSES.findIndex((p) => p.id === 'healer');
+    const leafOf = (): number => { let i = 0; for (let h = 0; h < healer; h++) i += WALKIN_HOUSES[h].kind === 'workshop' ? 2 : 1; return i; };
+    doors.setBroken(healer, true);
+    doors.leaves.getMatrixAt(leafOf(), m);
+    expect(m.determinant()).toBe(0);
+    doors.setBroken(healer, false);
+    doors.leaves.getMatrixAt(leafOf(), m);
+    expect(m.determinant()).not.toBe(0);
   });
 
   test('each changing apply disposes the geometry it replaced, and an unchanged one disposes nothing', () => {
