@@ -49,7 +49,8 @@ import { WHEAT_LOOKS, wheatMaterials, wheatMesh } from './wheat';
 // THE PROPS FILE. The cabbages, the bean vines and the squash are code-built placeholders (cropPlants) until their Tripo
 // models are baked: useProps swaps each ripe mesh to its model's geometry, on a swaying material that draws with the
 // props atlas's map, once the file has come (render/propsLoad onProps; Game hands it on). A bean model is a whole pole
-// with its plant, so it stands one to a pole, and field3's own poles are hidden while its ripe models show.
+// with its plant, so it stands one to a pole, and field3's own poles are hidden while its ripe models show. On Low the
+// lite placeholders stay (RIPE_LITE): a field of models is several times their triangles.
 
 /** The four stages a bed goes through, in order. */
 export const BED_STAGES: readonly BedStage[] = ['bare', 'tilled', 'sown', 'ripe'];
@@ -85,7 +86,7 @@ const SHAPES: Readonly<Record<Exclude<PlantStage, 'weeds'>, readonly ((() => THR
   ripe: [null, cabbage, beanTuft, squashPlant],
   cut: [null, cabbageStump, beanStubble, squashVinesDead],
 };
-/** The ripe leafy crops' Low builds (about half the triangles), swapped in on Low while no model draws them. */
+/** The ripe leafy crops' Low builds (about half the triangles), drawn on Low, with or without a model (the models are kept for Medium and High). */
 const RIPE_LITE: readonly ((() => THREE.BufferGeometry) | null)[] = [null, () => cabbage(true), () => beanTuft(true), () => squashPlant(true)];
 /**
  * Low's share of the ripe wheat's stalks, under DENSITY's half: the ripe fields drew 230k triangles on Low, and twice
@@ -387,8 +388,10 @@ export class BedsView extends THREE.Group {
   /** fields[i] is field i's meshes. */
   private readonly fields: FieldMeshes[] = [];
   private readonly poles: THREE.Mesh;
-  /** Each leafy field's ripe placeholder, full and Low's (RIPE_LITE): the mesh draws one, by the tier, until a model takes over. */
+  /** Each leafy field's ripe placeholder, full and Low's (RIPE_LITE): the mesh draws one, by the tier, until a model takes over (on Low, still the lite). */
   private readonly ripeBuilds = new Map<number, { full: THREE.BufferGeometry; lite: THREE.BufferGeometry }>();
+  /** Each modelled field's model (stood) and its plants: one to a pole for the beans, else the placeholder's. */
+  private readonly models = new Map<number, { geometry: THREE.BufferGeometry; plants: readonly Plant[] }>();
   /** Each instanced part's count on its tier (applyDensity), which byDistance thins at each draw. */
   private readonly tierCount = new Map<THREE.Mesh, number>();
   /** The fields whose ripe crop is drawn from the props file. */
@@ -470,9 +473,14 @@ export class BedsView extends THREE.Group {
     return { now: m instanceof THREE.InstancedMesh ? m.count : (m.geometry as THREE.InstancedBufferGeometry).instanceCount, full };
   }
 
-  /** Whether field `f`'s ripe crop is drawn from the props file. */
+  /** Whether field `f`'s ripe crop has its model from the props file (drawn on every tier but Low: drawsModel). */
   modelledAt(f: number): boolean {
     return this.modelled.has(f);
+  }
+
+  /** Whether field `f`'s ripe crop is drawn as its model now: it has one and the tier is not Low (Low keeps the lite placeholders). */
+  drawsModel(f: number): boolean {
+    return this.modelled.has(f) && this.tier !== 'low';
   }
 
   /** Shows each field's bed look (beds[i] is field i + 1's); a field with no bed shows bare. Cheap every frame: it changes only what changed. */
@@ -483,37 +491,51 @@ export class BedsView extends THREE.Group {
       this.shown[f] = look;
       const shows = SHOWS[look], parts = this.fields[f].parts;
       for (const name of FIELD_PARTS) parts[name].visible = shows.includes(name);
-      if (FIELDS[f].id === POLES) this.poles.visible = !(look === 'ripe' && this.modelled.has(f));
+      if (FIELDS[f].id === POLES) this.poles.visible = !(look === 'ripe' && this.drawsModel(f));
     }
   }
 
   /**
    * The props file is in: each ripe crop it holds a model of (RIPE_PROPS) is drawn with that model from now on, on the
-   * atlas's map, swaying, in place of its placeholder (whose geometry is freed). A bean model is a pole and its plant:
-   * one to a pole, and field3's own poles hide while it shows. A model is stood on its foot and kept under 1 m. What the
-   * file lacks stays a placeholder. Call it before the compile the arrival asks for, so that builds the new programs.
+   * atlas's map, swaying, in place of its placeholder, on every tier but Low: there the lite placeholder stays (the
+   * models are several times its triangles, a field of them too dear for Low's budget). A bean model is a pole and its
+   * plant: one to a pole, and field3's own poles hide while it shows. A model is stood on its foot and kept under 1 m.
+   * What the file lacks stays a placeholder. Call it before the compile the arrival asks for, so that builds the new
+   * programs.
    */
   useProps(props: Props, atlas: PropsAtlas): void {
     for (const [key, id] of Object.entries(RIPE_PROPS)) {
       const f = Number(key), g = props.geometry.get(id!);
       if (!g || this.modelled.has(f)) continue;
-      const mesh = this.fields[f].parts.ripe as THREE.InstancedMesh, beans = CROPS[f] === 'beans';
-      const builds = this.ripeBuilds.get(f);
-      mesh.geometry = standing(g, beans ? POLE_TOP : MODEL_TOP);
-      builds?.full.dispose();
-      builds?.lite.dispose();
-      this.ripeBuilds.delete(f);
+      const beans = CROPS[f] === 'beans';
+      const plants = beans
+        ? polesOf(FIELDS[f]).map((at, i): Plant => ({ x: at.x, y: 0, z: at.z, yaw: jitter(i, 41) * Math.PI * 2, scale: 1, lean: 0, tone: 0.94 + 0.12 * jitter(i, 43), pale: 0 }))
+        : plantsOf(f, 'ripe');
+      this.models.set(f, { geometry: standing(g, beans ? POLE_TOP : MODEL_TOP), plants });
       this.propsMat ??= swayOnMap(atlas.material);
-      mesh.material = this.propsMat;
-      if (beans) {
-        const plants = polesOf(FIELDS[f]).map((at, i): Plant => ({ x: at.x, y: 0, z: at.z, yaw: jitter(i, 41) * Math.PI * 2, scale: 1, lean: 0, tone: 0.94 + 0.12 * jitter(i, 43), pale: 0 }));
-        fill(mesh, plants);
-        this.fields[f].full.set(mesh, mesh.count);
-      }
       this.modelled.add(f);
+    }
+    this.asModel = null;
+    this.applyDensity();
+  }
+
+  /** Which way each modelled field's ripe mesh was last set (true: its model), so a tier change re-fills only what changed. */
+  private asModel: Map<number, boolean> | null = null;
+
+  /** Each modelled field's ripe mesh as the tier has it: its model (its plants, the atlas's material) or, on Low, its lite placeholder (the placeholder's plants and material). */
+  private ripeAsTier(): void {
+    const was = (this.asModel ??= new Map());
+    for (const [f, model] of this.models) {
+      const on = this.drawsModel(f);
+      if (was.get(f) === on) continue;
+      was.set(f, on);
+      const mesh = this.fields[f].parts.ripe as THREE.InstancedMesh, builds = this.ripeBuilds.get(f);
+      mesh.geometry = on || !builds ? model.geometry : builds.lite;
+      mesh.material = on ? this.propsMat! : this.plants;
+      fill(mesh, on ? model.plants : plantsOf(f, 'ripe'));
+      this.fields[f].full.set(mesh, mesh.count);
       this.shown[f] = null; // its look again on the next update (the poles)
     }
-    this.applyDensity();
   }
 
   /**
@@ -522,6 +544,7 @@ export class BedsView extends THREE.Group {
    */
   private applyDensity(): void {
     const low = this.tier === 'low';
+    this.ripeAsTier();
     this.fields.forEach(({ full, parts }, f) => {
       for (const [m, n] of full) {
         const k = low && m === parts.ripe && CROPS[f] === 'wheat' ? Math.max(1, Math.ceil(n * WHEAT_LOW)) : densityCount(n, this.tier);
@@ -529,7 +552,7 @@ export class BedsView extends THREE.Group {
         setCount(m, k);
       }
       const builds = this.ripeBuilds.get(f);
-      if (builds) parts.ripe.geometry = low ? builds.lite : builds.full;
+      if (builds && !this.modelled.has(f)) parts.ripe.geometry = low ? builds.lite : builds.full;
       parts.ripe.castShadow = ripeCasts(this.tier);
     });
   }
@@ -555,6 +578,7 @@ export class BedsView extends THREE.Group {
       full.dispose();
       lite.dispose();
     }
+    for (const { geometry } of this.models.values()) geometry.dispose();
     this.soil.dispose();
     this.plants.dispose();
     this.plantDepth.dispose();

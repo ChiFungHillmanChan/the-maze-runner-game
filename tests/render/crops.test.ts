@@ -352,9 +352,24 @@ describe('the leafy placeholders and the props file', () => {
     const next = new THREE.Texture();
     (atlas.material as THREE.MeshStandardMaterial).map = next;
     expect((v.mesh(1, 'ripe').material as THREE.MeshStandardMaterial).map).toBe(next);
-    // And the density still applies to the models.
+    // On Low each keeps its lite placeholder (the models are several times its triangles), its own plants and the
+    // poles up; back on High, the models again, at their density.
+    const models = [1, 2, 3].map((f) => v.mesh(f, 'ripe').geometry);
     (v.userData.aware as Aware).graphics!(presetValues('low', DEVICE));
-    expect(v.drawn(2, 'ripe')!.now).toBe(densityCount(polesOf(FIELDS[2]).length, 'low'));
+    for (const f of [1, 2, 3]) {
+      expect(v.modelledAt(f)).toBe(true);
+      expect(v.drawsModel(f)).toBe(false);
+      expect(v.mesh(f, 'ripe').geometry, `field ${f}`).not.toBe(models[f - 1]);
+      expect((v.mesh(f, 'ripe').material as THREE.MeshStandardMaterial).map ?? null, `field ${f}`).not.toBe(next);
+      expect(v.drawn(f, 'ripe')!.full, `field ${f}`).toBe(plantsOf(f, 'ripe').length);
+    }
+    v.update(FIELDS.map(() => bed('ripe')));
+    expect(v.getObjectByName('field3.poles')!.visible).toBe(true);
+    (v.userData.aware as Aware).graphics!(presetValues('high', DEVICE));
+    for (const f of [1, 2, 3]) expect(v.mesh(f, 'ripe').geometry, `field ${f}`).toBe(models[f - 1]);
+    expect(v.drawn(2, 'ripe')!.now).toBe(densityCount(polesOf(FIELDS[2]).length, 'high'));
+    v.update(FIELDS.map(() => bed('ripe')));
+    expect(v.getObjectByName('field3.poles')!.visible).toBe(false);
     v.dispose();
   });
 
