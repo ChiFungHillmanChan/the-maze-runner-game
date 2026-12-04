@@ -6,8 +6,8 @@
 // `npx wrangler deploy` takes it from the `wrangler login` session.
 //
 // The name is the Worker's, and the first part of its workers.dev address. It was "shiftwall", the game's first name,
-// then "maze-of-forgotten-names" (until 2026-12-04). Those Workers are not removed by a deploy under this one, and saves
-// made at their addresses stay in the browser there.
+// then "maze-of-forgotten-names" (until 2026-12-04). Both of those Workers were deleted on 2026-12-04, so their addresses
+// answer 404; saves made there stayed in the browser at that address.
 {
   "name": "unsupervised",
   "compatibility_date": "2026-11-01",
