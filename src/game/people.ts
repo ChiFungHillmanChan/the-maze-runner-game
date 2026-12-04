@@ -21,6 +21,21 @@ import { talkAnchors, type Interaction, type UseAnchor } from './interact';
 import { MAX_PITCH } from './player';
 import type { RunSystem, StepFrame } from './system';
 
+/**
+ * Beta stage 04 (game/cast CastSystem.talk): the name each person goes by (the unnamed character's "Unnamed"), the view
+ * a talk opens on (a lead line, the "Don't move tonight." option, or the unnamed's own talk), the replies that are the
+ * beta's own, and a silent approach, which still counts as an interaction.
+ */
+export interface TalkBeta {
+  nameOf(id: NpcId): string;
+  /** A talk of the beta's own in place of `id`'s script (the unnamed's), with no trust and no contact; null: theirs. */
+  own(id: NpcId): TalkView | null;
+  opening(id: NpcId, view: TalkView): TalkView;
+  /** Reply `shown` of `view`: the beta's, the view to show next or null to end the talk; undefined: the session's. */
+  pick(id: NpcId, view: TalkView, shown: number): TalkView | null | undefined;
+  silent(id: NpcId): void;
+}
+
 /** What a talk needs of its panel (ui/dialogue DialoguePanel). */
 export type TalkPanel = Pick<DialoguePanel, 'open' | 'close' | 'isOpen' | 'onChoose' | 'onClose'>;
 
@@ -85,8 +100,12 @@ export interface PeopleHost {
 /** Someone stood where the story says (story/director): a scene's actor, or a beat's role, or off stage. */
 export type { StagePose } from '../story/director';
 
-/** Who stages people: a playing scene (the cutscene player), and the story's beats (their roles). The scene's wins. */
-export type StageLayer = 'scene' | 'story';
+/**
+ * Who stages people: a playing scene (the cutscene player), the story's beats (their roles), the truck (game/truck: Lio
+ * at the wheel, or by her door after a drive) and work (game/breaks: Ewan mending, an axe-holder chopping). The scene's
+ * wins, then the story's, then the truck's, then work's.
+ */
+export type StageLayer = 'scene' | 'story' | 'work' | 'drive';
 
 /**
  * A staged person as the figures and the talk anchors see them: on stage unless `hidden`, at work (so they can be talked
@@ -122,6 +141,8 @@ export function placeAt(pose: Pick<NpcPose, 'x' | 'z' | 'place'>): PlaceId | und
 
 /** What a try at talking to someone lying hurt says: the healer is with them, and no conversation opens. */
 export const hurtToast = (name: string): string => `${name} is hurt. Juno is seeing to them.`;
+/** What a try at talking says while the stolen gun is in your hand (SL-12): nobody has an ordinary word for you. */
+export const gunToast = (name: string): string => `${name} keeps away from the gun, and says nothing.`;
 
 /** Real seconds now: the talk's clock (TalkSession), since the talk pause holds the game's. */
 const realNow = (): number => performance.now() / 1000;
@@ -156,21 +177,30 @@ export class PeopleSystem implements RunSystem {
   private stopDeadline: () => void = () => {};
   /** The figures are in (ruling C8): until then, and for good after a failed load, nobody is there to see or be seen. */
   private figuresIn = false;
-  /** The talk open now: who with, its session, and where they stand. */
-  private talk: { npc: NpcId; session: TalkSession; x: number; z: number } | null = null;
+  /** The talk open now: who with, its session, where they stand, and whether the story opened it (talkTo). */
+  private talk: { npc: NpcId; session: TalkSession; x: number; z: number; story: boolean; view?: TalkView } | null = null;
+  /** Beta stage 04's part in talks (TalkBeta); null: as before. */
+  beta: TalkBeta | null = null;
   /** A talk's look easing in (meetEyes): the pitch from `from` to `to` over LOOK_EASE, `t` real seconds in; t < 0 when still. */
   private readonly look = { from: 0, to: 0, t: -1 };
   /** Who today's duty is worked beside, or null: the duties (DutySystem) say, and a talk with them knows it (dutyToday). */
   dutyNpc: NpcId | null = null;
   /** Who each layer stands where (stage), null for nobody. */
-  private readonly staged: Record<StageLayer, readonly StagePose[] | null> = { scene: null, story: null };
+  private readonly staged: Record<StageLayer, readonly StagePose[] | null> = { scene: null, story: null, work: null, drive: null };
   /**
    * The story's part in a talk (Phase 4): a reply's scenes and signals, as the reply is picked, for the story to play and
    * hear (game/story). None until the story is wired in.
    */
   onStory: ((npc: NpcId, scenes: SceneId[], signals: StorySignal[]) => void) | null = null;
+  /**
+   * A talk with `npc` has closed, however it ended (end): the story hears it as a `talkClosed` input. `story`: the
+   * story itself had opened it (talkTo), and not a press on them.
+   */
+  onTalkClosed: ((npc: NpcId, story: boolean) => void) | null = null;
   /** The name the player gave, for `{name}` in talks and in a whisperer's caught line: null before one (the story sets it). */
   storyName: () => string | null = () => null;
+  /** Whether the stolen gun is in the player's hand (the story's gun line): nobody talks to them then (gunToast), and the truck offers no use (Game). */
+  gunOut: () => boolean = () => false;
 
   constructor(private readonly host: PeopleHost) {
     this.sim = new PeopleSim(host.seed);
@@ -216,7 +246,8 @@ export class PeopleSystem implements RunSystem {
   /**
    * Stands `poses` on `layer` from now on (null clears it): each of them where it says, in its motion, whatever the sim
    * has them doing, and even when the sim leaves them out (PeopleSim.absent: a runner kept out). A person on
-   * both layers stands where the scene's says. A staged person can be talked to where they stand.
+   * more than one layer stands where the scene's says, else the story's, else the truck's, else work's. A staged person
+   * can be talked to where they stand.
    */
   stage(layer: StageLayer, poses: readonly StagePose[] | null): void {
     this.staged[layer] = poses;
@@ -224,16 +255,24 @@ export class PeopleSystem implements RunSystem {
 
   /** Everyone as they are drawn and met: the sim's poses, with the staged put where they are staged (stage). */
   get poses(): readonly ShownPose[] {
-    const { scene, story } = this.staged;
-    if (!scene && !story) return this.sim.poses;
+    const { scene, story, work, drive } = this.staged;
+    if (!scene && !story && !work && !drive) return this.sim.poses;
     const all = new Map<NpcId, ShownPose>(this.sim.poses.map((p) => [p.id, p]));
-    for (const layer of [story, scene]) for (const s of layer ?? []) all.set(s.id, stagedPose(s, this.sim.poses.find((p) => p.id === s.id)));
+    for (const layer of [work, drive, story, scene]) for (const s of layer ?? []) all.set(s.id, stagedPose(s, this.sim.poses.find((p) => p.id === s.id)));
     return [...all.values()];
   }
 
   /** Everyone on stage, once the figures are in and while the journal is shut: nobody answers who cannot be seen. */
   anchors(): readonly UseAnchor[] {
-    return this.figuresIn && !this.host.journalOpen() ? talkAnchors(this.poses) : [];
+    if (!this.figuresIn || this.host.journalOpen()) return [];
+    const beta = this.beta, all = talkAnchors(this.poses);
+    return beta ? all.map((a) => (a.target.kind === 'talk' ? { ...a, target: { ...a.target, name: beta.nameOf(a.target.npc) } } : a)) : all;
+  }
+
+  /** Draws `ids` faceless (beta stage 04: the unnamed character's actors), everyone else with their own face. */
+  setFaceless(ids: readonly NpcId[]): void {
+    this.view.faceless.clear();
+    for (const id of ids) this.view.faceless.add(id);
   }
 
   /** Trust, the story's flags and what the player carries: the run's people state (PeopleHost.people). */
@@ -270,6 +309,7 @@ export class PeopleSystem implements RunSystem {
    * chosen, so that node sees the trust the talk just reached. `meeting` tells whether they stand at their meeting,
    * though no script opens on it: walking up, the whisperers see the player and break up first (ruling P2-R19). A
    * silent line (Sol) is a toast that marks them met and opens nothing. Someone lying hurt also gets only a toast (hurtToast): no talk, no trust, not met.
+   * So does anyone at all while the stolen gun is out (gunToast).
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
@@ -283,7 +323,7 @@ export class PeopleSystem implements RunSystem {
    * silent line, or someone lying hurt.
    */
   talkTo(id: NpcId): boolean {
-    return this.open(id, this.host.timePoint());
+    return this.open(id, this.host.timePoint(), true);
   }
 
   /**
@@ -291,12 +331,17 @@ export class PeopleSystem implements RunSystem {
    * carries the story's act (written each step by the story), the player's name, how the rescue ended, the stores and
    * the place they stand at (placeAt).
    */
-  private open(npc: NpcId, tp: TimePoint): boolean {
+  private open(npc: NpcId, tp: TimePoint, story = false): boolean {
     const pose = this.poses.find((p) => p.id === npc);
     if (!pose || !pose.onStage || this.talk) return false;
     // Someone lying hurt (routine hurtToday) is not up to talking: no script opens, and the toast says why.
     if (pose.activity === 'hurt' && pose.gait === 'still') {
       this.host.notify(hurtToast(npcDef(npc).name));
+      return false;
+    }
+    // Nobody offers ordinary talk to someone holding the stolen gun: no script opens, and the toast says why.
+    if (this.gunOut()) {
+      this.host.notify(gunToast(npcDef(npc).name));
       return false;
     }
     const st = this.host.people, script = scriptFor(npc), day = tp.day, at = placeAt(pose);
@@ -307,12 +352,22 @@ export class PeopleSystem implements RunSystem {
       name: this.storyName(), rescue: rescueOutcome(st.story.flags), stores: st.stores, at,
     });
     const before = new TalkSession(script, ctxNow(), realNow());
+    const own = this.beta?.own(npc) ?? null;
+    if (own) {
+      // The beta's own talk (the unnamed character's): their script and trust stay out of it; the beta counts it.
+      this.talk = { npc, session: before, x: pose.x, z: pose.z, story };
+      this.meetEyes(pose);
+      this.host.freeLock();
+      this.show(own);
+      return true;
+    }
     if (!before.view) {
       // A silent line, or nothing to say (never so for a sound script: checkScript).
       const opened = openTalk(script, ctxNow());
       if (opened?.kind === 'silent') {
         this.host.notify(opened.line);
         if (!hasFlag(st, `met.${npc}`)) setFlag(st, `met.${npc}`, day);
+        this.beta?.silent(npc); // Sol never answers, but going to him counts (beta stage 04)
       }
       return false;
     }
@@ -321,11 +376,11 @@ export class PeopleSystem implements RunSystem {
     const change = applyTrust(st, npc, 'talk', day);
     const after = new TalkSession(script, ctxNow(), realNow());
     const session = after.view ? after : before;
-    this.talk = { npc, session, x: pose.x, z: pose.z };
+    this.talk = { npc, session, x: pose.x, z: pose.z, story };
     this.meetEyes(pose);
     this.tell([change]);
     this.host.freeLock();
-    this.show(session.view!);
+    this.show(this.beta?.opening(npc, session.view!) ?? session.view!);
     return true;
   }
 
@@ -400,8 +455,11 @@ export class PeopleSystem implements RunSystem {
     const tp = this.host.timePoint();
     if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
-    this.view.update(this.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z }, this.host.chaseAt?.() ?? null);
+    this.view.update(this.poses, this.host.camera, this.frozen ? 0 : realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z }, this.host.chaseAt?.() ?? null);
   }
+
+  /** Everyone held still mid-motion where they stand (beta stage 12: Shelved's scene); their figures get no seconds. */
+  frozen = false;
 
   dispose(): void {
     this.ended = true;
@@ -420,6 +478,13 @@ export class PeopleSystem implements RunSystem {
   private choose(shown: number): void {
     const t = this.talk;
     if (!t) return;
+    const own = t.view && this.beta ? this.beta.pick(t.npc, t.view, shown) : undefined;
+    if (own !== undefined) {
+      if (own) return this.show(own);
+      this.end();
+      this.host.requestLock();
+      return;
+    }
     const effects = t.session.press(shown, realNow());
     if (!effects) return;
     const { changes, breakMeeting, scenes, signals } = applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day);
@@ -454,13 +519,15 @@ export class PeopleSystem implements RunSystem {
   /** A node of the talk on screen, and the partner's murmur under it: a phrase for each line. */
   private show(view: TalkView): void {
     const t = this.talk!;
-    this.host.dialogue.open(npcDef(t.npc).name, view, this.host.touch());
+    t.view = view;
+    this.host.dialogue.open(this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name, view, this.host.touch());
     this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), view.lines.length);
   }
 
   /**
-   * Closes the talk, if one is open: the session applies nothing more, the panel goes and the partner's murmur is
-   * hushed. Every way a talk ends comes here: × or Esc, the last reply, a catch (endTalk) and the run's end.
+   * Closes the talk, if one is open: the session applies nothing more, the panel goes, the partner's murmur is hushed,
+   * and the story hears who it was with (onTalkClosed). Every way a talk ends comes here: × or Esc, the last reply, a
+   * catch (endTalk) and the run's end.
    */
   private end(): void {
     const t = this.talk;
@@ -470,5 +537,6 @@ export class PeopleSystem implements RunSystem {
     t.session.close();
     this.host.dialogue.close();
     this.host.audio.hush();
+    this.onTalkClosed?.(t.npc, t.story);
   }
 }

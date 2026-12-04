@@ -379,8 +379,8 @@ test('a grinding piece that slides has its voice moved with it at the next re-pi
 
 // ---- R17: a vault door grinding through its warning ----
 
-const VAULT_WARN_FROM = CONFIG.WAVE_TIMES[2] - CONFIG.VAULT_WARN; // 120: the vaultWarn event
-const VAULT_SHUT_AT = CONFIG.WAVE_TIMES[2] + CONFIG.VAULT_DOOR_TIME; // 138: the vaultClosed event
+const VAULT_WARN_FROM = CONFIG.WAVE_TIMES[2] - CONFIG.VAULT_WARN; // 98: the vaultWarn event
+const VAULT_SHUT_AT = CONFIG.WAVE_TIMES[2] + CONFIG.VAULT_DOOR_TIME; // 116: the vaultClosed event
 
 /** Runs night `day` from t0 to t1 frame by frame, tracking which ids hold a voice after each frame. */
 function nightRun(scape: Soundscape, rec: Recorder, day: number, t0: number, t1: number, movers: readonly Mover[]) {
@@ -407,7 +407,7 @@ test('R17: a warning vault door grinds from vaultWarn to vaultClosed, never drop
   const door: Mover = { id: 500, x: 40, z: 0 }; // farther than every wave piece
   const scape = new Soundscape(rec, [{ vault: vault(2), door }]);
   const wave = Array.from({ length: 8 }, (_, i) => mover(i + 1, i + 1, 0)); // 8 nearer pieces moving all along
-  const frames = nightRun(scape, rec, 2, 110, 141, wave);
+  const frames = nightRun(scape, rec, 2, 90, 120, wave);
   const withDoor = frames.filter((f) => f.on.includes(500));
   expect(withDoor[0].t).toBeGreaterThanOrEqual(VAULT_WARN_FROM);
   expect(withDoor[0].t).toBeLessThan(VAULT_WARN_FROM + DT);
@@ -430,19 +430,19 @@ test('R17: a clock jump into the warning window starts the door grind at once; a
   const rec = new Recorder();
   const door: Mover = { id: 500, x: 12, z: 0 };
   const scape = new Soundscape(rec, [{ vault: vault(2), door }]);
-  expect(nightRun(scape, rec, 4, 130, 130 + DT, [])[0].on).toEqual([500]); // a debug jump: no vaultWarn event
-  expect(nightRun(scape, rec, 4, 140, 140 + DT, [])[0].on).toEqual([]);
-  expect(nightRun(scape, rec, 3, 125, 125 + DT, [])[0].on).toEqual([]); // not this vault's night
+  expect(nightRun(scape, rec, 4, 105, 105 + DT, [])[0].on).toEqual([500]); // a debug jump: no vaultWarn event
+  expect(nightRun(scape, rec, 4, 118, 118 + DT, [])[0].on).toEqual([]);
+  expect(nightRun(scape, rec, 3, 105, 105 + DT, [])[0].on).toEqual([]); // not this vault's night
   // The door closing is also a moving piece: it keeps its one voice.
-  expect(nightRun(scape, rec, 4, 136, 136 + DT, [door])[0].on).toEqual([500]);
+  expect(nightRun(scape, rec, 4, 114, 114 + DT, [door])[0].on).toEqual([500]);
 });
 
 test('R17: a wave that starts while a door is warning is voiced on its first frame', () => {
   const rec = new Recorder();
   const door: Mover = { id: 500, x: 12, z: 0 };
   const scape = new Soundscape(rec, [{ vault: vault(2), door }]);
-  nightRun(scape, rec, 2, 121, 121.1, []); // the door holds a voice; the next re-pick is still 0.15 s off
-  const [first] = nightRun(scape, rec, 2, 121.1, 121.1 + DT, [mover(1, 2, 0), mover(2, 3, 0)]);
+  nightRun(scape, rec, 2, 101, 101.1, []); // the door holds a voice; the next re-pick is still 0.15 s off
+  const [first] = nightRun(scape, rec, 2, 101.1, 101.1 + DT, [mover(1, 2, 0), mover(2, 3, 0)]);
   expect(first.on).toEqual([1, 2, 500]);
 });
 

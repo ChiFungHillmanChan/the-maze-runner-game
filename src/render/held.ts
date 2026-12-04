@@ -232,6 +232,11 @@ export class HeldThings {
    */
   devHold: PropId | null = null;
   devCarry: PropId | null = null;
+  /**
+   * The axe you swing at a Husk (beta 15e, game/axeSwing), set once the run has it: while it swings and your body plays
+   * the swing's stroke (pound), the axe is in your fist, as at a duty's felling. Null: no swing is ever shown with one.
+   */
+  axeSwing: { readonly swinging: boolean } | null = null;
 
   /** `uploader` (the renderer) uploads the atlas as the props arrive, and after (PropsAtlas.uploadWith); null uploads nothing. */
   constructor(
@@ -379,7 +384,8 @@ export class HeldThings {
     // Yours: at work, the duty's tool (or nothing), over a meal held (R37); not at work, what you carry.
     const p = this.player, carried = this.duty.carried !== null && this.devCarry !== null ? this.devCarry : this.duty.carried;
     shown += carried !== null && p.working === null ? this.carry(carried, p.fist, p.figure)
-      : this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working), p.fist);
+      : this.axeSwing?.swinging === true && p.working === 'pound' ? this.place(this.playerSlot, 'axe', p.fist)
+      : this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working === 'sit' ? null : p.working), p.fist); // sat on a wall top: no duty's work
     if (roped) shown++;
     else batch.setVisibleAt(this.ropeSlot, false);
     const on = shown > 0;

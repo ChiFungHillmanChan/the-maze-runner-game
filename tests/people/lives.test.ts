@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CAST } from '../../src/people/cast';
-import { absentAt, aliveOn, diedOn, homeAtDusk, isAlive, keepOut, keptOut, killNpc, lost } from '../../src/people/lives';
-import { newPeople, readPeople, snapshotPeople, livePeople } from '../../src/people/state';
+import {
+  absentAt, aliveOn, arrived, cameFlag, diedOn, homeAtDusk, isAlive, keepOut, keptOut, killNpc, lost,
+} from '../../src/people/lives';
+import { newPeople, readPeople, setFlag, snapshotPeople, livePeople } from '../../src/people/state';
 
 const BACK = CONFIG.RUNNERS.back;
 const RUNNER = CAST.find((d) => d.gate !== undefined)!.id;
@@ -78,5 +80,32 @@ describe('lives', () => {
     expect(diedOn(back, 'ivo')).toBe(12);
     expect(keptOut(back, 'ivo', 15)).toBe(true);
     expect(lost(back)).toEqual(['ivo']);
+  });
+});
+
+describe('arrived: a newcomer is in the base once they have come', () => {
+  test('cameFlag names the flag', () => {
+    expect(cameFlag('tove')).toBe('came.tove');
+    expect(cameFlag('arlo')).toBe('came.arlo');
+  });
+
+  test('one there from the start has always arrived; a newcomer only from their came day', () => {
+    const p = newPeople();
+    expect(arrived(p, 'rook', 1)).toBe(true);
+    expect(arrived(p, 'tove', 30)).toBe(false);
+    setFlag(p, cameFlag('tove'), 12);
+    expect(arrived(p, 'tove', 11)).toBe(false);
+    expect(arrived(p, 'tove', 12)).toBe(true);
+    expect(arrived(p, 'tove', 40)).toBe(true);
+    expect(arrived(p, 'arlo', 40)).toBe(false);
+  });
+
+  test('absentAt: a newcomer is out of the base all day until they have come', () => {
+    const p = newPeople();
+    expect(absentAt(p, 'tove', 18, 0)).toBe(true);
+    setFlag(p, cameFlag('tove'), 12);
+    expect(absentAt(p, 'tove', 12, 0)).toBe(false);
+    expect(absentAt(p, 'tove', 11, 700)).toBe(true);
+    expect(absentAt(p, 'rook', 3, 0)).toBe(false);
   });
 });

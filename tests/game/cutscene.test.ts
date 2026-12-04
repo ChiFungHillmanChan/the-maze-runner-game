@@ -19,6 +19,12 @@ import { withName } from '../../src/story/names';
 import { ACTOR_SPEED, readFor, resolveAt, sceneFrame, type Scene, type SceneFrame } from '../../src/story/scene';
 import { ACT1_SCENES } from '../../src/story/scenes/act1';
 import { ACT2_SCENES } from '../../src/story/scenes/act2';
+import { createWorld } from '../../src/core/world';
+import { newRoster } from '../../src/people/roster';
+import { endingSite } from '../../src/story/endingSites';
+import { S5 } from '../../src/story/script/s5';
+import { ENDINGS_DEV_SCENES } from '../../src/story/scenes/endingsDev';
+import { ENDINGS_A_SCENES } from '../../src/story/scenes/endingsA';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
 import { STYLES, cssDepth } from '../ui/css';
@@ -62,7 +68,7 @@ function rig(opening?: () => boolean) {
   const overlay = { hidden: 0, show: (f: OverlayFrame) => void shown.push(f), hide: () => void overlay.hidden++ };
   const staged: (readonly StagePose[] | null)[] = [];
   const people = { stage: (layer: 'scene' | 'story', poses: readonly StagePose[] | null) => void (layer === 'scene' && staged.push(poses)) };
-  const audio = { story: vi.fn(), hushStory: vi.fn() };
+  const audio = { story: vi.fn(), hushStory: vi.fn(), filmFrom: vi.fn() };
   const cage = Object.assign(new THREE.Object3D(), { storyPose: vi.fn() });
   cage.position.set(SPAWN.x - 3, 0, SPAWN.z - 2);
   cage.rotation.y = 0.4;
@@ -82,9 +88,10 @@ function rig(opening?: () => boolean) {
   }));
   const name = { now: 'Ash' as string | null };
   const fades: number[] = []; // the hand-back's black over the world, as set each frame
+  const said = { dev: vi.fn(), screen: vi.fn(), screensOff: vi.fn(), fx: vi.fn() }; // beta stage 11 and 12's cues, and a scene's end
   const cut = new CutscenePlayer({
     kit, overlay, people, audio, cage, anchors, player, input: () => ({ skipHeld: held.skip }), gate: () => gate, name: () => name.now,
-    fade: (level) => void fades.push(level), opening,
+    fade: (level) => void fades.push(level), opening, ...said,
   });
   const done: [SceneId, boolean][] = [];
   cut.onDone = (id, skipped) => void done.push([id, skipped]);
@@ -99,8 +106,52 @@ function rig(opening?: () => boolean) {
   const run = (seconds: number, dt = FRAME) => {
     for (let t = 0; t < seconds - 1e-9; t += dt) frame(dt);
   };
-  return { kit, shown, overlay, staged, audio, cage, player, held, gate, npcs, anchors, name, cut, done, frame, run, fades };
+  return { kit, shown, overlay, staged, audio, cage, player, held, gate, npcs, anchors, name, cut, done, frame, run, fades, said };
 }
+
+test("beta stage 12: a scene's dev and screen cues play once each at their time, none on a skip, and its end takes the screens down", () => {
+  const site = endingSite('scare', createWorld(1), newRoster());
+  written.set('end.scare', ENDINGS_DEV_SCENES.find((s) => s.id === 'end.scare'));
+  const a = rig();
+  a.cut.play({ id: 'end.scare', site });
+  a.run(3);
+  expect(a.said.dev.mock.calls).toEqual([['end.scare.0', S5.scare.lines[0]!.text, undefined]]);
+  a.run(15);
+  expect(a.said.dev).toHaveBeenCalledTimes(2);
+  expect(a.said.screen.mock.calls).toEqual([['rows', 'on'], ['uninstall', 'on']]);
+  expect(a.said.screensOff).not.toHaveBeenCalled();
+  while (a.cut.filming()) a.frame();
+  expect(a.said.screensOff).toHaveBeenCalledTimes(1);
+  expect(a.said.screen).toHaveBeenCalledTimes(2);
+  // Skipped: the cues still to come never play, and the screens come down all the same.
+  written.set('end.scare', ENDINGS_DEV_SCENES.find((s) => s.id === 'end.scare'));
+  const b = rig();
+  b.cut.play({ id: 'end.scare', site });
+  b.run(1);
+  b.held.skip = true;
+  b.run(CONFIG.SCENES.skipHold + 0.2);
+  expect(b.cut.filming()).toBe(false);
+  expect([b.said.dev.mock.calls.length, b.said.screen.mock.calls.length, b.said.screensOff.mock.calls.length]).toEqual([0, 0, 1]);
+});
+
+// Beta 15c: Not Responding holds the frame (fx freeze), Shelved the people (screen freeze); a skip of either, or its
+// end, takes both down, so neither is left holding play.
+test('a skip of either freeze takes both freezes down: the screens off (the people free) and every effect down (the frame drawn)', () => {
+  const site = endingSite('axed', createWorld(1), newRoster());
+  for (const [id, scenes] of [['end.crash', ENDINGS_A_SCENES], ['end.axed', ENDINGS_DEV_SCENES]] as const) {
+    written.set(id, scenes.find((s) => s.id === id));
+    const a = rig();
+    a.cut.play({ id, site });
+    a.run(id === 'end.crash' ? 0.5 : 7); // past its freeze
+    const held = id === 'end.crash' ? a.said.fx.mock.calls.some(([c]) => c?.fx === 'freeze' && c.state === 'on') : a.said.screen.mock.calls.some(([s, st]) => s === 'freeze' && st === 'on');
+    expect(held, id).toBe(true);
+    a.held.skip = true;
+    a.run(CONFIG.SCENES.skipHold + 0.2);
+    expect(a.cut.filming(), id).toBe(false);
+    expect(a.said.screensOff, id).toHaveBeenCalledTimes(1);
+    expect(a.said.fx.mock.calls.at(-1), id).toEqual([null]);
+  }
+});
 
 test('before the scene a run opens on, each frame is drawn black as a scene\'s own fade at 1, never the blackout a scene waits for; the black ends as a scene starts, or once the run no longer opens on one (R15)', () => {
   const BLACK: OverlayFrame = { letterbox: 0, line: null, fade: 1, flash: 0, card: null, skip: 0, live: null, filming: false };
@@ -120,7 +171,7 @@ test('before the scene a run opens on, each frame is drawn black as a scene\'s o
   const after = a.shown.length;
   for (let i = 0; i < 5; i++) a.frame();
   expect(a.shown.length).toBe(after); // the black was the first scene's alone: never again, though the host still says yes
-  // The run no longer opens on a scene before one starts (a dev page marked the trailer seen): the black goes, once.
+  // The run no longer opens on a scene before one starts (a dev page marked Found seen): the black goes, once.
   const b = rig(() => due.now);
   b.frame();
   due.now = false;
@@ -161,7 +212,7 @@ test('between two scenes back to back every frame is drawn black, as the opening
   expect(waiting.join(' ')).toMatch(/^(scene )+black( scene)+$/); // one frame between, black
   expect(q.shown.filter((f) => !f.filming)).toEqual([BLACK]);
   expect([q.done, q.cut.playingId]).toEqual([[['gate1', false]], 'gate2']);
-  // Cued by the story as the first ends (as the opening's beat cues the arrival as the trailer ends): the story hears
+  // Cued by the story as the first ends (Beat.cuesOnEnd, as main's cage opening cued its arrival as its trailer ended): the story hears
   // the end as that frame is drawn and cues on its next step, before the next scene step. The end's frame is black.
   const c = rig(), cf = watched(c, (id) => id === 'gate1');
   c.cut.play({ id: 'gate1' });
@@ -229,13 +280,13 @@ test('only a scene with a third track waits for your body (R27); one filmed as w
   // A third track: it waits while the body is coming, and starts the frame it is not.
   const b = rig();
   hostOf(b).waitBody = () => wait.now;
-  scene('trailer', { length: 0.5, third: { you: [{ t: 0, at: { ref: 'player' } }], camera: [{ t: 0, eye: { ref: 'player', fwd: -3, up: 2.5 }, look: { ref: 'player' } }] } });
-  b.cut.play({ id: 'trailer' });
+  scene('found', { length: 0.5, third: { you: [{ t: 0, at: { ref: 'player' } }], camera: [{ t: 0, eye: { ref: 'player', fwd: -3, up: 2.5 }, look: { ref: 'player' } }] } });
+  b.cut.play({ id: 'found' });
   for (let i = 0; i < 3; i++) b.frame();
   expect(b.cut.playingId).toBeNull();
   wait.now = false;
   b.frame();
-  expect(b.cut.playingId).toBe('trailer');
+  expect(b.cut.playingId).toBe('found');
   // Under the opening's black (R15), and after the black between two scenes back to back (R25): started on black.
   const o = rig(() => true);
   o.frame();
@@ -294,6 +345,23 @@ test('a scene queued during a talk plays when the talk closes', () => {
     q.frame();
     expect(q.cut.filming(), k).toBe(true);
   }
+});
+
+test("a scene played `first` (stage 10, an ending's movie) goes ahead of the scenes waiting, never over the one playing, and none is lost", () => {
+  const r = rig();
+  scene('gate1', { length: 1 });
+  scene('gate2', { length: 1 });
+  scene('gate3', { length: 1 });
+  r.cut.play({ id: 'gate1' });
+  r.frame();
+  expect(r.cut.playingId).toBe('gate1');
+  r.cut.play({ id: 'gate2' });
+  r.cut.play({ id: 'gate3' }, true); // asked for last, and first
+  r.run(0.5);
+  expect(r.cut.playingId).toBe('gate1'); // the one playing plays on
+  r.run(3.5);
+  expect(r.done).toEqual([['gate1', false], ['gate3', false], ['gate2', false]]);
+  expect(r.cut.filming()).toBe(false);
 });
 
 test('two scenes never overlap and neither is lost: the second waits for the first to end', () => {
@@ -689,6 +757,36 @@ test("the story's say line goes up on its own strip, for as long as it takes to 
   expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' }, filming: true });
 });
 
+test("unsay takes the story's say line down at once, as a cut does: with no scene its strip is hidden on the next frame, beside a scene only the scene's own subtitle is left, and a line said after it stands (NF-3)", () => {
+  const r = rig();
+  r.cut.say('mara', "That's far enough.");
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)!.live).toEqual({ who: 'Mara', text: "That's far enough." });
+  const hidden = r.overlay.hidden, shown = r.shown.length;
+  r.cut.unsay();
+  r.cut.draw(0, FRAME);
+  expect([r.overlay.hidden, r.shown.length]).toEqual([hidden + 1, shown]); // gone, with most of it still to read
+  r.cut.unsay(); // with nothing up, nothing
+  r.cut.draw(0, FRAME);
+  expect([r.overlay.hidden, r.shown.length]).toEqual([hidden + 1, shown]);
+  // A line said after it is its own: up for its whole time.
+  r.cut.say('rook', 'The cookhouse. Two meals a day.');
+  for (let t = 0; t < readFor('The cookhouse. Two meals a day.') - 2 * FRAME; t += FRAME) r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)!.live).toEqual({ who: 'Rook', text: 'The cookhouse. Two meals a day.' });
+  expect(r.overlay.hidden).toBe(hidden + 1);
+  // Beside a scene, the scene's own subtitle is not the story's to take down.
+  scene('welcome', { length: 4, lines: [{ t: 0, who: 'rook', text: 'Easy.' }] });
+  r.cut.play({ id: 'welcome' });
+  r.cut.startNext();
+  r.cut.advance(FRAME);
+  r.cut.say(null, 'Somewhere, a bell.');
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: { who: null, text: 'Somewhere, a bell.' } });
+  r.cut.unsay();
+  r.cut.draw(0, FRAME);
+  expect(r.shown.at(-1)).toMatchObject({ line: { who: 'Rook', text: 'Easy.' }, live: null, filming: true });
+});
+
 test('the overlay gets the frame as it is: the letterbox as eased, the speakers by name, the skip ring', () => {
   const r = rig();
   const s = scene('welcome', {
@@ -712,7 +810,7 @@ test('the overlay gets the frame as it is: the letterbox as eased, the speakers 
 });
 
 test("storyCage reads the cage's states from the scene's cues: shut, rising to the next cage cue, open", () => {
-  const s = scene('trailer', {
+  const s = scene('found', {
     length: 9,
     cues: [
       { t: 0, kind: 'prop', id: 'cage', state: 'shut' },
@@ -729,7 +827,7 @@ test("storyCage reads the cage's states from the scene's cues: shut, rising to t
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch / 2)!.hatch).toBeCloseTo(0.5, 9);
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch)).toEqual({ lift: 1, hatch: 1 });
   // A scene that starts with it open has it open from the first frame; one with no cage cue leaves the cage alone.
-  const open = scene('arrival', { cues: [{ t: 0, kind: 'prop', id: 'cage', state: 'open' }] });
+  const open = scene('welcome', { cues: [{ t: 0, kind: 'prop', id: 'cage', state: 'open' }] });
   expect(storyCage(open, 0)).toEqual({ lift: 1, hatch: 1 });
   expect(storyCage(scene('firstNight'), 1)).toBeNull();
   // A rise with no cage cue after it reaches the ground at the scene's end.
@@ -738,7 +836,7 @@ test("storyCage reads the cage's states from the scene's cues: shut, rising to t
 });
 
 test('storyCage: a rising cue with `over` keeps easing the lift through an open cue that comes before its end, and the hatch slides from the open cue', () => {
-  const s = scene('trailer', {
+  const s = scene('found', {
     length: 10,
     cues: [
       { t: 0, kind: 'prop', id: 'cage', state: 'shut' },
@@ -759,7 +857,7 @@ test('storyCage: a rising cue with `over` keeps easing the lift through an open 
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch / 2)!.hatch).toBeCloseTo(0.5, 9);
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch)!.hatch).toBe(1);
   // An `over` that ends before the open cue is just a finished rise: the open cue finds the car up.
-  const early = scene('trailer', {
+  const early = scene('found', {
     length: 10,
     cues: [
       { t: 2, kind: 'prop', id: 'cage', state: 'rising', over: 2 },
@@ -774,7 +872,7 @@ test('storyCage: a rising cue with `over` keeps easing the lift through an open 
 
 test("the shaft shows under the cage for its cue, its lamps riding with the cage and burning at the scene's lights, and goes after", () => {
   const r = rig();
-  scene('trailer', {
+  scene('found', {
     length: 6,
     cues: [
       { t: 0, kind: 'lights', level: 0.2, over: 0 },
@@ -791,7 +889,7 @@ test("the shaft shows under the cage for its cue, its lamps riding with the cage
   expect(shaft.visible).toBe(false); // hidden until a scene shows it
   const walls = shaft.getObjectByName('shaftWalls') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   const lamps = shaft.getObjectByName('shaftLamps')!;
-  r.cut.play({ id: 'trailer' });
+  r.cut.play({ id: 'found' });
   r.run(0.5);
   expect(shaft.visible).toBe(true);
   expect(shaft.position.toArray()).toEqual(r.cage.position.toArray()); // in the hatch's own frame, as the cage is
@@ -813,6 +911,62 @@ test("the shaft shows under the cage for its cue, its lamps riding with the cage
   expect(shaft.visible).toBe(false);
   r.cut.dispose();
   expect(r.kit.scene.getObjectByName('shaft')).toBeUndefined();
+});
+
+test("while a scene films the ears are at its eye, put there before the frame's sounds, and handed back however it ends (RN-1)", () => {
+  /** A scene filmed 40 m in front of the player, looking back at them, with a sound by the lens on its first frame. */
+  const far = (id: SceneId): Scene =>
+    scene(id, {
+      length: 2,
+      camera: [{ t: 0, eye: { ref: 'player', fwd: 40 }, look: { ref: 'player' } }],
+      cues: [{ t: 0, kind: 'sound', id: 'slab', at: { ref: 'player', fwd: 38 } }],
+    });
+  const r = rig();
+  far('gate1');
+  const order: string[] = [];
+  r.audio.filmFrom.mockImplementation((eye: unknown) => void order.push(eye ? 'eye' : 'player'));
+  r.audio.story.mockImplementation(() => void order.push('sound'));
+  r.cut.play({ id: 'gate1' });
+  expect(r.audio.filmFrom).not.toHaveBeenCalled(); // waiting its turn: the ears are the player's
+  r.frame();
+  expect(order).toEqual(['eye', 'sound']);
+  const eye = r.audio.filmFrom.mock.calls[0][0] as { x: number; z: number; yaw: number };
+  expect(eye.x).toBeCloseTo(SPAWN.x + Math.sin(0.3) * 40, 6);
+  expect(eye.z).toBeCloseTo(SPAWN.z - Math.cos(0.3) * 40, 6);
+  expect(Math.cos(eye.yaw - (0.3 + Math.PI))).toBeCloseTo(1, 6); // facing the way the lens looks: back at the player
+  r.frame();
+  expect(order).toEqual(['eye', 'sound', 'eye']); // every frame it films, as the camera moves
+  r.run(2);
+  expect(r.cut.filming()).toBe(false);
+  expect(order.at(-1)).toBe('player'); // watched to its end
+  expect(order.filter((o) => o === 'player')).toHaveLength(1);
+  r.run(0.5);
+  expect(order.filter((o) => o === 'player')).toHaveLength(1); // and nothing more is told with no scene playing
+
+  const skipped = rig();
+  far('gate2');
+  skipped.cut.play({ id: 'gate2' });
+  skipped.frame();
+  skipped.held.skip = true;
+  skipped.run(CONFIG.SCENES.skipHold + 0.1);
+  expect(skipped.cut.filming()).toBe(false);
+  expect(skipped.audio.filmFrom).toHaveBeenLastCalledWith(null);
+
+  const away = rig(); // the run put away mid-scene: the engine outlives it
+  far('gate3');
+  away.cut.play({ id: 'gate3' });
+  away.frame();
+  expect(away.audio.filmFrom).not.toHaveBeenLastCalledWith(null);
+  away.cut.dispose();
+  expect(away.audio.filmFrom).toHaveBeenLastCalledWith(null);
+
+  const lost = rig(); // it cannot be placed: ended at once, and the ears are the player's
+  scene('gate4', { camera: [{ t: 0, eye: { ref: 'site' }, look: { ref: 'player' } }] });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  lost.cut.play({ id: 'gate4' });
+  lost.frame();
+  expect(lost.cut.filming()).toBe(false);
+  expect(lost.audio.filmFrom.mock.calls).toEqual([[null]]);
 });
 
 test("the other props go to the story's view while a scene plays, and leave with it", () => {

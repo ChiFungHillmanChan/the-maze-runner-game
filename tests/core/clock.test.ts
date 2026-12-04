@@ -9,20 +9,20 @@ const label = (e: ClockEvent) =>
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
-test('the spec\'s clock: a 10-minute day, 1-minute dusk, 2:30 night and 15 s dawn; waves at t 0, 75 and 135', () => {
+test('the spec\'s clock: a 10-minute day, 1-minute dusk, 2:30 night and 15 s dawn; waves at t 0, 56 and 113 (21:00, 00:00, 03:00)', () => {
   expect([CONFIG.DAY, CONFIG.DUSK, CONFIG.NIGHT, CONFIG.DAWN, CONFIG.GATE_CLOSE]).toEqual([600, 60, 150, 15, 15]);
-  expect(CONFIG.WAVE_TIMES).toEqual([0, 75, 135]);
+  expect(CONFIG.WAVE_TIMES).toEqual([0, 56, 113]);
   expect(CONFIG.SHIFT_DURATION).toBe(10);
   expect(CONFIG.NIGHTS).toEqual({ zonesMin: 2, zonesMax: 3, riseAt: 11, sleepAfter: 14 });
 });
 
-test('a night: the big wave at t 0, settling waves at 75 and 135', () => {
+test('a night: the big wave at t 0, settling waves at 56 and 113', () => {
   const c = new GameClock(VP, { day: 1, phase: 'dusk', t: 59 });
   expect(c.advance(1).map(label)).toEqual(['phase:night:1', 'wave:1']); // the big shift opens the night
-  expect(c.advance(74).map(label)).toEqual([]);
+  expect(c.advance(55).map(label)).toEqual([]);
   expect(c.advance(1).map(label)).toEqual(['wave:2']);
-  expect(c.t).toBe(75);
-  expect(c.advance(60).map(label)).toEqual(['wave:3']);
+  expect(c.t).toBe(56);
+  expect(c.advance(57).map(label)).toEqual(['wave:3']);
   // No week: the gates close at dusk of day 30 as on day 1.
   const late = new GameClock(VP, { day: 30, phase: 'dusk', t: 0 });
   expect(late.advance(CONFIG.DUSK).map(label)).toEqual(['gatesClosing', 'phase:night:30', 'wave:1']);
@@ -42,15 +42,15 @@ test('vault events only on its nights', () => {
   expect(ev.some(l => l.endsWith(':1') && l.startsWith('vault'))).toBe(false);
 });
 
-test('vault events land at night t = 75, 120 and 138, in time order with the waves', () => {
+test('vault events land at night t = 56, 98 and 116, in time order with the waves', () => {
   const c = new GameClock(VP, { day: 6, phase: 'dusk', t: 60 });
   expect(c.advance(150).map(label)).toEqual([
     'phase:night:6', 'wave:1', 'wave:2', 'vaultOpen:0', 'vaultOpen:1', 'vaultWarn:0', 'vaultWarn:1', 'wave:3',
     'vaultClosed:0', 'vaultClosed:1', 'phase:dawn:6', 'gatesOpening']);
   // vault 1 alone on night 3, with its own times
-  const d = new GameClock(VP, { day: 3, phase: 'night', t: 74 });
+  const d = new GameClock(VP, { day: 3, phase: 'night', t: 55 });
   expect(d.advance(1).map(label)).toEqual(['wave:2', 'vaultOpen:1']);
-  expect(d.advance(44.9).map(label)).toEqual([]);
+  expect(d.advance(41.9).map(label)).toEqual([]);
   expect(d.advance(0.1).map(label)).toEqual(['vaultWarn:1']);
 });
 
@@ -65,7 +65,7 @@ test('an event fires when the advance reaches it exactly (t_before < T <= t_afte
   expect(c.advance(CONFIG.DAY).map(label)).toEqual(['phase:dusk:1']);
   expect(c.timePoint()).toEqual({ day: 1, phase: 'dusk', t: 0 });
   const n = new GameClock(VP, { day: 1, phase: 'night', t: 0 });
-  expect(n.advance(75).map(label)).toEqual(['wave:2']);
+  expect(n.advance(56).map(label)).toEqual(['wave:2']);
   expect(n.advance(0).map(label)).toEqual([]);
   expect(n.advance(0.001).map(label)).toEqual([]);
 });

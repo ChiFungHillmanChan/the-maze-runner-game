@@ -2,11 +2,14 @@ import { CONFIG } from '../../config';
 import { mission } from '../../story/ids';
 import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
-// Pell, the chartmaker (spec §6.2): precise and anxious. She keeps the runners' map in the Chart House and hands it,
-// with its schedule, to a newcomer only once they are a runner (§8). The common set, plus her word, in Act 1, that the
+// Pell, the chartmaker (spec §6.2): precise and anxious. She keeps the wayfinders' map in the Chart House and hands it,
+// with its schedule, to a newcomer only once they are a wayfinder (§8). The common set, plus her word, in Act 1, that the
 // map waits. Her story starts with the chart she draws again from a clean sheet every evening. Then the story's own: her
-// greeting by name, the board she shows a runner after the first run (a reply that sends the `board` signal; the forecast
+// greeting by name, the board she shows a wayfinder after the first run (a reply that sends the `board` signal; the forecast
 // is Phase 3's grant, so she has no reply of her own for it), how she speaks of the rescue, and the rest of her story.
+//
+// In the beta (beta spec §7.8) she walks the corridors herself and draws the chart every morning; nobody brings her turns
+// now. The ones who used to are a gap she cannot name: a neat hand in the chart's corners that is not hers.
 
 const met: Effect[] = [{ flag: 'met.pell' }, { trust: 'intro' }];
 const introReplies: Reply[] = [
@@ -31,10 +34,10 @@ const boardReplies: Reply[] = [
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'Why start the chart again when nothing has changed?', when: { notFlag: 'story.pell.1' }, next: 'cleanSheet' };
 /**
- * Her last step, the sheet handed over: at her close level, once the rescue is over and from her forecast's day
- * (MAP.pellDay), since her forecast never comes before both (people/runner pellForecastDue).
+ * Her last step, the sheet handed over: at her close level, from the morning after the rescue ended, since her
+ * forecast never comes before that (people/runner pellForecastDue).
  */
-const handWhen: Cond = { trust: [3, 3], allFlags: ['story.pell.3', mission('rescue')], days: [CONFIG.MAP.pellDay, Infinity] };
+const handWhen: Cond = { trust: [3, 3], allFlags: ['story.pell.3', mission('rescue')], since: { flag: mission('rescue'), days: 1 } };
 
 export const PELL: Script = {
   npc: 'pell',
@@ -50,10 +53,11 @@ export const PELL: Script = {
     { when: { ...handWhen, rescue: ['home'], noFlags: ['story.pell.4', 'rescue.alone'] }, node: 'handOfferHome', everyday: true },
     { when: { ...handWhen, notFlag: 'story.pell.4' }, node: 'handOffer', everyday: true },
     // The board, by day, once you have been out and back: the first time, then how the rescue ended (Act 2), then the later
-    // acts, and otherwise the plain offer. Each leads on to her ordinary talk.
+    // acts, and otherwise the plain offer. Each leads on to her ordinary talk. Ivo's map tube is out in the maze only until
+    // it is handed to her (the mission `maptube`): after that she holds it, and gives the plain offer.
     { when: { flag: 'm.firstrun', within: { flag: 'm.firstrun', days: 1 }, phase: ['day'] }, node: 'boardFirst', everyday: true },
     { when: { flag: 'm.firstrun', act: [2], rescue: ['home'], phase: ['day'] }, node: 'boardHome', everyday: true },
-    { when: { flag: 'm.firstrun', act: [2], rescue: ['lost', 'left'], phase: ['day'] }, node: 'boardGone', everyday: true },
+    { when: { flag: 'm.firstrun', act: [2], rescue: ['lost', 'left'], phase: ['day'], notFlag: mission('maptube') }, node: 'boardGone', everyday: true },
     { when: { flag: 'm.firstrun', act: [3, 4], phase: ['day'] }, node: 'boardLate', everyday: true },
     { when: { flag: 'm.firstrun', phase: ['day'] }, node: 'board', everyday: true },
     // A runner at the close level is not told to bring her everything "when" they are one.
@@ -68,31 +72,36 @@ export const PELL: Script = {
     intro: {
       lines: [
         "Oh. You're the new one. Sorry, I wasn't expecting anyone. I'm Pell. I keep the chart.",
-        "The runners tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
+        "I walk the corridors and put down what I see, so nobody gets lost. That's all. It isn't very interesting.",
       ],
       replies: introReplies,
     },
     lateIntro: {
       lines: [
         "Oh. Hello. Sorry, I've been meaning to come and say so for days, and then there's always the chart. I'm Pell. I keep it.",
-        "The runners tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
+        "I walk the corridors and put down what I see, so nobody gets lost. That's all. It isn't very interesting.",
       ],
       replies: introReplies,
     },
-    // Asked for the chart at the intro, by anyone: a newcomer is not a runner yet, and a runner met late is one already, so
-    // she says only who sees it, and a runner back from a first run can be shown the board.
+    // Asked for the chart at the intro, by anyone: she does not say no, only that it is never finished (the node keeps its
+    // old id); a runner back from a first run (the 20-person line's) can be shown the board.
     notYet: {
-      lines: ["Only the runners see it. It isn't me being difficult, it's just how it's done. If you run, come and find me by day."],
+      lines: ["It isn't finished. It's never finished, really. Every morning the walls have moved, and I start again."],
       replies: [
         { text: 'All right. I understand.', next: 'end' },
-        { text: "Who decides who's a runner?", next: 'mara' },
+        { text: 'Does anyone help you with it?', next: 'mara' },
         askBoard,
       ],
     },
+    // Who else drew on the chart (the node keeps its old id): a hand she cannot name, a gap where the cut used to bring
+    // her turns (beta §7.6, §8.5: never a name).
     mara: {
-      lines: ["Mara. Not me. Please don't tell her I sent you. She'll think I'm complaining, and I'm not. I'm really not."],
+      lines: [
+        "Nobody now. Some corners are drawn in a hand that isn't mine, small and neat. I don't know whose.",
+        "I've stopped asking. Nobody knows, and they look at me as though I'm the one who's forgotten.",
+      ],
       replies: [
-        { text: "I won't tell her.", next: 'end' },
+        { text: 'Maybe it was you, on a tired day.', next: 'end' },
         { text: 'You worry a lot, Pell.', next: 'end' },
       ],
     },
@@ -138,10 +147,10 @@ export const PELL: Script = {
       ],
     },
     close: {
-      lines: ["When you're a runner, bring me everything. Every turn. Even the ones you think don't matter. Those most of all."],
+      lines: ["When you're out there, bring me everything. Every turn. Even the ones you think don't matter. Those most of all."],
       replies: [
         { text: 'Every turn. I promise.', next: 'end' },
-        { text: "Don't you trust the others?", next: 'others' },
+        { text: "Don't you trust your own walks?", next: 'others' },
         story,
         meal,
       ],
@@ -175,7 +184,7 @@ export const PELL: Script = {
       ],
     },
     others: {
-      lines: ["I trust them. I check them anyway. I'll check yours too, so please don't take it personally."],
+      lines: ["I trust my feet. I check them anyway. I'll check yours too, so please don't take it personally."],
       replies: [
         { text: 'I never would.', next: 'end' },
         { text: 'Check all you like.', next: 'end' },
@@ -210,7 +219,7 @@ export const PELL: Script = {
       replies: boardReplies,
     },
     boardGone: {
-      lines: ["I drew Ivo's last turn where you said it was, and left it in pencil. I couldn't rub it out. The board is current."],
+      lines: ["All Ivo's marks are in his map tube, and his map tube is out in the maze. The board is current, as far as mine goes."],
       replies: boardReplies,
     },
     boardLate: {
@@ -221,7 +230,7 @@ export const PELL: Script = {
       lines: ["Every turn you bring me goes on the chart. Even the ones you think don't matter. Those most of all. I don't have to ask now."],
       replies: [
         { text: 'Every turn.', next: 'end' },
-        { text: "Don't you trust the others?", next: 'others' },
+        { text: "Don't you trust your own walks?", next: 'others' },
         story,
         meal,
       ],
@@ -274,7 +283,7 @@ export const PELL: Script = {
     },
     handover: {
       lines: [
-        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a runner the sheet. I read it out and watch their faces.",
+        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a wayfinder the sheet. I read it out and watch their faces.",
         "That's no way to trust someone. So, here: the sheet itself, as soon as it's drawn. If it's wrong, it's my fault. I want you to know that I know that.",
       ],
       replies: [
@@ -293,7 +302,7 @@ export const PELL: Script = {
     // The board has read that far ahead since Ivo came home with you: her sheet checks it.
     handoverHome: {
       lines: [
-        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a runner the sheet. I read it out and watch their faces.",
+        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a wayfinder the sheet. I read it out and watch their faces.",
         "Your board already reads that far ahead, since Ivo came home. I check it against my sheet every evening, and so far they agree.",
         "So here: my sheet, to hold beside it. If the two ever disagree, believe the walls, and tell me. I want you to know that I'd want to know.",
       ],
@@ -320,12 +329,12 @@ export const PELL: Script = {
     // timed (ruling P2-R11), so it is never the day she is met and every day band below still gets its turn. Held for
     // all of Act 1 it would stand ahead of the bands for good.
     {
-      text: "You keep looking at the chart when you think I'm not watching. The map waits until you're a runner. I'm sorry. It has to.",
+      text: "You keep looking at the chart when you think I'm not watching. It isn't finished. I'm sorry. It never is.",
       // Until the test is passed: a runner has the map, whatever act the story has reached.
       when: { act: [1], since: { flag: 'met.pell', days: 2 }, within: { flag: 'met.pell', days: 3 }, notFlag: 'm.test' },
     },
     { text: "Sorry. I'm not ignoring you. I'm just keeping count of something.", when: { days: [1, 3] } },
-    { text: 'If you see the runners come in, could you tell me which gate each one used? It helps.', when: { days: [1, 3] } },
+    { text: 'If you go out through a gate, could you tell me which one, and what had moved? It helps.', when: { days: [1, 3] } },
     { text: 'I counted the bowls at supper. Everyone ate. I count that too.', when: { days: [4, 8] } },
     { text: "You've been here long enough that I've stopped saying sorry every time. Nearly.", when: { days: [4, 8] } },
     { text: 'Some nights the chart and the walls agree perfectly. Those are good nights.', when: { days: [9, Infinity] } },

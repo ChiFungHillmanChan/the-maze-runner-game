@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED, mountSettings } from '../../src/dev/uiGalleryFixtures';
+import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_DEV_LINE, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED, mountSettings } from '../../src/dev/uiGalleryFixtures';
 import type { Settings } from '../../src/core/save';
 import { slotLabel } from '../../src/ui/menus';
+import { deletedNow as scrubNow } from '../../src/ui/scrub';
+import { BOARD_LINES } from '../../src/story/script/s18';
 
 // The UI gallery's screens (src/dev/uiGalleryFixtures.ts) mount their real classes without throwing, and never touch
 // the browser's storage. This project has no DOM library, so the screens mount into a small DOM of the test's own below:
@@ -416,14 +418,112 @@ test('every gallery screen id is unique and mounts without throwing', () => {
 
 test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
   expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
-    'title', 'title-first', 'title-armed', 'title-load', 'report', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'end-won',
-    'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
+    'title', 'title-first', 'title-armed', 'title-load', 'report', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'ending-card',
+    'card-up', 'card-down', 'card-out', 'card-stay', 'card-dev', 'credits', // beta stage 13
+    'title-v1', 'title-reinstalled', 'title-grass', 'title-empty', 'title-folder', 'title-book',
+    'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide', 'hud-clock',
     'dialogue', 'cutscene',
-    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
-    'page', 'board', 'duty-board', 'exit', 'fade-caught', 'rotate',
+    'dev-caption', 'dev-opening', 'patch-slip',
+    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-log', 'journal-endings',
+    'book-map', 'book-ending', 'book-names', 'book-games', 'book-secret', 'keepsake-closeup', // beta stage 13
+    'pen',
+    'page', 'board', 'board-today', 'board-notes', 'board-roster', 'board-cut', 'board-message', 'board-question', 'exit', 'husk-plates', 'call-ring',
+    'tool-lowered', 'tool-raised', 'box-keypad', 'board-deleted',
+    'hud-axe', 'cut-plate', 'terminal', 'terminal-page7', 'console', // beta stage 07
+    'endfx-crash', 'endfx-camera', 'endfx-monitor', 'endfx-slip', 'endfx-bar', 'endfx-credits', 'endfx-white', // beta stage 11
+    'fade-caught', 'rotate',
+    'end-cutbar', 'end-release', 'end-title', 'end-strike', 'end-folder', 'end-uninstall', 'end-roster', 'editor-night', 'night-talk', // beta stage 12
+    'day-sleep', // beta 15d
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);
+});
+
+test('beta stage 07: the terminal refuses one of the ten, prints page 7 for a new name; the console offers Take over', () => {
+  const at = (id: string) => mount(GALLERY_SCREENS.find((x) => x.id === id)!, false);
+  expect(at('terminal').querySelector('.dev-out')?.textContent).toBe('Name already in use.');
+  const printed = at('terminal-page7');
+  expect(printed.querySelector('.dev-page7')?.hidden).toBe(false);
+  expect(printed.querySelector('.dev-page7-foot')?.textContent).toBe('(not mine)');
+  const con = at('console');
+  expect(con.querySelector('.dev-take')?.textContent).toBe('[ TAKE OVER ]');
+  expect(at('cut-plate').querySelector('.cut-plate-name')?.textContent).toBe('NPC_04');
+  expect(at('hud-axe').textContent).toContain("Bram's axe");
+});
+
+test('beta stage 13: a card per group, the credits, the book\'s pages, the close-up and the title\'s marks, each in both modes', () => {
+  const ids = ['card-up', 'card-down', 'card-out', 'card-stay', 'card-dev', 'credits', 'title-v1', 'title-reinstalled', 'title-grass', 'title-empty',
+    'title-folder', 'title-book', 'book-map', 'book-ending', 'book-names', 'book-games', 'book-secret', 'keepsake-closeup'];
+  for (const id of ids) expect(GALLERY_SCREENS.find((x) => x.id === id)?.touchToo, id).toBe(true);
+  const at = (id: string, touch = false) => mount(GALLERY_SCREENS.find((x) => x.id === id)!, touch);
+  for (const [id, g] of [['card-up', 'up'], ['card-down', 'down'], ['card-out', 'out'], ['card-stay', 'stay'], ['card-dev', 'dev']]) {
+    expect(at(id).querySelector('.ending-card-box')?.className, id).toContain(`book-g-${g}`);
+    expect(at(id).querySelector('.ending-card-shelf')?.hidden, id).toBe(false);
+  }
+  const roll = at('credits');
+  expect(roll.querySelector('.credits-roll')?.hidden).toBe(false);
+  expect(roll.querySelector('.ending-card-box')?.hidden).toBe(true);
+  expect(roll.querySelector('.credits-title')?.textContent).toBe('Test #4');
+  expect(roll.querySelectorAll('.credits-row.deleted')).toHaveLength(1);
+  expect(roll.querySelectorAll('.credits-name').map((e) => e.textContent).slice(-2)).toEqual(['the dev', LONG_NAME]);
+  expect(at('title-v1').querySelector('.title-sticker')?.hidden).toBe(false);
+  expect(at('title-v1').querySelector('.title-test')?.textContent).toBe('Test #004');
+  expect(at('title-reinstalled').querySelector('.title-reinstalled')?.hidden).toBe(false);
+  expect(at('title-grass').querySelector('.title-grass')?.hidden).toBe(false);
+  expect(at('title-folder').querySelector('.title-folder')?.hidden).toBe(false);
+  expect(at('title-empty').querySelectorAll('.title-tile')[1]?.hidden).toBe(true);
+  expect(at('title-book').querySelector('.endings-book')?.innerHTML).toContain('Endings found 9 / 20');
+  expect(at('title-book', true).querySelector('.endings-book')?.innerHTML).toContain('Swipe or tap');
+  const pane = (id: string) => at(id).querySelector('.journal-endings')?.innerHTML ?? '';
+  expect(pane('book-map')).toContain('book-link hint');
+  expect(pane('book-ending')).toContain('data-page="ending:crash"');
+  expect(pane('book-names')).toContain('book-plate deleted');
+  expect(pane('book-names')).toContain('Juno');
+  expect(pane('book-games')).toContain('MAZE!!');
+  expect(pane('book-secret')).toContain('A Week Late');
+  const up = at('keepsake-closeup');
+  expect(up.querySelector('.keepsake-closeup')?.hidden).toBe(false);
+  expect(up.querySelector('.keepsake-closeup-hint')?.textContent?.length).toBeGreaterThan(20);
+  expect(up.querySelector('.game-ui')?.className).toContain('keepsake-up');
+});
+
+test("beta stage 12: the special screens, the editor and night 7's talk say the script's words", () => {
+  const at = (id: string) => mount(GALLERY_SCREENS.find((x) => x.id === id)!, false);
+  expect(at('end-cutbar').querySelector('.es-cutbar .cut-bar-label')?.textContent).toBe('Emptying _cut/ (11 items)');
+  expect(at('end-release').querySelector('.es-slip-line')?.textContent).toBe('EMPTIED  _cut/ (11 items)');
+  expect(at('end-strike').querySelector('.es-error-line')?.textContent).toBe('ERROR  All characters unresponsive.');
+  expect(at('end-folder').querySelector('.es-folder-modified')?.textContent).toBe('Last modified: 3 days ago');
+  expect(at('end-uninstall').querySelector('.es-window-pct')?.textContent).toBe('9%');
+  expect(at('end-roster').querySelectorAll('.es-roster-slot').length).toBe(10);
+  const ed = at('editor-night');
+  expect(ed.querySelector('.dev-screen-head')?.textContent).toBe('Editor · sealed zone');
+  expect(ed.querySelectorAll('.editor-cell').length).toBe(63);
+  expect(ed.querySelectorAll('.ed-door').length).toBe(1);
+  expect(ed.querySelectorAll('.ed-rough').length).toBe(6); // the five walls and the door
+  const talk = at('night-talk');
+  expect(talk.querySelectorAll('.night-talk-reply').map((b) => b.textContent)).toEqual(['They waited for you.', "You could've told me.", 'Juno was still waiting.']);
+  // Beta 15b: on the board's paper, the dev's line in their pen, the replies the board's buttons.
+  expect(talk.querySelector('.night-talk-box .night-talk-card .night-talk-dev')).not.toBeNull();
+  expect(talk.querySelector('.night-talk-reply')?.className).toBe('duty-button night-talk-reply');
+  expect(talk.querySelector('.dev-screen-box')).toBeNull();
+});
+
+test("beta stage 11: the endings' screens show what their scene puts up, over the filming overlay", () => {
+  const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((x) => x.id === id)!, false);
+  const up = (root: FakeElement, cls: string): boolean => root.querySelector('.endfx')?.hidden === false && root.querySelector(`.${cls}`)?.hidden === false;
+  const crash = at('endfx-crash');
+  expect(up(crash, 'endfx-crash')).toBe(true);
+  expect(crash.querySelector('.endfx-crash-text')?.textContent).toBe('Level_01 is not responding.');
+  expect(crash.querySelector('.cutscene')?.classList.contains('filming')).toBe(true);
+  const camera = at('endfx-camera');
+  expect(up(camera, 'endfx-camera')).toBe(true);
+  expect(camera.querySelector('.dev-caption-text')?.textContent).toBe('Three years making this. First time I think it looks good.');
+  expect(up(at('endfx-monitor'), 'endfx-monitor')).toBe(true);
+  expect(at('endfx-slip').querySelector('.endfx-slip')?.textContent).toBe('REMOVED  Protagonist.\nADDED    Protagonist (v0.2 restored).');
+  const bar = at('endfx-bar');
+  expect([bar.querySelector('.endfx-bar .cut-bar-label')?.textContent, bar.querySelector('.endfx-bar .cut-bar-fill')?.style.width]).toEqual(['Emptying _cut/ (11 items)', '50%']);
+  expect(at('endfx-credits').querySelectorAll('.endfx-credit.shown').map((c) => c.textContent)).toEqual(['MAZE!!', 'Made by mzkid99', 'Thanks for playing!', '(c) 2009']);
+  expect(at('endfx-white').querySelector('.endfx-white')?.style.opacity).toBe('1');
 });
 
 test('the gallery touches no save slot', () => {
@@ -457,6 +557,16 @@ test('the screens show the long strings where they belong', () => {
   expect(text('settings-game')).toContain('Third person');
   expect(text('settings-sound')).toContain('Music volume');
   expect(text('hud-day')).toContain(TOASTS_JOINED);
+  // The dev's layer (beta stage 03): the longest line in the caption, the opening's line, the slip, the clock, the Log tab.
+  expect(text('dev-caption')).toContain(LONG_DEV_LINE);
+  expect(LONG_DEV_LINE.length).toBeGreaterThan(60); // two rows in the caption
+  expect(text('dev-opening')).toContain('Test #004 started.');
+  expect(text('patch-slip')).toContain('Patch 0.3.1');
+  expect(text('hud-clock')).toContain('DAY 3 · 20:41');
+  expect(text('hud-clock')).toContain('next build 21:00 · ');
+  const logPane = mount(GALLERY_SCREENS.find((x) => x.id === 'journal-log')!, false).querySelector('.journal-log')!.innerHTML;
+  expect(logPane).toContain('…OK. Bot, get up.');
+  expect(logPane).toContain('<h3 class="log-day">Day 2</h3>');
   expect(text('dialogue')).toContain(LONG_NAME);
   expect(text('title-load')).toContain("Slot 3 · Can't be read");
   expect(text('title-armed')).toContain('Tap again to overwrite');
@@ -509,4 +619,77 @@ test("the Game pane's Third person box is there and ticked for the default view"
   third.checked = true;
   third.fire(new FakeEvent('change'));
   expect(heard.at(-1)?.view).toBe('third');
+});
+
+test('the duty board screens (beta stage 04): each tag, the cut confirm up, and the question with a choice selected', () => {
+  const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
+  expect(at('board-today').querySelector('.duty-tab.on')?.textContent).toBe('Today');
+  expect(at('board-today').querySelectorAll('.duty-todo').length).toBe(3);
+  expect(at('board-notes').querySelectorAll('.duty-slip').length).toBe(4); // and day 1's old slip at the foot (beta 15a)
+  expect(at('board-roster').querySelector('.duty-reserves')?.textContent).toBe('WaitingJuno');
+  expect(at('board-cut').querySelector('.duty-confirm-text')?.textContent).toBe('Cut Pell? They go to _cut/.');
+  expect(at('board-message').querySelectorAll('.duty-reply').length).toBe(2);
+  const q = at('board-question');
+  expect(q.querySelector('.duty-q-choice.on')?.textContent).toBe('I want to help you finish it.');
+  expect(q.querySelector('.duty-q-reason')?.textContent).toBe("Kit got cut on day 3. The roster can't take everyone back.");
+});
+
+test('the delete tool screens (beta stage 10): lowered and raised, the keypad half keyed, a deleted name blanked, the MICO scrap', () => {
+  const at = (id: string, touch = false): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, touch);
+  const low = at('tool-lowered');
+  expect(low.querySelector('.tool-hud')?.classList.contains('raised')).toBe(false);
+  expect(low.querySelector('.tool-shots')?.textContent).toBe('shots 20');
+  expect(low.querySelector('.tool-hint')?.textContent).toBe('X · raise');
+  const up = at('tool-raised');
+  expect(up.querySelector('.tool-hud')?.classList.contains('raised')).toBe(true);
+  expect([up.querySelector('.tool-aim')?.textContent, up.querySelector('.tool-hint')?.textContent]).toEqual(['Kit', 'Click to delete · X · lower']);
+  const upTouch = at('tool-raised', true);
+  expect([upTouch.querySelector('.tool-toggle')?.textContent, upTouch.querySelector('.tool-fire')?.textContent]).toEqual(['Lower', 'Delete']);
+  expect(upTouch.querySelector('.tool-hint')?.hidden).toBe(true);
+  const pad = at('box-keypad');
+  expect(pad.querySelectorAll('.box-keypad-cell').map((c) => c.textContent)).toEqual(['L', 'I', '', '']);
+  const board = at('board-deleted');
+  const lines = board.querySelectorAll('.duty-slip').map((s) => s.textContent).join(' ');
+  expect(lines).toContain('REMOVED  □□□□. (deleted)');
+  expect(lines).not.toContain('Mara');
+  expect(at('board-today').querySelector('.duty-scrap')?.textContent).toBe(BOARD_LINES.box);
+  // The blanking is the board's alone: the next screen shows every name.
+  expect(scrubNow()).toEqual([]);
+});
+
+test('beta 15b: the run screens show the beta HUD: the dev\'s clock, no old mission on the card, no old pin, no banned word', () => {
+  for (const id of ['hud-day', 'hud-night-hide', 'dev-caption', 'patch-slip', 'husk-plates', 'call-ring', 'cut-plate', 'tool-raised', 'journal-map', 'board-today']) {
+    const root = mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
+    const head = root.querySelector('.hud-day-text')?.textContent ?? '';
+    expect(head, id).toMatch(/^DAY [1-7] · \d\d:\d\d$/);
+    expect(root.querySelector('.hud-build-bar')?.hidden, id).toBe(false);
+    const text = root.textContent;
+    for (const old of ['Late from the maze', 'Earn your place', 'Settle in', 'Dusk in', 'Gates close in', 'Dawn in', 'The cage']) expect(text, `${id}: ${old}`).not.toContain(old);
+    expect(root.querySelector('.hud-pin')?.hidden ?? true, id).toBe(true);
+  }
+  // By day the card is the day's TODO under the board's head.
+  const day = mount(GALLERY_SCREENS.find((s) => s.id === 'hud-day')!, false);
+  expect(day.querySelector('.hud-objective-text')?.textContent).toBe('TODO · day 6');
+  // The board's HUD and its header are the same day.
+  const board = mount(GALLERY_SCREENS.find((s) => s.id === 'board-today')!, false);
+  const boardDay = /DAY (\d)/.exec(board.querySelector('.hud-day-text')!.textContent)![1];
+  expect(board.querySelector('.mission-board-heading')?.textContent).toMatch(new RegExp(`^Day ${boardDay} `, 'i'));
+});
+
+test("beta 15b: the endings' special screens are shown as the game shows them, in the run's box under a filming scene (its bars where the scene has them)", () => {
+  const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
+  // Release's slip (0.6–7.5 s) and its title (from 9 s) are never up together: a screen each.
+  expect(at('end-release').querySelector('.es-title')).toBeNull();
+  expect(at('end-title').querySelector('.es-title-logo')).not.toBeNull();
+  expect(at('end-title').querySelector('.es-slip')).toBeNull();
+  for (const [id, bars] of [['end-release', true], ['end-title', true], ['end-strike', true], ['end-folder', true], ['end-roster', true], ['end-uninstall', false]] as const) {
+    const root = at(id);
+    const box = root.querySelector('.game-ui');
+    expect(box, id).not.toBeNull();
+    expect(box!.querySelector('.cutscene')?.classList.contains('filming'), id).toBe(true);
+    expect(box!.querySelector('.ending-screens'), id).not.toBeNull();
+    expect(box!.style.getPropertyValue('--cutscene-bar') !== '0px', `${id} bars`).toBe(bars);
+  }
+  // The in-run bar (the last nights' `_cut/` bar) is not a scene's: no overlay.
+  expect(at('end-cutbar').querySelector('.cutscene')).toBeNull();
 });

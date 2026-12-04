@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { SPAWN } from '../core/baseLayout';
+import { ROOM_WAKE } from '../core/baseLayout';
 import { CELL_COUNT, worldToCell } from '../core/grid';
 import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
@@ -10,17 +10,24 @@ import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { copyRunner, newRunner, type RunnerSave } from '../people/runner';
-import type { Ending } from '../story/beat';
+import type { ReachedEnding } from '../story/book';
+import { endingDef, endingTitle } from '../story/endings';
+import type { BookId } from '../story/ids';
+import { CAUGHT_LINES } from '../story/script/s6';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
 import { copyStory, newStory, type StorySave } from '../story/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
+import type { CreditsView } from '../story/credits';
 
 // A run's turning points: dawns, catches, sleep, the end. runFlow decides what each one does and Game carries the
 // actions out in order (rulings R4, R20). Nothing here touches the clock, the scene, the DOM or storage.
 
-/** The caption on the fade after a catch: death, and the run reloads its last save (spec §9). */
-export const DEATH_CAPTION = 'The maze took you.';
+/**
+ * The caption on the fade after a catch: a rollback to this morning (beta spec §7.1). The script's first line of the
+ * Humanity-0 pool (S6.3 b); stage 02 picks from the pool by Humanity.
+ */
+export const DEATH_CAPTION = CAUGHT_LINES.b[0];
 
 /** The toast when storage refuses a save (M5): a private window, blocked storage or a full quota. */
 export const SAVE_REFUSED = "Couldn't save to this browser. Use Export save in the pause menu to keep your run.";
@@ -54,11 +61,23 @@ export interface DeathReload {
   saveWarned: boolean;
   /** Whether storage refused the death's own save (deathSave's `stored` false, R18). */
   deathRefused: boolean;
+  /** The ending the reload comes after, and whether it was the first time (its caption on the fade, its card). */
+  ending: ReachedEnding | null;
+  /** The special credits (beta stage 13, story/runCredits): after a Reinstall ending, rolled before its card. */
+  credits?: CreditsView;
 }
 
-/** The reload a death hands on (main's onDeath), from whether storage took the death's save (deathSave's `stored`). */
-export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolean): DeathReload {
-  return { marks, saveWarned, deathRefused: !stored };
+/**
+ * The reload a death hands on (main's onDeath), from whether storage took the death's save (deathSave's `stored`); after
+ * a Reinstall ending, its special credits (main's onRestart).
+ */
+export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolean, ending: ReachedEnding | null, credits: CreditsView | null = null): DeathReload {
+  return { marks, saveWarned, deathRefused: !stored, ending, ...(credits ? { credits } : {}) };
+}
+
+/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION. */
+export function reloadCaption(reload: DeathReload | null | undefined): string {
+  return reload?.ending ? endingTitle(reload.ending.id) : DEATH_CAPTION;
 }
 
 /**
@@ -80,8 +99,8 @@ export type FlowEvent =
   | { kind: 'caught'; night: number }
   /** The fade after lying down on the bedroll on night `night` is black. */
   | { kind: 'sleep'; night: number }
-  /** The exit door has sunk, or the story's end has played (with its roll call, `ending`, P4-PF8). */
-  | { kind: 'win'; ending?: Ending };
+  /** The fade after the story reached ending `id` (its `ending` cue, Game.reachEnding) is black. */
+  | { kind: 'story'; id: BookId };
 
 export interface FlowState {
   status: RunState['status'];
@@ -113,10 +132,20 @@ export type FlowAction =
   /** Autosave, resuming at the dawn of `cycle`. */
   | { kind: 'save'; cycle: number }
   | { kind: 'clearSave' }
-  /** The end screen; `ending` is the story's roll call, when the story ended the run. */
-  | { kind: 'end'; won: boolean; ending?: Ending };
+  /** Ending `id` is reached: the book records it and the card shows it (spec 10.1). */
+  | { kind: 'ending'; id: BookId }
+  /**
+   * Back to day 1 (beta spec §12): the session starts the run again on day 1 at 12:00, same seed, with what day 1
+   * carries (game/carry DAY1_CARRY). Nothing follows it.
+   */
+  | { kind: 'day1' }
+  /**
+   * Reinstall (beta spec §12): the session starts a new test on a new seed, with nothing of the run (game/carry
+   * reinstallSave); only what the browser keeps stays (the endings book, core/keep). Nothing follows it.
+   */
+  | { kind: 'reinstall' };
 
-/** What `e` does to the run, in the order Game carries it out. Nothing follows an `end`. */
+/** What `e` does to the run, in the order Game carries it out. Nothing follows a `reload`, a `day1` or a `reinstall`. */
 export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
   switch (e.kind) {
     case 'dawn':
@@ -124,12 +153,20 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'vaultClosed':
       return s.playerCell === e.vaultCell && !e.god ? [{ kind: 'catch' }] : [];
     case 'caught':
-      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // on every night, wherever it happened
+      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // no ending: a rollback to this morning (beta spec §7.1)
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
-    case 'win':
-      return end(true, e.ending);
+    case 'story':
+      return endingActions(e.id); // no countCaught: only a catch counts one
   }
+}
+
+/**
+ * Whether the death a reload comes after counts a catch (deathSave's `counted`): a reload with no ending is a catch; an
+ * ending the story reached is no death, and counts none.
+ */
+export function countsCatch(ending: ReachedEnding | null): boolean {
+  return ending === null;
 }
 
 /** Every dawn the same way: a night outside counts and the fields grow, then the autosave (the run has no last dawn). */
@@ -137,7 +174,15 @@ function dawn(cycle: number, status: RunState['status'], nightOutside: boolean):
   return [{ kind: 'dawn', cycle, nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
 }
 
-const end = (won: boolean, ending?: Ending): FlowAction[] => [{ kind: 'clearSave' }, ending ? { kind: 'end', won, ending } : { kind: 'end', won }];
+/**
+ * What reaching ending `id` does to the run (beta spec §12, "After"): the book records it, then under its card the run
+ * goes on as the ending says: a Rollback reloads this morning's dawn save (the 'ordinary' reload, as a catch does), Back
+ * to day 1 restarts the run on day 1, a Reinstall starts a new test.
+ */
+export function endingActions(id: BookId): FlowAction[] {
+  const after = endingDef(id).after;
+  return [{ kind: 'ending', id }, after === 'rollback' ? { kind: 'reload' } : { kind: after }];
+}
 
 /**
  * The game seconds a step of `dt` advances the clock by at `tp`: all of them, except in a night the story holds
@@ -164,22 +209,29 @@ const TOUCH = 1e-6;
 
 /**
  * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the afternoon of day 1
- * (CONFIG.FIRST_DAY_START). The final run's save (`resume` 'dusk', finalSave) resumes at the dusk of day `cycle`.
+ * (CONFIG.FIRST_DAY_START). An old final run's save (`resume` 'dusk': nothing writes one any more) resumes at the dusk of
+ * day `cycle`.
  */
 export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
   if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };
   return cycle === 0 ? { day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START } : { day: cycle, phase: 'dawn', t: 0 };
 }
 
+/** Script pages 1 and 2 (your v0.1 and v0.2 backgrounds) are in your pocket from the start (beta spec §10.5, S14). */
+export const POCKET_PAGES = 2;
+
 /**
  * The save a New Game writes to its slot before its first frame (cycle 0): so a death before the first dawn reloads
- * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at SPAWN. Its people and its runner block
- * are a new run's.
+ * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts in your room (ROOM_WAKE). Its people and its runner block
+ * are a new run's; `test` is its test number (core/keep beginTest; beta spec §16), on its story block. Pages 1 and 2 are
+ * held (POCKET_PAGES; beta 15a): the terminal needs them, and page 2 names Remy.
  */
-export function startSave(seed: number, body?: PlayerBody): SaveData {
+export function startSave(seed: number, body?: PlayerBody, test = 0): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
+  pages.fill(true, 0, POCKET_PAGES);
   const seen = new Array<number>(CELL_COUNT).fill(-1);
-  const save: SaveData = { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story: newStory() };
+  const story = { ...newStory(), test };
+  const save: SaveData = { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story };
   if (body) save.body = body;
   return save;
 }
@@ -206,20 +258,9 @@ export function dawnSave(
 }
 
 /**
- * The final run's save, taken at its start: the run as it stands, where the player stands (`spot`), and a copy of the
- * story, resuming at the dusk of day `day` (`cycle` is `day`, `resume` 'dusk': continueTime). A death in the final run
- * reloads it, so the column is whole again.
- */
-export function finalSave(
-  seed: number, day: number, run: RunState, spot: SavedSpot, memory: number[], people: PeopleState, runner: RunnerSave, story: StorySave, body?: PlayerBody,
-): SaveData {
-  return { ...dawnSave(seed, day, run, spot, memory, people, runner, story, body), resume: 'dusk' };
-}
-
-/**
  * Whether a player resumed at a dawn in `cell` would be trapped there (M6): inside a vault, whose door is shut at every
  * dawn until its own night, or inside the sealed block while the run (`run`) has its core door shut, as that door
- * answers only from outside. Off the grid is not trapped: continueSpot sends that to SPAWN on its own.
+ * answers only from outside. Off the grid is not trapped: continueSpot sends that to the room on its own.
  */
 export function trappedAt(world: Pick<Layout, 'vaults' | 'base'>, run: Readonly<RunWalls>, cell: number): boolean {
   if (cell < 0) return false;
@@ -229,11 +270,11 @@ export function trappedAt(world: Pick<Layout, 'vaults' | 'base'>, run: Readonly<
 /**
  * Where Continue puts the player (M9): wherever they were at that dawn, pushed clear of its walls (`boxes`) once,
  * facing as they were. A save with no spot, a spot still inside something after the push, or one in a cell where they
- * would be trapped (`trapped`, trappedAt: a hand-edited import can name one) starts at SPAWN (south of the hatch,
- * facing it) as a new run does.
+ * would be trapped (`trapped`, trappedAt: a hand-edited import can name one) starts in your room (ROOM_WAKE, by the
+ * bedroll, facing out) as a new run does.
  */
 export function continueSpot(pos: SavedSpot | undefined, boxes: BoxSource, trapped: (cell: number) => boolean): SavedSpot {
-  const spawn: SavedSpot = { ...SPAWN };
+  const spawn: SavedSpot = { ...ROOM_WAKE };
   if (!pos) return spawn;
   const r = CONFIG.PLAYER.radius;
   const out = resolveCircle(pos.x, pos.z, r, boxes(pos.x, pos.z));

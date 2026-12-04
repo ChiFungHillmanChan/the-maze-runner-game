@@ -1,21 +1,24 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import { pagesFound } from '../../src/story/terminal';
 import { GameClock, type TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
-import { SPAWN } from '../../src/core/baseLayout';
+import { BEDROLL_ANCHOR, ROOM_WAKE, SHELTER, footprint } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
 import { inSealed } from '../../src/core/sealed';
 import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, finalSave, holdClock, runFlow, startSave, startStored, trappedAt,
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, holdClock, reloadCaption,
+  runFlow, startSave, startStored, trappedAt, POCKET_PAGES,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
 import { becomeRunner, grantForecast, newRunner } from '../../src/people/runner';
 import { applyTrust, livePeople, newPeople, peopleAtDawn, setFlag, snapshotPeople } from '../../src/people/state';
 import { newStory, type StorySave } from '../../src/story/state';
+import { BOOK_IDS, endingDef } from '../../src/story/endings';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -95,8 +98,9 @@ describe('the dawn action carries the cycle it ends', () => {
 });
 
 describe('caught', () => {
-  test('a catch reloads', () => {
+  test('a catch is no ending (beta spec §7.1): one more catch, and a rollback', () => {
     expect(runFlow({ kind: 'caught', night: 9 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+    expect(runFlow({ kind: 'caught', night: 4 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
   });
 
   test('on every night, in the Yard or out, the same: one more catch and a reload; it never ends the run or saves', () => {
@@ -112,22 +116,32 @@ describe('caught', () => {
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
     const after = runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell }));
     expect(after).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
-    expect(after.some((a) => a.kind === 'end' || a.kind === 'save' || a.kind === 'clearSave')).toBe(false);
+    expect(after.some((a) => a.kind === 'ending' || a.kind === 'save' || a.kind === 'clearSave')).toBe(false);
   });
 
-  test('the fade reads "The maze took you."', () => {
-    expect(DEATH_CAPTION).toBe('The maze took you.');
+  test('the fade reads "Rollback." (S6.3 b, beta spec §7.1)', () => {
+    expect(DEATH_CAPTION).toBe('Rollback.');
   });
 });
 
 describe('a death with only the start save reloads the morning of day 1 (Review Focus 2)', () => {
-  test('the New Game save: cycle 0, nothing found, nothing seen, the core door shut, no spot', () => {
+  test('the New Game save: cycle 0, pages 1 and 2 in your pocket and nothing else found, nothing seen, the core door shut, no spot', () => {
     const s = startSave(123);
+    // Beta spec §10.5: "In your pocket at the start" your v0.1 and v0.2 backgrounds, pages 1 and 2 (beta stage 14:
+    // without them the terminal never opened, so Write Yourself could not be reached).
+    const pages = new Array<boolean>(CONFIG.PAGES).fill(false).map((_, i) => i < 2);
     expect(s).toEqual({
-      v: 4, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
+      v: 4, seed: 123, cycle: 0, pages, caught: 0, nightsOutside: 0,
       seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(), runner: newRunner(), story: newStory(),
     });
     expect('pos' in s).toBe(false);
+  });
+
+  test('pages 1 and 2 are in your pocket from the start (beta §10.5, S14; beta 15a): the terminal counts them', () => {
+    expect(POCKET_PAGES).toBe(2);
+    const s = startSave(5);
+    expect(s.pages.slice(0, 3)).toEqual([true, true, false]);
+    expect(pagesFound(s.pages)).toBe(2);
   });
 
   test('startSave writes v4 with a new runner', () => {
@@ -146,13 +160,13 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
     expect('body' in startSave(1)).toBe(false);
   });
 
-  test('cycle 0 resumes in the afternoon of day 1, at SPAWN, as a New Game starts', () => {
+  test('cycle 0 resumes in the afternoon of day 1, in your room, as a New Game starts', () => {
     expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START });
     // Afternoon: past halfway through the day, with time left for the opening, a duty and supper before dusk.
     expect(CONFIG.FIRST_DAY_START).toBeGreaterThanOrEqual(CONFIG.DAY / 2);
     expect(CONFIG.DAY - CONFIG.FIRST_DAY_START).toBeGreaterThanOrEqual(240);
     expect(hudDay(continueTime(0))).toBe(1);
-    expect(continueSpot(startSave(5).pos, () => [], () => false)).toEqual({ ...SPAWN });
+    expect(continueSpot(startSave(5).pos, () => [], () => false)).toEqual({ ...ROOM_WAKE });
   });
 
   test('the New Game writes it to its slot, and caught on night 1 the reload finds it there on the same seed', () => {
@@ -209,13 +223,50 @@ describe('sleep', () => {
   });
 });
 
-test('a win clears the save and ends the run', () => {
-  expect(runFlow({ kind: 'win' }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true }]);
+test('the dusk save and the bridge are gone (stage 6): no export writes one', async () => {
+  const flow = await import('../../src/game/runFlow');
+  expect('finalSave' in flow).toBe(false);
+  expect('bridgeEnding' in flow).toBe(false);
 });
 
-test("the final run's win carries its roll call to the end (P4-PF8)", () => {
-  const ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] } as const;
-  expect(runFlow({ kind: 'win', ending }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true, ending }]);
+describe('endings in the flow (beta stage 01)', () => {
+  test('a catch is no ending: no win, no end screen and no retry are left in the flow', async () => {
+    const flow = await import('../../src/game/runFlow');
+    expect('retrySave' in flow).toBe(false);
+    expect(runFlow({ kind: 'caught', night: 1 }, state()).map((a) => a.kind)).toEqual(['countCaught', 'reload']);
+  });
+
+  test("an ending records it, then goes on as its After says: a Rollback reloads, Back to day 1 and Reinstall restart", () => {
+    expect(endingActions('nowall')).toEqual([{ kind: 'ending', id: 'nowall' }, { kind: 'reload' }]);
+    expect(endingActions('late')).toEqual([{ kind: 'ending', id: 'late' }, { kind: 'reload' }]);
+    expect(endingActions('idle')).toEqual([{ kind: 'ending', id: 'idle' }, { kind: 'day1' }]);
+    expect(runFlow({ kind: 'story', id: 'ship' }, state())).toEqual([{ kind: 'ending', id: 'ship' }, { kind: 'reinstall' }]);
+    for (const id of BOOK_IDS) {
+      const after = endingDef(id).after;
+      expect(endingActions(id)[1], id).toEqual({ kind: after === 'rollback' ? 'reload' : after });
+    }
+  });
+
+  test('a New Game\'s start save carries its test number on the story block; none is 0', () => {
+    expect(startSave(5).story).toMatchObject({ test: 0, idles: 0, opener: null });
+    expect(startSave(5, 'woman', 12).story).toMatchObject({ test: 12, idles: 0, opener: null });
+  });
+
+  test('deathReload carries the ending it comes after', () => {
+    expect(deathReload(true, [], false, { id: 'crash', first: true }).ending).toEqual({ id: 'crash', first: true });
+  });
+
+  test("reloadCaption: the ending's name after an ending, else DEATH_CAPTION", () => {
+    expect(reloadCaption(deathReload(true, [], false, { id: 'crash', first: false }))).toBe('Not Responding');
+    expect(reloadCaption(deathReload(true, [], false, null))).toBe(DEATH_CAPTION);
+    expect(reloadCaption(null)).toBe(DEATH_CAPTION);
+  });
+
+  test('countsCatch: only a reload with no ending counts a catch', () => {
+    expect(countsCatch(null)).toBe(true);
+    expect(countsCatch({ id: 'double', first: true })).toBe(false);
+    expect(countsCatch({ id: 'idle', first: true })).toBe(false);
+  });
 });
 
 describe('the held night (C24)', () => {
@@ -265,16 +316,20 @@ describe('debug N across a dawn (M4)', () => {
 });
 
 describe('Continue (M9)', () => {
-  const spawn = { ...SPAWN };
+  const spawn = { ...ROOM_WAKE };
 
   test('resumes at the dawn of the saved cycle, which the HUD and the slot call the next day', () => {
     expect(continueTime(4)).toEqual({ day: 4, phase: 'dawn', t: 0 });
     for (const cycle of [1, 4, 59]) expect(hudDay(continueTime(cycle))).toBe(cycle + 1);
   });
 
-  test('a save without a spot (an older one) starts at SPAWN, south of the hatch, as a New Game does', () => {
+  test('a save without a spot (an older one) starts in your room, the bedroll behind, facing out of its open front (beta §16)', () => {
     expect(continueSpot(undefined, () => [], () => false)).toEqual(spawn);
-    // Not the base centre any more: the hatch rim stands there.
+    expect(spawn.yaw).toBe(0); // the shelter opens to the north: forward is -z
+    expect(spawn.x).toBeCloseTo(BEDROLL_ANCHOR.x, 9);
+    expect(spawn.z).toBeLessThan(BEDROLL_ANCHOR.z); // nearer the front than the bedroll, so the chase camera has room behind
+    const room = footprint(SHELTER);
+    expect(spawn.x > room.minX && spawn.x < room.maxX && spawn.z > room.minZ && spawn.z < room.maxZ).toBe(true);
     expect(spawn).not.toEqual({ ...cellCenter(YARD_CENTRE), yaw: 0 });
   });
 
@@ -294,7 +349,7 @@ describe('Continue (M9)', () => {
     expect(out).toMatchObject({ z: c.z, yaw: 0.5 });
   });
 
-  test('a spot still inside something after the push-out falls back to SPAWN', () => {
+  test('a spot still inside something after the push-out falls back to your room', () => {
     // A slab over the whole grid: the push-out leaves the grid, so nothing is clear.
     const big = N * CONFIG.CELL;
     const slab: BoxSource = () => [{ minX: -big, maxX: big, minZ: -big, maxZ: big, line: 'x', moving: false }];
@@ -346,11 +401,11 @@ describe('M5: a refused save says so, once a run', () => {
     const firstFrame = (kv: KV, saveWarned: boolean): { reload: DeathReload; toast: string | null } => {
       const { save, stored } = deathSave(kv, 1, startSave(5), [[1, 2, 3, 4]]);
       expect(save.caught).toBe(1);
-      const reload = deathReload(stored, [[1, 2, 3, 4]], saveWarned);
+      const reload = deathReload(stored, [[1, 2, 3, 4]], saveWarned, null);
       return { reload, toast: new SaveWarning(reload.saveWarned).after(startStored(save, reload, noStartSave)) };
     };
     const refused = firstFrame(refusing, false);
-    expect(refused.reload).toEqual({ marks: [[1, 2, 3, 4]], saveWarned: false, deathRefused: true });
+    expect(refused.reload).toEqual({ marks: [[1, 2, 3, 4]], saveWarned: false, deathRefused: true, ending: null });
     expect(refused.toast).toBe(SAVE_REFUSED);
     expect(firstFrame(refusing, true).toast).toBeNull(); // the run warned already, at a dawn or an earlier death
     const taken = firstFrame(taking, false);
@@ -365,8 +420,8 @@ describe('M5: a refused save says so, once a run', () => {
     expect(startStored(undefined, null, write(false))).toBe(false);
     expect(writes).toBe(2);
     expect(startStored(startSave(5), null, write(false))).toBe(true); // a Continue: storage gave it
-    expect(startStored(startSave(5), deathReload(true, [], false), write(false))).toBe(true);
-    expect(startStored(startSave(5), deathReload(false, [], false), write(true))).toBe(false);
+    expect(startStored(startSave(5), deathReload(true, [], false, null), write(false))).toBe(true);
+    expect(startStored(startSave(5), deathReload(false, [], false, null), write(true))).toBe(false);
     expect(writes).toBe(2); // neither a Continue nor a reload writes a start save
   });
 });
@@ -375,7 +430,7 @@ describe('M6: Continue never puts the player where they would be trapped', () =>
   const W = createWorld(7);
   const shut = { coreDoorOpen: false }, open = { coreDoorOpen: true };
   const nobody = () => false;
-  const spawn = { ...SPAWN };
+  const spawn = { ...ROOM_WAKE };
 
   test('trapped: inside any vault (shut at every dawn), and inside the sealed block while its door is shut', () => {
     for (const v of W.vaults) for (const run of [shut, open]) expect(trappedAt(W, run, v.cell)).toBe(true);
@@ -386,10 +441,10 @@ describe('M6: Continue never puts the player where they would be trapped', () =>
       expect(trappedAt(W, open, c)).toBe(false);
     }
     for (const c of [s.outside, OUTSIDE, YARD_CENTRE]) for (const run of [shut, open]) expect(trappedAt(W, run, c)).toBe(false);
-    expect(trappedAt(W, shut, -1)).toBe(false); // off the grid: continueSpot's own check sends that to SPAWN
+    expect(trappedAt(W, shut, -1)).toBe(false); // off the grid: continueSpot's own check sends that to the room
   });
 
-  test('a saved spot inside a vault, or in the shut sealed block, starts at SPAWN; in the opened block it is kept', () => {
+  test('a saved spot inside a vault, or in the shut sealed block, starts in your room; in the opened block it is kept', () => {
     const boxes = (corePose: number) => liveBoxSource(W, continueTime(3), corePose);
     const at = (c: number, yaw = 0.7) => ({ ...cellCenter(c), yaw });
     for (const v of W.vaults) {
@@ -427,7 +482,7 @@ test('dawnSave copies the run and the player\'s spot', () => {
   setFlag(people, 'met.kit', 4);
   people.beds[0].stage = 'bare';
   expect(data.people.trust.rook).toBe(44);
-  expect(data.people.story.flags).toEqual({ 'met.rook': 2 });
+  expect(data.people.story.flags).toEqual({ 'met.rook': 2, 'seen.bram': 4 }); // the talk's seen flag (beta stage 02), not the later met.kit
   expect(data.people.beds[0].stage).toBe('ripe');
   // The pages are copied, not aliased: the run taking another page later never changes a save already made.
   expect(data.pages).not.toBe(run.pages);
@@ -456,13 +511,10 @@ test('dawnSave copies the runner block', () => {
   expect(data.runner).toEqual({ passedOn: 6, best: 25.1, forecast: 0 });
 });
 
-test('dawnSave and finalSave carry the body they are given, and have no body key without one', () => {
+test('dawnSave carries the body it is given, and has no body key without one (the redesign has no finalSave: its exit night retries from the dawn save)', () => {
   const args = [77, 41, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), livePeople(newPeople()), newRunner(), newStory()] as const;
   expect(dawnSave(...args, 'woman').body).toBe('woman');
-  expect(finalSave(args[0], args[1], args[2], { x: 1, z: 2, yaw: 0 }, args[4], args[5], args[6], args[7], 'woman').body).toBe('woman');
-  expect(finalSave(args[0], args[1], args[2], { x: 1, z: 2, yaw: 0 }, args[4], args[5], args[6], args[7], 'woman').resume).toBe('dusk');
   expect('body' in dawnSave(...args)).toBe(false);
-  expect('body' in finalSave(args[0], args[1], args[2], { x: 1, z: 2, yaw: 0 }, args[4], args[5], args[6], args[7])).toBe(false);
 });
 
 describe('the story in the saves (Phase 4)', () => {
@@ -491,17 +543,7 @@ describe('the story in the saves (Phase 4)', () => {
     expect('story' in dawnSave(77, 5, run, p, seen, livePeople(newPeople()), newRunner())).toBe(false);
   });
 
-  test('finalSave resumes at the dusk of the day: cycle is the day, with the spot and the story', () => {
-    const spot = { x: 3, z: 4, yaw: 1 };
-    const people = livePeople(newPeople());
-    const s = finalSave(77, 41, newRun(), spot, seen, people, newRunner(), story);
-    expect(s.v).toBe(4);
-    expect(s.cycle).toBe(41);
-    expect(s.resume).toBe('dusk');
-    expect(s.pos).toEqual(spot);
-    expect(s.story).toEqual(story);
-    expect(s.story).not.toBe(story);
-    expect(s.people).toEqual(snapshotPeople(people));
-    expect(continueTime(s.cycle, s.resume)).toEqual({ day: 41, phase: 'dusk', t: 0 });
+  test("an old final run's dusk save (nothing writes one now) still resumes at the dusk of its day", () => {
+    expect(continueTime(41, 'dusk')).toEqual({ day: 41, phase: 'dusk', t: 0 });
   });
 });

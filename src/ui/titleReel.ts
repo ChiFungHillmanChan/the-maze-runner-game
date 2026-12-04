@@ -35,7 +35,7 @@ export const REEL_SECONDS = 24.5;
 /** The scenes in the order the reel plays them. Each line says what the README says of the game, no more. */
 export const REEL_SCENES: readonly ReelScene[] = [
   { id: 'maze', name: 'The maze', line: 'Walls thirty metres high, and every night they move.', from: 0, seek: 0, still: mazeStill, tile: mazeTile },
-  { id: 'people', name: 'The people', line: 'Sixteen people live in the base, each with a job and a day of their own.', from: 8.25, seek: 8.5, still: peopleStill, tile: peopleTile },
+  { id: 'people', name: 'The people', line: 'Ten people live in the base, each with a job and a day of their own.', from: 8.25, seek: 8.5, still: peopleStill, tile: peopleTile },
   { id: 'night', name: 'The night', line: 'At dusk the gates close, and the Husks come out to hunt.', from: 17.25, seek: 17.5, still: nightStill, tile: nightTile },
 ];
 
@@ -81,6 +81,8 @@ export class TitleReel {
   private holds = 0;
   /** The reel's file is in and the video has it (load): until then there is nothing to play or to seek in. */
   private loaded = false;
+  /** No people in the backdrop (beta stage 13: after Nobody Left): the people's scene is passed over. */
+  private empty = false;
   /** The viewer paused it (a click on the picture, toggle): it holds on the frame showing until the next click or a tile. */
   private stopped = false;
   /** "Paused", in the picture's corner while the viewer has it paused. */
@@ -142,6 +144,17 @@ export class TitleReel {
   }
 
   /**
+   * No people in the backdrop (beta spec §17.14, after Nobody Left): the people's tile goes, and the reel passes over
+   * their scene (the still leaves it too). Off, the backdrop is as it was.
+   */
+  setEmpty(on: boolean): void {
+    this.empty = on;
+    const people = REEL_SCENES.findIndex((s) => s.id === 'people');
+    this.tiles[people].hidden = on;
+    if (on && this.scene === people) this.pick(people + 1);
+  }
+
+  /**
    * A click on the picture: the video pauses on the frame showing, so it can be looked at, or plays on from it. True
    * when it did either; false where there is no video playing to pause (stills only, or its file not in yet).
    */
@@ -193,7 +206,11 @@ export class TitleReel {
     video.setAttribute('playsinline', '');
     video.setAttribute('disablepictureinpicture', '');
     video.addEventListener('playing', () => this.root.classList.add('playing'));
-    video.addEventListener('timeupdate', () => this.show(sceneAt(video.currentTime)));
+    video.addEventListener('timeupdate', () => {
+      const at = sceneAt(video.currentTime);
+      if (this.empty && REEL_SCENES[at].id === 'people') video.currentTime = REEL_SCENES[at + 1].seek; // passed over
+      else this.show(at);
+    });
     this.root.insertBefore(video, this.shade);
     this.video = video;
     void this.load(video);

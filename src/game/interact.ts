@@ -3,7 +3,9 @@ import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
 import { BEDROLL_ANCHOR, SHELTER, footprint } from '../core/baseLayout';
 import type { RunState } from '../core/rules';
+import type { TruckAct } from '../core/truck';
 import type { World } from '../core/world';
+import type { BreakAct } from '../people/breakables';
 import type { NpcId } from '../people/cast';
 import type { StationId } from '../people/duties';
 import type { NpcPose } from '../people/routine';
@@ -17,7 +19,7 @@ export type Interaction =
   /** The exit's panel; `cold` is the exit's line when it will not answer (C22, exitPrompt), and E then does nothing. */
   | { kind: 'exit'; cold?: string }
   | { kind: 'bedroll' }
-  | { kind: 'talk'; npc: NpcId }
+  | { kind: 'talk'; npc: NpcId; /** The name they go by, when not their own (beta stage 04: "Unnamed"). */ name?: string }
   /** The duty board: it says today's duty (game/duties). */
   | { kind: 'board' }
   /** A station with work to start (a field whose bed needs work, the tree to fell, the hearth...), and what E begins there. */
@@ -31,7 +33,11 @@ export type Interaction =
   /** The Chart House board: it says the zones' chart. */
   | { kind: 'chartBoard' }
   /** Something the story offers here (StoryUse): what E does, in the story's own words, and the Use button's verb. */
-  | { kind: 'story'; use: StoryUseKind; prompt: string; verb: string };
+  | { kind: 'story'; use: StoryUseKind; prompt: string; verb: string }
+  /** A breakable piece (people/breakables) and what E does to it: strike it, ask an axe-holder, or set it alight. */
+  | { kind: 'break'; id: string; act: BreakAct; prompt: string; verb: string }
+  /** The old truck (game/truck) and what E does there: drive her, ride beside Lio, take the lesson, get out, or look. */
+  | { kind: 'truck'; act: TruckAct; prompt: string; verb: string };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;

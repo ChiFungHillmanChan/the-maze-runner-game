@@ -1,0 +1,19 @@
+/* Look A role tokens owned by the lift lane (beta stage 07; one file per lane, so lanes never edit the same lines).
+   The terminal, the console and the bed plates are the dev's layer (spec §17): the mono face, cream on near-black,
+   missing-texture pink for what the dev says himself. */
+:root {
+  --c-term-bg: rgba(10, 10, 12, 0.96);
+  --c-term-edge: rgba(241, 231, 207, 0.22);
+  --c-term-text: #f1e7cf;
+  --c-term-dim: rgba(241, 231, 207, 0.55);
+  --c-term-pink: #ff5cb4;
+  --c-term-field: rgba(241, 231, 207, 0.06);
+  --c-term-scrim: rgba(0, 0, 0, 0.55);
+  /* Page 7: the terminal's printout, paper as the build's pages are. */
+  --c-page7-paper: #efe6d2;
+  --c-page7-ink: #2b2620;
+  /* A bed's plate in `_cut/`: grey and untextured, as the Husks' plates. */
+  --c-cut-plate-bg: rgba(46, 46, 48, 0.88);
+  --c-cut-plate-text: #c9c9cc;
+  --term-line-step: 0.45s;
+}

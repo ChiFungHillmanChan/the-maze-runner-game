@@ -3,24 +3,29 @@ import { rngFor } from '../core/rng';
 import type { NpcId } from './cast';
 import { placeSpot } from './places';
 
-// The duties (spec §6.5): the six jobs the duty board offers the newcomer, who works each one beside, and the stations
-// where their tasks are done. Which duty the board gives is a pure function of seed and day. Pure.
+// The duties (spec §6.5): the six kinds of work the base has, who in the base each is worked beside (beta spec §7.8),
+// the four the duty board gives the newcomer, and the stations where their tasks are done. Which duty the board gives
+// is a pure function of seed and day. Pure.
 
 export type DutyId = 'farmer' | 'woodcutter' | 'cook' | 'healer' | 'builder' | 'herder';
 
-/** Who each duty is worked with: Bram has two, since he farms on odd days and fells on even ones (routine.ts). */
-export const DUTY_WITH: Readonly<Record<DutyId, NpcId>> = Object.freeze({
-  farmer: 'bram', woodcutter: 'bram', cook: 'tamsin', healer: 'juno', builder: 'ewan', herder: 'fen',
+/**
+ * Who each duty is worked with, of the ten in the base (beta spec §7.8): Sol on the fields, Tamsin in the kitchen, Mara
+ * at the clinic and Hollis at the workshop. Woodcutting and herding have nobody: Bram and Fen were cut before the test,
+ * so nobody does them and the board never gives them (BOARD_DUTIES); their stations still take work (the woodpile's
+ * logs are the builder's), done alone.
+ */
+export const DUTY_WITH: Readonly<Record<DutyId, NpcId | null>> = Object.freeze({
+  farmer: 'sol', woodcutter: null, cook: 'tamsin', healer: 'mara', builder: 'hollis', herder: null,
 });
 
-/** The duties the board gives: all six. */
-export const BOARD_DUTIES: readonly DutyId[] = Object.freeze(['farmer', 'woodcutter', 'cook', 'healer', 'builder', 'herder']);
+/** The duties the board gives: the four someone in the base does. */
+export const BOARD_DUTIES: readonly DutyId[] = Object.freeze(['farmer', 'cook', 'healer', 'builder']);
 
 /**
  * The duty on the board on `day` out of `pool`: the farmer on day 1, then one picked by `rngFor(seed, 'board', day)` from
- * those that fit: never the day before's, the farmer only on odd days and the woodcutter only on even (Bram's places
- * fit the days, ruling C13). Null when nothing fits: the board then says `No duty today.` It walks the days from 1, so
- * it is a few hundred cheap steps late in a run: ask once a day, not every frame.
+ * those that fit, which is all but the day before's. Null when nothing fits: the board then says `No duty today.` It
+ * walks the days from 1, so it is a few hundred cheap steps late in a run: ask once a day, not every frame.
  */
 export function boardDutyFrom(pool: readonly DutyId[], seed: number, day: number): DutyId | null {
   return new Board(pool, seed).on(day);
@@ -36,7 +41,7 @@ class Board {
     if (!Number.isInteger(day) || day < 1) throw new RangeError(`day ${day} is not a whole day from 1`);
     for (let d = this.picks.length + 1; d <= day; d++) {
       const yesterday = this.picks[d - 2];
-      const fits = this.pool.filter((x) => x !== yesterday && (x !== 'farmer' || d % 2 === 1) && (x !== 'woodcutter' || d % 2 === 0));
+      const fits = this.pool.filter((x) => x !== yesterday);
       this.picks.push(fits.length > 0 ? rngFor(this.seed, 'board', d).pick(fits) : null);
     }
     return this.picks[day - 1];
@@ -178,7 +183,7 @@ function lazyList(build: () => number[]): readonly number[] {
   });
 }
 
-/** The three trees nearest the forest's edge, where Bram works on his woodcutting days: they are tapped, never felled. */
+/** The three trees nearest the forest's edge, where Bram works: they are tapped, never felled. */
 export const RESIN_TREES: readonly number[] = lazyList(() => {
   const at = edge();
   return [...ALL_TREES].sort((a, b) => dist(TREES[a], at) - dist(TREES[b], at)).slice(0, 3);
@@ -238,7 +243,7 @@ const REPAIR_DOORS: readonly Pt[] = Object.freeze(
     return Object.freeze(toWorld(p, 0, p.d / 2));
   }));
 
-/** The repair Ewan has on `day` of world `seed`: one of REPAIRS, picked by `rngFor(seed, 'repair', day)`. */
+/** The builder's repair on `day` of world `seed`: one of REPAIRS, picked by `rngFor(seed, 'repair', day)`. */
 export function repairToday(seed: number, day: number): Repair {
   const r = rngFor(seed, 'repair', day).pick(REPAIRS);
   return { x: r.x, z: r.z, label: r.label };

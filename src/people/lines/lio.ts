@@ -8,8 +8,11 @@ import type { Effect, Reply, Script } from '../talk';
 // is bad at hiding that he is hiding something. His story starts with the nights he can't sleep.
 //
 // He holds no page, so there is nothing to hand over and nothing to confront him for: his Act 3 steps (2 to 4, one a day,
-// trust level 1 and then 2) tell what was under the boards, why he holds nothing, and what he wants. He greets you by
+// trust level 1 and then 2) tell what was in your coat, why he holds nothing, and what he wants. He greets you by
 // name, once, in the days after you are named. He names nobody but himself.
+//
+// In the beta (beta spec §7.8) he drives the truck, and what he did before it is a blank to him: his hands reach for
+// something to hold, and he cannot say whose things they were. Hollis mends.
 
 const met: Effect[] = [{ flag: 'met.lio' }, { trust: 'intro' }];
 const step1: Effect[] = [{ flag: 'story.lio.1' }, { trust: 'storyStep' }];
@@ -37,14 +40,14 @@ export const LIO: Script = {
   nodes: {
     intro: {
       lines: [
-        "Oh! Hello. Sorry, you made me jump. I'm Lio. I help Ewan in the workshop.",
-        "Mostly I hold things while he hits them. I'm very good at holding things.",
-        "If you need anything mended, ask him, not me. I'd only make it worse.",
+        "Oh! Hello. Sorry, you made me jump. I'm Lio. I drive the truck.",
+        "Well. Mostly I sit in it and it goes. I'm very good at sitting.",
+        "If you need anything mended, ask Hollis, not me. I'd only make it worse.",
       ],
       replies: [
         { text: 'Good to meet you, Lio.', next: 'end', effects: met },
         { text: 'You look tired.', next: 'tired', effects: met },
-        { text: 'What does Ewan make?', next: 'ewan', effects: met },
+        { text: 'What did you do before the truck?', next: 'ewan', effects: met },
       ],
     },
     tired: {
@@ -54,11 +57,15 @@ export const LIO: Script = {
         { text: "I'm sorry.", next: 'end' },
       ],
     },
+    // Before the truck (the node keeps its old id): a blank, where the one he worked for was cut (beta §7.6).
     ewan: {
-      lines: ["Everything. Hinges, handles, the odd bucket. He doesn't talk while he works. I talk enough for both of us."],
+      lines: [
+        "Before the truck? I don't know. There's just a blank where it ought to be.",
+        "Sometimes my hands reach for something to hold, and there's nothing there. I've stopped telling people. They look at me funny.",
+      ],
       replies: [
-        { text: 'I noticed.', next: 'end' },
-        { text: 'Someone has to.', next: 'end' },
+        { text: "That's strange.", next: 'end' },
+        { text: "Maybe it'll come back to you.", next: 'end' },
       ],
     },
     cold: {
@@ -129,7 +136,7 @@ export const LIO: Script = {
       ],
     },
     particular: {
-      lines: ["That's kind. No. Better not. Ewan likes things where he left them."],
+      lines: ["That's kind. No. Better not. The truck's fussy about who touches it. So am I, it turns out."],
       replies: [
         { text: 'Another time.', next: 'end' },
         { text: 'Fair enough.', next: 'end' },
@@ -186,12 +193,12 @@ export const LIO: Script = {
         { text: 'Try to get some rest.', next: 'end', effects: step1 },
       ],
     },
-    // Step 2: what was under the boards.
+    // Step 2: what was in your coat.
     boards: {
       lines: [
-        "There was somebody here before Mara's time who never came home. After, we were sent to clear their hut. I'm the one who lifted the board. Sorry. I wish I hadn't.",
-        'Under it, by the bed, a bundle tied with string. Sheets, mostly written in a hurry, some torn. One of the others read the first aloud, very quietly, and then nobody said anything for a long time.',
-        'I think about the string. It was tied so carefully. Whoever tied it thought somebody would find it.',
+        "The night they carried you in, I was sent back for your coat. It was lying in the corridor where you woke. Sorry. I wish I'd left it.",
+        'In the lining, two sheets tied with string, written in a hurry, torn, both in one hand. Yours. One of the others read the first aloud, very quietly, and then nobody said anything for a long time.',
+        'I think about the string. It was tied so carefully. You thought somebody would find it. You were right.',
         "I haven't slept right since. You know that. It's why I'm up at all hours.",
       ],
       replies: [
@@ -227,12 +234,12 @@ export const LIO: Script = {
     },
   },
   everyday: [
-    // Act 2: how the rescue ended (the talk is told which), then the runner days. Ahead of the day bands.
+    // Act 2: how the rescue ended (the talk is told which), then the wayfinder days. Ahead of the day bands.
     { text: "Ivo's home! I mean, you know that. I sat up half the night listening for the gate. Thank you for going. Sorry. Thank you.", when: { act: [2], rescue: ['home'] } },
     { text: "I keep saying thank you. I'll stop. I'll try. No, I'm not going to.", when: { act: [2], rescue: ['home'] } },
-    { text: "I'm sorry about Ivo. I'm sorry for you, I mean. I don't know what to say, so I keep saying sorry.", when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: 'I mended his boot buckle once. He said I had saved his life. He was joking. I keep thinking about it.', when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: "They say you're a runner now. I couldn't. I'd get as far as the gate and sit down in it.", when: { act: [2] } },
+    { text: "I'm sorry about Ivo. His leg, I mean, and for you too. I don't know what to say, so I keep saying sorry.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "I mended his boot buckle once. He said I'd saved his life. He was joking. I'll mend whatever he needs now, if he lets me.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "They say you're a wayfinder now. I couldn't. I'd get as far as the gate and sit down in it.", when: { act: [2] } },
     { text: 'Ewan says I hold things better than I did. From Ewan, that is a speech.', when: { act: [2] } },
     { text: "I'm not sleeping again, and it's worse than before. Don't ask. Please ask. No, don't.", when: { act: [3] } },
     { text: "If you ever think I'm hiding something, I am. Sorry. I'm very bad at it.", when: { act: [3] } },
@@ -242,9 +249,9 @@ export const LIO: Script = {
     { text: "Everyone keeps looking at Rook as if he's about to say something. I keep looking at him too. He's noticed.", when: { act: [4] } },
     { text: 'Ewan gave me a firebrand to hold. I held it as though it was asleep.', when: { act: [4] } },
     { text: "You'll get used to the noise at night, they tell me. I'm still waiting.", when: { days: [1, 3] } },
-    { text: "If Ewan scowls at you, it isn't you. That's just his face. I asked.", when: { days: [1, 3] } },
-    { text: "You're doing well. Better than I did. I hid in the workshop for a week.", when: { days: [4, 8] } },
-    { text: 'I mended a hinge on my own today. Ewan nodded at it. I nearly fell over.', when: { days: [4, 8] } },
+    { text: "Somebody used to scowl at me every morning. I miss it. I can't think who it was.", when: { days: [1, 3] } },
+    { text: "You're doing well. Better than I did. I hid in the truck for a week.", when: { days: [4, 8] } },
+    { text: 'I took the truck to the gate on my own today. Rook nodded at it. I nearly fell over.', when: { days: [4, 8] } },
     { text: 'I sat in the workshop last night, just to hear it go quiet. Please do not ask why.', when: { days: [9, Infinity] } },
     { text: 'Someone said I look tired. I said I always look like this. Which is true, sadly.', when: { days: [9, Infinity] } },
   ],

@@ -8,10 +8,10 @@ import type { Cond, Effect, Script } from '../talk';
 // the child's chair he is making by hand for someone he cannot remember; its last step plays his scene (storyEwan), where
 // the player holds a leg for the last joint. Before that scene no line of his says chair or child, and none carries it.
 // Phase 4 adds his greeting by name, a line or two for every act, and the fire: once the whispers are heard (m.whisper)
-// he tells you what a trap and a firebrand take (CONFIG.FIRE) and builds them when the stores hold it, and again later,
-// at the same cost. Once told, a talk with the stores in hand opens on the offer, in any phase, after the one-shot
-// talks (his sharpening, the greeting, a story step); until then the ordinary talk goes on. Both the telling and the
-// offer take a meal too.
+// he tells you what a firebrand takes (CONFIG.FIRE), to burn the root grown over the sealed door (stage 6), and makes
+// one when the stores hold it, and again later, at the same cost. Once told, a talk with the stores in hand opens on
+// the offer, in any phase, after the one-shot talks (his sharpening, the greeting, a story step); until then the
+// ordinary talk goes on. Both the telling and the offer take a meal too.
 
 const met: Effect[] = [{ flag: 'met.ewan' }, { trust: 'intro' }];
 const tools: Effect[] = [{ flag: 'ewan.tools' }];
@@ -19,11 +19,11 @@ const greeted: Effect[] = [{ flag: 'ewan.greeted' }];
 const step = (n: 1 | 2 | 3 | 4, ...more: Effect[]): Effect[] => [{ flag: `story.ewan.${n}` }, { trust: 'storyStep' }, ...more];
 /** The step after the one before it, at this trust level or above: the later the step, the more trust it takes. */
 const after = (n: 2 | 3 | 4): Cond => ({ trust: [n - 1 as 1 | 2 | 3, 3], flag: `story.ewan.${n - 1}`, notFlag: `story.ewan.${n}` });
-/** What a trap and a firebrand cost, and what he builds from it. */
+/** What a firebrand costs, and the swings in it. */
 const { resin, logs, brandSwings } = CONFIG.FIRE;
 const stocked: Cond = { stores: { resin, logs } };
 const told: Effect[] = [{ flag: F.fire }];
-const build: Effect[] = [{ flag: F.fire }, { signal: 'buildTrap' }];
+const build: Effect[] = [{ flag: F.fire }, { signal: 'makeBrand' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: "What's under the cloth in the workshop?", when: { notFlag: 'story.ewan.1' }, next: 'cloth' };
 
@@ -231,32 +231,33 @@ export const EWAN: Script = {
         { text: "I'll hold it steady.", next: 'end', effects: step(4, { scene: 'storyEwan' }) },
       ],
     },
-    // The fire: root and stone, a trap and a brand, and what they take.
+    // The fire: root burns, the sealed door is grown over with it, and what a brand takes.
     fire: {
       lines: [
-        'Root and stone. That is what a Husk is. Root burns.',
-        'I can build a trap for one. And a brand to drive it back.',
-        `${resin} resin. ${logs} logs. Then I build.`,
+        'Root burns. Hotter than any wood I have.',
+        'The sealed door is grown over with it, Dace says.',
+        'A brand will light it.',
+        `${resin} resin. ${logs} logs. Then I make you one.`,
       ],
       replies: [
-        { text: 'Here. Build it.', when: stocked, next: 'built', effects: build },
+        { text: 'Here. Make it.', when: stocked, next: 'built', effects: build },
         { text: "I'll bring them.", next: 'end', effects: told },
-        { text: 'How do they work?', next: 'works', effects: told },
+        { text: 'How does it work?', next: 'works', effects: told },
         meal,
       ],
     },
-    // The stores hold it: build it, or leave it for now.
+    // The stores hold it: make one, or leave it for now.
     ready: {
-      lines: ["You've got what it takes.", 'Want a trap and a brand?'],
+      lines: ["You've got what it takes.", 'Want a brand?'],
       replies: [
-        { text: 'Yes. Build it.', next: 'built', effects: build },
+        { text: 'Yes. Make it.', next: 'built', effects: build },
         { text: 'Not now.', next: 'end' },
-        { text: 'How do they work?', next: 'works' },
+        { text: 'How does it work?', next: 'works' },
         meal,
       ],
     },
     built: {
-      lines: ['Done. A trap, and a brand.', 'Light the trap after dark. Not before.'],
+      lines: ['Done. One brand.', `${brandSwings} swings in it. Crouch at the wall and hold it to the root.`],
       replies: [
         { text: 'Thank you.', next: 'end' },
         { text: "I'll be careful.", next: 'end' },
@@ -264,31 +265,26 @@ export const EWAN: Script = {
     },
     works: {
       lines: [
-        'Set the trap in a dead end. Light it after dark.',
-        'Noise draws one in. Fire does the rest.',
-        `The brand drives one back. ${brandSwings} swings.`,
+        'Hold it to the root, low down, and it takes.',
+        'Swing it at a Husk and it backs off. It will not burn one.',
+        `${brandSwings} swings.`,
       ],
       replies: [
         { text: 'Got it.', next: 'end' },
-        { text: 'And what is left?', next: 'core' },
-      ],
-    },
-    core: {
-      lines: ['It leaves a core. Glowing. Hard to miss.', 'The door with the empty socket. It wants one.'],
-      replies: [
-        { text: 'Understood.', next: 'end' },
         { text: "I'll be careful.", next: 'end' },
       ],
     },
   },
   everyday: [
+    // The day after he mended a broken piece (stage 8's dawn mend sets ewan.mended), before anything else he says.
+    { text: "Mended another one last night. I don't ask who broke it.", when: { within: { flag: 'ewan.mended', days: 1 } } },
     { text: "With me today. Hold it steady. Don't talk.", when: { dutyToday: true } },
-    // The last act, then the whisperers' act, then the runners' act.
+    // The last act, then the whisperers' act, then the wayfinders' act.
     { text: 'Cut extra planks today. Long ones. Heavy.', when: { act: [4] } },
     { text: "Your tools are sharp. Don't thank me. Just come back.", when: { act: [4] } },
     { text: "Quiet round here lately. I don't like quiet.", when: { act: [3, 4] } },
     { text: 'Keep your tools clean. You may want them soon.', when: { act: [3, 4] } },
-    { text: 'Runners wear through boots fast. Bring me yours.', when: { act: [2] } },
+    { text: 'Wayfinders wear through boots fast. Bring me yours.', when: { act: [2] } },
     { text: 'Straps wear. Check them before you go out.', when: { act: [2] } },
     { text: 'Mind the door. It sticks.', when: { days: [1, 3] } },
     { text: "New hands. Soft. That'll change.", when: { days: [1, 3] } },

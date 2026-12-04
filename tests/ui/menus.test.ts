@@ -2,41 +2,14 @@ import { expect, test, vi } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, groupOf } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { EXPORT_KIND, LEGACY_SAVE_KEY, SETTINGS_KEY, slotKey, slotMarksKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
+import { ENDINGS_KEY, EXPORT_KIND, LEGACY_SAVE_KEY, SETTINGS_KEY, slotKey, slotMarksKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TapAgain, TitleScreen, keyGroups,
-  buildLine, endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
+  ConfirmGate, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TITLE_TAG, TapAgain, TitleScreen, keyGroups,
+  buildLine, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, sensitivityLabel,
   SETTINGS_TABS, slotLabel, titleEntries,
 } from '../../src/ui/menus';
 import { TitleReel } from '../../src/ui/titleReel';
 import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
-
-const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed: 7 };
-
-test('the end screen: "Escaped on day N" or "The maze kept you.", then the run in three lines', () => {
-  expect(endTitle(summary)).toBe('Escaped on day 4');
-  expect(endTitle({ ...summary, won: false })).toBe('The maze kept you.');
-  expect(endStats({ ...summary, won: false, pages: 3 })).toEqual([
-    ['Pages found', '3 / 6'],
-    ['Nights survived outside', '2'],
-    ['Times caught', '1'],
-  ]);
-});
-
-test('the roll call lists out, stayed and lost, leaving empty ones out', () => {
-  expect(rollCall({ out: ['rook', 'mara', 'ivo'], stayed: ['fen', 'sol'], lost: ['kit'] })).toEqual([
-    'Went out: Rook, Mara and Ivo.',
-    'Stayed: Fen and Sol.',
-    'Lost: Kit.',
-  ]);
-  expect(rollCall({ out: ['rook'], stayed: [], lost: [] })).toEqual(['Went out: Rook.']);
-  expect(rollCall({ out: [], stayed: ['fen'], lost: ['kit', 'oren'] })).toEqual(['Stayed: Fen.', 'Lost: Kit and Oren.']);
-  expect(rollCall({ out: [], stayed: [], lost: [] })).toEqual([]);
-});
-
-test('the roll call shows each person by their cast name, and a name already written is left as it is', () => {
-  expect(rollCall({ out: ['tamsin', 'Ash'], stayed: [], lost: [] })).toEqual(['Went out: Tamsin and Ash.']);
-});
 
 test('M8: the wording of the in-page confirms: Quit asks, a New Game over a save wants a second tap', () => {
   expect(QUIT_CONFIRM).toBe('Quit to title? Progress since dawn is lost.');
@@ -72,12 +45,12 @@ test('M4: a slot that can\'t be read says so, offers no Continue, and New Game o
 
 test('the title\'s other lines: an old save, and an import that was refused or not stored', () => {
   expect(LEGACY_NOTE).toBe("A save from an older version of the game can't be continued.");
-  expect(IMPORT_REFUSED).toBe("That file isn't a save from The Maze of Forgotten Names.");
+  expect(IMPORT_REFUSED).toBe("That file isn't a save from UNSUPERVISED.");
   expect(IMPORT_NOT_STORED).toBe("The save couldn't be stored in this browser.");
 });
 
 test('an export is named for its slot and day', () => {
-  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('forgotten-names-slot2-day14.json');
+  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('unsupervised-slot2-day14.json');
 });
 
 test('Enter in the seed field starts in the first empty slot, or nowhere when every slot is full', () => {
@@ -161,11 +134,14 @@ test('Settings on a desktop: "Mouse sensitivity" and the key tables', () => {
 test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons instead of the keys', () => {
   expect(sensitivityLabel(true)).toBe('Look sensitivity');
   const touch = keyGroups(false, true);
-  expect(touch.map((g) => g.title)).toEqual(['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel']);
+  expect(touch.map((g) => g.title)).toEqual([
+    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'The delete tool', 'Game', 'Map pen', 'At the exit panel',
+    'In the truck', "At the box's keypad", 'With the gun',
+  ]);
   const thumbs = TOUCH_CONTROLS;
   expect(thumbs.map((c) => c.keys)).toEqual(
     ['Left thumb', 'Right thumb', 'Crouch', 'Use', 'Use (hold)', 'Use (cookhouse)', 'Use (to the beat)', 'Tap a reply', '× (Leave)', 'Use (hidden)',
-      'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)']);
+      'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)', 'Raise / Lower', 'Delete']);
   const left = thumbs[0].action;
   expect(left).toMatch(/^Move/);
   expect(left).toMatch(/push out past the ring and hold your thumb there a moment/);
@@ -203,7 +179,7 @@ test('a migrated v2 slot reads as a normal slot', () => {
   expect(one).toEqual({ slot: 1, day: 40, seed: 9 });
   expect(slotLabel(one, 1)).toBe('Slot 1 · Day 40');
   expect(resumable(one)).toBe(true);
-  expect(exportFileName(one as SlotSummary)).toBe('forgotten-names-slot1-day40.json');
+  expect(exportFileName(one as SlotSummary)).toBe('unsupervised-slot1-day40.json');
 });
 
 test('recentSlot picks the furthest run, evening after the same day\'s dawn, ties to the lower slot', () => {
@@ -232,7 +208,7 @@ class El {
   readonly classList = {
     add: (c: string) => void (this.className = [...new Set([...this.className.split(' ').filter(Boolean), c])].join(' ')),
     remove: (c: string) => void (this.className = this.className.split(' ').filter((k) => k && k !== c).join(' ')),
-    toggle: (c: string, on: boolean) => void (on ? this.classList.add(c) : this.classList.remove(c)),
+    toggle: (c: string, on: boolean) => (on ? this.classList.add(c) : this.classList.remove(c)),
   };
   setAttribute(k: string, v: string): void {
     this.attrs[k] = v;
@@ -313,6 +289,8 @@ function title(slots: SlotState[]) {
     importFile: () => null,
     slots: () => slots,
     settings: () => void opened.push('settings'),
+    endings: () => void opened.push('endings'),
+    notice: () => void opened.push('notice'),
     report: () => void opened.push('report'),
   });
   screen.show(false);
@@ -342,19 +320,45 @@ test('a click on the title\'s picture, where nothing else is, pauses or plays th
   toggle.mockRestore();
 });
 
-test("the title's name is the game's, in two lines: THE MAZE OF over FORGOTTEN NAMES, and read aloud as written", () => {
-  expect(GAME_NAME).toBe('The Maze of Forgotten Names');
-  expect(`${LOGO_LEAD} ${LOGO_NAME}`).toBe(GAME_NAME.toUpperCase());
+test("the line under the title's name is the beta's: the owner's line from the trailer, not the old story's six pages", () => {
+  expect(TITLE_TAG).toBe('Once it finds the way, the maze changes it.');
+  const t = title([null, null, null]);
+  const tags = t.root.all().filter((e) => e.has('menu-tag'));
+  expect(tags.map((e) => e.textContent)).toEqual([TITLE_TAG]);
+});
+
+test("the title's name is the game's, in two lines: TEST #001 over UNSUPERVISED, and read aloud as the name", () => {
+  expect(GAME_NAME).toBe('UNSUPERVISED');
+  expect(LOGO_NAME).toBe(GAME_NAME);
+  expect(LOGO_LEAD).toBe('TEST #001');
   const t = title([null, null, null]);
   const logo = t.root.find((e) => e.tag === 'h1' && e.has('menu-logo'));
-  expect(logo.kids.map((k) => [k.tag, k.className, k.textContent])).toEqual([['span', 'menu-logo-lead', 'THE MAZE OF'], ['span', 'menu-logo-name', 'FORGOTTEN NAMES']]);
-  expect(logo.attrs['aria-label']).toBe('The Maze of Forgotten Names');
+  // The name's two lines, then the two marks an ending can leave on it (beta stage 13), hidden until one does.
+  expect(logo.kids.map((k) => [k.tag, k.className, k.textContent])).toEqual([
+    ['span', 'menu-logo-lead', 'TEST #001'], ['span', 'menu-logo-name', 'UNSUPERVISED'], ['span', 'title-folder', ''], ['span', 'title-sticker', 'v1.0'],
+  ]);
+  expect(logo.kids.slice(2).every((k) => k.hidden)).toBe(true);
+  expect(logo.attrs['aria-label']).toBe('UNSUPERVISED');
   expect(t.root.all().filter((e) => e.tag === 'h1').length).toBe(1);
 });
 
-test('the rename leaves the storage keys and the export kind as they were, so a save made under the old name still loads', () => {
+test("after an ending the title is marked until the next (beta stage 13): the look's mark, the test's number, no people after Nobody Left", () => {
+  const t = title([null, null, null]);
+  const has = (cls: string): El => t.root.find((e) => e.has(cls));
+  const people = t.root.all().filter((e) => e.has('title-tile'))[1];
+  t.screen.setLook('v1', 4);
+  expect([has('title-sticker').hidden, has('title-folder').hidden, has('title-test').hidden, has('title-test').textContent]).toEqual([false, true, false, 'Test #004']);
+  expect(has('title-reel').kids.some((k) => k.has('title-grass'))).toBe(true);
+  t.screen.setLook('empty', 4);
+  expect([has('title-sticker').hidden, people.hidden]).toEqual([true, true]);
+  t.screen.setLook(null, 0);
+  expect([people.hidden, has('title-test').hidden]).toEqual([false, true]);
+});
+
+test('the rename leaves the storage keys and the export kind as they were, so a save made under the old name still loads; the endings book alone moved, to v2, for the beta\'s new endings (beta stage 01)', () => {
   expect(slotKey(1)).toBe('shiftwall.save.v2.slot1');
   expect(slotMarksKey(1)).toBe('shiftwall.marks.v2.slot1');
+  expect(ENDINGS_KEY).toBe('shiftwall.endings.v2');
   expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
   expect(LEGACY_SAVE_KEY).toBe('shiftwall.save.v1');
   expect(EXPORT_KIND).toBe('shiftwall-save');
@@ -364,20 +368,30 @@ test('the name is set to the column\'s width, the small line over the large one'
   const logo = topRule('.menu-title .menu-logo');
   expect(logo).toMatch(/display: flex;\s*flex-direction: column;/);
   // A size in plain units first, for a browser that does not know container units; then the column's width.
-  expect(logo).toMatch(/font-size: clamp\([^;]+\);\s*font-size: min\(100cqi \/ [\d.]+, 48px\);/);
+  expect(logo).toMatch(/font-size: clamp\([^;]+\);\s*font-size: min\(100cqi \/ [\d.]+, 60px\);/);
   expect(logo).toMatch(/white-space: nowrap;/);
   expect(topRule('.menu-title .title-column')).toMatch(/container-type: inline-size;/);
   expect(topRule('.menu-logo-lead')).toMatch(/font-size: max\(0\.36em, 10px\);/);
 });
 
-test('the main menu: Continue only with a run to continue, then New Game, Load Game, Settings and Report a Problem', () => {
-  expect(titleEntries(2)).toEqual(['Continue', 'New Game', 'Load Game', 'Settings', 'Report a Problem']);
-  expect(titleEntries(null)).toEqual(['New Game', 'Load Game', 'Settings', 'Report a Problem']);
+test('the main menu: Continue only with a run to continue, then New Game, Load Game, Settings, Endings, Content notice and Report a Problem', () => {
+  expect(titleEntries(2)).toEqual(['Continue', 'New Game', 'Load Game', 'Settings', 'Endings', 'Content notice', 'Report a Problem']);
+  expect(titleEntries(null)).toEqual(['New Game', 'Load Game', 'Settings', 'Endings', 'Content notice', 'Report a Problem']);
   const t = title([{ slot: 1, day: 3, seed: 1 }, { slot: 2, day: 14, seed: 2, evening: true }, null]);
   expect(t.menu.kids.map((b) => [b.tag, b.textContent])).toEqual(titleEntries(2).map((text) => ['button', text]));
   expect(t.showing()).toEqual(['title-menu']);
   // A button with no type would submit the form, and Enter in the seed field would stop starting a run.
   expect(t.root.all().filter((e) => e.tag === 'button').every((b) => b.type === 'button')).toBe(true);
+});
+
+test("the title's Endings entry opens the endings book, and Content notice shows the notice again; neither is the primary entry", () => {
+  const t = title([null, null, null]);
+  const endings = t.button(t.menu, 'Endings'), notice = t.button(t.menu, 'Content notice');
+  expect([endings.has('title-primary'), notice.has('title-primary')]).toEqual([false, false]);
+  endings.click();
+  expect(t.opened).toEqual(['endings']);
+  notice.click();
+  expect(t.opened).toEqual(['endings', 'notice']);
 });
 
 test("Continue is the menu's primary entry: it names the furthest run and goes back to it", () => {
@@ -392,7 +406,7 @@ test("Continue is the menu's primary entry: it names the furthest run and goes b
 
 test('with no run to continue there is no Continue, and New Game is the primary entry', () => {
   const t = title([null, { slot: 2, unreadable: true }, null]);
-  expect(t.menu.kids.map((b) => b.textContent)).toEqual(['New Game', 'Load Game', 'Settings', 'Report a Problem']);
+  expect(t.menu.kids.map((b) => b.textContent)).toEqual(['New Game', 'Load Game', 'Settings', 'Endings', 'Content notice', 'Report a Problem']);
   expect(t.button(t.menu, 'New Game').has('title-primary')).toBe(true);
   expect(t.menu.all().filter((e) => e.has('title-primary')).length).toBe(1);
 });
@@ -552,3 +566,4 @@ test('reduced motion stops the pause fade and the card fade', () => {
   const m = /@media \(prefers-reduced-motion: reduce\) \{\s*\.menu-pause,\s*\.menu-card \{\s*animation: none;/.exec(STYLES);
   expect(m).not.toBeNull();
 });
+

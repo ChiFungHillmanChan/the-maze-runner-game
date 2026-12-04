@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { SPAWN } from '../../src/core/baseLayout';
-import type { NpcId } from '../../src/people/cast';
+import { CAST, type NpcId } from '../../src/people/cast';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
 import type { Pt, StageCall, StoryCtx } from '../../src/story/beat';
+import { burrowStart } from '../../src/story/burrow';
 import { Director, type StagePose } from '../../src/story/director';
 import type { SceneFrame } from '../../src/story/scene';
 
@@ -142,7 +143,7 @@ test('the column walks the trail in order, each one columnSpacing further back',
   });
 });
 
-test('a jump of the player starts the trail afresh: a follower waits rather than walk the jump through walls', () => {
+test('a jump of the player starts the trail afresh: a follower starts again just behind them, never walking the jump through walls', () => {
   const r = rig();
   const start = placeSpot('campfire', 0);
   Object.assign(r.player, { x: start.x, z: start.z });
@@ -151,10 +152,14 @@ test('a jump of the player starts the trail afresh: a follower waits rather than
     r.player.z -= CONFIG.PLAYER.walk * STEP;
     r.step([call]);
   }
-  const before = r.of(r.step([call]), 'ivo')!;
-  // A teleport, seen as a step too long to walk.
+  // A teleport, seen as a step too long to walk: he stands just behind where the player is now, and waits for a trail.
   r.player.x += 30;
-  expect(r.of(r.step([call]), 'ivo')).toMatchObject({ x: before.x, z: before.z });
+  const after = r.of(r.step([call]), 'ivo')!;
+  expect(after).toMatchObject({ motion: 'idle' });
+  expect(after.x).toBeCloseTo(r.player.x, 9);
+  expect(after.z).toBeCloseTo(r.player.z + ESCORT.spacing, 9);
+  // The step after is no jump: he holds there, the trail still short.
+  expect(r.of(r.step([call]), 'ivo')).toMatchObject({ x: after.x, z: after.z, motion: 'idle' });
   // A jump told outright (a wake where the player lay): the trail is gone even though they did not move.
   const r2 = rig();
   Object.assign(r2.player, { x: start.x, z: start.z });
@@ -162,13 +167,87 @@ test('a jump of the player starts the trail afresh: a follower waits rather than
     r2.player.z -= CONFIG.PLAYER.walk * STEP;
     r2.step([call]);
   }
-  const held = r2.of(r2.step([call]), 'ivo')!;
   r2.d.jump();
   r2.player.z -= CONFIG.PLAYER.walk * STEP;
-  expect(r2.of(r2.step([call]), 'ivo')).toMatchObject({ x: held.x, z: held.z, motion: 'idle' });
+  const woke = r2.of(r2.step([call]), 'ivo')!;
+  expect(woke).toMatchObject({ motion: 'idle' });
+  expect(woke.x).toBeCloseTo(r2.player.x, 9);
+  expect(woke.z).toBeCloseTo(r2.player.z + ESCORT.spacing, 9);
 });
 
-test("after a reload the column starts just behind the player, never at the sim's spots across the buildings", () => {
+test('Hollis comes down with you: the player placed below, the next step stands him just behind them', () => {
+  const r = rig([pose('hollis', { x: 0, z: 0 })]);
+  Object.assign(r.player, { x: 0, z: 1.6, yaw: 0 });
+  const call: StageCall = { id: 'hollis', role: { kind: 'follow', spacing: 1.6 } };
+  r.step([call]);
+  for (let i = 0; i < 120; i++) {
+    r.player.z -= CONFIG.PLAYER.walk * STEP;
+    r.step([call]);
+  }
+  const below = burrowStart();
+  Object.assign(r.player, { x: below.x, z: below.z, yaw: below.yaw });
+  const down = r.of(r.step([call]), 'hollis')!;
+  expect(Math.hypot(down.x - below.x, down.z - below.z)).toBeLessThan(2);
+  // And up again, told as a jump (a place cue), with no time passing.
+  r.player.x = 0;
+  r.player.z = 0;
+  r.d.jump();
+  const up = r.of(r.step([call], null, 0), 'hollis')!;
+  expect(Math.hypot(up.x, up.z)).toBeLessThan(2);
+});
+
+test('a jump moves the column too, but nobody held at a spot', () => {
+  const fire = placeSpot('campfire', 0);
+  const r = rig();
+  Object.assign(r.player, { x: fire.x, z: fire.z, yaw: 0 });
+  const calls: StageCall[] = [
+    { id: 'ivo', role: { kind: 'hold', spot: fire, motion: 'sit' } },
+    { id: 'mara', role: { kind: 'column', index: 0 } },
+    { id: 'kit', role: { kind: 'column', index: 1 } },
+  ];
+  for (let i = 0; i < 60; i++) {
+    r.player.z -= CONFIG.PLAYER.walk * STEP;
+    r.step(calls);
+  }
+  const below = burrowStart();
+  Object.assign(r.player, { x: below.x, z: below.z, yaw: below.yaw });
+  const out = r.step(calls);
+  expect(r.of(out, 'ivo')).toEqual({ id: 'ivo', x: fire.x, z: fire.z, yaw: fire.yaw, motion: 'sit' });
+  // Each at their own place in the line behind where the player now stands (SE-4), never where they were.
+  (['mara', 'kit'] as const).forEach((id, i) => {
+    const p = r.of(out, id)!;
+    expect(Math.hypot(p.x - below.x, p.z - below.z), id).toBeCloseTo((i + 1) * ESCORT.columnSpacing, 6);
+  });
+});
+
+test('SE-4: after a jump the whole exit column stands in line behind the player, each at their own place, none on another', () => {
+  const start = placeSpot('campfire', 0);
+  const ids = CAST.map((d) => d.id);
+  expect(ids).toHaveLength(19);
+  const r = rig();
+  Object.assign(r.player, { x: start.x, z: start.z, yaw: 0 });
+  const column: StageCall[] = ids.map((id, index) => ({ id, role: { kind: 'column', index } }));
+  for (let i = 0; i < 30; i++) {
+    r.player.z -= CONFIG.PLAYER.walk * STEP;
+    r.step(column);
+  }
+  // A Continue into the exit dusk, or a debug jump: the player stands somewhere else, turned another way.
+  Object.assign(r.player, { x: start.x + 20, z: start.z - 10, yaw: Math.PI / 2 }); // facing +x: behind is -x
+  const out = r.step(column);
+  ids.forEach((id, i) => {
+    const p = r.of(out, id)!;
+    expect(r.player.x - p.x, id).toBeCloseTo((i + 1) * ESCORT.columnSpacing, 6);
+    expect(p.z, id).toBeCloseTo(r.player.z, 6);
+  });
+  for (let i = 0; i < ids.length; i++) {
+    for (let k = i + 1; k < ids.length; k++) {
+      const a = r.of(out, ids[i])!, b = r.of(out, ids[k])!;
+      expect(Math.hypot(a.x - b.x, a.z - b.z), `${ids[i]} and ${ids[k]}`).toBeGreaterThanOrEqual(ESCORT.columnSpacing - 1e-6);
+    }
+  }
+});
+
+test("after a reload the column starts in line behind the player, each at their own place, never at the sim's spots across the buildings", () => {
   // A death in the final run reloads its dusk: the story has stood nobody yet, and the sim has them at the dusk routine.
   const start = placeSpot('campfire', 0);
   const ids = ['mara', 'kit', 'rook'] as const;
@@ -176,10 +255,10 @@ test("after a reload the column starts just behind the player, never at the sim'
   Object.assign(r.player, { x: start.x, z: start.z, yaw: 0 });
   const column: StageCall[] = ids.map((id, index) => ({ id, role: { kind: 'column', index } }));
   const out = r.step(column);
-  for (const id of ids) {
+  ids.forEach((id, i) => {
     const p = r.of(out, id)!;
-    expect(Math.hypot(p.x - start.x, p.z - (start.z + ESCORT.spacing)), id).toBeLessThan(1e-6);
-  }
+    expect(Math.hypot(p.x - start.x, p.z - (start.z + (i + 1) * ESCORT.columnSpacing)), id).toBeLessThan(1e-6);
+  });
   // As the player walks on they take their places on the trail, each columnSpacing further back.
   let last: readonly StagePose[] = out;
   for (let i = 0; i < 240; i++) {

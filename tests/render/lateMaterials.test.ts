@@ -9,7 +9,7 @@ import { StoryPropsView } from '../../src/render/storyProps';
 
 // The run's compile (Game.compileAll, through SceneKit.compile) walks every mesh in the scene, shown or hidden, but the
 // first frame draws only the shown ones, and a program is keyed by what a material is made of, not by the object. So
-// what shows long after the start (a bed turning sown or ripe at a dawn, the cage's car on its first rise) must wear a
+// what shows long after the start (a bed turning sown or ripe at a dawn, a wreck's crates on its day) must wear a
 // material that a mesh shown from the start wears too, or one made the same way. Pinned here; the browser count that
 // proves it (renderer.info.programs across each event) is the shots views fields-sown, fields-ripe and cage-rise.
 
@@ -28,16 +28,13 @@ test('the beds: sown, ripe and the tilled stage wear the materials of meshes sho
   beds.dispose();
 });
 
-test("the cage: the iron is the shut leaves' material, and the timber is made as the base's wood slot is", () => {
+test("the landing: a wreck's crates, the one thing ever shown there, are timber made as the base's wood slot is (SP-4)", () => {
   const cage = new CageView();
   const [wood, iron] = mesh(cage, 'cageCar').material as THREE.MeshStandardMaterial[];
-  expect(mesh(cage, 'cageLeaves').visible).toBe(true);
+  // Nothing of the old lift is shown, from the start or later: its leaves, car and rope are built hidden and stay so.
+  for (const name of ['cageLeaves', 'cageCar', 'cageRope']) expect(mesh(cage, name).visible, name).toBe(false);
   expect(mesh(cage, 'cageLeaves').material).toBe(iron);
-  expect(mesh(cage, 'cageWheels').material).toBe(iron);
-  expect(mesh(cage, 'cageWheels').visible).toBe(true);
-  // The rope is drawn from the first frame: its mapped material (the twist) is compiled with the first frame's walk, never mid-play.
-  expect(mesh(cage, 'cageRope').visible).toBe(true);
-  expect(mesh(cage, 'cageCar').visible).toBe(false);
+  expect(mesh(cage, 'cageCrates').visible).toBe(false); // until a wreck day
   expect(mesh(cage, 'cageCrates').material).toBe(wood);
   // The same program as the houses' timber (shown from the start): the same maps, the same switches.
   const house = baseMaterials().wood;

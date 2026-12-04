@@ -1,5 +1,5 @@
 import { CONFIG } from '../../../config';
-import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, TREES, footprint, winchBox, type BaseBox } from '../../../core/baseLayout';
+import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, TREES, footprint, type BaseBox } from '../../../core/baseLayout';
 import { COURSE, COURSE_LINE_W } from '../../../people/runnerPlaces';
 import { noise3, smooth } from './noise';
 
@@ -62,15 +62,11 @@ const PATCH_M = 6;
 const RAGGED_SEED = 3;
 const PATCH_SEED = 5;
 
-/** Every prop's footprint, and the hatch's winch box, grown: the shelter and the herb bed too, though they are walked on. */
-const BARE: readonly BaseBox[] = [
-  ...BASE_PROPS.map((p) => {
-    const b = footprint(p), g = p.kind === 'pen' ? PEN_GROW : PROP_GROW;
-    return { minX: b.minX - g, maxX: b.maxX + g, minZ: b.minZ - g, maxZ: b.maxZ + g };
-  }),
-  // The hatch's winch, which stands beyond the hatch's own footprint.
-  ((b) => ({ minX: b.minX - PROP_GROW, maxX: b.maxX + PROP_GROW, minZ: b.minZ - PROP_GROW, maxZ: b.maxZ + PROP_GROW }))(winchBox()),
-];
+/** Every prop's footprint, grown: the shelter and the herb bed too, though they are walked on. */
+const BARE: readonly BaseBox[] = BASE_PROPS.map((p) => {
+  const b = footprint(p), g = p.kind === 'pen' ? PEN_GROW : PROP_GROW;
+  return { minX: b.minX - g, maxX: b.maxX + g, minZ: b.minZ - g, maxZ: b.maxZ + g };
+});
 const FIRE = BASE_PROPS.find((p) => p.kind === 'campfire')!;
 /** The start line's middle: a box of no width across the course. */
 const START_LINE: BaseBox = {

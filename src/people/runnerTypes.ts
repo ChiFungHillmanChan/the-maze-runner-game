@@ -5,7 +5,10 @@ import { CAST } from './cast';
 // The runners' shared words (Phase 3): who runs, which zone each gate opens into, and the stages the player's own
 // running and the map pass through.
 
-/** The four runners with a gate of their own: the cast's runners. */
+/**
+ * The ids a runner with a gate of their own can have. Mara led them in the old game; in the beta she is the healer
+ * (beta spec §7.8) and has no gate, so NPC_RUNNERS is Ivo, Cass and Oren, and a rota never names her.
+ */
 export type RunnerId = 'mara' | 'ivo' | 'cass' | 'oren';
 
 /** The runners, in cast order. */

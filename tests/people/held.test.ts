@@ -37,7 +37,7 @@ test('every row of the table', () => {
 test('nothing is held walking, at rest, asleep, or away', () => {
   for (const gait of ['walk', 'jog'] as const) expect(heldByPerson(at('tend', 'fields', { gait })), gait).toBeNull();
   expect(heldByPerson(at('rest', 'workshop'))).toBeNull();
-  const others: Activity[] = ['eat', 'meet', 'fire', 'sleep', 'away', 'idle', 'watch', 'ring', 'hurt', 'cage'];
+  const others: Activity[] = ['eat', 'meet', 'fire', 'sleep', 'away', 'idle', 'watch', 'ring', 'hurt'];
   for (const activity of others) {
     expect(heldByPerson(at('tend', 'fields', { activity })), activity).toBeNull();
     expect(heldByPerson(at('bench', 'healer', { activity })), activity).toBeNull();

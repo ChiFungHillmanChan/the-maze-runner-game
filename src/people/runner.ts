@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { MapStage, PlayerRun } from './runnerTypes';
-import { LAST_DAY, SPECIALS, hasFlag, isWhole, trustLevel, type PeopleSave } from './state';
+import { LAST_DAY, hasFlag, isWhole, type PeopleSave } from './state';
 
 // The player's own running (spec §7 beat 5, §8): the day the runner test was passed, the best time on it, and how
 // many nights the Chart House map's forecast covers. Passing gives the map at once and makes the player a runner from
@@ -70,23 +70,19 @@ export function grantForecast(r: RunnerSave, from: 'pell' | 'rescue'): void {
 }
 
 /**
- * The flags the story's rescue sets when it ends without the player bringing Ivo home (`rescue.left`, `rescue.lost`:
- * story/ids' F.left and F.lost, and `rescue.alone`, set when a freed Ivo nobody fetched made his own way back; named
- * here because people code does not import the story, and a test pins them together). Pell's forecast waits on one of
- * them (C15).
+ * The flag the story sets when Ivo's map tube reaches Pell (story/beats/maptube's `m.maptube`, named here because people
+ * code does not import the story; a test pins them together). She reads his marks overnight.
  */
-const RESCUE_ENDED_WITHOUT_HIM: readonly string[] = ['rescue.left', 'rescue.lost', 'rescue.alone'];
+export const MAPTUBE_DONE = 'm.maptube';
 
 /**
- * Whether Pell gives her forecast on `day`: the player has a map and no forecast as deep as hers, it is day MAP.pellDay
- * or later, the rescue ended without Ivo home (one he brought home had the rescue's own forecast, and hers never comes
- * ahead of a rescue still to happen), and Pell's trust is at her special's level.
+ * Whether Pell gives her forecast on `day`: the player has a map and no forecast as deep as hers, and Ivo's map tube
+ * reached her on a day before this one (she reads it overnight and gives it from the next morning). A rescue that brought
+ * him home had the rescue's own forecast, and his map tube never opens then.
  */
 export function pellForecastDue(r: RunnerSave, people: PeopleSave, day: number): boolean {
-  const pell = SPECIALS.pell;
-  if (!hasMap(r) || r.forecast >= CONFIG.MAP.forecast.pell || day < CONFIG.MAP.pellDay) return false;
-  if (!RESCUE_ENDED_WITHOUT_HIM.some((flag) => hasFlag(people, flag))) return false;
-  return pell !== null && trustLevel(people.trust.pell) >= pell.level;
+  if (!hasMap(r) || r.forecast >= CONFIG.MAP.forecast.pell) return false;
+  return hasFlag(people, MAPTUBE_DONE) && people.story.flags[MAPTUBE_DONE] < day;
 }
 
 /** How far the map has reached: 0 without one, 3 once the core door is open, 2 with a forecast, else 1. */

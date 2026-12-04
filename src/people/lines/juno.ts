@@ -19,6 +19,8 @@ const step = (n: 1 | 2 | 3 | 4): Effect[] => [{ flag: `story.juno.${n}` }, { tru
 const after = (n: 2 | 3 | 4): Cond => ({ trust: [n - 1 as 1 | 2 | 3, 3], flag: `story.juno.${n - 1}`, notFlag: `story.juno.${n}` });
 /** The days just after the rescue, for the outcomes named: its mission done within five days (the rescue's end, whichever it was). */
 const rescued = (...outcomes: ('home' | 'left' | 'lost')[]): Cond => ({ rescue: outcomes, within: { flag: mission('rescue'), days: 5 } });
+/** The one day Ivo lies in her back room after a rescue that left him hurt: the day after it, and no other (beats/maptube stands him there only then). */
+const abed: Cond = { ...rescued('left', 'lost'), since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } };
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'What are the ink marks on your wrist?', when: { notFlag: 'story.juno.1' }, next: 'wrist' };
 
@@ -34,9 +36,11 @@ export const JUNO: Script = {
     { when: after(2), node: 'ranOut' },
     { when: after(3), node: 'cannotTreat' },
     { when: after(4), node: 'theStore' },
-    // Not everyone is in: while Ivo is out there, and on the evening he is left or lost, and the next.
+    // Not everyone is in: while Ivo is out there, and on the evening he is left.
     { when: { phase: ['dusk'], flag: F.found, notFlag: mission('rescue') }, node: 'notAllIn' },
-    { when: { phase: ['dusk'], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 1 } }, node: 'notAllIn' },
+    { when: { phase: ['dusk'], rescue: ['left'], within: { flag: mission('rescue'), days: 0 } }, node: 'notAllIn' },
+    // Left or lost, he is found hurt at his gate at dawn (spec 7.1): the evenings after, he is in her back room.
+    { when: { phase: ['dusk'], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 1 } }, node: 'tending' },
     { when: { phase: ['dusk'] }, node: 'evening' },
     { when: { trust: [0, 0] }, node: 'wary', everyday: true },
     { when: { trust: [1, 1] }, node: 'known', everyday: true },
@@ -113,6 +117,14 @@ export const JUNO: Script = {
       lines: ["One of ours isn't coming in tonight. I'll keep the lamp lit a while. It helps me, if nobody else."],
       replies: [
         { text: "I'm sorry, Juno.", next: 'end' },
+        { text: 'Do you want company?', next: 'end' },
+        meal,
+      ],
+    },
+    tending: {
+      lines: ["Ivo's in my back room, and I'm not leaving him long. He's asked for soup twice and a joke once. I've given him the soup."],
+      replies: [
+        { text: 'Tell him I asked after him.', next: 'end' },
         { text: 'Do you want company?', next: 'end' },
         meal,
       ],
@@ -196,7 +208,7 @@ export const JUNO: Script = {
       lines: [
         'Bandages. I cut every one in half before I use it. Half a bandage holds, if you bind it well.',
         'And I keep the count here, in ink. One line for every half I have left. I rub one out each time I use one.',
-        'When cloth comes up in the cage, I wash my wrist and draw them all again.',
+        'When cloth comes in off the wrecks, I wash my wrist and draw them all again.',
         "So I always know, to the half. I never want to reach for one and find there isn't one.",
       ],
       replies: [
@@ -219,7 +231,7 @@ export const JUNO: Script = {
     ranOut: {
       lines: [
         "I told you I cut every bandage in half. I didn't tell you the night I started.",
-        'The fever went round the base, and the cloth that came up in the cage was gone by the second night.',
+        'The fever went round the base, and the cloth that came in off the wrecks was gone by the second night.',
         "I used my own sleeve. Then Rook's. Then whatever anyone handed me through the door, and nobody asked what for.",
         'Nobody died. But I stood in an empty store at dawn and knew how close it had been. Everything gets halved now.',
       ],
@@ -261,23 +273,24 @@ export const JUNO: Script = {
     // Her remedy, which only a duty with her unlocks: said on the day her special does and the two after.
     { text: "I've put a remedy by for you, in case. You'll most likely never need it. That's the best kind.", when: { flag: 'special.juno', within: { flag: 'special.juno', days: 2 } } },
     // Ivo's wound, in the days after the rescue: his leg, whoever brought him home. Gated on the rescue's mission day.
+    // His map tube is out where he fell only until it is handed to Pell (the mission `maptube`).
     { text: "Ivo's leg is clean, set and bound. It was stone that pinned him, and it could have been far worse. He'll limp for a while, no more.", when: rescued('home') },
     { text: "Ivo is asleep at last. He may sleep all day, I've said so, and I'll argue with anyone who says different.", when: rescued('home') },
-    { text: "I'd have gone out for Ivo, if I had been let. I try not to think about it. I think about it.", when: rescued('left', 'lost') },
-    { text: 'Some mornings I still set out a cup for Ivo before I remember.', when: rescued('left', 'lost') },
+    { text: "Ivo spent a night out there on that leg. I've set it, and I sit with him. He'll mend, slowly, if he lets himself.", when: abed },
+    { text: "Ivo asks every morning for his map tube. I tell him it's out where he fell, and he goes quiet. That's how I know it hurts.", when: { ...rescued('left', 'lost'), notFlag: mission('maptube') } },
     // Help her first: until you have worked a healer's duty beside her, she asks, whatever your trust.
     { text: "I'm low on herbs. Pick the ones in the bed behind my house and bring them to me, and I'll have more time for you.", when: { notFlag: 'duty.juno' } },
     { text: 'Help me first. A basket of herbs, a bandage bound. Then ask me anything you like.', when: { notFlag: 'duty.juno' } },
-    // The last act, then the whisperers' act, then the runners' act: the later the act, the sooner its lines.
+    // The last act, then the whisperers' act, then the wayfinders' act: the later the act, the sooner its lines.
     { text: "Come and let me look you over before anything big. Anything at all. I want my hands on you first.", when: { act: [4] } },
     { text: "People are quiet in the way they get before something. I'd rather you were rested for it.", when: { act: [4] } },
     { text: "People are holding their cups tighter lately. I notice these things, and I don't like noticing them.", when: { act: [3, 4] } },
     { text: "If something is frightening you, tell me before it turns into a headache. It always does.", when: { act: [3, 4] } },
     { text: "You're out in the maze every day now. Drink before you go, and tell me about an ankle before it swells.", when: { act: [2] } },
-    { text: 'Hands first, always. Runners think of their legs. It is the palms that tear.', when: { act: [2] } },
+    { text: 'Hands first, always. Wayfinders think of their legs. It is the palms that tear.', when: { act: [2] } },
     { text: "Drink when you're thirsty, rest when you're dizzy. Most people here manage neither.", when: { days: [1, 3] } },
     { text: "If your head aches, it's the light. Everyone's does, the first days. It passes.", when: { days: [1, 3] } },
-    { text: 'You have colour in your face now. You looked like chalk when you came up.', when: { days: [4, 8] } },
+    { text: 'You have colour in your face now. You looked like chalk when they brought you in.', when: { days: [4, 8] } },
     { text: "Mind your hands when you work. Splinters are small, until they aren't.", when: { days: [4, 8] } },
     { text: "You're one of the people I don't worry about. Keep it that way.", when: { days: [9, Infinity] } },
     { text: "I sleep better when the shelves are full. Silly, but there it is.", when: { days: [9, Infinity] } },

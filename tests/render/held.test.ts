@@ -894,3 +894,30 @@ test("the run makes the held things, adds them to the scene only once they are a
   // Out of the scene before the scene is freed (it would free the shared atlas), in dispose.
   expect(game).toMatch(/this\.heldThings\.root\.removeFromParent\(\);\s*this\.heldThings\.dispose\(\);/);
 });
+
+test("the axe you swing at a Husk (beta 15e) is in your fist while it swings and your body plays its stroke; not otherwise", () => {
+  const { held, mesh, you, duty } = built();
+  const { figure, fist: f } = figureWithArm(0.3, [2, 0, 1]);
+  you.fist = f;
+  you.figure = figure;
+  Object.assign(duty, { workTask: null, workStep: 0, carried: null });
+  you.working = 'pound';
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(false); // no duty's task, no swing: nothing
+  const swing = { swinging: true };
+  held.axeSwing = swing;
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
+  const axe = mesh.getMatrixAt(PLAYER, m4()).clone();
+  swing.swinging = false;
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(false);
+  // Swinging, but your body not at the stroke (first person: no fist; or walking): nothing.
+  swing.swinging = true;
+  you.working = null;
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(false);
+  you.working = 'pound';
+  held.update();
+  mesh.getMatrixAt(PLAYER, m4()).elements.forEach((x, i) => expect(x, `element ${i}`).toBeCloseTo(axe.elements[i], 6));
+});

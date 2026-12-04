@@ -1,11 +1,14 @@
 import { CONFIG } from '../../config';
+import { mission } from '../../story/ids';
 import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
-// Cass, a runner (spec §6.2): quiet, steady, the best at reading the walls; she runs the far zones. Few words, and she
+// Cass, a wayfinder (spec §6.2): quiet, steady, the best at reading the walls; she runs the far zones. Few words, and she
 // listens more than she talks. Her story starts with the tune she hums, which is the walls'. Phase 4 finishes it: why
 // she hums, the rhythm she teaches you once you run, and what the tune is to her now. She greets you by name, and she
 // cares about the rescue's outcome, since Ivo is her friend: warm when he is brought in, quiet when he is not, and
-// holding on to the one thing she can when he is lost: that somebody found him.
+// holding on to the one thing she can when he is lost: that somebody found him. Left or lost, he comes home hurt
+// (spec 7.1): the evening he is left he is still out there; the day after, he lies at Juno's, and then he is up. Her
+// talks of it last two days, so they say where he was found and who took him in, not where he lies.
 // Her act lines lead her talk by day and have an evening each at the fire, and each later step of her story is offered
 // by a talk of its own once the one before is told.
 
@@ -26,6 +29,12 @@ const story: Reply = { text: "What's that tune you hum on your way to the gate?"
 const asks = (n: number, extra: Cond = {}): Cond => ({ flag: `story.cass.${n - 1}`, notFlag: `story.cass.${n}`, trust: [2, 3], ...extra });
 /** Ivo's word for her, when he asked you to tell her (ivo.leave), from her talk after a left or a lost Ivo. */
 const passOn: Reply = { text: 'Ivo asked me to tell you something.', when: { flag: 'ivo.leave' }, next: 'grumbler' };
+/** What you can answer her talk of an Ivo lost in the night, with his map tube still out there or not. */
+const lostReplies: Reply[] = [
+  { text: "I'm sorry, Cass.", next: 'end' },
+  { text: "I'll tell you whenever you ask.", next: 'end' },
+  passOn,
+];
 /** A reaction to the rescue's ending, for `days` after it. */
 const after = (flag: string, days: number): Cond => ({ flag, within: { flag, days } });
 
@@ -35,8 +44,11 @@ export const CASS: Script = {
     { when: metLate('cass'), node: 'lateIntro' },
     { when: { notFlag: 'met.cass' }, node: 'intro' },
     // The rescue's ending, while it is fresh: an Ivo left, one lost in the night, one who came back alone, one brought in.
+    { when: { ...after('rescue.left', 2), since: { flag: 'rescue.left', days: 1 } }, node: 'leftHurt' },
     { when: after('rescue.left', 2), node: 'left' },
-    { when: after('rescue.lost', 2), node: 'lost' },
+    // While his map tube lies out there she speaks of it; once it is handed to Pell (the mission `maptube`), she does not.
+    { when: { ...after('rescue.lost', 2), notFlag: mission('maptube') }, node: 'lost' },
+    { when: after('rescue.lost', 2), node: 'lostTubeIn' },
     { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
     { when: { ...after('rescue.home', 1), notFlag: 'rescue.alone' }, node: 'brought' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'story.cass.0' }, node: 'greet' },
@@ -189,22 +201,40 @@ export const CASS: Script = {
         { text: "He's tougher than he looks.", next: 'end' },
       ],
     },
-    // Lost in the night: found, by day, and gone by morning, whether you stayed out or came in. All she holds is the first.
+    // Lost in the night: found, by day, and gone by morning, whether you stayed out or came home; found again at his
+    // gate at dawn, hurt. All she holds is the first.
     lost: {
       lines: [
-        'You found him. I keep coming back to that. Somebody found him.',
+        "You found him, and he's home now, mending. I keep coming back to that. Somebody found him.",
+        "He left his map tube out where he fell. One day I'll want to hear all he said to you out there. Not all of it yet.",
+      ],
+      replies: lostReplies,
+    },
+    // The same, once his map tube is in Pell's hands: nothing of it lies out there now.
+    lostTubeIn: {
+      lines: [
+        "You found him, and he's home now, mending. I keep coming back to that. Somebody found him.",
         "One day I'll want to hear all he said to you out there. Not all of it yet.",
       ],
-      replies: [
-        { text: "I'm sorry, Cass.", next: 'end' },
-        { text: "I'll tell you whenever you ask.", next: 'end' },
-        passOn,
-      ],
+      replies: lostReplies,
     },
+    // The evening he is left: he is out there tonight.
     left: {
       lines: [
         "You came back without him. I won't ask you why.",
         "I'd have stayed out and listened for him till morning. That's all. Not now.",
+      ],
+      replies: [
+        { text: "I couldn't carry him.", next: 'end' },
+        { text: "I'm sorry, Cass.", next: 'end' },
+        passOn,
+      ],
+    },
+    // From the morning after, for two days: he dragged himself to his gate in the night, and Juno took him in.
+    leftHurt: {
+      lines: [
+        'He got himself to his gate in the night, on that leg. We found him there at dawn. Juno took him in.',
+        "I won't ask you why you came back without him. Not now.",
       ],
       replies: [
         { text: "I couldn't carry him.", next: 'end' },
@@ -339,7 +369,7 @@ export const CASS: Script = {
     // The acts, by day, ahead of the bands (which are Act 1's).
     { text: 'You run now. Listen before a corner, not after it. After is too late to be any use.', when: { act: [2] } },
     // The rescue's hint, before it: it names nobody, and says nobody will go missing.
-    { text: 'The maze sounds different near the bell. Runners who stay out late on their own run sometimes find what the day missed.', when: { act: [2] } },
+    { text: 'The maze sounds different near the bell. Wayfinders who stay out late on their own run sometimes find what the day missed.', when: { act: [2] } },
     { text: "The nights are louder than they were. Or I'm listening harder. I can't tell which, and I don't like that.", when: { act: [3] } },
     { text: 'People have stopped humming at their work. I notice when a sound goes.', when: { act: [3] } },
     { text: 'Before we go anywhere, I want to hear the far side once more.', when: { act: [4] } },

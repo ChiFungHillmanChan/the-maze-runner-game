@@ -27,7 +27,7 @@ const ringGap = (a: number, b: number) => Math.min(Math.abs(a - b), 6 - Math.abs
 
 interface Case { seed: number; day: number; id: RunnerId; zone: number; world: World; walls: Walls; route: MazeRoute }
 
-/** Seeds 1-3, days 2-3, every runner, and the zones at most one place round the ring from their gate's own: 72 routes. */
+/** Seeds 1-3, days 2-3, every runner, and the zones at most one place round the ring from their gate's own: 54 routes. */
 const CASES: Case[] = [];
 for (const seed of [1, 2, 3]) {
   const world = createWorld(seed);
@@ -54,8 +54,8 @@ const near = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.
 
 describe("the runners' routes (C4)", () => {
   test('the sample covers every runner, and both a route that fits and one that does not', () => {
-    expect(CASES).toHaveLength(72);
-    expect(new Set(CASES.map((c) => c.id)).size).toBe(4);
+    expect(CASES).toHaveLength(54);
+    expect(new Set(CASES.map((c) => c.id)).size).toBe(3); // Ivo, Cass and Oren: Mara runs no more (beta §7.8)
     expect(CASES.some((c) => c.route.landmarks > 0)).toBe(true);
     expect(CASES.some((c) => c.route.landmarks === 0)).toBe(true);
   });
@@ -99,10 +99,10 @@ describe("the runners' routes (C4)", () => {
     // Open ground, but for a wall down the grid's middle column that only the Yard's rows leave a gap in.
     const walls = new Uint8Array(EDGE_COUNT);
     for (let y = 0; y < CONFIG.GRID; y++) if (y < CONFIG.YARD_MIN || y > CONFIG.YARD_MAX) walls[edgeBetween(cellIdx(MID, y), cellIdx(MID + 1, y))] = 1;
-    const id = NPC_RUNNERS.find((r) => gateOf(r) === 'N')!;
+    const id = NPC_RUNNERS.find((r) => gateOf(r) === 'S')!;
     const outCell = worldToCell(outSpot(id).x, outSpot(id).z);
     expect(isYard(outCell)).toBe(false);
-    const landmark: Landmark = { zone: GATE_ZONE.N, slot: 0, kind: 'statue', name: 'fallen statue', cell: cellIdx(MID + 8, CONFIG.YARD_MIN - 1) };
+    const landmark: Landmark = { zone: GATE_ZONE.S, slot: 0, kind: 'statue', name: 'fallen statue', cell: cellIdx(MID + 8, CONFIG.YARD_MAX + 1) };
     const route = runnerRoute(walls, { landmarks: [landmark] }, id, landmark.zone);
     expect(route.landmarks).toBe(1);
     expect(route.cells.some(isYard)).toBe(true);

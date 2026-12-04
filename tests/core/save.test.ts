@@ -6,21 +6,28 @@ import type { Stroke } from '../../src/core/mapMarks';
 import { mulberry32 } from '../../src/core/rng';
 import { continueTime } from '../../src/game/runFlow';
 import { npcDef } from '../../src/people/cast';
+import { mergeBooks, readBook } from '../../src/story/book';
 import { mission } from '../../src/story/ids';
+import { actFor, openMissions } from '../../src/story/missions';
 import { migrateStory, newStory, type StorySave } from '../../src/story/state';
-import { presentAt } from '../../src/people/routine';
+import { absentAt, cameFlag } from '../../src/people/lives';
+import { cycleSeconds } from '../../src/people/routine';
 import { becomeRunner, grantForecast, mapStage, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
 import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople, sprintScaleOn } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
+import { readKeep } from '../../src/core/keep';
 import {
-  LEGACY_SAVE_KEY, MAX_COUNT, MAX_CYCLE, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
-  importSave, loadSettings, loadSlot, loadSlotMarks, saveBody, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
+  ENDINGS_KEY, LEGACY_SAVE_KEY, MAX_COUNT, MAX_CYCLE, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
+  importSave, loadBook, loadSettings, loadSlot, loadSlotMarks, saveBody, saveBook, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
   type SaveData, type Settings,
 } from '../../src/core/save';
 
+/** What an export of an empty browser keeps besides the book (core/keep): nothing learned, placed, shelved or played. */
+const KEPT = readKeep(null);
+
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
 /** Every key a store holds. */
-const keysOf = (kv: KV): string[] => { const keys: string[] = []; for (const k of ['shiftwall.save.v1', 'shiftwall.marks.v1', SETTINGS_KEY, ...[1, 2, 3].flatMap(s => [slotKey(s), slotMarksKey(s)])]) if (kv.getItem(k) !== null) keys.push(k); return keys; };
+const keysOf = (kv: KV): string[] => { const keys: string[] = []; for (const k of ['shiftwall.save.v1', 'shiftwall.marks.v1', SETTINGS_KEY, ENDINGS_KEY, ...[1, 2, 3].flatMap(s => [slotKey(s), slotMarksKey(s)])]) if (kv.getItem(k) !== null) keys.push(k); return keys; };
 // The brief's fixture, with `seen` padded to a full map: ruling T14 rejects a seen array that is not one entry per cell.
 const data: SaveData = { v: 4, seed: 7, cycle: 3, pages: [true, false, false, false, false, false], caught: 1, nightsOutside: 1, seen: [-1, 0, 2, ...new Array<number>(CELL_COUNT - 3).fill(-1)], coreDoorOpen: false, people: newPeople(), runner: newRunner() };
 /** The test's own run-length encoder, so the loader is checked against more than encodeRuns: [value, count, ...]. */
@@ -240,7 +247,7 @@ test('importSave refuses wrong kind, wrong version, bad seen and oversize marks 
   const withPos: SaveData = { ...data, cycle: 12, pos: { x: 3, z: -4, yaw: 1 }, coreDoorOpen: true };
   saveSlot(kv, 3, withPos, marks);
   const text = exportSlot(kv, 3)!;
-  expect(importSave(text)).toEqual({ save: withPos, marks }); // a real export round-trips equal
+  expect(importSave(text)).toEqual({ save: withPos, marks, book: {}, keep: KEPT }); // a real export round-trips equal
   const file = JSON.parse(text) as { kind: string; v: number; save: Record<string, unknown>; marks: unknown };
   expect(file.kind).toBe('shiftwall-save');
   expect(file.v).toBe(4);
@@ -274,8 +281,8 @@ test('an export is the save and marks the run holds, named from that same save',
   const save: SaveData = { ...data, cycle: 13, pos: { x: 1, z: 2, yaw: 3 } };
   const marks: Stroke[] = [[1, 1, 2, 2]];
   saveSlot(kv, 2, save, marks);
-  expect(exportText(save, marks)).toBe(exportSlot(kv, 2)); // one format, whether from memory or from the slot
-  expect(importSave(exportText(save, marks))).toEqual({ save, marks });
+  expect(exportText(save, marks, {}, KEPT)).toBe(exportSlot(kv, 2)); // one format, whether from memory or from the slot
+  expect(importSave(exportText(save, marks))).toEqual({ save, marks, book: null, keep: null });
   expect(slotSummary(2, save)).toEqual({ slot: 2, day: 14, seed: data.seed });
   expect(slotSummaries(kv)[1]).toEqual(slotSummary(2, save));
 });
@@ -369,7 +376,7 @@ test('a day-60 save with 300 flags fits in 200 kB', () => {
   expect(slotSummaries(kv)[0]).toMatchObject({ day: 60 });
   const text = exportSlot(kv, 1)!;
   expect(text.length).toBeLessThan(200_000);
-  expect(importSave(text)).toEqual({ save, marks });
+  expect(importSave(text)).toEqual({ save, marks, book: {}, keep: KEPT });
 });
 
 /** `save` as a v2 build stored it: no people block and no runner block, `seen` run-length encoded. */
@@ -399,7 +406,7 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     const back = loadSlot(kv, 1)!;
     expect(back).toEqual(save);
     expect('today' in back.people).toBe(false);
-    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [] });
+    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [], book: {}, keep: KEPT });
   });
 
   test('a v3 save from before the kept sprint bonus loads, its bonus read from fedFor as before', () => {
@@ -441,14 +448,18 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     expect(file.save.v).toBe(4);
     expect(file.save.people).toEqual(newPeople());
     expect(file.save.runner).toEqual(newRunner());
-    expect(importSave(exportSlot(kv, 2)!)).toEqual({ save, marks: [[1, 2, 3, 4]] });
+    expect(importSave(exportSlot(kv, 2)!)).toEqual({ save, marks: [[1, 2, 3, 4]], book: {}, keep: KEPT });
     expect(saveSlot(kv, 2, save, [[1, 2, 3, 4]])).toBe(true);
     expect(JSON.parse(kv.getItem(slotKey(2))!).v).toBe(4);
     expect(loadSlot(kv, 2)).toEqual(save);
-    // Both arrivals came up long before day 40: they are in the base from the resumed dawn on.
+    // Both newcomers were due long before day 40: once their coming is set (came.<id>, the newcomers' catch-up), they
+    // are in the base from the resumed dawn on.
+    const people = JSON.parse(JSON.stringify(save.people));
+    const resumed = continueTime(save.cycle);
     for (const id of ['tove', 'arlo'] as const) {
-      expect(presentAt(npcDef(id), continueTime(save.cycle))).toBe(true);
-      expect(presentAt(npcDef(id), { day: 40, phase: 'day', t: 0 })).toBe(true);
+      setFlag(people, cameFlag(id), npcDef(id).arrivesOn!);
+      expect(absentAt(people, id, resumed.day, cycleSeconds(resumed))).toBe(false);
+      expect(absentAt(people, id, 40, 0)).toBe(false);
     }
     // A v2 save is read as strictly as ever, and a people or runner block it holds is not its own: it is ignored.
     expect(loadSlot(stored({ ...v2Stored(data), people: { trust: { rook: 99 } } }), 1)?.people).toEqual(newPeople());
@@ -461,7 +472,7 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     const marks: Stroke[] = [[2, 3, 4, 5]];
     const withPos: SaveData = { ...data, cycle: 12, pos: { x: 3, z: -4, yaw: 1 } };
     const text = JSON.stringify({ kind: 'shiftwall-save', v: 2, save: v2Stored(withPos), marks });
-    expect(importSave(text)).toEqual({ save: { ...withPos, people: newPeople(), runner: newRunner() }, marks });
+    expect(importSave(text)).toEqual({ save: { ...withPos, people: newPeople(), runner: newRunner() }, marks, book: null, keep: null });
     // An import goes into a slot as v4.
     const kv = mem();
     const got = importSave(text)!;
@@ -561,7 +572,7 @@ describe('save v4: the runner block, and v3 saves migrating (Review Focus 1)', (
     expect(back).toEqual(save);
     expect(mapStage(back.runner, back.coreDoorOpen)).toBe(2);
     expect(runnerStatusOn(back.runner, back.cycle + 1)).toBe('runs');
-    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [] });
+    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [], book: {}, keep: KEPT });
   });
 
   test('a day-40 v3 save migrates to v4: its seed, day, map memory and people kept, a new runner block, the slot reads Day 40', () => {
@@ -619,9 +630,9 @@ describe('save v4: the runner block, and v3 saves migrating (Review Focus 1)', (
     const v4 = exportText(save, marks);
     const v3 = file(3, v3Stored(save));
     const v2 = file(2, v2Stored(save));
-    expect(importSave(v4)).toEqual({ save, marks });
-    expect(importSave(v3)).toEqual({ save: { ...save, runner: newRunner() }, marks }); // its people kept
-    expect(importSave(v2)).toEqual({ save: { ...save, people: newPeople(), runner: newRunner() }, marks });
+    expect(importSave(v4)).toEqual({ save, marks, book: null, keep: null });
+    expect(importSave(v3)).toEqual({ save: { ...save, runner: newRunner() }, marks, book: null, keep: null }); // its people kept
+    expect(importSave(v2)).toEqual({ save: { ...save, people: newPeople(), runner: newRunner() }, marks, book: null, keep: null });
     // A file and its save say the same version, one this build reads.
     expect(importSave(file(4, v3Stored(save)))).toBeNull();
     expect(importSave(file(3, { ...v3Stored(save), v: 4 }))).toBeNull();
@@ -647,7 +658,7 @@ describe('save v4: the runner block, and v3 saves migrating (Review Focus 1)', (
     expect(loadSlot(stored({ runner: { passedOn: 6, best: -1, forecast: rescue } }), 1)?.runner).toEqual({ passedOn: 6, best: null, forecast: rescue });
     // An export with a damaged block imports the same way.
     const text = JSON.stringify({ kind: 'shiftwall-save', v: 4, save: { ...data, seen: rle(data.seen), runner: { passedOn: 0 } }, marks: [] });
-    expect(importSave(text)).toEqual({ save: data, marks: [] });
+    expect(importSave(text)).toEqual({ save: data, marks: [], book: null, keep: null });
   });
 });
 
@@ -673,11 +684,12 @@ test('legacy v1 save is noticed, not loaded or removed', () => {
 const DEFAULTS = {
   sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality,
   guideTrail: CONFIG.SETTINGS.guideTrail, musicOn: CONFIG.SETTINGS.musicOn, music: CONFIG.SETTINGS.music, view: 'third' as const,
+  instantText: CONFIG.SETTINGS.instantText,
 };
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, view: 'third' };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, view: 'third', instantText: true };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -714,10 +726,28 @@ test('graphics setting defaults to auto and round-trips', () => {
   }
   for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
-    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third' }); // only that field defaults
+    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false }); // only that field defaults
   }
   kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
-  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third' });
+  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false });
+});
+
+test("instant text (beta §17.1) defaults to off and round-trips; anything not a boolean is off; older settings load it off", () => {
+  expect(CONFIG.SETTINGS.instantText).toBe(false);
+  expect(defaultSettings().instantText).toBe(false);
+  const kv = mem();
+  for (const instantText of [true, false]) {
+    expect(saveSettings(kv, { ...DEFAULTS, instantText })).toBe(true);
+    expect(JSON.parse(kv.getItem(SETTINGS_KEY)!).instantText).toBe(instantText);
+    expect(loadSettings(kv).instantText).toBe(instantText);
+  }
+  for (const instantText of ['on', 1, null, [true]]) {
+    kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, instantText }));
+    expect(loadSettings(kv)).toEqual(DEFAULTS);
+  }
+  const { instantText: _, ...before } = DEFAULTS;
+  kv.setItem(SETTINGS_KEY, JSON.stringify(before));
+  expect(loadSettings(kv)).toEqual(DEFAULTS);
 });
 
 test('the guide trail setting defaults to on and round-trips; anything not a boolean is on', () => {
@@ -868,7 +898,15 @@ test('marks over quota never throw and never stop the game save', () => {
 describe('the story block and the dusk save (Phase 4, C26)', () => {
   const story: StorySave = {
     name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
-    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] },
+    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: false, column: ['rook'], taken: [] }, pin: 'rescue',
+    outRow: 2, tube: null, test: 0, idles: 0, opener: null,
+    climb: { up: { x: 4, z: -69.5, y: 30, sit: true }, stacks: [{ cell: 9, n: 3 }], carry: 'log', gloves: true },
+    climbKept: { stackCap: true, nowallPass: -1, bench: null },
+    husks: { extra: ['pell'], catches: { ivo: 2 } },
+    world: { sealed: [], doors: [], tool: false, raid: null },
+    tool: { v: 1, taken: true, shots: 18, deleted: [{ who: 'kit', day: 3 }], locked: null },
+    grey: { seen: ['jump', 'pal'], sat: false },
+    lift: { v: 1, chain: 'thick', thickCut: false, glassBroken: true, axes: ['bram'], background: 'Grew up here.', door: true },
   };
 
   test('a story block and a dusk resume round-trip through a slot, still v4', () => {
@@ -878,6 +916,15 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     const back = loadSlot(kv, 1)!;
     expect(back).toEqual(save);
     expect(back.v).toBe(4);
+  });
+
+  test("an old final run's dusk save, its night live and its column picked by trust: the night reads as not begun, nobody picked (E2E-5)", () => {
+    const kv = mem();
+    const old: SaveData = { ...data, cycle: 41, story: { ...story, final: { day: 41, live: true, column: ['rook'], taken: [] } }, resume: 'dusk' };
+    expect(saveSlot(kv, 1, old, [])).toBe(true);
+    const back = loadSlot(kv, 1)!;
+    expect(back.resume).toBe('dusk'); // it still wakes at that dusk, where the exit night begins by today's rules
+    expect(back.story!.final).toEqual({ day: 41, live: false, column: [], taken: [] });
   });
 
   test('a dusk save round-trips through exportText and importSave', () => {
@@ -946,5 +993,194 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     const kv = mem();
     saveSlot(kv, 3, dusk, []);
     expect(slotSummaries(kv)[2]).toEqual({ slot: 3, day: 41, seed: data.seed, evening: true });
+  });
+});
+
+describe('old saves, the pin and the nights out (stage 2, Review Focus 1)', () => {
+  /** A v4 save string as the game wrote it before the mission graph: these missions done on `day`, a story block with no pin or outRow. */
+  const oldSave = (cycle: number, done: readonly string[], day: number, extra: Record<string, number> = {}): string => {
+    const people = newPeople();
+    for (const id of done) setFlag(people, `m.${id}`, day);
+    for (const [name, d] of Object.entries(extra)) setFlag(people, name, d);
+    const story = { name: 'Ada', gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null };
+    return JSON.stringify({ ...data, cycle, people, story, seen: encodeRuns(data.seen) });
+  };
+  const upToRescue = ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue'];
+
+  test('an old save past the rescue lands on the right mission', () => {
+    const kv = mem();
+    kv.setItem(slotKey(3), oldSave(16, upToRescue, 16, { 'rescue.left': 16 }));
+    const back = loadSlot(kv, 3)!;
+    const flags = back.people.story.flags;
+    expect(flags['m.rescue.hurt']).toBe(16);
+    expect(flags['m.rescue']).toBe(16);
+    expect(back.story!.pin).toBeNull();
+    expect(back.story!.outRow).toBe(0);
+    expect(openMissions(flags, 17)).toEqual(['maptube', 'whisper']);
+    expect(actFor(flags, 17, true)).toBe(3);
+  });
+
+  test('an old save waiting on the rescue\'s window has the rescue open', () => {
+    const kv = mem();
+    kv.setItem(slotKey(3), oldSave(9, ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun'], 3));
+    const back = loadSlot(kv, 3)!;
+    expect(openMissions(back.people.story.flags, 10)).toEqual(['rescue']);
+  });
+
+  test('imports get their outcome flags too', () => {
+    const file = JSON.stringify({ kind: 'shiftwall-save', v: 4, save: JSON.parse(oldSave(16, upToRescue, 16, { 'rescue.home': 16 })), marks: [] });
+    expect(importSave(file)!.save.people.story.flags['m.rescue.home']).toBe(16);
+  });
+
+  test('Export and Import keep the pin and the nights out', () => {
+    const save: SaveData = { ...data, story: { ...newStory(), pin: 'whisper', outRow: 5 } };
+    const back = importSave(exportText(save, []))!.save;
+    expect(back.story!.pin).toBe('whisper');
+    expect(back.story!.outRow).toBe(5);
+    expect(back).toEqual(save);
+  });
+});
+
+describe('the endings book in storage, Export and Import (spec 10.2)', () => {
+  test('ENDINGS_KEY keeps the shiftwall prefix, at v2 for the beta\'s endings by id (beta stage 01)', () => {
+    expect(ENDINGS_KEY).toBe('shiftwall.endings.v2');
+  });
+
+  test('loadBook reads nothing stored as an empty book: no storage, throwing storage, bad JSON', () => {
+    expect(loadBook(null)).toEqual({});
+    expect(loadBook(boomKv())).toEqual({});
+    const kv = mem();
+    kv.setItem(ENDINGS_KEY, '{not json');
+    expect(loadBook(kv)).toEqual({});
+  });
+
+  test("the alpha's numbered book under the v1 key is never read and never touched: the beta's book starts empty under v2 (beta stage 01)", () => {
+    const kv = mem();
+    const alpha = JSON.stringify({ 10: { firstDay: 3, times: 2 }, 2: { firstDay: 40, times: 1 }, freed: ['you'] });
+    kv.setItem('shiftwall.endings.v1', alpha);
+    expect(loadBook(kv)).toEqual({});
+    expect(saveBook(kv, { crash: { firstDay: 3, times: 1 } })).toBe(true);
+    expect(kv.getItem('shiftwall.endings.v1')).toBe(alpha);
+    expect(loadBook(kv)).toEqual({ crash: { firstDay: 3, times: 1 } });
+    // A numbered book in an old Export reads as empty too.
+    expect(readBook(JSON.parse(alpha))).toEqual({ freed: ['you'] });
+  });
+
+  test('saveBook merges with what is already stored (Review Focus 4)', () => {
+    const kv = mem();
+    kv.setItem(ENDINGS_KEY, JSON.stringify({ crash: { firstDay: 3, times: 1 } }));
+    expect(saveBook(kv, { idle: { firstDay: 5, times: 1 } })).toBe(true);
+    expect(loadBook(kv)).toEqual({ crash: { firstDay: 3, times: 1 }, idle: { firstDay: 5, times: 1 } });
+  });
+
+  test('saveBook answers false and never throws when the write is refused', () => {
+    const refusing: KV = { ...mem(), setItem: () => { throw new DOMException('full', 'QuotaExceededError'); } };
+    expect(saveBook(refusing, { crash: { firstDay: 3, times: 1 } })).toBe(false);
+    expect(saveBook(boomKv(), { crash: { firstDay: 3, times: 1 } })).toBe(false);
+    expect(saveBook(null, { crash: { firstDay: 3, times: 1 } })).toBe(false);
+  });
+
+  test('the book is kept apart from the slots', () => {
+    const kv = mem();
+    expect(saveBook(kv, { crash: { firstDay: 3, times: 1 } })).toBe(true);
+    expect(keysOf(kv)).toEqual([ENDINGS_KEY]); // saveBook writes only its own key
+    const before = kv.getItem(ENDINGS_KEY);
+    saveSlot(kv, 3, data, [[1, 1]]);
+    clearSlot(kv, 3);
+    expect(kv.getItem(ENDINGS_KEY)).toBe(before);
+    expect(keysOf(kv)).toEqual([ENDINGS_KEY]);
+  });
+
+  test('Export carries the book when given one, and has no book key otherwise', () => {
+    const book = { crash: { firstDay: 3, times: 1 } };
+    expect(JSON.parse(exportText(data, [], book))).toMatchObject({ book });
+    expect('book' in JSON.parse(exportText(data, []))).toBe(false);
+  });
+
+  test('NG-2: Export and Import carry a movie still owed, and storage keeps it under the same key', () => {
+    const book = { white: { firstDay: 9, times: 1, movieOwed: true as const }, crash: { firstDay: 3, times: 2 } };
+    expect(JSON.parse(exportText(data, [], book)).book).toEqual(book);
+    expect(importSave(exportText(data, [], book))?.book).toEqual(book);
+    const kv = mem();
+    expect(saveBook(kv, book)).toBe(true);
+    expect(loadBook(kv)).toEqual(book);
+    expect(JSON.parse(kv.getItem('shiftwall.endings.v2')!)).toEqual(book);
+    // A book stored before the flag reads as it always did: nothing owed.
+    kv.setItem('shiftwall.endings.v2', JSON.stringify({ white: { firstDay: 9, times: 1 } }));
+    expect(loadBook(kv)).toEqual({ white: { firstDay: 9, times: 1 } });
+  });
+
+  test('Import: no book is null, a damaged book is empty, a good one reads as readBook reads it (Review Focus 3)', () => {
+    const file = JSON.parse(exportText(data, [])) as Record<string, unknown>;
+    expect(importSave(JSON.stringify(file))).toEqual({ save: data, marks: [], book: null, keep: null });
+    expect(importSave(JSON.stringify({ ...file, book: 'junk' }))).toEqual({ save: data, marks: [], book: {}, keep: null });
+    const raw = { crash: { firstDay: 3, times: 2 }, idle: { firstDay: 5 }, 21: { firstDay: 1, times: 1 }, end21: { firstDay: 1, times: 1 }, strike: { firstDay: 1002, times: 1 } };
+    expect(importSave(JSON.stringify({ ...file, book: raw }))?.book).toEqual(readBook(raw));
+    expect(importSave(JSON.stringify({ ...file, book: raw }))?.book).toEqual({ crash: { firstDay: 3, times: 2 }, idle: { firstDay: 5, times: 1 } });
+  });
+
+  test('exportSlot includes the book stored in the store', () => {
+    const kv = mem();
+    const book = { crash: { firstDay: 3, times: 1 }, idle: { firstDay: 5, times: 2 } };
+    saveSlot(kv, 3, data, []);
+    saveBook(kv, book);
+    expect(JSON.parse(exportSlot(kv, 3)!).book).toEqual(book);
+    expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book, keep: KEPT });
+  });
+
+  // Whose Husks were shot at the exit (`freed`, review SP-3) is kept in the same book, under the same key. It is
+  // optional: a book from before it reads, merges and is written back exactly as it was.
+  test('a stored book with no freed list reads and is written back as before; one with a list keeps it', () => {
+    const kv = mem();
+    const old = { crash: { firstDay: 3, times: 1 } };
+    kv.setItem(ENDINGS_KEY, JSON.stringify(old));
+    expect(loadBook(kv)).toEqual(old);
+    expect('freed' in loadBook(kv)).toBe(false);
+    expect(saveBook(kv, { idle: { firstDay: 5, times: 1 } })).toBe(true);
+    // No freed key is written where nobody was freed.
+    expect(JSON.parse(kv.getItem(ENDINGS_KEY)!)).toEqual({ idle: { firstDay: 5, times: 1 }, crash: { firstDay: 3, times: 1 } });
+    expect(saveBook(kv, { freed: ['cass'] })).toBe(true);
+    expect(saveBook(kv, { freed: ['you', 'cass'] })).toBe(true);
+    expect(loadBook(kv)).toEqual({ idle: { firstDay: 5, times: 1 }, crash: { firstDay: 3, times: 1 }, freed: ['you', 'cass'] });
+    // A later write without the list never drops it, and a list damaged by hand never refuses the book.
+    expect(saveBook(kv, { all: { firstDay: 40, times: 1 } })).toBe(true);
+    expect(loadBook(kv).freed).toEqual(['you', 'cass']);
+    kv.setItem(ENDINGS_KEY, JSON.stringify({ ...old, freed: 'everyone' }));
+    expect(loadBook(kv)).toEqual(old);
+  });
+
+  test('New Game keeps the freed: a slot cleared and started again leaves the book as it was', () => {
+    const kv = mem();
+    saveBook(kv, { all: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
+    const before = kv.getItem(ENDINGS_KEY);
+    for (const slot of [1, 2, 3]) {
+      clearSlot(kv, slot);
+      saveSlot(kv, slot, data, []); // the New Game's own start save
+    }
+    expect(kv.getItem(ENDINGS_KEY)).toBe(before);
+    expect(loadBook(kv)).toEqual({ all: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
+  });
+
+  test('an Export from before the freed list imports cleanly and takes nothing away; a new Export carries the list', () => {
+    const book = { crash: { firstDay: 3, times: 2 } };
+    const file = JSON.parse(exportText(data, [], book)) as Record<string, unknown>;
+    // The old file: its book has no list, and it reads as it always did.
+    const old = importSave(JSON.stringify(file))!;
+    expect(old).toEqual({ save: data, marks: [], book, keep: null });
+    // Merged into a browser's book that has a list (main's importFile: the session book's merge), the list is kept.
+    expect(mergeBooks({ idle: { firstDay: 5, times: 1 }, freed: ['mara'] }, old.book!)).toEqual({
+      idle: { firstDay: 5, times: 1 }, crash: { firstDay: 3, times: 2 }, freed: ['mara'],
+    });
+    // A new Export carries the list, and it reads back in Husk order.
+    const kv = mem();
+    saveSlot(kv, 3, data, []);
+    saveBook(kv, { ...book, freed: ['wren', 'you'] });
+    expect(JSON.parse(exportSlot(kv, 3)!).book).toEqual({ ...book, freed: ['you', 'wren'] });
+    expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book: { ...book, freed: ['you', 'wren'] }, keep: KEPT });
+    // A list damaged in the file never refuses the save: the names that can be read are kept.
+    expect(importSave(JSON.stringify({ ...file, book: { ...book, freed: ['cass', 'nobody', 4] } }))).toEqual({
+      save: data, marks: [], book: { ...book, freed: ['cass'] }, keep: null,
+    });
+    expect(importSave(JSON.stringify({ ...file, book: { ...book, freed: 7 } }))?.book).toEqual(book);
   });
 });

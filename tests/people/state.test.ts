@@ -91,6 +91,15 @@ describe('trust (spec §6.5)', () => {
     }
   });
 
+  test('smash costs 8 every time, not once a day (a break at their place)', () => {
+    expect(CONFIG.TRUST.smash).toBe(-8);
+    const s = fresh();
+    const ivo = s.trust.ivo;
+    expect(applyTrust(s, 'ivo', 'smash', 5)).toMatchObject({ npc: 'ivo', from: ivo, to: ivo - 8 });
+    expect(applyTrust(s, 'ivo', 'smash', 5)).toMatchObject({ from: ivo - 8, to: ivo - 16 });
+    expect(s.trust.ivo).toBe(ivo - 16);
+  });
+
   test('intro counts once ever, across a save and a reload', () => {
     const s = fresh();
     const start = s.trust.mara;
@@ -157,7 +166,7 @@ describe('trust (spec §6.5)', () => {
     }
     // Duty-only juno keeps its `on`.
     expect(SPECIALS.juno!.on).toBe('duty');
-    for (const id of ['sol', 'dace', 'lio', 'wren', 'tove', 'arlo'] as const) expect(SPECIALS[id]).toBeNull();
+    for (const id of ['sol', 'dace', 'lio', 'wren', 'tove', 'arlo', 'hollis'] as const) expect(SPECIALS[id]).toBeNull();
     // Every special is above where its NPC starts: each is earned.
     for (const def of CAST) {
       const sp = SPECIALS[def.id];
@@ -274,6 +283,13 @@ describe('the state and its save (spec §10)', () => {
     // Under the cap nothing is dropped.
     const few = { 'met.kit': 2, 'dead.ivo': 9 };
     expect(readPeople({ ...newPeople(), story: { act: 1, flags: few } }).story.flags).toEqual(few);
+  });
+
+  test('the cap keeps a newcomer\'s coming (came.<id>) first, wherever it comes', () => {
+    const junk = Object.fromEntries(Array.from({ length: MAX_FLAGS + 5 }, (_, i) => [`seen.${i}`, 3]));
+    const flags = readPeople({ ...newPeople(), story: { act: 1, flags: { ...junk, 'came.tove': 12 } } }).story.flags;
+    expect(Object.keys(flags)).toHaveLength(MAX_FLAGS);
+    expect(flags['came.tove']).toBe(12);
   });
 
   test('the cap keeps every keep-out (out.<id>.<day>) next, which the runners\' chart reads back, and the deaths before them', () => {

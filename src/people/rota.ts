@@ -16,7 +16,7 @@ const ROTA_MEMO_MAX = 1024;
 const WAVES = CONFIG.WAVE_TIMES.length;
 const ZONE_COUNT = SECTORS.length;
 const ALL_ZONES: readonly number[] = SECTORS.map((_, z) => z);
-/** The zone the player's first run takes, with Mara. */
+/** The zone the player's first run takes: with Mara when she ran (she is the beta's healer now, so alone). */
 const FIRST_RUN_ZONE = SECTORS.findIndex((s) => s.letter === 'A');
 
 /** One runner's zone for the day. */
@@ -85,9 +85,10 @@ const memo = new Map<string, Rota>();
 
 /**
  * Day `day`'s rota. `moved` is the zones that moved the night before (movedLastNight); `alive` says which NPC runners
- * can run that day. On a 'first' day the player and Mara (when she can) run zone A together; on a 'runs' day the player
- * takes a seeded moved zone, or any zone when none moved. The NPC runners take the zones nobody has, moved ones first,
- * each matched to the runner whose gate is nearest; what is left goes unrun. Memoised, so the rota handed out is frozen.
+ * can run that day. On a 'first' day the player runs zone A, with Mara when she is a runner who can (in the beta she is
+ * not: she is the healer); on a 'runs' day the player takes a seeded moved zone, or any zone when none moved. The NPC
+ * runners take the zones nobody has, moved ones first, each matched to the runner whose gate is nearest; what is left
+ * goes unrun. Memoised, so the rota handed out is frozen.
  */
 export function rotaFor(seed: number, day: number, moved: readonly number[], player: PlayerRun, alive: (id: RunnerId) => boolean): Rota {
   const movedZones = [...new Set(moved)].sort((a, b) => a - b);

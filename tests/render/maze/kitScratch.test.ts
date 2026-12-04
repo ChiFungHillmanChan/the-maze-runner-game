@@ -91,9 +91,14 @@ const plainMaterials = (): NearMaterials => ({
 
 describe("the kit's scratch (task alloc)", () => {
   test('what fillCell writes is byte for byte what it wrote before the scratch: the run of seed 7 and the fixture, every cell, every kind, every level', () => {
-    expect(written(seven, KIT.far)).toEqual({ matrices: 1860140664, tints: 255794305, placed: 2988299 });
-    expect(written(seven, KIT.medium, 3)).toEqual({ matrices: 3943357784, tints: 1961320739, placed: 645190 });
-    expect(written(seven, KIT.near, 3)).toEqual({ matrices: 1991982008, tints: 3310551163, placed: 163006 });
+    // Seed 7's rows re-recorded when page 4 moved into the first vault (beta spec §3): a page's wall is kept bare, and the
+    // faces after a reserved one draw from a shifted stream. The fixture's rows, with no pages, are as they were.
+    // Seed 7's far and medium rows re-recorded again in beta 15c: ivy grows on the finished stone only (spec §3), so the
+    // missing ring's and the white model's walls lost their curtains and the near leaves that hang on them. The near
+    // rows (three cells round the centre, all stone) and the fixture's are as they were.
+    expect(written(seven, KIT.far)).toEqual({ matrices: 138870900, tints: 2295913391, placed: 1906291 });
+    expect(written(seven, KIT.medium, 3)).toEqual({ matrices: 473747488, tints: 2230060352, placed: 428490 });
+    expect(written(seven, KIT.near, 3)).toEqual({ matrices: 1202879218, tints: 238901331, placed: 163005 });
     expect(written(fixture, KIT.far, 1, MID - 9, MID + 9)).toEqual({ matrices: 2350578717, tints: 1537753035, placed: 13406 });
     expect(written(fixture, KIT.medium, 1, MID - 9, MID + 9)).toEqual({ matrices: 3462334521, tints: 1246087779, placed: 8868 });
     expect(written(fixture, KIT.near, 1, MID - 9, MID + 9)).toEqual({ matrices: 2720339250, tints: 3677594676, placed: 4014 });

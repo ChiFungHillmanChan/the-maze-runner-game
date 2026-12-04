@@ -183,7 +183,7 @@ describe('liveBoxSource', () => {
     const dc = edgeCenter(v.door);
     const off = edgeIsVertical(v.door) ? { x: -0.05, z: 0.3 } : { x: 0.3, z: -0.05 };
     const tps: TimePoint[] = [];
-    for (let t = 133; t <= 140; t += 0.1) tps.push({ day: night, phase: 'night', t });
+    for (let t = 111; t <= 118; t += 0.1) tps.push({ day: night, phase: 'night', t });
     expect(vaultDoorPoseAt(v, tps[0])).toBe(0);
     const end = standInPath({ x: dc.x + off.x, z: dc.z + off.z }, tps);
     expect(edgeCells(v.door)).toContain(worldToCell(end.x, end.z));

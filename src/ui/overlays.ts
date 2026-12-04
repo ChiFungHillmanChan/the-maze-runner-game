@@ -1,5 +1,7 @@
 import { CONFIG } from '../config';
+import type { ScriptPage } from '../story/script/s14';
 import { glyphCanvas } from './glyphs';
+import { scrub } from './scrub';
 
 // The page overlay and the fade to black (sleeping, being caught).
 
@@ -16,7 +18,8 @@ export class PageOverlay {
 
   constructor(private readonly uiRoot: HTMLElement) {}
 
-  open(page: number, glyph: number, hint: string, closeHint: string): void {
+  /** `script`: the build's words on this page (beta stage 07, S14), under its number in the dev's type. */
+  open(page: number, glyph: number, hint: string, closeHint: string, script?: ScriptPage): void {
     const doc = this.uiRoot.ownerDocument;
     const root = (this.root ??= this.build(doc));
     const sheet = div(doc, 'page-sheet');
@@ -24,9 +27,10 @@ export class PageOverlay {
     mark.append(glyphCanvas(glyph, 192)!);
     sheet.append(
       div(doc, 'page-title', `Page ${page}`),
+      ...(script ? [div(doc, 'page-script-title', `"${script.title}"`), div(doc, 'page-script', script.text)] : []),
       mark,
-      div(doc, 'page-code', `Glyph ${page} of ${CONFIG.PAGES} for the way out`),
-      div(doc, 'page-hint', hint),
+      div(doc, 'page-code', `In your own hand. Glyph ${page} of ${CONFIG.PAGES} for the way out.`),
+      div(doc, 'page-hint', scrub(hint)), // beta stage 10: a deleted name is blank squares on a page too
       div(doc, 'page-close', closeHint),
     );
     root.replaceChildren(sheet);
@@ -85,10 +89,31 @@ export class Fade implements Veil {
 const BLACK_HOLD = 0.6;
 const FADE_BACK = 1.2;
 
+/** How a blackout may differ from the usual fade out, work, hold and fade back (stage 7: the last bullet). */
+export interface BlackoutOpts {
+  /** Black from the first frame: a cut, not a fade. */
+  cut?: boolean;
+  /** The black never lifts: the blackout stays active until its layer is disposed (the end screen sits over it). */
+  stay?: boolean;
+  /** A second piece of work, `after` seconds after the first; the hold and the fade back, when there is one, follow it. */
+  then?: { after: number; work: () => void };
+  /**
+   * The hold waits while this answers true, and then gives what it waited for WAIT_SHOWN s more, at most WAIT_MAX s
+   * from the start (a New Game's opening line, typed over the black: the beta's play-test, 2026-12-02, found the black
+   * lifting one character short when frames were slow, since the typing counts only frames drawn).
+   */
+  waitWhile?: () => boolean;
+}
+
+/** Real seconds a blackout's waitWhile keeps it black once it answers false, and the longest it may wait. */
+export const WAIT_SHOWN = 1;
+export const WAIT_MAX = 8;
+
 /**
  * Fade to black over a given time with an optional caption, run some work once under the black, hold, then fade
  * back in; the caption stays through the hold and goes as the fade back in starts. Time is real seconds passed to
- * step(). Only one runs at a time.
+ * step(). Only one runs at a time. Its options (BlackoutOpts) make it a cut, give it a second piece of work, or keep
+ * it black for good; clear() ends it at once.
  */
 export class Blackout {
   /** Seconds since start; -1 when idle. */
@@ -97,6 +122,14 @@ export class Blackout {
   private work: (() => void) | null = null;
   /** The caption is still up; it holds through the black and goes when the fade back in starts. */
   private captioned = false;
+  /** Black from the first frame, with `fadeOut` then only the wait before the work. */
+  private cut = false;
+  private stay = false;
+  /** The second piece of work, still to run. */
+  private next: (() => void) | null = null;
+  /** Seconds from the start to the last piece of work: the hold counts from here. */
+  private last = 0;
+  private waitWhile: (() => boolean) | null = null;
 
   constructor(private readonly veil: Veil, private readonly hold = BLACK_HOLD, private readonly fadeIn = FADE_BACK) {}
 
@@ -104,32 +137,75 @@ export class Blackout {
     return this.t >= 0;
   }
 
+  /** Its caption's time lasts: from the start through the hold (an empty caption keeps the time for a typed line). */
+  get captioning(): boolean {
+    return this.t >= 0 && this.captioned;
+  }
+
   /** False, and nothing changes, while another blackout is still running. */
-  start(fadeOut: number, work: () => void, caption: string | null = null): boolean {
+  start(fadeOut: number, work: () => void, caption: string | null = null, opts: BlackoutOpts = {}): boolean {
     if (this.active) return false;
     this.t = 0;
     this.fadeOut = fadeOut;
     this.work = work;
+    this.cut = opts.cut ?? false;
+    this.stay = opts.stay ?? false;
+    this.next = opts.then?.work ?? null;
+    this.last = fadeOut + (opts.then?.after ?? 0);
+    this.waitWhile = opts.waitWhile ?? null;
     this.captioned = caption !== null;
     this.veil.caption(caption);
-    this.veil.set(fadeOut > 0 ? 0 : 1); // with no fade out it starts black: a reloaded run wakes under it
+    // With no fade out, or a cut, it starts black: a reloaded run wakes under it, and the last bullet shows nothing.
+    this.veil.set(fadeOut > 0 && !this.cut ? 0 : 1);
     return true;
+  }
+
+  /**
+   * Ends the blackout at once (stage 10): the veil is gone and `active` is false, and no work, `then` or fade back runs.
+   * For a black handed to a scene that starts black (ending 6's movie, after its shot): called from the blackout's own
+   * work too, whose step then draws nothing more. Nothing on an idle blackout.
+   */
+  clear(): void {
+    if (!this.active) return;
+    this.t = -1;
+    this.work = this.next = this.waitWhile = null;
+    this.cut = this.stay = false;
+    this.captioned = false;
+    this.veil.caption(null);
+    this.veil.set(0);
   }
 
   step(dt: number): void {
     if (!this.active) return;
     const t = (this.t += dt);
+    // A piece of work may clear this blackout (clear), and then start another: this step is then over, and the veil
+    // stays as that left it.
     if (this.work && t >= this.fadeOut) {
       const work = this.work;
       this.work = null;
       work();
+      if (this.t !== t) return;
     }
-    const back = t - this.fadeOut - this.hold;
+    if (this.next && t >= this.last) {
+      const next = this.next;
+      this.next = null;
+      next();
+      if (this.t !== t) return;
+    }
+    const rising = t < this.fadeOut && !this.cut ? t / this.fadeOut : 1;
+    if (this.stay) {
+      this.veil.set(rising); // it never lifts, and never ends
+      return;
+    }
+    if (this.waitWhile && t < WAIT_MAX) {
+      if (this.waitWhile()) this.last = Math.max(this.last, t + WAIT_SHOWN);
+    } else this.waitWhile = null;
+    const back = t - this.last - this.hold;
     if (back > 0 && this.captioned) {
       this.captioned = false;
       this.veil.caption(null);
     }
-    this.veil.set(t < this.fadeOut ? t / this.fadeOut : 1 - Math.min(1, Math.max(0, back) / this.fadeIn));
+    this.veil.set(t < this.fadeOut ? rising : 1 - Math.min(1, Math.max(0, back) / this.fadeIn));
     if (back >= this.fadeIn) this.t = -1;
   }
 }

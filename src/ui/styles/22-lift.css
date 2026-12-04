@@ -1,0 +1,264 @@
+/* Beta stage 07: the script terminal and the console in `_cut/` (ui/scriptTerminal, ui/devConsole), and a bed's plate
+   (ui/cutPlate). The dev's layer: the mono face, cream on near-black, pink only for the dev's own words. Both panels
+   sit on the menu layer and take the keyboard while open; at 568×320 they fill the screen and scroll. */
+
+.dev-screen {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-menu);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  box-sizing: border-box;
+  background: var(--c-term-scrim);
+  pointer-events: auto;
+}
+
+.dev-screen-box {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 18px 20px;
+  border: 1px solid var(--c-term-edge);
+  border-radius: 3px;
+  background: var(--c-term-bg);
+  color: var(--c-term-text);
+  font: 15px/1.5 var(--font-mono);
+  letter-spacing: 0.02em;
+  outline: none;
+}
+
+.dev-screen-head {
+  margin-bottom: 12px;
+  color: var(--c-term-text);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.dev-form {
+  display: grid;
+  gap: 10px;
+}
+
+.dev-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.dev-label {
+  grid-column: 1 / -1;
+  color: var(--c-term-dim);
+}
+
+.dev-input {
+  min-width: 0;
+  min-height: var(--touch-small, 40px);
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--c-term-edge);
+  border-radius: 2px;
+  background: var(--c-term-field);
+  color: var(--c-term-text);
+  font: inherit;
+  caret-color: var(--c-term-pink);
+}
+
+.dev-input:focus {
+  outline: 1px solid var(--c-term-pink);
+  outline-offset: 1px;
+}
+
+.dev-input:disabled {
+  color: var(--c-term-dim);
+}
+
+.dev-count {
+  color: var(--c-term-dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dev-out {
+  min-height: 1.5em;
+  margin: 12px 0 4px;
+}
+
+/* The reply comes out a line at a time. */
+.dev-out-line {
+  white-space: pre-wrap;
+  animation: dev-line 0.01s steps(1) both;
+  animation-delay: calc(var(--i, 0) * var(--term-line-step));
+}
+
+.dev-said {
+  color: var(--c-term-pink);
+}
+
+/* The console's "……" log (§17.7), at 1.6em and spaced (beta 15b: at the text's size its dots were a 6 px speck). */
+.dev-scroll {
+  color: var(--c-term-dim);
+  font-size: 1.6em;
+  letter-spacing: 0.25em;
+  line-height: 1;
+  animation: dev-scroll 1.2s steps(3) infinite;
+}
+
+@keyframes dev-line {
+  from {
+    visibility: hidden;
+  }
+}
+
+@keyframes dev-scroll {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.dev-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.dev-button {
+  min-height: var(--touch-small, 40px);
+  padding: 6px 14px;
+  border: 1px solid var(--c-term-edge);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--c-term-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dev-button:hover:not(:disabled),
+.dev-button:focus-visible {
+  border-color: var(--c-term-pink);
+  outline: none;
+}
+
+.dev-button:disabled {
+  color: var(--c-term-dim);
+  cursor: default;
+}
+
+.dev-primary {
+  border-color: var(--c-term-text);
+  font-weight: 600;
+}
+
+.dev-take {
+  border-color: var(--c-term-pink);
+  color: var(--c-term-pink);
+}
+
+/* Page 7, as it prints: a slip of the build's paper under the screen's words. */
+.dev-page7 {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 2px;
+  background: var(--c-page7-paper);
+  color: var(--c-page7-ink);
+  font: 15px/1.5 var(--font-mono);
+  animation: dev-line 0.01s steps(1) both;
+  animation-delay: calc(2 * var(--term-line-step));
+}
+
+.dev-page7-title {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.dev-page7-foot {
+  margin-top: 8px;
+  text-align: right;
+  font: italic 16px/1.3 var(--font-serif);
+}
+
+/* A bed's plate, read standing by it: a grey card at the top of the screen, under the HUD's top row. */
+.cut-plate {
+  position: absolute;
+  top: calc(64px + var(--safe-top));
+  left: 50%;
+  z-index: var(--z-hud);
+  max-width: min(420px, calc(100% - 32px));
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--c-term-edge);
+  border-radius: 2px;
+  background: var(--c-cut-plate-bg);
+  color: var(--c-cut-plate-text);
+  font: 13px/1.45 var(--font-mono);
+  text-align: center;
+  pointer-events: none;
+}
+
+.cut-plate-name {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.cut-plate-line {
+  margin-top: 2px;
+  color: var(--c-term-text);
+  font-style: italic;
+}
+
+/* The journal's pages (ui/journal): the build's words under each, and page 7 with the dev's footer. */
+.page-script-title,
+.journal-page-script-title {
+  margin-top: 6px;
+  font-weight: 600;
+}
+
+.page-script,
+.journal-page-script {
+  font: 14px/1.45 var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.journal-page-footer {
+  margin-top: 6px;
+  text-align: right;
+  font-style: italic;
+}
+
+/* Beta 15b: on a phone the bed's plate keeps between the mini maps, as the dev's caption does; in touch mode between
+   Journal and Pause's columns (the map steps aside while it is up: 17-voice.css). */
+@media (max-height: 500px) {
+  .cut-plate {
+    max-width: calc(100% - 2 * (var(--mini-size) + var(--hud-edge) + var(--gap)));
+  }
+
+  .game-ui.touch-mode > .cut-plate {
+    max-width: calc(100% - 2 * (var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--gap) + var(--safe-right)));
+  }
+}
+
+@media (max-height: 420px) {
+  /* Beta 15b: once page 7 prints the locked fields step aside, so the sheet is in view without a scroll. */
+  .script-terminal:has(.dev-page7:not([hidden])) .dev-form {
+    display: none;
+  }
+
+  .dev-screen-box {
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+
+  .dev-out {
+    margin-top: 8px;
+  }
+
+  .cut-plate {
+    top: calc(44px + var(--safe-top));
+    font-size: 12px;
+  }
+}

@@ -5,8 +5,6 @@ import { BASE_PROPS, SHELTER_WALL, frontOf, type BaseProp } from '../core/baseLa
 import type { Dir } from '../core/grid';
 import type { DutyBoardWords } from '../people/dutyBoard';
 import { composeBase, type BaseLook } from './base/compose';
-import { PULLEY_Y, ROPE_R } from './base/lift';
-import { LiftWheels } from './base/liftWheels';
 import { OAK, PLANK_BAND, baseMaterials } from './base/materials';
 import { fireFlicker } from './base/pure/flicker';
 import { Solid } from './base/solid';
@@ -19,8 +17,8 @@ import { TEXTURE_METRES, type Textures } from './textures';
 // houses, the yard things, the forest, the grass, the paths and the fire's flames and air; this file adds the bell and
 // the campfire's light. It still holds today's prop parts (propParts: each building in its own frame, x along its front,
 // +z out of it, y up, turned into place), which no longer reach the game's base. What grows in the fields changes with
-// their beds, so it is drawn apart (render/crops); so is what moves at the hatch, its leaves, the cage, its rope and the
-// crates it brings (CageView).
+// their beds, so it is drawn apart (render/crops); so are the crates a wreck's stores come in, by the stores' landing
+// (CageView).
 
 const TIMBER = 0x7a5a3a;
 const TIMBER_DARK = 0x4e3826;
@@ -288,24 +286,29 @@ function pen(k: Kit): void {
   for (const [x, z, turn] of [[4.8, -0.6, 0.3], [5.4, 0.7, -0.2]] as const) k.add(box(1.1, 0.6, 0.7), THATCH, [x, 0.3, z], [0, turn, 0]);
 }
 
-/** The hatch's stone curb: CURB m wide and CURB_H tall round a shaft SHAFT_HALF m either way of its middle. */
+/** The landing's stone curb: CURB m wide and CURB_H tall round a deck SHAFT_HALF m either way of its middle. */
 const CURB = 0.35;
 const CURB_H = 0.45;
 const SHAFT_HALF = 1.5 - CURB;
+/** The top of the landing's deck of planks, just under the curb's. */
+const DECK_Y = 0.42;
+/** Where the old lift's rope hung from, and its line beside the middle: read only by CageView.storyPose, which no scene calls. */
+const PULLEY_Y = 4.05;
+const ROPE_X = 0.3;
 
-/** The hatch: the curb, the dark mouth of the shaft and the headframe. Its leaves, the cage and the rope move: CageView. */
+/**
+ * The stores' landing (SP-4; spec 5.2: "There is no cage."): a low stone curb round a deck of planks, where a wreck's
+ * stores are set down. No headframe, no pulley, no dark mouth. The crates beside it on a wreck day are CageView's.
+ */
 function cage(k: Kit): void {
   const half = k.w / 2;
-  // The stone curb round the shaft.
+  // The stone curb round the deck.
   for (const s of [-1, 1]) {
     k.addStone(k.w, CURB_H, CURB, 0xbdb6aa, [0, CURB_H / 2, s * (half - CURB / 2)]);
     k.addStone(CURB, CURB_H, k.d - 2 * CURB, 0xbdb6aa, [s * (half - CURB / 2), CURB_H / 2, 0]);
   }
-  k.add(box(k.w - 2 * CURB, 0.02, k.d - 2 * CURB), 0x0b0a09, [0, 0.01, 0]);
-  // The headframe: two posts on the curb, a beam and the pulley wheel.
-  for (const s of [-1, 1]) k.add(box(0.25, 4.4, 0.25), TIMBER_DARK, [s * (half - 0.18), 2.2, 0]);
-  k.add(box(k.w + 0.1, 0.3, 0.3), TIMBER_DARK, [0, 4.5, 0]);
-  k.add(new THREE.CylinderGeometry(0.3, 0.3, 0.1, 14), IRON, [0, PULLEY_Y, 0], [Math.PI / 2, 0, 0]);
+  // The deck: planks from curb to curb.
+  k.add(box(k.w - 2 * CURB, 0.08, k.d - 2 * CURB), TIMBER, [0, DECK_Y - 0.04, 0]);
 }
 
 function campfire(k: Kit): void {
@@ -447,171 +450,63 @@ function bell(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The cage
+// The stores' landing: a wreck's crates, and the old lift's parts
+//
+// SP-4 (spec 5.2: "There is no cage."): nothing comes up at the landing. Of what CageView holds, the game draws only the
+// crates, on a wreck day. The old lift's leaves, car and rope are kept, hidden, for storyPose alone, which the scene
+// player still has a line for (game/cutscene) though no scene cues it.
 
-/** Height the hatch's leaves lie at, inside the curb; the cage's floor stands there once it is up. */
+/** Height the old lift's leaves lay at, inside the curb; its car's floor stood there once it was up. */
 const LEAF_Y = 0.3;
-/** The cage: CAR_HALF m either way of the shaft's middle, CAR_H m tall from its floor. */
+/** The old lift's car: CAR_HALF m either way of the landing's middle, CAR_H m tall from its floor. */
 const CAR_HALF = 1.02;
-export const CAR_H = 2.3;
-/** The yoke's top over the cage's: the yoke and its chains stand this far above the top band, the rope's end at its socket. */
-export const YOKE_TOP = 0.7;
-/** The rope's twist pitch, metres: one turn of a strand along the rope. */
-export const ROPE_LAY = 0.09;
+const CAR_H = 2.3;
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-/** Eases in and out: 0 at 0, 1 at 1, 0.5 at 0.5. */
-const ease = (x: number): number => {
-  const k = clamp01(x);
-  return k * k * (3 - 2 * k);
-};
-
-/**
- * The hatch `s` s after the cage began to rise (CONFIG.CAGE.riseAt): its leaves slide apart over CAGE.hatch s (`open`
- * 0..1), then the cage comes up the shaft over CAGE.liftSeconds (`lift` 0..1). Before then, and at rest (null), it is
- * shut and the cage is down. Each eases in and out.
- */
-export function cagePose(s: number | null): { open: number; lift: number } {
-  return poseInto(s, { open: 0, lift: 0 });
-}
-
-/** cagePose written into `out`, which it returns: the same numbers with no new object (CageView.pose runs every frame). */
-function poseInto(s: number | null, out: { open: number; lift: number }): { open: number; lift: number } {
-  if (s === null || !(s > 0)) {
-    out.open = 0;
-    out.lift = 0;
-    return out;
-  }
-  const { hatch, liftSeconds } = CONFIG.CAGE;
-  out.open = ease(s / hatch);
-  out.lift = ease((s - hatch) / liftSeconds);
-  return out;
-}
 
 /** One leaf, in its own frame: an iron plate running in from its outer edge at x = 0, with a lip along its inner one. */
 function leafParts(): Part[] {
   // Each leaf runs a hair past the shaft's middle, so the shut pair overlap and no seam of sky shows between them from below.
   const len = SHAFT_HALF + 0.005, deep = 2 * SHAFT_HALF;
-  const out = [
+  return [
     part(box(len, 0.06, deep), IRON, [-len / 2, 0, 0]),
     part(box(0.07, 0.08, deep), 0x2a2b2c, [-len + 0.035, 0.01, 0]),
     part(new THREE.TorusGeometry(0.1, 0.02, 4, 10), 0x55585a, [-len + 0.3, 0.04, 0], [Math.PI / 2, 0, 0]),
   ];
-  // Two iron straps laid along the plate (its top is y 0.03), each with a bolt head at both ends.
-  for (const z of [-0.7, 0.7]) {
-    out.push(part(box(len - 0.12, 0.015, 0.07), 0x44464a, [-len / 2, 0.0375, z]));
-    for (const x of [-len + 0.1, -0.1]) out.push(part(box(0.03, 0.009, 0.03), 0x55585a, [x, 0.0495, z]));
-  }
-  return out;
-}
-
-/** A link of a chain, on its line (its long side along it), `turn` radians rolled about that line: an Euler for `part`. */
-function linkTurn(dir: THREE.Vector3, turn: number): [number, number, number] {
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
-  q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), turn));
-  const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
-  return [e.x, e.y, e.z];
 }
 
 /**
- * The cage's iron, from its floor at y = 0, every part a box: corner posts, a top band, bars every 0.3 m, a waist rail,
- * kick plates, a wire grid and rivets on its closed sides, a gate standing open inside, and above it a yoke on four
- * chains. At -z there is a gap to step out of: no bars within 0.45 m of its middle there, and the waist rail, the kick
- * plates and the wire stop at the bars either side of it, so the way out is open from the floor to the top band (R11). The
- * gate stands open, folded inward on the gap's west bar, and never passes x = -0.70. Nothing of the cage goes beyond 1.035 m
- * of its middle. Iron: a plain smooth material.
+ * The old lift's car: its frame, from its floor at y = 0: corner posts, a top frame and bars, with a gap to step out of
+ * at -z: no bars within 0.45 m of its middle there, and the waist rail stops at the bars either side of it, so the way
+ * out is open from the floor to the top frame (R11). Iron: a plain smooth material.
  */
 function carIron(): Part[] {
-  const h = CAR_HALF, e = h - 0.05, inner = e - 0.045, out: Part[] = [];
-  const add = (w: number, hh: number, d: number, at: readonly [number, number, number]): void => { out.push(part(box(w, hh, d), IRON, at)); };
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(0.09, CAR_H, 0.09, [sx * e, CAR_H / 2, sz * e]);
+  const h = CAR_HALF, out: Part[] = [];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) out.push(part(box(0.09, CAR_H, 0.09), IRON, [sx * (h - 0.05), CAR_H / 2, sz * (h - 0.05)]));
   for (const s of [-1, 1]) {
-    add(2 * h, 0.08, 0.08, [0, CAR_H - 0.04, s * e]);
-    add(0.08, 0.08, 2 * h, [s * e, CAR_H - 0.04, 0]);
+    out.push(part(box(2 * h, 0.08, 0.08), IRON, [0, CAR_H - 0.04, s * (h - 0.05)]));
+    out.push(part(box(0.08, 0.08, 2 * h), IRON, [s * (h - 0.05), CAR_H - 0.04, 0]));
   }
-  add(2 * h, 0.06, 0.06, [0, 1.0, e]); // the waist rail, whole on the closed side
+  out.push(part(box(2 * h, 0.06, 0.06), IRON, [0, 1.0, h - 0.05])); // the waist rail, whole on the closed side
+  out.push(part(box(0.08, 0.08, 2 * h), IRON, [ROPE_X, CAR_H - 0.04, 0])); // the beam the rope is hooked to
   let gapFrom = -h, gapTo = h; // the bars either side of the way out
-  const bars: number[] = [];
   for (let u = -h + 0.3; u < h - 0.2; u += 0.3) {
-    bars.push(u);
-    for (const s of [-1, 1]) add(0.03, CAR_H, 0.03, [s * e, CAR_H / 2, u]);
-    add(0.03, CAR_H, 0.03, [u, CAR_H / 2, e]);
+    for (const s of [-1, 1]) out.push(part(box(0.03, CAR_H, 0.03), IRON, [s * (h - 0.05), CAR_H / 2, u]));
+    out.push(part(box(0.03, CAR_H, 0.03), IRON, [u, CAR_H / 2, h - 0.05]));
     if (Math.abs(u) <= 0.45) continue;
-    add(0.03, CAR_H, 0.03, [u, CAR_H / 2, -e]); // the way out
+    out.push(part(box(0.03, CAR_H, 0.03), IRON, [u, CAR_H / 2, -(h - 0.05)])); // the way out
     if (u < 0) gapFrom = Math.max(gapFrom, u);
     else gapTo = Math.min(gapTo, u);
   }
   // The way out's waist rail: from each corner to the bar at the gap's edge, never across it.
-  for (const [a, b] of [[-h, gapFrom], [gapTo, h]]) add(b - a, 0.06, 0.06, [(a + b) / 2, 1.0, -e]);
-
-  // The closed runs of each side, along its length: both ways on x = ±e and z = +e, and at z = -e from each post to the gap's bar.
-  const runs: { side: 'x' | 'z'; at: number; from: number; to: number }[] = [
-    { side: 'x', at: -e, from: -inner, to: inner }, { side: 'x', at: e, from: -inner, to: inner }, { side: 'z', at: e, from: -inner, to: inner },
-    { side: 'z', at: -e, from: -inner, to: gapFrom }, { side: 'z', at: -e, from: gapTo, to: inner },
-  ];
-  const ups = [-e, ...bars, e]; // the uprights of a whole side, posts and bars
-  const ups0 = [-e, gapFrom, ...bars.filter((u) => u >= gapTo), e]; // those of the -z side
-  /** A box along a side's run, `len` long at `c`, across it `t` thick, at height `y`, `h` tall, on the side's plane `at + off`. */
-  const onRun = (r: (typeof runs)[number], c: number, len: number, hh: number, y: number, t: number, off = 0): void => {
-    const p = r.at + Math.sign(r.at) * off;
-    if (r.side === 'x') add(t, hh, len, [p, y, c]);
-    else add(len, hh, t, [c, y, p]);
-  };
-  for (const r of runs) {
-    const mid = (r.from + r.to) / 2, len = r.to - r.from;
-    onRun(r, mid, len, 0.12, 0.14, 0.02, 0.025); // the kick plate, on the bars' outer face
-    for (const y of [0.4, 0.6, 0.8]) onRun(r, mid, len, 0.012, y, 0.012); // the wire's horizontals
-    const set = r.side === 'z' && r.at < 0 ? ups0 : ups;
-    for (let i = 0; i + 1 < set.length; i++) {
-      const c = (set[i] + set[i + 1]) / 2;
-      if (c < r.from || c > r.to) continue; // this run's own, and never across the gap
-      onRun(r, c, 0.012, 0.8, 0.6, 0.012); // and the verticals, midway between the uprights
-    }
-  }
-  // Rivets: on the posts' outer faces and the kick plates' (0.0325 m and less from the middle's 1.0, short of the 1.035 cap).
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0.14, 1.1, 2.1]) {
-    add(0.025, 0.025, 0.025, [sx * 1.02, y, sz * e]);
-    add(0.025, 0.025, 0.025, [sx * e, y, sz * 1.02]);
-  }
-  for (const c of [-0.6, 0, 0.6]) for (const sg of [-1, 1]) add(0.025, 0.025, 0.025, [sg * 1.01, 0.14, c]);
-  for (const c of [-0.6, 0, 0.6]) add(0.025, 0.025, 0.025, [c, 0.14, 1.01]);
-  for (const c of [(-inner + gapFrom) / 2, (gapTo + inner) / 2]) add(0.025, 0.025, 0.025, [c, 0.14, -1.01]);
-
-  // The gate: open, folded inward on the gap's west bar, so it lies in that bar's line (x = gapFrom) from z -0.95 to 0.15.
-  const gx = gapFrom, gz0 = -0.95, gz1 = 0.15;
-  add(0.03, 1.9, 0.04, [gx, 1.1, gz0 + 0.02]); // the hinge stile
-  add(0.03, 1.9, 0.04, [gx, 1.1, gz1 - 0.02]); // the free stile
-  for (const y of [0.2, 1.1, 2.0]) add(0.03, 0.04, gz1 - gz0, [gx, y, (gz0 + gz1) / 2]);
-  for (let z = gz0 + 0.22; z < gz1 - 0.04; z += 0.2) add(0.02, 1.8, 0.02, [gx, 1.1, z]);
-  for (const y of [0.5, 1.7]) add(0.038, 0.1, 0.06, [gx - 0.0045, y, gz0]); // the hinges, on the bar's west side: never past its inner face (x -0.705), so none stands in the gap
-  add(0.04, 0.06, 0.07, [gx - 0.002, 1.1, gz1 - 0.02]); // the latch on the free stile
-
-  // The yoke over the cage, and the four chains from its ends to the top corners.
-  const yokeBottom = CAR_H + YOKE_TOP - 0.08;
-  add(0.8, 0.08, 0.08, [0, CAR_H + YOKE_TOP - 0.04, 0]);
-  add(0.1, 0.08, 0.1, [0, CAR_H + YOKE_TOP - 0.04, 0]); // its socket, where the rope ends
-  const from = new THREE.Vector3(), to = new THREE.Vector3(), dir = new THREE.Vector3();
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    from.set(sx * 0.4, yokeBottom, 0);
-    to.set(sx * e, CAR_H, sz * e);
-    dir.subVectors(to, from);
-    const len = dir.length(), n = Math.round(len / 0.08);
-    dir.divideScalar(len);
-    for (let i = 0; i < n; i++) {
-      const t = ((i + 0.5) * len) / n;
-      out.push(part(box(0.05, 0.015, 0.09), IRON, [from.x + dir.x * t, from.y + dir.y * t, from.z + dir.z * t], linkTurn(dir, i % 2 ? Math.PI / 2 : 0)));
-    }
-  }
+  for (const [a, b] of [[-h, gapFrom], [gapTo, h]]) out.push(part(box(b - a, 0.06, 0.06), IRON, [(a + b) / 2, 1.0, -(h - 0.05)]));
   return out;
 }
 
-/** The cage's floor in the hatch's frame: ten planks along x with hair gaps, each its own timber tint (the `wood` slot of the solid kit). */
+/** The old car's plank floor, in the landing's frame: timber with UVs in metres (the `wood` slot of the solid kit). */
 function carFloor(): THREE.BufferGeometry {
-  const h = CAR_HALF, n = 10, gap = 0.004, w = (2 * h - (n - 1) * gap) / n; // 0.2004 across, 0.004 between: ±h exactly
-  const tints = [OAK, 0xc9b49c, 0xe2cfb8, 0xbfa88e];
-  const s = new Solid().at(new THREE.Matrix4());
-  for (let i = 0; i < n; i++) s.box('wood', 0, 0, -h + w / 2 + i * (w + gap), 2 * h, 0.08, w, { color: tints[i % tints.length], band: PLANK_BAND });
-  return woodGeometry(s);
+  const h = CAR_HALF;
+  return woodGeometry(new Solid().at(new THREE.Matrix4()).box('wood', 0, 0, 0, 2 * h, 0.08, 2 * h, { color: OAK }));
 }
 
 /** The one mesh of a solid kit that only holds wood: its geometry, non-indexed (the iron beside it in the car is). */
@@ -620,35 +515,19 @@ function woodGeometry(s: Solid): THREE.BufferGeometry {
   return mesh.geometry.toNonIndexed();
 }
 
-/** Where the crates stand by the hatch, in its frame: the point the crates' geometry is built round. */
-const CRATE_CORNER: readonly [number, number, number] = [-5.2, 0, 4.8];
-/** Where the crates ride in the car, from the car's floor top: on the floor against the +z bars, the winch side, a metre clear of the way out. */
-const LOAD_AT: readonly [number, number, number] = [0, 0.08, 0.6];
-
 /**
- * Three crates in the yard's corner by the hatch, in its frame, on the side away from where an arrival steps out. They
- * are drawn, not solid (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn
- * paths and everything people walk on, by a person's radius or more: in the quarter between the two cross paths, never
- * on them, and tucked into its corner, the grass nearest the hatch, so they read as the cage's load (ruling P2-R37).
- * (tests/render/base.test.ts pins both.) Built round CRATE_CORNER, which is the mesh's origin there; the same mesh rides
- * up in the car by day (CageView.pose), each crate lashed with rope: a strap across its lid's width and one along its depth.
+ * Three crates in the yard's corner by the landing, in its frame: a wreck's stores, set down. They are drawn, not solid
+ * (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn paths and everything
+ * people walk on, by a person's radius or more: in the quarter between the two cross paths, never on them, and tucked
+ * into its corner, the grass nearest the landing, so they read as its load (ruling P2-R37).
+ * (tests/render/base.test.ts pins both.)
  */
 function crateGeometry(): THREE.BufferGeometry {
   const s = new Solid().at(new THREE.Matrix4());
-  const [ox, oy, oz] = CRATE_CORNER;
   const crate = (w: number, h: number, d: number, at: readonly [number, number, number], turn: number) => {
-    const x = at[0] - ox, y = at[1] - oy, z = at[2] - oz;
-    s.box('wood', x, y - h / 2, z, w, h, d, { color: CRATE, turnY: turn });
+    s.box('wood', at[0], at[1] - h / 2, at[2], w, h, d, { color: CRATE, turnY: turn });
     // A slat round its middle and its lid's edge, proud of the boards.
-    for (const dy of [0, h / 2 - 0.04]) s.box('wood', x, y + dy - 0.03, z, w + 0.02, 0.06, d + 0.02, { color: OAK, band: PLANK_BAND, turnY: turn });
-    // The lashings: a strap along the width and one along the depth over the lid, 0.015 proud of it, off the middle each way.
-    const sin = Math.sin(turn), cos = Math.cos(turn), lid = y + h / 2 - 0.015;
-    const strap = (alongX: boolean, off: number) => {
-      const ex = alongX ? 0 : off, ez = alongX ? off : 0;
-      s.box('wood', x + ex * cos + ez * sin, lid, z - ex * sin + ez * cos, alongX ? w + 0.02 : 0.03, 0.03, alongX ? 0.03 : d + 0.02, { color: ROPE, band: PLANK_BAND, turnY: turn });
-    };
-    strap(true, d * 0.25);
-    strap(false, -w * 0.25);
+    for (const y of [0, h / 2 - 0.04]) s.box('wood', at[0], at[1] + y - 0.03, at[2], w + 0.02, 0.06, d + 0.02, { color: OAK, band: PLANK_BAND, turnY: turn });
   };
   crate(0.7, 0.6, 0.6, [-5.62, 0.3, 4.82], 0.05);
   crate(0.6, 0.55, 0.55, [-4.77, 0.275, 4.79], -0.18);
@@ -656,53 +535,20 @@ function crateGeometry(): THREE.BufferGeometry {
   return woodGeometry(s);
 }
 
-/** The two leaves: instance index and the side of the shaft it comes from (a constant: setLeaves runs every frame of a rise). */
-const LEAF_SIDES: readonly (readonly [number, number])[] = [[0, 1], [1, -1]];
-
-/** The car's depth under the mouth at lift 0: its floor at LEAF_Y - RISE puts the yoke's top 0.05 m below the ground. */
-const RISE = LEAF_Y + CAR_H + YOKE_TOP + 0.05;
-
-/** The rope's strands: 8 x 8 diagonal stripes, light and dark, tiling both ways. */
-function ropeTwist(): THREE.DataTexture {
-  const n = 8, data = new Uint8Array(n * n * 4);
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const at = (j * n + i) * 4, v = (i + j) % n < n / 2 ? 255 : 215; // the dark strand is only a little darker: it meets the static rope run (render/base/yard) at the sheave
-      data[at] = data[at + 1] = data[at + 2] = v;
-      data[at + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter; // the repeat runs to hundreds along the rope: mipmaps keep the strands from shimmering
-  tex.generateMipmaps = true;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 /**
- * What moves at the hatch, drawn in the hatch's frame: its two leaves (one instanced draw), the cage in the shaft, the
- * rope from the pulley down to it, and the crates it brings. pose() sets them for a time; base life (game/baseLife)
- * says which. A leaf slides open by drawing less of itself, from its inner edge, as if it ran in under the curb.
+ * What comes and goes at the stores' landing, drawn in its frame: the crates a wreck's stores come in, shown by pose()
+ * as base life (game/baseLife) says. It also holds the old lift's two leaves (one instanced mesh), its car and its rope,
+ * built hidden and shown by storyPose alone (SP-4): the game never draws them. A leaf slides open by drawing less of
+ * itself, from its inner edge.
  */
 export class CageView extends THREE.Group {
   private readonly leaves: THREE.InstancedMesh;
   private readonly car: THREE.Mesh;
   private readonly rope: THREE.Mesh;
   private readonly crates: THREE.Mesh;
-  /** The sheave and the winch's drum, turned with the rope: one mesh in the iron. */
-  private readonly wheels: LiftWheels;
   private readonly o = new THREE.Object3D();
   private readonly wood: THREE.MeshStandardMaterial;
   private readonly iron: THREE.MeshStandardMaterial;
-  /** The rope's twist (the strands), which rides the car: its repeat follows the rope's length. */
-  private readonly ropeMap: THREE.DataTexture;
-  /** The pose last drawn, so an unchanged one sends nothing to the GPU. Written in place. */
-  private readonly shown = { open: -1, lift: -1, crates: false, load: false };
-  /** The pose being drawn: cagePose's numbers, written in place each frame. */
-  private readonly now = { open: 0, lift: 0 };
 
   constructor() {
     super();
@@ -721,64 +567,42 @@ export class CageView extends THREE.Group {
     this.car.name = 'cageCar';
     this.crates = new THREE.Mesh(crateGeometry(), this.wood);
     this.crates.name = 'cageCrates';
-    this.crates.visible = false;
-    this.crates.position.set(...CRATE_CORNER); // hidden at the yard's corner from the start, where the clearance tests read it
     this.car.castShadow = this.car.receiveShadow = this.crates.castShadow = this.crates.receiveShadow = true;
-    // The rope hangs on the shaft's axis, from the sheave's hanging side down to the yoke's socket; its twisted strands are a map.
-    this.ropeMap = ropeTwist();
-    this.rope = new THREE.Mesh(new THREE.CylinderGeometry(ROPE_R, ROPE_R, 1, 8).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: ROPE, roughness: 1, map: this.ropeMap }));
+    this.rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: ROPE, roughness: 1 }));
     this.rope.name = 'cageRope';
+    this.rope.position.x = ROPE_X;
     this.leaves.castShadow = this.leaves.receiveShadow = true;
-    this.wheels = new LiftWheels(this.iron);
-    this.add(this.leaves, this.car, this.rope, this.crates, this.wheels);
-    this.pose(null, false);
+    this.add(this.leaves, this.car, this.rope, this.crates);
+    this.setLeaves(0);
     this.leaves.computeBoundingSphere(); // shut, so it holds them however far they open
+    this.pose(null, false);
   }
 
   /**
-   * The hatch `s` s into its rise (cagePose; null at rest), whether the crates stand by it, and whether they ride in the
-   * car (the load, `load`: by day, while it rises). They are one mesh: with `crates` it is at the corner by the hatch and
-   * that wins over the load; with only `load`, it is on the car's floor against the +z bars and moves with the car, and
-   * only while the car is drawn; otherwise it is hidden. Writes in place and sends nothing for an unchanged pose.
+   * The landing on a day: whether a wreck's crates stand by it. Nothing comes up here (SP-4), so the old lift's leaves,
+   * car and rope are hidden whatever `_s` is: it was the seconds into a rise, and base life still passes it (null).
    */
-  pose(s: number | null, crates: boolean, load = false): void {
-    const { open, lift } = poseInto(s, this.now), shown = this.shown;
-    const riding = !crates && load && lift > 0;
-    if (open !== shown.open) this.setLeaves(open);
-    if (open !== shown.open || lift !== shown.lift) {
-      this.car.visible = lift > 0;
-      // The rise starts the whole car, its yoke too, under the mouth: nothing shows above the dark before the car would.
-      this.setCar(LEAF_Y - RISE * (1 - lift), open <= 0, 0.02); // the rope reaches the dark as soon as the leaves part, car or none
-    }
-    if (crates !== shown.crates || riding !== shown.load || (riding && lift !== shown.lift)) {
-      if (crates) this.crates.position.set(...CRATE_CORNER);
-      else this.crates.position.set(LOAD_AT[0], this.car.position.y + LOAD_AT[1], LOAD_AT[2]);
-    }
-    this.crates.visible = crates || riding;
-    shown.open = open;
-    shown.lift = lift;
-    shown.crates = crates;
-    shown.load = riding;
+  pose(_s: number | null, crates: boolean): void {
+    this.leaves.visible = this.car.visible = this.rope.visible = false;
+    this.crates.visible = crates;
   }
 
   /**
-   * The cage as a story scene films it: `lift` 0 has its floor SHAFT_DEPTH m down the shaft and 1 has it up at the
-   * ground, rising evenly; `hatch` 0 is the leaves shut and 1 is them open. The cage is always drawn (the shaft's own
-   * walls, render/shaft, are what the camera sees it in). The crates are left as they are. The next pose() redraws.
+   * The old lift as a story scene would film it (no scene does, SP-4): `lift` 0 has the car's floor SHAFT_DEPTH m down
+   * and 1 has it up at the ground, rising evenly; `hatch` 0 is the leaves shut and 1 is them open. The car and the rope
+   * are drawn. The crates are left as they are. The next pose() hides it all again.
    */
   storyPose(lift: number, hatch: number): void {
     const l = clamp01(lift), h = clamp01(hatch);
     this.setLeaves(h);
-    this.car.visible = true;
-    this.setCar(LEAF_Y - SHAFT_DEPTH * (1 - l), h < 1, -Infinity); // the rope runs down the shaft to it
-    this.shown.open = -1;
-    this.shown.lift = -1;
+    this.car.visible = this.rope.visible = true;
+    this.setCar(LEAF_Y - SHAFT_DEPTH * (1 - l), h < 1, -Infinity); // the rope runs down to it
   }
 
   /** The leaves `open` (0..1) of the way apart. */
   private setLeaves(open: number): void {
     const o = this.o;
-    for (const [i, side] of LEAF_SIDES) {
+    for (const [i, side] of [[0, 1], [1, -1]] as const) {
       o.position.set(side * SHAFT_HALF, LEAF_Y, 0);
       o.rotation.set(0, side === 1 ? 0 : Math.PI, 0);
       o.scale.set(Math.max(1e-3, 1 - open), 1, 1);
@@ -790,26 +614,22 @@ export class CageView extends THREE.Group {
   }
 
   /**
-   * The cage's floor at `y`, and the rope from the sheave down to its yoke's top (but no lower than `ropeFloor`): with the
-   * cage out of sight, to the leaves or into the dark.
+   * The car's floor at `y`, and the rope from PULLEY_Y down to its top (but no lower than `ropeFloor`): with the car
+   * out of sight, to the leaves or to the ground.
    */
   private setCar(y: number, leavesShut: boolean, ropeFloor: number): void {
     this.car.position.y = y;
-    const bottom = this.car.visible ? Math.max(ropeFloor, y + CAR_H + YOKE_TOP) : leavesShut ? LEAF_Y + 0.03 : 0.02;
+    const bottom = this.car.visible ? Math.max(ropeFloor, y + CAR_H) : leavesShut ? LEAF_Y + 0.03 : 0.02;
     this.rope.position.y = bottom;
     this.rope.scale.y = PULLEY_Y - bottom;
-    this.ropeMap.repeat.set(3, (PULLEY_Y - bottom) / ROPE_LAY); // the strands ride with the car
-    this.wheels.turn(LEAF_Y - y); // the rope paid out past the car's top stop
   }
 
   /** Frees its geometries and materials. */
   dispose(): void {
     for (const m of [this.leaves, this.car, this.rope, this.crates]) m.geometry.dispose();
-    this.wheels.dispose();
     this.wood.dispose();
     this.iron.dispose();
     (this.rope.material as THREE.Material).dispose();
-    this.ropeMap.dispose();
     this.leaves.dispose();
   }
 }
@@ -817,7 +637,7 @@ export class CageView extends THREE.Group {
 /**
  * Everything in the base: look C composed (render/base/compose: the houses, the yard things, the forest, the grass, the
  * paths and the fire's flames and air), the bell, and the campfire's light, the base's only light. update() moves the
- * wind and makes the fire flicker. What moves at the hatch (CageView), the crops and the goats are drawn apart.
+ * wind and makes the fire flicker. A wreck's crates at the landing (CageView), the crops and the goats are drawn apart.
  */
 export class BaseProps extends THREE.Group {
   readonly fire: THREE.PointLight;

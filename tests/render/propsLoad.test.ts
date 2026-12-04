@@ -89,7 +89,8 @@ test('main starts the props only after the first frame, from an animation-frame 
   const call = main.indexOf('startProps(');
   expect(call).toBeGreaterThan(0);
   expect(main.indexOf('startProps(', call + 1)).toBe(-1);
-  const toTitle = main.indexOf('\ntoTitle();');
+  // The page's first screen (the content notice, then the title: firstScreen) is put up at the module's top level.
+  const toTitle = main.indexOf('} else firstScreen();');
   expect(toTitle).toBeGreaterThan(0);
   expect(call).toBeGreaterThan(toTitle); // after the title is on screen
   const raf = main.lastIndexOf('requestAnimationFrame(', call);

@@ -1,11 +1,16 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { Guide } from '../../src/game/guide';
+import { ARROWS, whereText, type Guide } from '../../src/game/guide';
+import { tpAt } from '../../src/core/hours';
 import type { StoryHud } from '../../src/story/beat';
+import { hudClock } from '../../src/story/hudClock';
+import { missionCard, pinLine } from '../../src/story/missionBoard';
+import { GRAPH, MISSIONS } from '../../src/story/missions';
 import {
-  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, promptParts, toastMs,
+  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, pinParts, promptParts, toastMs,
   type HudState,
 } from '../../src/ui/hud';
+import { GunHud } from '../../src/ui/gunHud';
 import { MiniMap } from '../../src/ui/miniMap';
 import { TaskHud } from '../../src/ui/taskHud';
 import { filmedAway } from './css';
@@ -125,7 +130,7 @@ const classes = (e: El): string[] => e.kids.map((k) => k.className);
 
 /** A guide of one step now, as the story's objective gives it. */
 const nowGuide = (text: string, title = 'The rescue'): Guide =>
-  ({ title, label: 'Now', steps: [{ text, state: 'now' }], how: null, target: null, source: 'story' });
+  ({ title, label: 'Now', steps: [{ text, state: 'now' }], how: null, target: null, source: 'story', mission: null });
 
 /** The text of the card's step rows that show. */
 const stepsShown = (root: El): string[] =>
@@ -140,34 +145,35 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
     'hud-compass hud-chip', 'hud-stack hud-stack-tl', 'hud-stack hud-stack-tr', 'hud-stack hud-prompt-group', 'hud-stack hud-bottom', 'toast',
   ]);
   const [, tl, tr, promptGroup, bottom] = root.kids;
-  expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
+  expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-pin hud-chip', 'hud-glow hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
   expect(classes(tr)).toEqual(['hud-pages hud-chip', 'mini-map']);
   expect(classes(promptGroup)).toEqual(['hud-meter hud-story-meter', 'prompt']);
   expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
   // The clock chip: the dial, then the day over the countdown. The Today card (ui/guideCard): its label, title, steps,
   // the task's bar, and the foot with the key and the where line.
-  expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown']);
+  expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown', 'hud-build-bar']);
   expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text', 'hud-guide-steps', 'hud-guide-bar', 'hud-guide-foot']);
   expect(classes(root.find('hud-guide-foot')!)).toEqual(['hud-guide-how', 'hud-guide-where']);
   expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
 });
 
-test('R24: every part of the HUD is one a filming scene puts away: the clock, the Today card, the task panel, the compass, the pages, the map, the meters, the prompt, the chips, the toast', () => {
+test("BS-2, R24: every part of the HUD is one a filming scene puts away, in either view: the Oil meter, the clock, the compass, the pages, the map, the gun's chips, the prompt, the toast", () => {
   const { root } = built();
-  // As GameUi builds them into the run's UI: the HUD, then the mini map and the task panel into its stacks.
+  // As GameUi builds them into the run's UI: the HUD, the mini map and the task panel into its stacks, then the gun's.
   new MiniMap(root as unknown as HTMLElement, () => {});
   new TaskHud(root as unknown as HTMLElement);
+  new GunHud(root as unknown as HTMLElement);
   const away = filmedAway();
   // Each of the run UI's children these build is named by the rule, so none is left on the film.
-  expect(root.kids).toHaveLength(6);
+  expect(root.kids).toHaveLength(7);
   for (const part of root.kids) expect(part.className.split(' ').some((c) => away.includes(c)), part.className).toBe(true);
   // And each piece sits in a part that goes: none is mounted on the run's UI by itself, where the rule would miss it.
   const inAway = (cls: string): boolean => root.kids.some((part) => part.className.split(' ').some((c) => away.includes(c)) && part.find(cls) !== undefined);
   for (const piece of [
-    'hud-day', 'hud-objective', 'hud-duty', 'task-hud', 'hud-compass', 'hud-pages', 'mini-map', 'hud-story-meter', 'prompt',
-    'hud-hide', 'hud-crouch', 'hud-stamina', 'hud-items', 'toast',
+    'hud-story-meter', 'hud-day', 'hud-objective', 'hud-pin', 'hud-glow', 'hud-duty', 'task-hud', 'hud-compass', 'hud-pages', 'mini-map',
+    'gun-cross', 'gun-bullets', 'gun-aim', 'gun-hint', 'prompt', 'hud-hide', 'hud-crouch', 'hud-stamina', 'hud-items', 'toast',
   ]) expect(inAway(piece), piece).toBe(true);
-  expect(away).toContain('crosshair'); // GameUi's own
+  expect(away).toContain('crosshair'); // GameUi's own, the dot the gun's ring stands in for
 });
 
 test('the countdown writes only when its text changes, at most once a second, and warns at dusk', () => {
@@ -191,6 +197,30 @@ test('the countdown writes only when its text changes, at most once a second, an
   expect([text, countdown.classes.has('warn')]).toEqual(['Gates close in 0:27', true]);
   hud.update(at('night', 0));
   expect([text, countdown.classes.has('warn')]).toEqual(['Dawn in 2:30', false]);
+});
+
+test("the dev's clock (§17.2): the day and time over the line to the next build, the bar with its three ticks, written on change", () => {
+  const { hud, root } = built();
+  const head = root.find('hud-day-text')!, line = root.find('hud-countdown')!, bar = root.find('hud-build-bar')!;
+  hud.update(state(null));
+  expect([head.textContent, bar.hidden]).toEqual(['Day 1', true]); // no dev clock: the old chip
+  hud.update({ ...state(null), clock: hudClock(tpAt(3, '18:00')) });
+  expect([head.textContent, line.textContent, line.classes.has('warn'), bar.hidden]).toEqual(['DAY 3 · 18:00', 'next build 21:00 · 1:00', true, false]);
+  const ticks = bar.kids.filter((k) => k.className.startsWith('hud-build-tick'));
+  expect(ticks.map((k) => [k.className, k.style.left])).toEqual([['hud-build-tick', '62.50%'], ['hud-build-tick', '75.00%'], ['hud-build-tick pink', '87.50%']]);
+  expect(bar.find('hud-build-fill')!.style.transform).toBe('scaleX(0.500)');
+  let writes = 0;
+  const fill = bar.find('hud-build-fill')!;
+  const style = fill.style;
+  let tf = style.transform!;
+  Object.defineProperty(style, 'transform', { get: () => tf, set: (v: string) => ((tf = v), writes++) });
+  hud.update({ ...state(null), clock: hudClock(tpAt(3, '18:00')) });
+  expect(writes).toBe(0);
+  hud.update({ ...state(null), clock: hudClock({ day: 7, phase: 'night', t: 2 }) });
+  expect([line.textContent, bar.classes.has('building'), ticks[0]!.textContent, ticks[0]!.className]).toEqual(['building…', true, 'release', 'hud-build-tick labelled']);
+  expect(head.textContent).toMatch(/^DAY 7 · 21:\d\d$/);
+  hud.update({ ...state(null), clock: hudClock(tpAt(7, '23:00'), true) });
+  expect([line.hidden, bar.classes.has('building')]).toEqual([true, false]);
 });
 
 test('the countdown hides while the story holds the night, and comes back when it lets go', () => {
@@ -278,4 +308,105 @@ test('the story meter writes only on change, and a label holding a bar is kept w
   expect(writes).toBe(1);
   hud.update(given(0.75));
   expect([writes, transform]).toEqual([2, 'scaleX(0.750)']);
+});
+
+test("BS-8: pinParts splits the pin's line into what may be cut and what never is: the stars, the title's first word, the marker and the distance stay", () => {
+  expect(pinParts('★★★★★ Twenty bullets', null)).toEqual({ stars: 5, first: 'Twenty', rest: ' bullets', mark: '', place: '', sep: '', far: '' });
+  expect(pinParts('★★ Lio: a driving lesson', '↗ The truck, by the workshop · 120 m')).toEqual({
+    stars: 2, first: 'Lio:', rest: ' a driving lesson', mark: ' · ↗ ', place: 'The truck, by the workshop', sep: ' · ', far: '120 m',
+  });
+  // Under the where line's HERE there is no arrow: the dot alone leads to the place.
+  expect(pinParts('★★★★ The council', 'Rook, at the fire · here')).toEqual({
+    stars: 4, first: 'The', rest: ' council', mark: ' · ', place: 'Rook, at the fire', sep: ' · ', far: 'here',
+  });
+  // No stars, a title of one word, and a place with a dot of its own: the distance is what follows the last dot.
+  expect(pinParts('Rest', '← Zone C · the collapsed arch · 300 m')).toEqual({
+    stars: 0, first: 'Rest', rest: '', mark: ' · ← ', place: 'Zone C · the collapsed arch', sep: ' · ', far: '300 m',
+  });
+  // A where line with no distance is all place, with no dot after it.
+  expect(pinParts('Rest', '← the shelter')).toMatchObject({ mark: ' · ← ', place: 'the shelter', sep: '', far: '' });
+  // Every card's own line (pinLine) and the where line to its place (whereText), far in each direction and here: the
+  // parts are the card's, and read one after another they are the line as it was written.
+  const joined = (p: ReturnType<typeof pinParts>): string => `${'★'.repeat(p.stars)}${p.stars > 0 ? ' ' : ''}${p.first}${p.rest}${p.mark}${p.place}${p.sep}${p.far}`;
+  const player = { x: 0, z: 0 };
+  let seen = 0;
+  for (const m of MISSIONS) {
+    const card = missionCard(GRAPH.def(m.id)), text = pinLine(card);
+    for (const [x, z] of [[0, -400], [300, 300], [-1015, 0], [0, 0.5]]) {
+      const where = whereText({ x, z, label: card.where }, player, 0), p = pinParts(text, where);
+      expect([p.stars, p.first + p.rest, p.place], text).toEqual([card.stars, card.title, card.where]);
+      expect(p.first, text).not.toContain(' ');
+      expect(joined(p)).toBe(`${text} · ${where}`);
+      if (p.far !== 'here') expect(ARROWS.map((a) => ` · ${a} `), where).toContain(p.mark);
+      else expect(p.mark).toBe(' · ');
+      // The place's name and the dot after it are one piece, which a short screen leaves out whole (10-compact.css):
+      // what is left still reads, ` · ↗ 120 m` or ` · here`, with one dot and no gap.
+      expect(p.sep).toBe(' · ');
+      expect(p.mark + p.far, where).toMatch(/^ · (?:[↑↗→↘↓↙←↖] \d+ m|here)$/);
+      seen++;
+    }
+    expect(joined(pinParts(text, null))).toBe(text);
+  }
+  expect(seen).toBeGreaterThan(100);
+});
+
+test('the pinned mission shows on one line under the Today card, each part of it in its own box: the stars, the title in two, then the marker, the place with its dot, and how far (UI-9, BS-8)', () => {
+  const { hud, root } = built();
+  const pin = root.find('hud-pin')!;
+  const parts = ['stars', 'first', 'rest', 'mark', 'place', 'sep', 'far'].map((c) => root.find(`hud-pin-${c}`)!);
+  // The place's name and the dot after it share a box, and that box shares one with how far: a short screen leaves the
+  // name out whole, with its dot, and how far closes up to the marker (10-compact.css). In the page's own order they
+  // are still the line as it is read.
+  const tail = root.find('hud-pin-tail')!, named = root.find('hud-pin-named')!;
+  expect(pin.kids).toEqual([...parts.slice(0, 4), tail]);
+  expect(tail.kids).toEqual([named, parts[6]]);
+  expect(named.kids).toEqual([parts[4], parts[5]]);
+  const texts = (): string[] => parts.map((e) => e.textContent);
+  // No pin given: hidden.
+  hud.update(state(null));
+  expect(pin.hidden).toBe(true);
+  hud.update({ ...state(null), pin: { text: '★★★ Late from the maze', where: "↗ Ivo's cache · 40 m" } });
+  expect(pin.hidden).toBe(false);
+  // Read together they are the one line, `★★★ Late from the maze · ↗ Ivo's cache · 40 m`; apart, so that the stylesheet
+  // cuts only the title's end and then the place's, and the rest is always read (hudLayout.test.ts).
+  expect(texts()).toEqual(['★★★ ', 'Late', ' from the maze', ' · ↗ ', "Ivo's cache", ' · ', '40 m']);
+  expect(texts().join('')).toBe("★★★ Late from the maze · ↗ Ivo's cache · 40 m");
+  // The stars as a number, for the short screen's chip to show in place of the row (10-compact.css).
+  expect(pin.attrs['data-count']).toBe('3★ ');
+  hud.update({ ...state(null), pin: { text: '★★★★★ Twenty bullets', where: null } });
+  expect(texts()).toEqual(['★★★★★ ', 'Twenty', ' bullets', '', '', '', '']);
+  expect(pin.attrs['data-count']).toBe('5★ ');
+  expect(pin.hidden).toBe(false);
+  // A line with no stars has no number either.
+  hud.update({ ...state(null), pin: { text: 'Rest', where: 'the shelter · here' } });
+  expect(texts()).toEqual(['', 'Rest', '', ' · ', 'the shelter', ' · ', 'here']);
+  expect(pin.attrs['data-count']).toBe('');
+  hud.update({ ...state(null), pin: null });
+  expect(pin.hidden).toBe(true);
+  hud.update({ ...state(null), pin: { text: '★ The six glyphs', where: null } });
+  hud.update(state(null));
+  expect(pin.hidden).toBe(true);
+});
+
+test('while the roots glow the HUD says so under the pin; false, or no glow given, hides the line (spec 7.2)', () => {
+  const { hud, root } = built();
+  const line = root.find('hud-glow')!;
+  hud.update(state(null));
+  expect(line.hidden).toBe(true);
+  hud.update({ ...state(null), glow: true });
+  expect(line.hidden).toBe(false);
+  expect(line.textContent).toBe('The roots are glowing.');
+  hud.update({ ...state(null), glow: false });
+  expect(line.hidden).toBe(true);
+  hud.update({ ...state(null), glow: true });
+  hud.update(state(null));
+  expect(line.hidden).toBe(true);
+});
+
+test('beta 15b: the pages chip counts out of pagesOf when given (page 7 printed), else the build six', () => {
+  const { hud, root } = built();
+  hud.update({ ...state(null), pages: 2 });
+  expect(root.find('hud-pages')!.textContent).toBe('Pages 2 / 6');
+  hud.update({ ...state(null), pages: 7, pagesOf: 7 });
+  expect(root.find('hud-pages')!.textContent).toBe('Pages 7 / 7');
 });

@@ -12,7 +12,7 @@
 # frame-rate limit instead, as a player has them: an uncapped run queues frames ahead, so one slow frame reads as a
 # second-long stall; the stall rule (no frame over 50 ms after the start settles) is judged from VSYNC=1 runs.
 # Overrides: PORT, CHROME, SIZE (CSS px, default 1512,945), DPR (default 2), TIMEOUT (seconds per preset, default 240),
-# VSYNC (1: vsync on).
+# VSYNC (1: vsync on), SCENE (one of the scenes run only when named, as ?scene=: gate-out, base-music, grey, endings-b).
 set -u
 
 PORT="${PORT:-5199}"
@@ -21,6 +21,7 @@ SIZE="${SIZE:-1512,945}"
 DPR="${DPR:-2}"
 TIMEOUT="${TIMEOUT:-240}"
 VSYNC="${VSYNC:-0}"
+SCENE="${SCENE:-}"
 UNCAP=(--disable-gpu-vsync --disable-frame-rate-limit)
 [ "$VSYNC" = 1 ] && UNCAP=()
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -74,7 +75,7 @@ for preset in "${PRESETS[@]}"; do
     --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows \
     ${UNCAP[@]+"${UNCAP[@]}"} \
     --window-size="$SIZE" --force-device-scale-factor="$DPR" \
-    "http://localhost:$PORT/?bench=1&preset=$preset" >"$LOG" 2>&1 &
+    "http://localhost:$PORT/?bench=1&preset=$preset${SCENE:+&scene=$SCENE}" >"$LOG" 2>&1 &
   CHROME_PID=$!
 
   LINE=""

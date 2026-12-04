@@ -1,9 +1,12 @@
 import { CONFIG } from '../config';
 import type { Surface } from '../render/base/pure/surface';
 import type { StorySound } from '../story/ids';
+import { STUCK, TUNE_GAP, playTune, startStuck, type Playing } from './endingSounds';
 import { MazeVoice } from './mazeMusic';
 import { MUSIC } from './musicCue';
 import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
+import { typeClick } from './typing';
+import type { KeyKind } from '../story/typer';
 
 // Every sound in the game is synthesised with WebAudio except the files: the base music's pieces, the Husk's recorded
 // roars and the recorded footsteps, played once decoded (decode, basePlay, setRoars, setSteps). AudioEngine only makes
@@ -143,6 +146,8 @@ const BELL = {
 const LIFT = { click: 6, max: 30, level: 0.24 } as const;
 /** The cookhouse murmur at level 1, and the glide to a new level (s). Clinks of bowls come `clinkGap` [least, most] s apart at level 1. */
 const COOK_PEAK = 0.2;
+/** The roots' drone at a full glow: the level the story's own `glow` sound swells to. */
+const GLOW_PEAK = 0.5;
 const GLIDE_COOK = 0.6;
 const COOK_CLINK_GAP = [0.4, 2.2] as const;
 
@@ -252,6 +257,13 @@ interface StoryVoice {
 /** While story() starts one of the engine's own sounds, every source osc() and noise() make is logged here. */
 let sourceLog: AudioScheduledSourceNode[] | null = null;
 
+/** The roots' drone, sounding: its level, its rumble and its hum, and the glow level last applied. */
+interface Drone {
+  env: GainNode;
+  sources: AudioScheduledSourceNode[];
+  at: number;
+}
+
 /** A long-lived spatial voice in a pool: a grind voice or a breath voice. */
 interface PoolVoice {
   /** The piece or Husk it sounds for, or null while free. */
@@ -355,6 +367,10 @@ export class AudioEngine {
   private talk: { env: GainNode; throat: OscillatorNode } | null = null;
   /** The story sounds still sounding, so hushStory() can fade and stop them. */
   private storyVoices: StoryVoice[] = [];
+  /** The roots' drone while they glow (glow), or null while it is silent. */
+  private drone: Drone | null = null;
+  /** silence() cut the drone: it stays off for the rest of that glow, until glow() hears level 0. */
+  private droneCut = false;
   /** The recorded Husk roars a scream can play (setRoars); none means the synth. */
   private roars: readonly AudioBuffer[] = [];
   /** Screams played so far, so the same spot does not always pick the same roar. */
@@ -365,6 +381,10 @@ export class AudioEngine {
   private readonly lastTake: Record<Surface, number> = { grass: -1, dirt: -1, soil: -1, plank: -1, stone: -1 };
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
+  /** The player's ears as last told (setListener): where the listener goes back to when a scene's film lets go of it. */
+  private readonly ears = { x: NaN, z: NaN, yaw: NaN };
+  /** A scene films (filmFrom): the listener is at its eye, and the player's ears wait. */
+  private filming = false;
   /** The music setting (setMusic) and the director's duck (musicDuck), kept for the build when set before it. */
   private musicOn = true;
   private musicVolume = 1;
@@ -378,6 +398,10 @@ export class AudioEngine {
   private readonly fading = new Set<BasePiece>();
   /** The urgency mazeMusic() last played at, for the probe. */
   private mazeUrgency = 0;
+  /** Not Responding's stuck buffer while it loops (stuck), the master hushed under it. */
+  private stuckLoop: Playing | null = null;
+  /** The First Game's tune since tune(true), till tune(false) or the next tune(true). */
+  private tuning: Playing | null = null;
 
   get state(): AudioProbe['state'] {
     if (this.g) return this.g.ctx.state;
@@ -501,7 +525,8 @@ export class AudioEngine {
     this.g?.maze.dispose();
     this.endWaking();
     if (this.pending) clearTimeout(this.pending.timer);
-    this.pending = this.g = this.warm = this.base = null;
+    this.pending = this.g = this.warm = this.base = this.drone = null;
+    this.stuckLoop = this.tuning = null; // they end with the context
     this.fading.clear();
     this.disposed = true;
     ctx?.close().catch(() => {});
@@ -523,8 +548,9 @@ export class AudioEngine {
 
   /**
    * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur, a talk's murmur, the
-   * heartbeat, the base music (the piece playing, and any still fading out) and the maze music. Each starts on its next
-   * call.
+   * heartbeat, the base music (the piece playing, and any still fading out), the maze music and the roots' drone. Each
+   * starts on its next call, but the drone: it is told its level every frame drawn, under a black or an end screen too,
+   * so it stays off until that glow is over (glow).
    */
   silence(): void {
     const g = this.g;
@@ -542,6 +568,10 @@ export class AudioEngine {
     this.windAt = this.cookAt = 0;
     this.hush();
     this.hushStory();
+    this.stuck(false); // the master comes back, for the sounds after
+    this.tune(false);
+    this.endDrone(t);
+    this.droneCut = true;
     h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
     glide(h.env.gain, 0, t, GLIDE_FAST);
     h.last = -Infinity;
@@ -554,8 +584,32 @@ export class AudioEngine {
     if (g) glide(g.master.gain, v * MASTER, g.ctx.currentTime, GLIDE_FAST);
   }
 
-  /** Ears at (x, z), facing forward = (sin yaw, 0, −cos yaw) with up = +y. */
+  /**
+   * The player's ears at (x, z), facing forward = (sin yaw, 0, −cos yaw) with up = +y. While a scene films, the listener
+   * stays at its eye (filmFrom), and these are where it goes back to.
+   */
   setListener(x: number, z: number, yaw: number): void {
+    const e = this.ears;
+    e.x = x;
+    e.z = z;
+    e.yaw = yaw;
+    if (!this.filming) this.listenAt(x, z, yaw);
+  }
+
+  /**
+   * A scene films from `eye`: the listener is there, not on the player, so the scene's placed sounds are heard where it
+   * is filmed, however far from it the player stands (an ending's movie cuts hundreds of metres off), and everything else
+   * placed is heard from there too. Told every frame it films; null when it ends, which puts the listener back on the
+   * player's ears as last told. It makes no sound and no node.
+   */
+  filmFrom(eye: (SoundPos & { readonly yaw: number }) | null): void {
+    this.filming = eye !== null;
+    const to = eye ?? this.ears;
+    if (Number.isFinite(to.x)) this.listenAt(to.x, to.z, to.yaw);
+  }
+
+  /** The listener at (x, z), facing `yaw`: a step glides, a big turn jumps. */
+  private listenAt(x: number, z: number, yaw: number): void {
     const g = this.g;
     if (!g) return;
     const l = this.lis;
@@ -668,6 +722,48 @@ export class AudioEngine {
     const [least, most] = COOK_CLINK_GAP;
     this.nextClink = t + (least + Math.random() * (most - least)) / v;
     clink(g, t + Math.random() * 0.1, 0.05 * v);
+  }
+
+  /**
+   * The roots' low drone for as long as they glow (spec 7.2: "a low sound plays ... for as long as it lasts"), at the
+   * glow's own `level`, 0..1. Told every frame drawn: it starts as the level leaves 0, rides it (the glow's fades are its
+   * fades), and ends when the level is back at 0, so a glow cut short (a sleep to dawn) takes its sound with it and
+   * nothing drones into the morning. `hushed` holds it silent while a scene films, and it comes back with the glow after.
+   * In the head, as the story's `glow` sound is: brown noise under a 120 Hz low-pass with a 38 Hz sine beneath it. It is
+   * not a story sound, so a skipped scene's hushStory() leaves it; silence() ends it for the rest of that glow.
+   */
+  glow(level: number, hushed = false): void {
+    const g = this.g;
+    if (!g) return;
+    const own = Number.isFinite(level) ? clamp01(level) : 0, t = g.ctx.currentTime;
+    if (own <= 0) this.droneCut = false; // that glow is over: the next one sounds
+    const v = hushed || this.droneCut ? 0 : own;
+    if (v <= 0) return this.endDrone(t);
+    let d = this.drone;
+    if (!d) {
+      const { ctx } = g;
+      const env = gain(ctx, 0, g.master);
+      const rumble = noise(ctx, g.brown), hum = osc(ctx, 'sine', 38);
+      rumble.connect(filter(ctx, 'lowpass', 120)).connect(gain(ctx, 0.7, env));
+      hum.connect(gain(ctx, 0.3, env));
+      rumble.start(t, Math.random() * g.brown.duration);
+      hum.start(t);
+      d = this.drone = { env, sources: [rumble, hum], at: 0 };
+    }
+    if (v === d.at) return;
+    d.at = v;
+    glide(d.env.gain, v * GLOW_PEAK, t, GLIDE_VOICE);
+  }
+
+  /** The drone fades out and its sources stop once it has: the glow is over, a scene hushes it, or silence(). */
+  private endDrone(t: number): void {
+    const d = this.drone;
+    if (!d) return;
+    this.drone = null;
+    d.env.gain.cancelScheduledValues(t);
+    glide(d.env.gain, 0, t, GLIDE_RELEASE);
+    d.sources[0].onended = () => d.env.disconnect();
+    for (const s of d.sources) s.stop(t + FADE_STOP * GLIDE_RELEASE);
   }
 
   // ---- music ----
@@ -1356,6 +1452,16 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * One key of the dev's typing (beta §17.1, audio/typing): a quiet click, a space softer, a backspace sharper. `ahead`
+   * puts it that many seconds on, for a frame that strikes more than one key.
+   */
+  keyClick(kind: KeyKind, ahead = 0): void {
+    const g = this.live;
+    if (!g) return;
+    typeClick(g.ctx, g.master, g.white, kind, g.ctx.currentTime + Math.max(0, ahead), Math.random());
+  }
+
   /** A wrong code on the exit panel: a short, low, beating buzz. */
   buzz(): void {
     const g = this.live;
@@ -1374,6 +1480,48 @@ export class AudioEngine {
     env.gain.linearRampToValueAtTime(0.09, t + 0.012);
     env.gain.setValueAtTime(0.09, t + 0.42);
     env.gain.setTargetAtTime(0, t + 0.42, 0.03);
+  }
+
+  /**
+   * Not Responding's freeze (audio/endingSounds): on, the master (every other sound, music too) goes under at once and
+   * one ~120 ms slice of sound loops straight to the speakers at the master's level; on again adds nothing. Off, the
+   * loop fades out quickly and the master comes back to setMaster()'s level, so what was hushed is heard again. Starting
+   * needs the context running, as a one-shot does; silence() ends it too.
+   */
+  stuck(on: boolean): void {
+    if (!on) {
+      const g = this.g, loop = this.stuckLoop;
+      this.stuckLoop = null;
+      if (!g || !loop) return;
+      const t = g.ctx.currentTime;
+      loop.stop(t);
+      g.master.gain.cancelScheduledValues(t);
+      glide(g.master.gain, this.level * MASTER, t, STUCK.back);
+      return;
+    }
+    if (this.stuckLoop) return;
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    g.master.gain.cancelScheduledValues(t);
+    glide(g.master.gain, 0, t, STUCK.hush);
+    // Past the master (it is hushed) and its limiter: at its level, the loop stays well under the limiter's threshold.
+    this.stuckLoop = startStuck(ctx, ctx.destination, this.level * MASTER);
+  }
+
+  /**
+   * MAZE!!'s credits tune (The First Game, audio/endingSounds): on plays it once from the start, about 11 s, through the
+   * master (not the music bus: the music setting and the duck leave it alone); on while it plays fades that one out and
+   * starts again. Off fades it out quickly and stops every note. Starting needs the context running, as a one-shot does.
+   */
+  tune(on: boolean): void {
+    const g0 = this.g, playing = this.tuning;
+    this.tuning = null;
+    if (g0 && playing) playing.stop(g0.ctx.currentTime);
+    if (!on) return;
+    const g = this.live;
+    if (!g) return;
+    this.tuning = playTune(g.ctx, g.master, g.ctx.currentTime + (playing ? TUNE_GAP : 0));
   }
 
   /** The exit door sinking: a juddering stone rumble for `seconds`, then a thud as it bottoms out. */

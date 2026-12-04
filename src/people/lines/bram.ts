@@ -56,7 +56,7 @@ export const BRAM: Script = {
       replies: introReplies,
     },
     grow: {
-      lines: ["Whatever comes up in the cage as seed. Beans, roots, a grain I've no name for. It all grows, if you're patient with it."],
+      lines: ["Whatever comes in off the wrecks as seed. Beans, roots, a grain I've no name for. It all grows, if you're patient with it."],
       replies: [
         { text: "I'm patient.", next: 'end' },
         { text: "And if it doesn't grow?", next: 'doesnt' },
@@ -228,7 +228,7 @@ export const BRAM: Script = {
     { text: 'Grab the other end, would you? There. See? Everything takes half as long with two.', when: { dutyToday: true } },
     { text: "I talk while I work. Can't help it. You don't have to answer. Most people don't.", when: { dutyToday: true } },
     { text: "Steady pace, that's the trick. Rush it and you're done by noon and no use to anyone by supper.", when: { dutyToday: true } },
-    // The last act, then the whisperers' act (the resin once the whispers are heard), then the runners' act.
+    // The last act, then the whisperers' act (the resin once the whispers are heard), then the wayfinders' act.
     { text: "I sowed a late row today. Sowing is a kind of promise, I think. I keep making them.", when: { act: [4] } },
     { text: "The ground still wants turning, come what may. I'll be out there, if you need a quiet hour.", when: { act: [4] } },
     // Ewan's plan is his to tell: Bram says he will until Ewan has (ewan.fire), then that he has.
@@ -238,7 +238,7 @@ export const BRAM: Script = {
     { text: "Ewan's told you his plan, then. He told me in about six words. The logs are stacked by the workshop.", when: { flag: mission('whisper'), act: [3, 4] } },
     { text: "Fields don't care what else is going on. I find that a comfort lately.", when: { act: [3, 4] } },
     { text: "Long days, short tempers. Mine too. Sorry if it showed.", when: { act: [3, 4] } },
-    { text: "You've been out in the maze again. Eat before you dig. A runner who forgets lunch forgets everything.", when: { act: [2] } },
+    { text: "You've been out in the maze again. Eat before you dig. A wayfinder who forgets lunch forgets everything.", when: { act: [2] } },
     { text: "I envy you the running, some days. Then my back reminds me what I'm good at.", when: { act: [2] } },
     { text: "First days are the worst. After that it's just days. Good ones, mostly.", when: { days: [1, 3] } },
     { text: "Try the beans when they come in. Best thing we grow, and I'm not boasting. Much.", when: { days: [1, 3] } },

@@ -1,10 +1,11 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from './clock';
-import type { Walls } from './grid';
+import type { Dir, Walls } from './grid';
 import { planThrough, type Layout } from './layout';
 import { vaultOpensOn } from './rules';
 import { wallsForState, type RunWalls } from './shiftWalls';
 import type { Vault } from './vaults';
+import { applyEdits } from './wallEdits';
 
 const WAVES = CONFIG.WAVE_TIMES.length;
 /** Vault doors open with wave 2 and close with wave 3. */
@@ -72,12 +73,28 @@ export function gatePoseAt(tp: TimePoint, held = false): number {
   }
 }
 
+/** The north gate's hand pose (beta 15d, BaseMaze.northHand): 0 when the wheel was never turned. */
+const handOf = (layout: Pick<Layout, 'base'>): number => layout.base.northHand ?? 0;
+
+/**
+ * Gate `d`'s pose at `tp`: gatePoseAt's, except the north gate, which the wheel beside it may shut by day (beta 15d,
+ * TODO 2a): the further shut of the hand's and the clock's.
+ */
+export function gatePoseOf(layout: Pick<Layout, 'base'>, d: Dir, tp: TimePoint, held = false): number {
+  const clock = gatePoseAt(tp, held);
+  return d === 'N' ? Math.max(clock, handOf(layout)) : clock;
+}
+
 const isVaultNight = (vault: Vault, tp: TimePoint): boolean => tp.phase === 'night' && vaultOpensOn(vault, tp.day);
 
-/** 1 = closed. On a vault night the door opens over VAULT_DOOR_TIME from wave 2 and closes likewise from wave 3. */
+/**
+ * 1 = closed. On a vault night the door opens over VAULT_DOOR_TIME from wave 2 and closes likewise from wave 3. A
+ * patched window (Vault.window, P9: beta 15d) opens it later, the close unchanged.
+ */
 export function vaultDoorPoseAt(vault: Vault, tp: TimePoint): number {
   if (!isVaultNight(vault, tp)) return 1;
-  if (tp.t < VAULT_CLOSE_AT) return 1 - clamp01((tp.t - VAULT_OPEN_AT) / CONFIG.VAULT_DOOR_TIME);
+  const openAt = vault.window === undefined ? VAULT_OPEN_AT : VAULT_CLOSE_AT - (VAULT_CLOSE_AT - VAULT_OPEN_AT) * clamp01(vault.window);
+  if (tp.t < VAULT_CLOSE_AT) return 1 - clamp01((tp.t - openAt) / CONFIG.VAULT_DOOR_TIME);
   return clamp01((tp.t - VAULT_CLOSE_AT) / CONFIG.VAULT_DOOR_TIME);
 }
 
@@ -209,6 +226,8 @@ const keyMemo = {
   locks: '',
   vaults: -1,
   held: false,
+  /** The north gate shut by hand (beta 15d): its edge blocks from pose 0.5 as the clock's gates do. */
+  hand: false,
   key: '',
 };
 
@@ -230,10 +249,12 @@ export function blockingKey(layout: Layout, tp: TimePoint, held = false): string
     m.locksFor = settled ? { layout, day: tp.day, phase: tp.phase } : null;
   }
   const vaults = openVaultsAt(layout, tp);
-  if (vaults !== m.vaults || held !== m.held) {
+  const hand = handOf(layout) >= 0.5;
+  if (vaults !== m.vaults || held !== m.held || hand !== m.hand) {
     m.vaults = vaults;
     m.held = held;
-    m.key = held ? `${vaults}:${m.locks}:held` : `${vaults}:${m.locks}`;
+    m.hand = hand;
+    m.key = `${vaults}:${m.locks}${held ? ':held' : ''}${hand ? ':hand' : ''}`;
   }
   return m.key;
 }
@@ -250,11 +271,12 @@ export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>):
   const open = openVaultsAt(layout, tp);
   const openVaults = layout.vaults.flatMap((_, i) => (((open >> i) & 1) === 1 ? [i] : []));
   const locks = blockingLocksAt(layout, tp);
-  const opts = { gatesClosed: gatePoseAt(tp, run.gatesHeld) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks };
+  const opts = { gatesClosed: gatePoseAt(tp, run.gatesHeld) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks, edits: run.edits };
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], opts);
   const pose = shiftPoseAt(layout, tp);
   for (const sw of layout.shiftWalls) {
     if (pose[sw.id] > 0 && pose[sw.id] < 1) for (const e of sw.edges) walls[e] = 1;
   }
-  return walls;
+  if (handOf(layout) >= 0.5) walls[layout.base.gateEdges.N] = 1; // beta 15d: the north gate shut by hand
+  return applyEdits(walls, run.edits);
 }

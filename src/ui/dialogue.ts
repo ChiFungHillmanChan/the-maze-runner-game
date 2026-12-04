@@ -1,5 +1,7 @@
 import { CAST, type NpcDef, type NpcId } from '../people/cast';
 import type { TalkView } from '../people/talk';
+import { UNNAMED_NODE } from '../story/castLines';
+import { scrub } from './scrub';
 
 // A conversation on screen (spec §6.4, §12): the partner's lines and the replies on offer, over the bottom of the view.
 // It only shows and hears; which reply leads where, and what it does, is people/talk's, and the flow is PeopleSystem's.
@@ -73,6 +75,7 @@ export class DialoguePanel {
     const box = this.root.appendChild(div(doc, 'dialogue-box'));
     box.setAttribute('role', 'dialog');
     this.lines = box.appendChild(div(doc, 'dialogue-lines'));
+    this.lines.addEventListener('scroll', this.markMore, { passive: true });
     this.replies = box.appendChild(div(doc, 'dialogue-replies'));
     this.foot = box.appendChild(div(doc, 'dialogue-foot'));
     this.foot.append(span(doc, 'dialogue-key', WALK_AWAY.key), ` ${WALK_AWAY.text}`);
@@ -101,17 +104,18 @@ export class DialoguePanel {
     this.leave.hidden = !touch;
     this.foot.hidden = touch;
     const plate = div(doc, 'dialogue-plate');
-    const job = namePlate(view.npc).job;
-    plate.append(span(doc, 'dialogue-name', name));
+    // The beta's unnamed character (a cut person playing them) has no job: their actor's old one would give them away.
+    const job = view.node === UNNAMED_NODE ? null : namePlate(view.npc).job;
+    plate.append(span(doc, 'dialogue-name', scrub(name))); // beta stage 10: a deleted name is blank squares
     if (job !== null) plate.append(span(doc, 'dialogue-job', job));
     const lines = view.lines.length > 0 ? view.lines : [''];
-    this.lines.replaceChildren(plate, ...lines.map((text) => Object.assign(doc.createElement('p'), { className: 'dialogue-line', textContent: text })));
+    this.lines.replaceChildren(plate, ...lines.map((text) => Object.assign(doc.createElement('p'), { className: 'dialogue-line', textContent: scrub(text) })));
     this.lines.scrollTop = 0;
     this.replies.scrollTop = 0;
     this.replies.replaceChildren(...view.replies.map((r, shown) => {
       const b = Object.assign(doc.createElement('button'), { className: 'dialogue-reply', type: 'button' });
       // The label as replyLabel words it; on a desktop its key goes in a cap of its own, the text (two spaces and all) after it.
-      const label = replyLabel(shown, r.text, touch);
+      const label = replyLabel(shown, scrub(r.text), touch);
       if (touch) b.textContent = label;
       else {
         const k = String(shown + 1);
@@ -124,7 +128,17 @@ export class DialoguePanel {
       return b;
     }));
     this.shown = view.replies.length;
+    this.markMore();
   }
+
+  /**
+   * Whether the lines run on below the box's foot, marked by a fade there (`dialogue-more`) until they are scrolled to
+   * their end (the beta's play-test, 2026-12-02: a first talk at 568x320 showed cut through a line, with no sign of more).
+   */
+  private readonly markMore = (): void => {
+    const l = this.lines;
+    l.classList.toggle('dialogue-more', l.scrollHeight - l.scrollTop - l.clientHeight > 1);
+  };
 
   close(): void {
     this.isOpen = false;

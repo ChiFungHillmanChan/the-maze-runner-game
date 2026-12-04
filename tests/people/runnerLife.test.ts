@@ -102,7 +102,7 @@ describe("a runner's life, day by day", () => {
       if (day === IVO_DIES) {
         ivoZoneOnDeathDay = zoneOf(lived[day - 1].rota, 'ivo') ?? -1;
         killNpc(people, 'ivo', day);
-        setFlag(people, 'rescue.left', day); // the story's rescue ended without him: Pell's forecast may come (C15)
+        setFlag(people, 'm.maptube', day); // his map tube reached Pell: her forecast comes the morning after
       }
       if (day === PASS_DAY) becomeRunner(runner, day, PASS_SECONDS);
     }
@@ -135,35 +135,36 @@ describe("a runner's life, day by day", () => {
     expect(morning(PASS_DAY + 1).board.forecast).toEqual([]); // stage 1: the coming night only
   });
 
-  test('day 3 is the first run: the player and Mara, together on zone A', () => {
+  test('day 3 is the first run: the player on zone A, alone (Mara is the healer now and runs no more)', () => {
     const m = morning(PASS_DAY + 1);
     expect(m.status).toBe('first');
     expect(zoneOf(m.rota, 'player')).toBe(ZONE_A);
-    expect(zoneOf(m.rota, 'mara')).toBe(ZONE_A);
-    expect(m.rota.entries.filter((e) => e.zone === ZONE_A).map((e) => e.who)).toEqual(['player', 'mara']);
+    expect(zoneOf(m.rota, 'mara')).toBeNull();
+    expect(m.rota.entries.filter((e) => e.zone === ZONE_A).map((e) => e.who)).toEqual(['player']);
   });
 
-  test("from day 4 the player runs, one zone goes unrun each day until Ivo is lost, and the player's zone moved last night when any did", () => {
+  test("from day 4 the player runs, two zones go unrun each day until Ivo is lost, and the player's zone moved last night when any did", () => {
     for (const day of days(PASS_DAY + 2, LAST)) {
       const m = morning(day);
       expect(m.status).toBe('runs');
       const mine = zoneOf(m.rota, 'player');
       expect(mine).not.toBeNull();
       if (m.moved.length > 0) expect(m.moved).toContain(mine);
-      // Five runners on six zones: one unrun. Without Ivo (his last run is the day he dies), two.
-      expect(m.rota.unrun).toHaveLength(day <= IVO_DIES ? 1 : 2);
+      // Four runners on six zones: two unrun. Without Ivo (his last run is the day he dies), three.
+      expect(m.rota.unrun).toHaveLength(day <= IVO_DIES ? 2 : 3);
     }
   });
 
-  test("with Pell's trust at 50, the map reads ahead from day 22, and not before", () => {
+  test("the map reads ahead from the morning after Ivo's map tube reached Pell, and not before", () => {
+    const pellFrom = IVO_DIES + 1;
     const depth = CONFIG.MAP.forecast.pell;
     expect(depth).toBe(3); // tomorrow and the two nights after
-    for (const day of days(PASS_DAY + 1, CONFIG.MAP.pellDay - 1)) {
+    for (const day of days(PASS_DAY + 1, pellFrom - 1)) {
       expect(morning(day).stage).toBe(1);
       expect(morning(day).forecast).toBe(0);
       expect(morning(day).board.forecast).toEqual([]);
     }
-    for (const day of days(CONFIG.MAP.pellDay, LAST - 1)) {
+    for (const day of days(pellFrom, LAST - 1)) {
       const m = morning(day);
       expect(m.stage).toBe(2);
       expect(m.forecast).toBe(depth);
@@ -171,11 +172,11 @@ describe("a runner's life, day by day", () => {
     }
   });
 
-  test('Ivo dies on day 15: from day 16 two zones go unrun, and he charts nothing from day 15', () => {
+  test('Ivo dies on day 15: from day 16 three zones go unrun, and he charts nothing from day 15', () => {
     expect(ivoZoneOnDeathDay).toBeGreaterThanOrEqual(0); // he ran on the day he died
     for (const day of days(IVO_DIES + 1, LAST)) {
       expect(zoneOf(morning(day).rota, 'ivo')).toBeNull();
-      expect(morning(day).rota.unrun).toHaveLength(2);
+      expect(morning(day).rota.unrun).toHaveLength(3);
     }
     // He did not come home that dusk: the zone he ran is not on the board's charting.
     const dusk = morning(IVO_DIES + 1).board.charted;

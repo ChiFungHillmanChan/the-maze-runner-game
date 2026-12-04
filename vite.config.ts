@@ -2,6 +2,22 @@ import { execFileSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { configDefaults, defineConfig } from 'vitest/config';
 
+/** The game's named chunks, highest rank first (vite.config's codeSplitting groups: a higher one takes its modules first). */
+export const CHUNKS = ['fflate', 'three', 'people', 'story', 'render'] as const;
+
+/**
+ * The chunk module `id` is named into, or null for one left to rolldown (it goes where it is imported from, index if
+ * nowhere else). tests/build/chunks.test.ts holds each rule; the comments at codeSplitting below say why each is there.
+ */
+export function chunkOf(id: string): (typeof CHUNKS)[number] | null {
+  return /[\\/]node_modules[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]fflate\.module\.js$/.test(id) ? 'fflate'
+    : /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three'
+    : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people'
+    : /[\\/]src[\\/]story[\\/]/.test(id) && !/[\\/]src[\\/]story[\\/](?:ids|names)\.ts$/.test(id) ? 'story'
+    : /[\\/]src[\\/]render[\\/]/.test(id) ? 'render'
+    : null;
+}
+
 /**
  * The commit the page is built from, in seven characters, for the title's build line and a problem report (src/ui/build.ts).
  * GitHub's own name for it where the build runs there, else git's; 'dev' with neither. The same commit gives the same
@@ -65,17 +81,28 @@ export default defineConfig({
         // modules src/people imports too (src/config, src/core's clock, grid, sectors, rng and layout, src/story's ids and
         // names), and index imports them from it. The chunk imports nothing, so there is no circular chunk, and
         // index.html loads it at start with index and three, as all of it loaded inside index before.
-        // (src/render/gfx is no seam: rolldown pulls what a chunk imports into it, three too.)
+        // (A chunk takes what its modules import along with it, so the groups are ranked: see the render chunk below.)
         // three's bundled fflate (render/kitLoad inflates the gzipped kit with it where DecompressionStream is missing) is a
         // chunk of its own, ahead of the three rule it sits under: it is imported dynamically, so only those browsers fetch it.
-        manualChunks: (id) =>
-          /[\\/]node_modules[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]fflate\.module\.js$/.test(id) ? 'fflate'
-            : /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people' : null,
+        // The story (src/story: its scenes, beats, missions and the endings' movies) is a third chunk of the game's own
+        // code, since the redesign took index past its line. src/story is pure, so the chunk imports the people chunk and
+        // nothing of index. The two modules src/people itself imports from it (the ids and the names) are left unnamed,
+        // for rolldown to place with the people as before: named 'story', the two chunks would import each other
+        // (tests/build/chunks.test.ts walks the imports and holds the list to them). The endings' table reads the script
+        // (src/story/script) and src/people no longer reaches it (beta stage 01), so it is the story chunk's.
+        // The renderer (src/render: the world's meshes, materials and shaders) is a fourth chunk of the game's own code
+        // (beta build: the story's screens took index near its line). It imports three, the people, the story, the core
+        // and the config, never index. Its group ranks below the others: a group takes what its modules import with it,
+        // so ranked first it would swallow three (it did, as manualChunks); ranked last, three, the people and the story
+        // are theirs before it reaches them.
+        codeSplitting: {
+          groups: CHUNKS.map((name, i) => ({ name, test: (id: string) => chunkOf(id) === name, priority: CHUNKS.length - i })),
+        },
       },
     },
     // three.js alone minifies to about 663 kB, past the default 500 kB warning; the game's own code is split into index
-    // (about 640 kB) and people (about 270 kB). Each stays under this limit, which is not to be raised again:
-    // a chunk that outgrows it is split instead (and the graphics work's own line for index is 900 kB).
+    // (about 390 kB), render (about 470 kB), people (about 305 kB) and story (about 175 kB). Each stays under this limit, which is not to be
+    // raised again: a chunk that outgrows it is split instead (and the graphics work's own line for index is 900 kB).
     chunkSizeWarningLimit: 1000,
   },
   // Worktrees inside the repo folder (.worktrees/) hold other branches' copies of the tests: never collect them.

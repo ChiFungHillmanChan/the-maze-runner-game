@@ -11,13 +11,19 @@ import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveBody, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type PlayerBody,
   type SaveData,
 } from './core/save';
+import { markNoticeSeen, noticeFirst, noticeSeen } from './core/notice';
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
 import * as drill from './dev/drill'; // dev only, the same way
 import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
+import { followStorage, sessionBook } from './game/endingsSession';
+import { beginTest, keepEveryoneCredits, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
+import { day1Save, reinstallSave, rollbackSave } from './game/carry';
+import { S2, spoken } from './story/script/s2';
 import { Game } from './game/Game';
-import { deathReload, type DeathReload } from './game/runFlow';
+import { ViewWatch } from './game/betaMeta';
+import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { WARM_STEPS } from './people/warm';
@@ -28,6 +34,7 @@ import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController } from './render/gfx/controller';
 import { crashNotice } from './render/gfx/copy';
 import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
+import { brokenStart, type Broken } from './game/buildGuard';
 import { warmEnv } from './render/gfx/envLight';
 import { denyFloatTargets, floatTargets } from './render/gfx/finish';
 import { PAINT_NAMES } from './render/gfx/painters';
@@ -47,16 +54,20 @@ import { goFullscreenLandscape } from './ui/fullscreen';
 import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
 import { createGraphicsFlow } from './ui/graphicsFlow';
 import { presetButtonLabel, testedLine } from './ui/graphicsMenu';
-import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName, recentSlot, resumable } from './ui/menus';
+import { EndingsBookLayer } from './ui/endingsTab';
+import { ContentNotice } from './ui/contentNotice';
+import { IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName, recentSlot, resumable } from './ui/menus';
 import { ReportPanel } from './ui/reportPanel';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
 import { menuStarts } from './ui/menuStarts';
 import { StartPick, type PickDeps } from './ui/startPick';
+import { runCredits } from './story/runCredits';
+import { titleLookOf } from './story/titleLook';
 import './ui/styles.css';
 
-// The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
-// title; a death starts the run again from its slot's last save. One renderer and one AudioEngine serve every run, as
+// The session: the title screen, then runs, each in one of the save slots, quitting to the title; a death or an ending
+// starts the run again from its slot's last save. One renderer and one AudioEngine serve every run, as
 // a page only gets so many WebGL contexts (ruling R19). Around them, graphics: a start that crashed last time comes back
 // a preset lower, Auto tests this computer once the title is quiet, the very first start shows what it picked, and a
 // lost graphics context pauses everything under a cover until it returns.
@@ -211,11 +222,14 @@ const quiet = characters.then(
 /** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
 let slot = 1;
 
+/** The View setting as last saved: a switch is a meta event of the run's dev log (beta S16). */
+const viewWatch = new ViewWatch(settings.view);
 const settingsPanel = new SettingsPanel(
   ui,
   settings,
   (s) => {
     saveSettings(kv, s);
+    viewWatch.saw(s.view, game?.betaLog ?? null);
     audio.setMaster(s.volume);
     audio.setMusic(s.musicOn, s.music);
     music.setEnabled(musicPlays(s));
@@ -230,6 +244,10 @@ const settingsPanel = new SettingsPanel(
   debugRequested(location.search),
   () => flow.settingsClosed(),
 );
+const endingsBook = new EndingsBookLayer(ui);
+/** The browser's endings book for the page (spec 10.2): in memory, written through, so it outlives blocked storage. */
+const book = sessionBook(kv);
+followStorage(book, window); // a run reads the book from memory (GM-4): another tab's ending comes in by its storage event
 const title = new TitleScreen(ui, {
   // The start pick comes after the card's Play (firstStart's callback) and before enterRun, whose gesture it keeps: Start's
   // click is the one that enters, so the pick's go runs inside it.
@@ -238,10 +256,14 @@ const title = new TitleScreen(ui, {
   importFile: (s, text) => {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
     if (!got) return IMPORT_REFUSED;
+    if (got.book) book.merge(got.book); // an older file has none; the browser's book never loses an ending (Review Focus 3)
+    if (got.keep) mergeKeep(kv, got.keep); // nor a learned name or a keepsake (core/keep)
     return saveSlot(kv, s, got.save, got.marks) ? null : IMPORT_NOT_STORED;
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
+  endings: () => endingsBook.show(book.refresh(), loadNames(kv).learned),
+  notice: () => contentNotice.again(),
   report: () => report.open(),
 });
 /**
@@ -265,11 +287,14 @@ const report = new ReportPanel(ui, {
   openLink: (url) => void window.open(url, '_blank', 'noopener,noreferrer'),
   copy: (text) => navigator.clipboard.writeText(text),
 });
+/** The content notice (spec 10.6): before the first title once per browser, and again from the title's foot. */
+const contentNotice = new ContentNotice(ui);
+
 const card = new GraphicsCard(ui);
-/** Who comes up in the cage and the view: asked before a new run, and before a Continue on a save with no body yet. */
+/** Who you are (man or woman) and the view: asked before a new run, and before a Continue on a save with no body yet. */
 const pick = new StartPick(ui);
 const pickDeps: PickDeps = { pick, settings, keepSettings: () => saveSettings(kv, settings), stopMeasuring: () => flow.stopMeasuring() };
-/** The title's and the end screen's starts: the card where due, the pick, then enterRun's startRun with the body (ui/menuStarts). */
+/** The title's starts: the card where due, the pick, then enterRun's startRun with the body (ui/menuStarts). */
 const starts = menuStarts({
   pick: pickDeps,
   firstStart: (go) => flow.firstStart(go),
@@ -315,14 +340,9 @@ const pause = new PauseMenu(ui, {
     // The run's last save as it holds it, so Export works even where storage refused the save or is blocked.
     if (!game) return;
     const save = game.lastSave;
-    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks));
+    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.refresh(), loadKeep(kv)));
   },
   quit: () => toTitle(),
-});
-const end = new EndScreen(ui, {
-  // The slot the won run cleared; the pick asks again, with no card before it.
-  newGame: () => starts.again(slot, title.seedText),
-  title: () => toTitle(),
 });
 
 /** Touch mode is landscape only: held upright, the card is up and the run lets go of the player (so it pauses). */
@@ -410,7 +430,10 @@ sessionSurfaces().useRenderer(renderer);
 textureBank.holdUploadsWhile(() => flow.testing !== null);
 flow.armLoadTest(plan.test && !harnessPage); // a harness page starts its own run: no test loads under it
 document.addEventListener('visibilitychange', () => flow.visibilityChanged());
-addEventListener('pagehide', () => flow.pageHiding());
+addEventListener('pagehide', () => {
+  flow.pageHiding();
+  if (game) savePlayed(kv, Date.now()); // put away mid-run: the last time played
+});
 
 /**
  * Everything follows touch mode: the menus, the run and <html>'s touch-input class (text selection and the long-press
@@ -420,6 +443,7 @@ function showTouch(on: boolean): void {
   document.documentElement.classList.toggle('touch-input', on);
   pause.setTouch(on);
   title.setTouch(on);
+  endingsBook.setTouch(on);
   settingsPanel.setTouch(on);
   game?.setTouch(on);
   gate.check(); // touch mode held upright puts the card up; desktop play takes it down
@@ -482,15 +506,19 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   title.setStatus('');
   card.hide();
   pick.hide(); // a run started another way while the pick was up (a death's reload, a dev page): it goes, never left over the run
-  end.hide();
   settingsPanel.hide();
   report.hide();
   slot = runSlot;
+  // A New Game is a new test (core/keep beginTest: "the test number counts runs"); a Continue or a reload is the same one.
+  if (save === null && reload === null) saveTest(kv, beginTest(loadTest(kv)));
+  // Beta stage 10: a Continue closed mid-build (Disconnected), or a week since the last play (A Week Late), read first.
+  const broken = brokenStart(kv, runSlot, seed, save !== null && reload === null, Date.now());
+  savePlayed(kv, Date.now()); // the last time played (the egg, A Week Late, reads the gap)
   // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
   // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
   flow.runBuilding();
   try {
-    buildRun(runSlot, seed, save, reload, body);
+    buildRun(runSlot, seed, save, reload, body, broken);
   } catch (e) {
     startFailed(e);
     return;
@@ -499,7 +527,9 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   flow.runBuilt();
   run.setUpright(gate.isOpen);
   run.start();
-  run.requestLock();
+  // Under an ending's card (Game puts it up over a death's reload) the run asks for no lock: the card's one button
+  // needs the cursor, and its close asks for the lock itself, or in touch mode engages.
+  if (!reload?.ending) run.requestLock();
   if (import.meta.env.DEV) {
     console.log(`[shiftwall] seed ${seed}`);
     (window as unknown as { game: Game | null }).game = run;
@@ -512,20 +542,51 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 }
 
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
-function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody): void {
+function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody, broken: Broken | null = null): void {
+  book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings, broken,
+    // A New Game opens on black: `Test #{n} started.` (S2 open.black); every run's day 1 waits for the first input.
+    opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: true, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
-      onEnd: (summary) => end.show(summary),
-      // Death (spec §9): the run's own last save, held in memory, with one more catch; storage is only written to.
+      // Death (spec §9): the run's own last save, held in memory, with one more catch (none after an ending the story
+      // reached, which was no catch: countsCatch); storage is only written to.
       // The reload is the same run, so whether it has warned of a refused save goes with it: it warns once (M5), and
       // a refused write of the death's own save warns as a dawn's would (R18).
-      onDeath: (last, marks) => {
-        const { save: next, stored } = deathSave(kv, runSlot, last, marks);
-        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false));
+      // A rollback (a catch, or an ending whose after is Rollback): this morning's save, with what the dev remembers.
+      onDeath: (last, marks, ending, live) => {
+        const { save: next, stored } = deathSave(kv, runSlot, rollbackSave(last, live, ending?.id ?? null), marks, countsCatch(ending));
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
       },
+      // Back to day 1 (the same test, its marks kept) or a Reinstall (a new test on a new seed, no marks), written to the
+      // slot and started under the ending's card as a reload is (game/carry).
+      onRestart: (after, live, marks, ending) => {
+        const id = ending?.id ?? 'ship';
+        let next: SaveData;
+        const roll = after === 'reinstall' ? runCredits(live, id) : null; // the special credits, from the run as it ended
+        if (id === 'all' && roll) keepEveryoneCredits(kv, roll); // beta 15a: the Everyone keepsake's credits, on the room
+        if (after === 'day1') next = day1Save(live, id);
+        else {
+          const test = beginTest(loadTest(kv));
+          saveTest(kv, test);
+          next = reinstallSave(randomSeed(), live.body, test.n, id);
+          marks = [];
+        }
+        const stored = saveSlot(kv, runSlot, next, marks);
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending, roll));
+      },
+      // In the book with the test it was first seen in; the test record's last ending, and a first one's keepsake on the
+      // room's shelf (core/keep noteEnding).
+      onEnding: (id, day) => {
+        const first = book.record(id, day, loadTest(kv).n);
+        noteEnding(kv, id, first);
+        return first;
+      },
+      onMovieSeen: (id) => book.movieSeen(id),
+      book: () => book.get(),
+      onFreed: (who) => book.freed(who),
     },
   });
   graphics.attach(game.view); // Graphics changes apply to the run at once
@@ -561,16 +622,28 @@ function closeRun(): void {
 function toTitle(): void {
   closeRun();
   pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
-  end.hide();
   settingsPanel.hide();
   report.hide();
+  const rec = loadTest(kv);
+  title.setLook(titleLookOf(rec.last), rec.n); // beta 13: the last ending's mark, until the next, and the test's number
   title.show(hasLegacySave(kv));
   titleSound('title');
   titleMusic(true);
 }
 
-toTitle();
-if (loadNotice) notify(loadNotice);
+function firstScreen(): void {
+  toTitle();
+  if (loadNotice) notify(loadNotice);
+}
+// The notice comes first, once per browser (blocked storage: every load), and never on a harness page. Continue is a
+// press, so the title's music starts only after it, and that press is the title's first gesture (unlockOnTitle).
+if (noticeFirst(noticeSeen(kv), harnessPage)) {
+  contentNotice.show(() => {
+    markNoticeSeen(kv);
+    firstScreen();
+    unlockOnTitle();
+  });
+} else firstScreen();
 
 /**
  * The page's next idle moment, or the next task where the browser has no idle callback (Safari). `timeout`: at the

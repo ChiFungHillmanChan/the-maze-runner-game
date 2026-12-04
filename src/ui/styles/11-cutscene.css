@@ -124,6 +124,19 @@
   opacity: 0.9;
 }
 
+/* A line said in play (no scene filming: a person's or the dev's say) stands at the foot, where the HUD's bottom group
+   is. The item chip beside the stamina bar ran under Rook's line ("Bram's axe", the smoke's lift step). With keys the
+   group rises over the rows while one shows (--cutscene-subs, how far up they reach, as Game measures it) and comes back
+   down after; by touch the buttons fill the corner it would rise into (it sat on Lantern), so it steps aside for the
+   line, as it does for a conversation. */
+.game-ui:not(.touch-mode):has(> .cutscene:not(.filming):not([hidden]) .cutscene-row:not([hidden])) .hud-bottom {
+  bottom: calc(max(var(--cutscene-subs, 0px), 52px) + var(--s-2));
+}
+
+.game-ui.touch-mode:has(> .cutscene:not(.filming):not([hidden]) .cutscene-row:not([hidden])) .hud-bottom {
+  visibility: hidden;
+}
+
 /* The skip hint and its ring, bottom right, just over the lower bar and inside the safe area. The ring fills as the
    hold goes on (--skip, 0..1, from the frame); the hint stays dim until a hold begins. */
 .cutscene-skip {

@@ -1,28 +1,41 @@
 import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import { npcDef, type NpcId } from './cast';
-import { BOARD_DUTIES, DUTY_WITH, type DutyId } from './duties';
+import { DUTY_WITH, type DutyId } from './duties';
 
-// The duty board's words, worded once (base detail, part 2): the board's toast, the board drawn in the yard and the
-// panel that reads it all take their words from here, so they cannot drift apart. The two standing notices state only
-// what the game already states (the dusk bell, "At dusk the gates close", "Eat at breakfast or supper, once a day"),
-// are signed by people of the cast and give away no story. Pure.
+// The duty board's words, worded once (base detail, part 2): the board drawn in the yard, the mission board's Today line
+// (the beta: E at the board opens the mission board, game/duties) and the papers' panel all take their words from here,
+// so they cannot drift apart. In the beta the board painted in the yard is the dev's board (beta spec §5, §17.4): its
+// notice is today's TODO and its middle paper the roster, both as the mission board's tabs word them (story/dutyBoard
+// paintedToday, paintedRoster), never main's duty list, whose leads are cut characters the player has to find. The two
+// standing notices state only what the game already states (the dusk bell, "At dusk the gates close", "Eat at breakfast
+// or supper, once a day"), are signed by people of the cast and give away no story. Pure.
 
-/** What each duty is, in a word, for `Today: Farming with Bram.` */
+/** What each duty is, in a word, for `Today: Farming with Sol.` */
 export const DUTY_WORK: Readonly<Record<DutyId, string>> = {
   farmer: 'Farming', woodcutter: 'Woodcutting', cook: 'Cooking', healer: 'Healing', builder: 'Building', herder: 'Herding',
 };
 
-/** A duty as the board and the HUD name it: the work and who it is done with. */
-export const dutyLabel = (d: DutyId): string => `${DUTY_WORK[d]} with ${npcDef(DUTY_WITH[d]).name}`;
+/** Whether someone is in the base now: a duty names its person only then (a cut one is a Husk, out in the maze). */
+export type InBase = (id: NpcId) => boolean;
+const always: InBase = () => true;
+
+/**
+ * A duty as the board and the HUD name it: the work and who it is done with (people/duties DUTY_WITH), or the work
+ * alone for work nobody does, or while its person is not in the base (`here`; cut from the roster, say).
+ */
+export const dutyLabel = (d: DutyId, here: InBase = always): string => {
+  const who = DUTY_WITH[d];
+  return who !== null && here(who) ? `${DUTY_WORK[d]} with ${npcDef(who).name}` : DUTY_WORK[d];
+};
 
 /** What the duty board says on a day with duty `d`, or with none. */
-export const boardText = (d: DutyId | null): string => (d ? `Today: ${dutyLabel(d)}.` : 'No duty today.');
+export const boardText = (d: DutyId | null, here: InBase = always): string => (d ? `Today: ${dutyLabel(d, here)}.` : 'No duty today.');
 
-/** What the duty board says on a day the player runs: the day's work is the run. */
-export const RUNNER_BOARD = 'Runners run. Your zone is on the Chart House board.';
+/** What the duty board says on a day the player runs: the day's work is the run (the beta's word for the job: wayfinders). */
+export const RUNNER_BOARD = 'Wayfinders run. Your zone is on the Chart House board.';
 
 /** The toast when E is pressed at the board: today's line, as the board says it. */
-export const noticeLine = (duty: DutyId | null, runner: boolean): string => (runner ? RUNNER_BOARD : boardText(duty));
+export const noticeLine = (duty: DutyId | null, runner: boolean, here: InBase = always): string => (runner ? RUNNER_BOARD : boardText(duty, here));
 
 /** A notice pinned to the board that stays up every day: its lines, and who signed it. */
 export interface StandingNotice {
@@ -38,19 +51,22 @@ export const STANDING_NOTICES: readonly StandingNotice[] = [
 
 /** Everything the board says, as lines for the board to draw and the panel to read. */
 export interface DutyBoardWords {
-  /** Today's notice: the day, then today's line. */
+  /** Today's notice: the day, then today's lines. */
   readonly notice: readonly string[];
-  /** Each duty and who leads it, in the board's order. */
-  readonly duties: readonly string[];
+  /** The roster's ten slots in the board's order, one line each; an empty or deleted slot is a blank line. */
+  readonly roster: readonly string[];
   /** Each standing notice's lines, then its signature. */
   readonly standing: readonly (readonly string[])[];
 }
 
-/** The board's words on `day`, with today's `duty` (or none) and whether the player runs today. */
-export function dutyBoardWords(day: number, duty: DutyId | null, runner: boolean): DutyBoardWords {
+/**
+ * The board's words on `day`: `today`, today's lines as the mission board's Today tab words them (story/dutyBoard
+ * paintedToday), under the day, and `roster`, the ten slots as its Roster tab names them (paintedRoster).
+ */
+export function dutyBoardWords(day: number, today: readonly string[], roster: readonly string[]): DutyBoardWords {
   return {
-    notice: [`Day ${day}.`, noticeLine(duty, runner)],
-    duties: BOARD_DUTIES.map((d) => `${DUTY_WORK[d]}: ${npcDef(DUTY_WITH[d]).name}`),
+    notice: [`Day ${day}.`, ...today],
+    roster: [...roster],
     standing: STANDING_NOTICES.map((n) => [...n.lines, `— ${npcDef(n.by).name}`]),
   };
 }

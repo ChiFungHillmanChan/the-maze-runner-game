@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { SECTORS } from '../../../src/core/sectors';
-import { DUTY_WITH, type DutyId } from '../../../src/people/duties';
 import { STANDING_NOTICES, dutyBoardWords } from '../../../src/people/dutyBoard';
+import { TODO_EXTRA, TODO_LINES } from '../../../src/story/script/s18';
 import { MAP_LINES, MAP_SHEET, chartSheet } from '../../../src/render/base/houses';
 import { BOARD_REGION, CHART_REGION, HEADER_PX, boardPage, buildBaseWords, chartPx } from '../../../src/render/base/words';
 import { BOARD_SHEET, boardSheet } from '../../../src/render/base/yard';
@@ -14,7 +14,10 @@ import { HIGH, LOW, drawCost, tell } from '../drawCost';
 
 const HEADER_BAND = 94;
 const PX_PER_M = BOARD_REGION.w / 2.04;
-const words = dutyBoardWords(7, 'farmer', false);
+/** The ten at the start, as the roster paints them; and a roster after cuts, one slot deleted. */
+const TEN = ['Rook', 'Mara', 'Pell', 'Kit', 'Hollis', 'Lio', 'Tamsin', 'Sol', 'Dace', 'Tove'];
+const CUT = ['Rook', 'Mara', 'Pell', 'Unnamed, CUT · day 3', 'Hollis', 'Lio', 'Tamsin', '', 'CUT · day 6', 'Tove'];
+const words = dutyBoardWords(7, TODO_LINES[7], TEN);
 const page = boardPage(words);
 const texts = (p: Page): string[] => [...p.sheets.flatMap((s) => s.lines.map((l) => l.text)), ...(p.marks ?? []).map((m) => m.text)];
 /** The sheets that are papers: those in the board's region below the header band (the header and the parchment are not). */
@@ -26,16 +29,17 @@ const inside = (r: { x: number; y: number; w: number; h: number }, x: number, y:
 const inEither = (x: number, y: number): boolean => inside(BOARD_REGION, x, y) || inside(CHART_REGION, x, y);
 
 describe('the board and the chart page', () => {
-  test("the board's page: the header, today's notice, the duty list, the standing notices", () => {
+  test("the board's page: the header, today's notice, the roster, the standing notices", () => {
     const t = texts(page);
     expect(t).toContain('DUTIES');
     expect(t).toContain('Day 7.');
-    expect(t).toContain('Today: Farming with Bram.');
-    expect(words.duties).toHaveLength(6);
-    for (const row of words.duties) expect(t).toContain(row);
+    expect(t).toContain(TODO_LINES[7][0]);
+    expect(t).toContain('Roster');
+    expect(t).not.toContain('Duties');
+    expect(words.roster).toHaveLength(10);
+    for (const row of words.roster) expect(t).toContain(row);
     for (const n of STANDING_NOTICES) for (const l of n.lines) expect(t).toContain(l);
     for (const n of words.standing) for (const l of n) expect(t).toContain(l);
-    expect(Object.keys(DUTY_WITH)).toHaveLength(6);
     const ps = papers(page);
     expect(area(notice(page))).toBe(Math.max(...ps.map(area)));
     expect(ps.filter((s) => s.torn)).toHaveLength(1);
@@ -43,7 +47,7 @@ describe('the board and the chart page', () => {
     expect(new Set(ps.map((s) => s.tone)).size).toBeGreaterThanOrEqual(3);
   });
 
-  test('before the words are told, the notice is blank and the rest stands', () => {
+  test('before the words are told, the notice and the roster are blank and the rest stands', () => {
     const p = boardPage(null);
     expect(notice(boardPage(words)).lines.length).toBeGreaterThan(0);
     const blank = papers(p).filter((s) => s.lines.length === 0 && s.tone === notice(page).tone);
@@ -51,15 +55,19 @@ describe('the board and the chart page', () => {
     expect(p.sheets.some((s) => s.lines.some((l) => l.text.startsWith('Day ')))).toBe(false);
     const t = texts(p);
     expect(t).toContain('DUTIES');
-    expect(t).toContain('Duties');
+    expect(t).toEqual(expect.arrayContaining(['Roster']));
+    for (const name of TEN) expect(t).not.toContain(name); // the roster is the run's: nothing until told
     expect(t).toContain('THE CHART');
     for (const s of SECTORS) expect(t).toContain(s.letter);
   });
 
   test('everything stays in its region, and no paper overlaps another or the header', () => {
-    const days: [DutyId | null, boolean][] = [['farmer', false], [null, false], ['farmer', true]];
-    for (const [duty, runner] of days) {
-      const p = boardPage(dutyBoardWords(3, duty, runner));
+    // A day of two lines and both extras, a day with one, a day with none; the ten, and a roster after cuts.
+    const days: [readonly string[], readonly string[]][] = [
+      [[...TODO_LINES[2], TODO_EXTRA.getup, TODO_EXTRA.check], TEN], [TODO_LINES[3], CUT], [[], CUT],
+    ];
+    for (const [today, roster] of days) {
+      const p = boardPage(dutyBoardWords(3, today, roster));
       for (const s of p.sheets) {
         const ok = (r: { x: number; y: number; w: number; h: number }): boolean => s.x >= r.x && s.y >= r.y && s.x + s.w <= r.x + r.w && s.y + s.h <= r.y + r.h;
         expect(ok(BOARD_REGION) || ok(CHART_REGION)).toBe(true);
@@ -238,17 +246,17 @@ describe('the base words, one mesh', () => {
     const mesh = buildBaseWords();
     expect(mesh.painter.painted).toContain('DUTIES');
     expect(mesh.painter.painted).toContain('THE CHART');
-    mesh.show(dutyBoardWords(3, 'cook', false));
+    mesh.show(dutyBoardWords(3, TODO_LINES[3], TEN));
     expect(mesh.painter.painted).toContain('Day 3.');
     const n = mesh.painter.paints;
-    mesh.show(dutyBoardWords(3, 'cook', false));
+    mesh.show(dutyBoardWords(3, TODO_LINES[3], TEN));
     expect(mesh.painter.paints).toBe(n);
     mesh.dispose();
   });
 
   test('Texture quality low paints at 512 x 256, high at 1024 x 512, and compiles nothing', () => {
     const mesh = buildBaseWords(), m = mesh.material as THREE.MeshStandardMaterial;
-    mesh.show(dutyBoardWords(2, null, false));
+    mesh.show(dutyBoardWords(2, TODO_LINES[2], TEN));
     const first = mesh.painter.texture, version = m.version;
     let freed = 0;
     first.addEventListener('dispose', () => { freed++; });

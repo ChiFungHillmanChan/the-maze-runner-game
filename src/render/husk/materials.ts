@@ -18,9 +18,9 @@ import { PART } from './pure/joints';
 // - The rig (lane huskrig): the figure is 13 rigid parts (pure/joints.ts), each vertex marked with its part (aPart, the
 //   shape's). Each figure's pose is its row of the herd's joint texture (uJoints, one per herd): its parts' transforms, three
 //   RGBA texels of [R | t] rows each, fetched by the part and the instance's slot (gl_InstanceID), before three's instance
-//   matrix. The pulse rides the instance's aCore (HUSK_ATTRS). The five materials share one uJoints uniform object
+//   matrix. The pulse rides the instance's aCore (HUSK_ATTRS). The six materials share one uJoints uniform object
 //   (HuskMaterials.joints), which each herd points at its own texture in its render-time sync.
-// - Five programs, each keyed apart (HUSK_KEYS), the same every time. A setting (huskHears) writes uniforms only: never a
+// - Six programs (the rag's since stage 4), each keyed apart (HUSK_KEYS), the same every time. A setting (huskHears) writes uniforms only: never a
 //   define, a texture, a material's visibility or anything that compiles. The textures are the sets' stand-ins until painted,
 //   so a map never goes from none to some.
 // - It composes with fog first (gfx/fogFirst.ts): the stone's and the root's fog chunks are never touched, and the mist is
@@ -29,7 +29,9 @@ import { PART } from './pure/joints';
 // - It throws, naming it, when a piece of three's shader it patches is not there: a three upgrade fails loudly, once.
 
 /** The program keys: one each. */
-export const HUSK_KEYS = { stone: 'husk:stone', root: 'husk:root', core: 'husk:core', halo: 'husk:halo', depth: 'husk:depth' } as const;
+export const HUSK_KEYS = {
+  stone: 'husk:stone', root: 'husk:root', core: 'husk:core', halo: 'husk:halo', depth: 'husk:depth', rag: 'husk:rag',
+} as const;
 
 /** Look C's surfaces: the stone's and the root's tint, roughness and relief (the mockup's HUSK_LOOK.C and its root). */
 export const HUSK_LOOK = { stone: { tint: 0xcfc8be, rough: 1, nScale: 2.2 }, root: { tint: 0xe6dccf, rough: 1, nScale: 1.3 } } as const;
@@ -45,7 +47,12 @@ export interface HuskMaterials {
   /** The stone's and the root's customDepthMaterial: the rig, so the moon's shadow walks with the figure. */
   readonly depth: THREE.MeshDepthMaterial;
   /**
-   * uJoints, the one uniform object all five read: the joint texture of the herd being drawn. Each herd sets `value` to
+   * The rag round the neck (stage 4): plain white cloth, tinted per Husk by three's instance colour (its person's), on
+   * the rig (the torso's joint, by aPart). It casts nothing and takes no shadow.
+   */
+  readonly rag: THREE.MeshStandardMaterial;
+  /**
+   * uJoints, the one uniform object all six read: the joint texture of the herd being drawn. Each herd sets `value` to
    * its own in its render-time sync (exactly one herd is drawn a render: three uploads a material's uniforms at its first
    * draw in each render()). Null until a herd syncs.
    */
@@ -92,6 +99,9 @@ void huskJoint( int part, out vec4 j0, out vec4 j1, out vec4 j2 ) {
 vec3 huskTurn( vec4 j0, vec4 j1, vec4 j2, vec3 v ) { return vec3( dot( j0.xyz, v ), dot( j1.xyz, v ), dot( j2.xyz, v ) ); }
 vec3 huskMove( vec4 j0, vec4 j1, vec4 j2, vec3 p ) { return huskTurn( j0, j1, j2, p ) + vec3( j0.w, j1.w, j2.w ); }`;
 
+/** The rag's attribute: the vertex's part (the shape's; every one the torso's). */
+const RAG_ATTRS = 'attribute float aPart;';
+
 /** The stone's, the root's and the depth's attributes: the vertex's part (the shape's) and the instance's pulse (the herd's). */
 const SURFACE_ATTRS = `attribute float aPart; attribute float ${HUSK_ATTRS.core};`;
 
@@ -127,6 +137,13 @@ function surfaceVertex(src: string): string {
   let vs = swap(src, '#include <common>', `#include <common>\n${SURFACE_ATTRS}\n${HUSK_JOINTS}\n${SURFACE_VARYINGS}`);
   vs = swap(vs, '#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${NORMAL_BLOCK}`);
   return swap(vs, '#include <begin_vertex>', `#include <begin_vertex>\nvec3 hRest = transformed; ${MOVE}\n${SURFACE_OUT}`);
+}
+
+/** The rag's vertex stage: the rig only (the stone's normal turn and move), no glow or mist. */
+function ragVertex(src: string): string {
+  let vs = swap(src, '#include <common>', `#include <common>\n${RAG_ATTRS}\n${HUSK_JOINTS}`);
+  vs = swap(vs, '#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${NORMAL_BLOCK}`);
+  return swap(vs, '#include <begin_vertex>', `#include <begin_vertex>\n${MOVE}`);
 }
 
 /** three's depth program, rigged: the fetch and the move only (its beginnormal_vertex sits inside `#ifdef USE_DISPLACEMENTMAP`). */
@@ -367,7 +384,14 @@ function make(s: Surfaces): HuskMaterials {
     shader.vertexShader = depthVertex(shader.vertexShader);
   };
 
-  const m: HuskMaterials = { stone, root, core, halo, depth, joints };
+  const rag = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
+  rag.customProgramCacheKey = () => HUSK_KEYS.rag;
+  rag.onBeforeCompile = (shader) => {
+    shader.uniforms.uJoints = joints;
+    shader.vertexShader = ragVertex(shader.vertexShader);
+  };
+
+  const m: HuskMaterials = { stone, root, core, halo, depth, rag, joints };
   HOLDERS.set(m, held);
   return m;
 }

@@ -89,7 +89,7 @@ test('the card asks man or woman and third or first, with the view pre-selected,
 
 test('the words are the ones the design gave', () => {
   expect(PICK_COPY).toEqual({
-    title: 'Who comes up in the cage?', man: 'Man', woman: 'Woman', third: 'Third person', first: 'First person',
+    title: 'Who are you?', man: 'Man', woman: 'Woman', third: 'Third person', first: 'First person',
     note: 'You can switch the view any time in Settings → Game.', start: 'Start',
   });
 });
@@ -249,11 +249,12 @@ test('main.ts: startRun and toTitle put the pick down, so it is never left over 
   expect(run).toContain('pick.hide();');
   expect(run.indexOf('pick.hide();')).toBeLessThan(run.indexOf('buildRun('));
   expect(body('toTitle')).toContain('pick.hide();');
-  // The title's and the end screen's starts are menuStarts', with main.ts's own startRun and enterRun (I4).
+  // The title's starts are menuStarts', with main.ts's own startRun and enterRun (I4). The end screen and its New Game
+  // went with the old line (beta stage 01).
   expect(main).toMatch(/const starts = menuStarts\(\{[^]*?\n {2}enterRun,\n {2}startRun,\n/);
   expect(main).toContain('newGame: (s, text) => starts.newGame(s, text),');
   expect(main).toContain('continueGame: (s) => starts.continueGame(s),');
-  expect(main).toContain('newGame: () => starts.again(slot, title.seedText),');
+  expect(main).not.toContain('starts.again(');
   expect(main).not.toMatch(/pickFor(New|Save)\(/);
 });
 
@@ -321,14 +322,4 @@ test('Continue: a save with a body runs as saved with no pick; one without asks,
   const c = starts(null);
   c.s.continueGame(1);
   expect([pick.isOpen, c.runs, c.log]).toEqual([false, [], ['card', 'lost']]);
-});
-
-test("the end screen's New Game: the pick with no card before it, then startRun in the won run's slot with the body picked", () => {
-  const { s, log, runs } = starts(null, false); // the card is never asked, done or not
-  s.again(2, '');
-  expect(pick.isOpen).toBe(true);
-  click(PICK_COPY.man);
-  click(PICK_COPY.start);
-  expect(runs).toEqual([[2, 99, null, null, 'man']]);
-  expect(log).toEqual(['stop', 'keepSettings', 'enter']);
 });

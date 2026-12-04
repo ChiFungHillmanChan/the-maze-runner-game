@@ -1,12 +1,13 @@
-import { metLate, type Effect, type Reply, type Script } from '../talk';
+import { mission } from '../../story/ids';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Wren, the farmer's hand and one of the whisperers (spec §6.2; §7, beats 9 and 12): dry, watchful, and kinder than
 // she sounds; she notices more than she says. Caught at a meeting she sends you off with one dry line (ruling P2-R19);
 // caught creeping up, she is cold for two days. She never says what the three of them keep until Act 3. Her story
-// starts with the jar of buttons she keeps, one for everyone who came up in the cage. It stays a jar of buttons: nothing
+// starts with the jar of buttons she keeps, one for everyone the base has found. It stays a jar of buttons: nothing
 // is ever written, carved or crossed out for anyone.
 //
-// Act 3 (C17): she holds page 2. At trust level 2 she hands it over when you next come to her (the `page` opener);
+// Act 3 (C17): she holds page 2, your own, kept since the base carried you in. At trust level 2 she hands it over when you next come to her (the `page` opener);
 // confronting her, with four fragments and what Sol told you or with all six, takes it at a cost of trust (a reply in the
 // branch each level's second reply leads to), and `page.wren` marks it handed over either way. Her steps 2 to 4 come to
 // her, one a day, in Act 3. She names nobody but herself. With eight of the walk's nine flags taken, she has no room
@@ -29,6 +30,10 @@ const taken: Effect[] = [{ flag: 'confront.wren' }, { flag: 'page.wren' }, { tru
 const withSol: Reply = {
   text: 'Sol told me who took the sheets. I have heard the rest myself.', when: { allFlags: ['heard.4', 'sol.told'], notFlag: 'page.wren' }, next: 'found', effects: taken,
 };
+/** The days just after the rescue ended with Ivo hurt, in Act 2: its mission done within five days. */
+const hurt: Cond = { act: [2], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 5 } };
+/** The one day Ivo lies at Juno's after a rescue that ended this way: the day after it, and no other (beats/maptube stands him there only then). */
+const abed: Cond = { ...hurt, since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } };
 const withEars: Reply = { text: 'I heard every word out there. All of it.', when: { flag: 'heard.6', notFlag: 'page.wren' }, next: 'found', effects: taken };
 
 export const WREN: Script = {
@@ -58,7 +63,7 @@ export const WREN: Script = {
     },
     lateIntro: {
       lines: [
-        "You're the one from the cage. We've not spoken, have we? I'm Wren. I work the fields with Bram, and I don't talk while I'm sowing.",
+        "You're the one they found by the south gate. We've not spoken, have we? I'm Wren. I work the fields with Bram, and I don't talk while I'm sowing.",
         'Bram does enough talking for the both of us. And for the beans.',
         "Welcome, late as it is. I do mean it, even if I don't sound it.",
       ],
@@ -188,7 +193,7 @@ export const WREN: Script = {
     buttons: {
       lines: [
         'Whoever told you talks too much. But yes.',
-        'One button for everyone who has come up in the cage, each off the first shirt they were given here.',
+        'One button for everyone who has been found and brought in, each off the first shirt they were given here.',
         'Yours is in there. Brown, with a chip out of the edge. I took it off your first shirt before you ever saw it.',
         "Some of them are for people who aren't here any more. I don't take those out. Somebody ought to remember them.",
       ],
@@ -201,7 +206,7 @@ export const WREN: Script = {
     handOver: {
       lines: [
         'Come and sit. Mind the beans.',
-        "I've held a page for you a while now. It's not mine, and it's not yours, but I'd sooner it were in your pocket than in mine.",
+        "I've held a page of yours since the day they carried you in. It's in your hand, not mine, and I'd sooner it were in your pocket than in mine.",
         "Don't show it round. Don't leave it lying in the rows.",
       ],
       replies: [
@@ -221,18 +226,18 @@ export const WREN: Script = {
       lines: [
         "So that's what the crouching was. I wondered about the rows. They've been trampled lately.",
         "I'd have told you, given time. Don't look at me like that. I would.",
-        "Here. Half of something. The other half isn't mine to give. Don't make me sorry.",
+        "Here. It was yours all along. Don't make me sorry.",
       ],
       replies: [
         { text: "I'm sorry it came to this.", next: 'end' },
         { text: "I'll look after it.", next: 'end' },
       ],
     },
-    // Step 2: what was under the boards.
+    // Step 2: what was in your coat.
     sheets: {
       lines: [
-        "I'll tell you what was under those boards. Not all of it. Enough.",
-        'Sheets, torn at the edges, written in a hurry. Half a map of what has been charted, and beyond it the drawing of a door, and under that: the walls do not move past here.',
+        "I'll tell you what was in your coat the day they carried you in. Not all of it. Enough.",
+        'Sheets, torn at the edges, written in a hurry, in your hand. Half a map of the road you came in by, a door, and under that: the walls do not move past here.',
         'At the bottom, six glyphs in order, and the words please get out. I read that last part three times. Then I folded the sheet into my coat as though I had never seen it.',
         'I say it to myself when I sow. Please get out. It sounds like a prayer, and a prayer is a good thing to sow to.',
       ],
@@ -269,12 +274,12 @@ export const WREN: Script = {
     },
   },
   everyday: [
-    // Act 2: how the rescue ended (the talk is told which), then the runner days. Ahead of the day bands.
+    // Act 2: how the rescue ended (the talk is told which), then the wayfinder days. Ahead of the day bands.
     { text: "Ivo's home, and you had a hand in it. That's a good week's work, {name}. Sit before you fall down.", when: { act: [2], rescue: ['home'] } },
     { text: 'You went out there for him. Not everyone would. I noticed. I always notice.', when: { act: [2], rescue: ['home'] } },
-    { text: "Ivo's button stays in the jar with the others. Don't tell me that's soft. Somebody has to remember.", when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: "I'm sorry about Ivo. I won't tell you what to think of it, {name}. You'll manage that well enough yourself.", when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: "Runner. You've got the look: sun in your eyes and the walls in your head.", when: { act: [2] } },
+    { text: "I've taken Ivo's button out of the jar, into my pocket, till he's on his feet. Don't tell me that's soft.", when: abed },
+    { text: "I'm sorry about Ivo's leg. I won't tell you what to think of it, {name}. You'll manage that well enough yourself.", when: hurt },
+    { text: "Wayfinder. You've got the look: sun in your eyes and the walls in your head.", when: { act: [2] } },
     { text: 'Eat something before you go out. People forget. Then they are no use to anyone.', when: { act: [2] } },
     { text: "You've been sniffing about lately. Don't think I haven't noticed. I'm not angry. Not yet.", when: { act: [3] } },
     { text: "The beans have come up and nobody's said a word. That's how you know it's a bad time.", when: { act: [3] } },

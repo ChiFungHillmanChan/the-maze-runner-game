@@ -1,5 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
+import { ROSTER_CAP } from '../../src/people/roster';
 import { REEL_SCENES, REEL_SECONDS, TitleReel, reelPlays, sceneAt } from '../../src/ui/titleReel';
 
 // The title's reel: which scene is playing at a moment of it, who gets the video at all, and what its files weigh.
@@ -15,6 +16,11 @@ test('the reel shows the maze, the people and the night, in that order, each wit
     expect(s.seek).toBeGreaterThanOrEqual(s.from);
     expect(s.seek).toBeLessThan(REEL_SECONDS);
   }
+});
+
+test("The people's line counts the beta's roster: ten in the base, not the old story's sixteen (beta stage 14, finding 8)", () => {
+  expect(ROSTER_CAP).toBe(10);
+  expect(REEL_SCENES.find((s) => s.id === 'people')?.line).toBe('Ten people live in the base, each with a job and a day of their own.');
 });
 
 test('sceneAt names the scene playing, and wraps as the loop does', () => {

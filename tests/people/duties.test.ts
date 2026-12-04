@@ -6,6 +6,7 @@ import {
   type DutyId,
 } from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot, type PlaceId } from '../../src/people/places';
+import { ROSTER_START } from '../../src/people/roster';
 
 // Duties and where their stations stand (ruling C12, Review Focus 5). Pure.
 
@@ -271,26 +272,31 @@ describe('what a station is worked at (stationWork): the thing its place stands 
 });
 
 describe('the duty board (ruling C13)', () => {
-  test('the board gives the farmer on day 1, never the same duty two days running, the farmer only on odd days and the woodcutter only on even', () => {
-    expect([...BOARD_DUTIES].sort()).toEqual([...ALL_DUTIES].sort());
+  test('the board gives the farmer on day 1, then never the same duty two days running, and never woodcutting or herding', () => {
+    // Bram and Fen were cut before the test: nobody in the base cuts wood or herds, so the board never gives either.
+    expect(BOARD_DUTIES).toEqual(['farmer', 'cook', 'healer', 'builder']);
     const days = (seed: number) => Array.from({ length: 60 }, (_, i) => boardDuty(seed, i + 1));
     const first = SEEDS.map(days);
+    const seen = new Set<DutyId | null>();
     SEEDS.forEach((seed, k) => {
       const list = first[k];
       expect(list[0]).toBe('farmer');
       list.forEach((d, i) => {
         const day = i + 1;
         expect(d, `seed ${seed} day ${day}`).not.toBeNull();
+        expect(['woodcutter', 'herder'], `seed ${seed} day ${day}`).not.toContain(d);
         if (i > 0) expect(d, `seed ${seed} day ${day}`).not.toBe(list[i - 1]);
-        if (d === 'farmer') expect(day % 2, `seed ${seed} day ${day}`).toBe(1);
-        if (d === 'woodcutter') expect(day % 2, `seed ${seed} day ${day}`).toBe(0);
+        seen.add(d);
       });
     });
+    // All four come, the farmer on even days too (Sol is on the fields every day).
+    expect([...seen].sort()).toEqual([...BOARD_DUTIES].sort());
+    expect(first.some((list) => list.some((d, i) => d === 'farmer' && (i + 1) % 2 === 0))).toBe(true);
     // The same for a seed, asked again after the others.
     expect(SEEDS.map(days)).toEqual(first);
   });
 
-  test('with every duty on the board: never the day before\'s, the farmer on odd days and the woodcutter on even, never nothing', () => {
+  test('with every duty on the board: never the day before\'s, never nothing', () => {
     expect(BOARD_DUTIES.length).toBeGreaterThanOrEqual(1);
     const seen = new Set<DutyId>();
     for (const seed of SEEDS) {
@@ -300,8 +306,6 @@ describe('the duty board (ruling C13)', () => {
         const d = boardDutyFrom(ALL_DUTIES, seed, day);
         expect(d, `seed ${seed} day ${day}`).not.toBeNull();
         expect(d).not.toBe(prev);
-        if (d === 'farmer') expect(day % 2).toBe(1);
-        if (d === 'woodcutter') expect(day % 2).toBe(0);
         seen.add(d!);
         prev = d;
       }
@@ -317,8 +321,14 @@ describe('the duty board (ruling C13)', () => {
     expect(boardDutyFrom([], 1, 5)).toBeNull();
   });
 
-  test('each duty is worked with one person: Bram has two, the rest one each', () => {
-    expect(DUTY_WITH).toEqual({ farmer: 'bram', woodcutter: 'bram', cook: 'tamsin', healer: 'juno', builder: 'ewan', herder: 'fen' });
+  test('each duty is worked with one of the ten in the base (beta spec §7.8); woodcutting and herding with nobody', () => {
+    expect(DUTY_WITH).toEqual({ farmer: 'sol', woodcutter: null, cook: 'tamsin', healer: 'mara', builder: 'hollis', herder: null });
+    for (const d of ALL_DUTIES) {
+      const who = DUTY_WITH[d];
+      if (who !== null) expect(ROSTER_START, d).toContain(who);
+    }
+    // Every duty the board gives has its person.
+    for (const d of BOARD_DUTIES) expect(DUTY_WITH[d], d).not.toBeNull();
   });
 
   test('the day is a whole day from 1', () => {

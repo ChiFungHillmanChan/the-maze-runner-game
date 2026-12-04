@@ -8,7 +8,7 @@ import type { SceneId } from '../story/ids';
 import { withName } from '../story/names';
 import {
   SceneQueue, SkipHold, cuesBetween, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, type AnchorCtx, type Scene, type SceneCall,
-  type SceneFrame,
+  type SceneCue, type SceneFrame,
 } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import { VIEW_FOV, type SceneKit } from '../render/scene';
@@ -70,6 +70,14 @@ export function storyCage(s: Scene, t: number): { lift: number; hatch: number } 
       const until = c.over !== undefined ? c.t + c.over : (cues[i + 1]?.t ?? s.length);
       return { lift: until > c.t ? smoothstep(clamp01((t - c.t) / (until - c.t))) : 1, hatch: 0 };
     }
+    // Beta stage 07's rides: the car sinking from the top with the leaves open, and the car at the bottom with the leaves
+    // opening over the shaft's climber.
+    case 'sinking': {
+      const until = c.over !== undefined ? c.t + c.over : (cues[i + 1]?.t ?? s.length);
+      return { lift: until > c.t ? 1 - smoothstep(clamp01((t - c.t) / (until - c.t))) : 0, hatch: 1 };
+    }
+    case 'down':
+      return { lift: 0, hatch: smoothstep(clamp01((t - c.t) / CONFIG.CAGE.hatch)) };
     case 'open': {
       const rise = cues[i - 1];
       const riding = rise?.state === 'rising' && rise.over !== undefined && rise.over > 0;
@@ -100,7 +108,8 @@ export interface CutsceneHost {
   fade(level: number): void;
   /** The people, who stand where the scene's actors are (PeopleSystem.stage, on the scene's layer). */
   readonly people: { stage(layer: StageLayer, poses: readonly StagePose[] | null): void };
-  readonly audio: Pick<AudioEngine, 'story' | 'hushStory'>;
+  /** The story's sounds, and the ears: at the scene's eye while one films, back on the player when it ends (filmFrom). */
+  readonly audio: Pick<AudioEngine, 'story' | 'hushStory' | 'filmFrom'>;
   readonly cage: SceneCage;
   /** Where the anchors stand now: the player, the people, the places. A scene reads them once, as it starts. */
   anchors(): AnchorCtx;
@@ -113,7 +122,7 @@ export interface CutsceneHost {
   /** The player's name, once they have one: the subtitles name "you" by it, and fill `{name}` with it (story/names withName). */
   name(): string | null;
   /**
-   * Whether the run opens on a scene not yet started (StorySystem.opensOnScene: a New Game's trailer). Asked each frame
+   * Whether the run opens on a scene not yet started (StorySystem.opensOnScene: a New Game's Found). Asked each frame
    * drawn until a scene starts or it answers false (none: false); while it says yes, the frame is drawn black (R15).
    */
   opening?(): boolean;
@@ -123,11 +132,22 @@ export interface CutsceneHost {
    */
   waitBody?(): boolean;
   /**
-   * Whether the story cues a scene as scene `id` ends, on the step after (StorySystem.cuesOnEnd: the arrival after the
-   * trailer). The frames until it starts are drawn black (R25), as are those before a scene already waiting.
+   * Whether the story cues a scene as scene `id` ends, on the step after (StorySystem.cuesOnEnd; the
+   * opening no longer uses it). The frames until it starts are drawn black (R25), as are those before a scene already waiting.
    */
   handsOn?(id: SceneId): boolean;
+  /** A scene's `dev` cue at its time (beta stage 12): the dev types `text` in their caption, if its `only` tag holds. */
+  dev?(id: string, text: string, only?: string): void;
+  /** A scene's `screen` cue at its time: special screen `id` in `state` (`off` takes it down). */
+  screen?(id: string, state: string): void;
+  /** The scene is over (watched or skipped): every special screen it put up comes down. */
+  screensOff?(): void;
+  /** Beta stage 11: a scene's `fx` cue passed (Game: EndingFxSystem.cue); null as a scene ends, watched or skipped: every effect down. */
+  fx?(c: FxCue | null): void;
 }
+
+/** A scene's effect cue (story/endingFx). */
+export type FxCue = SceneCue & { kind: 'fx' };
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
 interface Playing {
@@ -170,7 +190,7 @@ export class CutscenePlayer implements RunSystem {
   private skippedLast = false;
   /**
    * Until the first scene starts, whether the run opens on one (host.opening), and whether its black is up: the frames
-   * before a New Game's trailer are drawn black (R15), as the overlay's fade at 1, which is what the trailer opens on.
+   * before a New Game's Found are drawn black (R15), as the overlay's fade at 1, which is what Found opens on.
    */
   private veiled = true;
   private veilUp = false;
@@ -190,14 +210,22 @@ export class CutscenePlayer implements RunSystem {
     host.kit.scene.add(this.shaft.group);
   }
 
-  /** Asks for a scene: it waits its turn (a scene already waiting is not asked for twice). */
-  play(c: SceneCall): void {
-    this.queue.push(c);
+  /**
+   * Asks for a scene: it waits its turn (a scene already waiting is not asked for twice). `first` puts it ahead of the
+   * scenes waiting: an ending's movie (stage 10), which nothing may play before.
+   */
+  play(c: SceneCall, first = false): void {
+    this.queue.push(c, first);
   }
 
   /** A scene is playing: time stands still (pause 'scene'). */
   filming(): boolean {
     return this.playing !== null;
+  }
+
+  /** A scene has been asked for and waits its turn: a talk that closes now hands over to it (BS-3). */
+  waiting(): boolean {
+    return this.queue.size > 0;
   }
 
   /**
@@ -209,9 +237,9 @@ export class CutscenePlayer implements RunSystem {
   }
 
   /**
-   * Whether the black before the scene the run opens on is up (R15): a New Game's trailer is due and has not started.
-   * Asked afresh (host.opening), so it holds on a run's first step too, before any frame has drawn it. Under it Game opens
-   * no panel that would hold that scene, unseen under the black, and offers nothing to use (R17).
+   * Whether the black before the scene the run opens on is up (R15): a New Game's opening scene is due and has not
+   * started. Asked afresh (host.opening), so it holds on a run's first step too, before any frame has drawn it. Under it
+   * Game opens no panel that would hold that scene, unseen under the black, and offers nothing to use (R17).
    */
   get openingBlack(): boolean {
     return this.veiled && this.host.opening?.() === true;
@@ -249,6 +277,14 @@ export class CutscenePlayer implements RunSystem {
     this.live = { line: { who: speakerName(who, name), text: line }, left: readFor(line) };
   }
 
+  /**
+   * The story's `say` line is taken down now, read or not (a `cut` cue: nobody's words outlive the cut that ends them).
+   * The next frame drawn hides its strip; a scene's own subtitle is not touched, and a line said after this stands.
+   */
+  unsay(): void {
+    if (this.live) this.live.left = 0;
+  }
+
   /** Where the scene's props other than the shaft and the cage are drawn (render/storyProps), or none. */
   setProps(v: { apply(p: readonly PropView[]): void } | null): void {
     this.props = v;
@@ -270,7 +306,8 @@ export class CutscenePlayer implements RunSystem {
 
   /**
    * The scene's next frame, `realDt` real seconds on, or null with none playing: Game films it. The skip hold hears
-   * every frame. The sound cues passed play once each; a scene that ends or is skipped here hands back and is done.
+   * every frame. The sound cues passed play once each, heard from the frame's own eye (the ears are put there first, so
+   * a sound on a cut's frame is heard from where the cut goes); a scene that ends or is skipped here hands back and is done.
    * A scene that cannot be placed (an anchor its beat did not pass) is ended at once as skipped, so nothing waits on it.
    */
   advance(realDt: number): SceneFrame | null {
@@ -281,13 +318,15 @@ export class CutscenePlayer implements RunSystem {
     const { t, done } = cutsceneStep(p.t, realDt, p.scene.length, skipped, this.host.gate().tabHidden);
     let f: SceneFrame | null = null;
     try {
-      // Only the placing is guarded: the sounds' spots, the frame and the actors.
-      if (done !== 'skip') this.sound(p, t);
-      p.t = t;
+      // Only the placing is guarded: the frame, the sounds' spots and the actors.
       if (!done) {
         f = sceneFrame(p.scene, t, p.anchors);
-        this.host.people.stage('scene', f.actors.map((a) => ({ id: a.who, x: a.x, z: a.z, yaw: a.yaw, motion: a.motion })));
+        const { cam } = f;
+        this.host.audio.filmFrom({ x: cam.x, z: cam.z, yaw: Math.atan2(cam.lookX - cam.x, -(cam.lookZ - cam.z)) });
       }
+      if (done !== 'skip') this.sound(p, t);
+      p.t = t;
+      if (f) this.host.people.stage('scene', f.actors.map((a) => ({ id: a.who, x: a.x, z: a.z, yaw: a.yaw, motion: a.motion })));
     } catch (e) {
       console.warn(`[shiftwall] the scene "${p.scene.id}" could not be placed, so it is skipped`, e);
       this.finish(true);
@@ -356,9 +395,13 @@ export class CutscenePlayer implements RunSystem {
     return undefined;
   }
 
-  /** The run is over: a scene still playing stops its sounds, and the shaft leaves the scene. */
+  /** The run is over: a scene still playing stops its sounds and lets go of the ears, and the shaft leaves the scene. */
   dispose(): void {
-    if (this.playing) this.host.audio.hushStory();
+    if (this.playing) {
+      this.host.audio.hushStory();
+      this.host.audio.filmFrom(null);
+      this.host.screensOff?.();
+    }
     this.playing = this.shot = null;
     this.host.overlay.hide();
     this.shaft.group.removeFromParent();
@@ -396,9 +439,15 @@ export class CutscenePlayer implements RunSystem {
     this.onStart?.(c.id);
   }
 
-  /** The sound cues from where the last frame got to, up to `t`, through the story's sounds, placed when they say where. */
+  /**
+   * The one-shot cues from where the last frame got to, up to `t`: the sounds through the story's sounds, placed when
+   * they say where; the dev's lines and the special screens through the host (beta stage 12).
+   */
   private sound(p: Playing, t: number): void {
     for (const c of cuesBetween(p.scene, p.cuedTo, t)) {
+      if (c.kind === 'dev') this.host.dev?.(c.id, c.text, c.only);
+      else if (c.kind === 'screen') this.host.screen?.(c.id, c.state);
+      else if (c.kind === 'fx') this.host.fx?.(c); // beta stage 11: the endings' effects (a skip passes none)
       if (c.kind !== 'sound') continue;
       const at = c.at && resolveAt(c.at, p.anchors);
       this.host.audio.story(c.id, at ? { x: at.x, z: at.z } : undefined);
@@ -408,9 +457,9 @@ export class CutscenePlayer implements RunSystem {
 
   /**
    * The scene is over, watched or skipped, and it hands back the same either way: the player stands where it ends
-   * (level, if it moved them), a skip stops the story sounds still sounding, everything it put up comes down, and the
-   * camera's fov is the player's again (and Game's lights, which it dims only while it films). A scene that ended faded
-   * leaves its black over the world to clear (HANDBACK_FADE). Then the story hears it.
+   * (level, if it moved them), a skip stops the story sounds still sounding, the ears are the player's again, everything
+   * it put up comes down, and the camera's fov is the player's again (and Game's lights, which it dims only while it
+   * films). A scene that ended faded leaves its black over the world to clear (HANDBACK_FADE). Then the story hears it.
    */
   private finish(skipped: boolean): void {
     const p = this.playing;
@@ -433,6 +482,9 @@ export class CutscenePlayer implements RunSystem {
       // Its end cannot be placed: the player stays where they stood.
     }
     if (skipped) this.host.audio.hushStory();
+    this.host.audio.filmFrom(null);
+    this.host.screensOff?.();
+    this.host.fx?.(null); // beta stage 11: every effect the scene put up comes down
     // Another scene due at once (R25): waiting already, or cued by the story as this one ends. Its frames until then are
     // drawn black (draw); a lone scene hands back as ever.
     try {

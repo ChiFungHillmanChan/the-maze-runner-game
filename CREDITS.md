@@ -1,6 +1,6 @@
 # Credits
 
-Third-party work used in The Maze of Forgotten Names, with its authors and licences, and what was made for it with AI
+Third-party work used in UNSUPERVISED, with its authors and licences, and what was made for it with AI
 tools. Everything not listed here is made for the game, in code: the maze, the Husks, the base's buildings, every prop
 but the hand tools and objects listed under Models (AI-generated with Tripo), the textures, every sound but the
 recordings listed under Music and Sounds, and all the writing. Those recordings are the base's music, the Husks' roars
@@ -64,6 +64,13 @@ https://github.com/erikdkennedy/figtree
 EB Garamond sets the headings, names and the journal; Figtree sets the rest of the UI. Each is the Latin subset of the
 variable font (weights 400 to 700), as Google Fonts serves it, in `src/ui/fonts/`, unmodified, with the licence and
 copyright notices beside them in `src/ui/fonts/OFL.txt`.
+
+**JetBrains Mono** by The JetBrains Mono Project Authors, released under the
+[SIL Open Font License 1.1](https://openfontlicense.org/). Source: https://github.com/JetBrains/JetBrainsMono
+
+JetBrains Mono sets the developer's captions, the patch slips and the clock. It is the Latin subset of the variable
+font (weights 100 to 800), as Fontsource packages it, in `src/ui/fonts/`, unmodified; its notice is in the same
+`src/ui/fonts/OFL.txt`.
 
 ## Code
 

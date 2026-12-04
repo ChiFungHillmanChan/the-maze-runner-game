@@ -3,6 +3,8 @@ import type { NpcId } from '../people/cast';
 import type { PlaceId, Spot } from '../people/places';
 import { TALK_LIMITS } from '../people/talk';
 import type { PropView, SceneSite } from './beat';
+import { CAPTION_COLS, CAPTION_ROWS, finalText } from './typer';
+import { FX_STATES, isEndingFx, type EndingFx } from './endingFx';
 import { GATE_SCENES, type AnchorName, type SceneId, type SceneMotion, type StoryPropId, type StorySound } from './ids';
 
 // The scene format (Phase 4, C2): a cutscene is data. Keyed tracks (camera, actors, subtitles, cues) with every position an
@@ -59,7 +61,7 @@ export interface Placed {
 
 const yawToward = (fromX: number, fromZ: number, toX: number, toZ: number): number => Math.atan2(toX - fromX, -(toZ - fromZ));
 
-function spotOf(ref: AtRef, a: AnchorCtx): Spot {
+function spotOf(ref: AtRef, a: AnchorCtx): Spot & { y?: number } {
   if (typeof ref === 'string') {
     if (ref === 'player') return a.player;
     const spot = a.site[ref];
@@ -76,7 +78,8 @@ export function resolveAt(at: At, a: AnchorCtx): Placed {
   const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
   return {
     x: s.x + sin * fwd + cos * right,
-    y: at.up ?? CONFIG.PLAYER.eye,
+    // A site's spot may stand raised (beta stage 11: the top Sunset is watched from): every height is measured from it.
+    y: (at.up ?? CONFIG.PLAYER.eye) + (s.y ?? 0),
     z: s.z - cos * fwd + sin * right,
     yaw: s.yaw + (at.turn ?? 0),
   };
@@ -84,13 +87,18 @@ export function resolveAt(at: At, a: AnchorCtx): Placed {
 
 // --- The tracks ----------------------------------------------------------------------------------------------------
 
-/** A camera key. Keys ease (smoothstep) from the one before; a `cut` key jumps there at its `t`. */
+/**
+ * A camera key. Keys ease (smoothstep) from the one before; a `cut` key jumps there at its `t`. A key `of` someone is a
+ * shot of them: with them gone from the scene (`site.gone`) it is left out, and the camera stays with the keys before
+ * it. The first key always stands.
+ */
 export interface CamKey {
   t: number;
   eye: At;
   look: At;
   fov?: number;
   cut?: boolean;
+  of?: NpcId;
 }
 
 /**
@@ -152,6 +160,15 @@ export type SceneCue = { t: number } & (
   /** `over`: for a cage `rising`, how many seconds its ease up takes, so a later `open` cue can come while the car is still rising (see storyCage); without it the ease runs to the next cage cue. */
   | { kind: 'prop'; id: StoryPropId; state: string; at?: At; over?: number }
   | { kind: 'card'; text: string; for: number }
+  /**
+   * A line the dev types in their caption (the dev's layer, never a subtitle: S0), id'd for the Log tab. `only`: a tag
+   * of story/endingVariants that must hold for the run (`clean`, `knows`, `first`…), else the line is not said.
+   */
+  | { kind: 'dev'; id: string; text: string; only?: string }
+  /** A special screen over the world (§17.10: the uninstall window, the folder, the `_cut/` bar…) put in `state`; `off` takes it down. A scene's end takes every one down. */
+  | { kind: 'screen'; id: string; state: string }
+  /** Beta stage 11: an ending's special screen or effect (story/endingFx) put up, changed or taken down; a change takes `over` s. */
+  | { kind: 'fx'; fx: EndingFx; state: string; over?: number }
 );
 
 export interface CastMember {
@@ -203,7 +220,7 @@ export interface SceneFrame {
   props: PropView[];
 }
 
-/** A scene with a third track (the trailer, the arrival): third person films it with you in it (R29). */
+/** A scene with a third track: third person films it with you in it (R29). No scene has one yet: Found is filmed as written. */
 export type ThirdScene = Scene & { third: NonNullable<Scene['third']> };
 /** A frame of a ThirdScene: you and its third camera are always there. */
 export interface ThirdFrame extends SceneFrame {
@@ -236,7 +253,9 @@ function keysAt<K extends { t: number; cut?: boolean }>(keys: readonly K[], t: n
   return { k, next: next && !next.cut && next.t > k.t && t > k.t ? next : null };
 }
 
-function cameraAt(keys: readonly CamKey[], t: number, a: AnchorCtx): SceneFrame['cam'] {
+function cameraAt(all: readonly CamKey[], t: number, a: AnchorCtx): SceneFrame['cam'] {
+  const gone = a.site.gone;
+  const keys = gone?.length ? all.filter((k, n) => n === 0 || k.of === undefined || !gone.includes(k.of)) : all;
   const { k, next } = keysAt(keys, t);
   const place = (key: CamKey) => ({ eye: resolveAt(key.eye, a), look: resolveAt(key.look, a), fov: key.fov ?? DEFAULT_FOV });
   const from = place(k);
@@ -383,7 +402,9 @@ function flashAt(s: Scene, t: number): number {
 }
 
 /** The anchors some props stand at when a cue gives no `at`. The others (the shaft, stone, slab, timber and core) need an `at`. */
-const PROP_ANCHORS: Readonly<Partial<Record<StoryPropId, AnchorName>>> = { cage: 'cage', trap: 'trap', socket: 'socket', beyond: 'beyond' };
+const PROP_ANCHORS: Readonly<Partial<Record<StoryPropId, AnchorName>>> = {
+  cage: 'cage', trap: 'trap', socket: 'socket', beyond: 'beyond', burrow: 'burrow', heart: 'heart', garden: 'garden',
+};
 
 type PropCue = SceneCue & { kind: 'prop' };
 
@@ -421,7 +442,8 @@ function propsAt(s: Scene, t: number, a: AnchorCtx): PropView[] {
 
 /**
  * The line up at `t`. A crowd line is said by whoever stands at its place in `site.crowd`; when nobody does (a crowd of
- * none, one or two), it is dropped, so a small crowd never leaves a line on screen with no one to say it.
+ * none, one or two), it is dropped, so a small crowd never leaves a line on screen with no one to say it. In a scene with
+ * a crowd, a line named for someone not cast is theirs to say from the crowd: it is dropped when they are not in it.
  */
 function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
   const l = byTime(s.lines).find((x) => t >= x.t && t < lineEnd(x));
@@ -430,6 +452,9 @@ function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
     const who = a.site.crowd?.[l.who.crowd];
     return who === undefined ? null : { who, text: l.text };
   }
+  const named = l.who;
+  if (named !== null && named !== 'you' && a.site.gone?.includes(named)) return null; // nobody gone says a line
+  if (named !== null && named !== 'you' && s.crowd && !s.cast.some((c) => c.who === named) && !(a.site.crowd ?? []).includes(named)) return null;
   return { who: l.who, text: l.text };
 }
 
@@ -439,7 +464,7 @@ export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame;
 export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
   const now = Math.min(Math.max(t, 0), s.length);
   const marks = byTime(s.marks);
-  const actors: SceneFrame['actors'] = s.cast.map((c) => {
+  const actors: SceneFrame['actors'] = s.cast.filter((c) => !a.site.gone?.includes(c.who)).map((c) => {
     const start = resolveAt(c.at, a);
     const mine = marks.filter((m) => m.who === c.who);
     return { who: c.who, ...actorAt(start, c.motion ?? 'idle', mine, now, a) };
@@ -486,7 +511,7 @@ export interface SceneProbe {
 }
 
 const lengthLimit = (s: Scene): number =>
-  s.id === 'trailer' ? CONFIG.SCENES.trailerMax : (GATE_SCENES as readonly SceneId[]).includes(s.id) ? CONFIG.SCENES.gateMax : CONFIG.SCENES.sceneMax;
+  (GATE_SCENES as readonly SceneId[]).includes(s.id) ? CONFIG.SCENES.gateMax : CONFIG.SCENES.sceneMax;
 
 const clip = (text: string): string => (text.length > 40 ? `${text.slice(0, 40)}...` : text);
 
@@ -526,6 +551,13 @@ export function checkScene(s: Scene, probes: readonly SceneProbe[]): string[] {
   }
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i].t < lineEnd(sorted[i - 1])) fault(`two lines overlap: ${clip(sorted[i - 1].text)} and ${clip(sorted[i].text)}`);
+  }
+
+  // Beta stage 11: the dev's lines fit the caption, and each effect is one the game knows, in a state it has.
+  for (const c of s.cues) {
+    if (c.kind === 'dev' && finalText(c.text).length > CAPTION_COLS * CAPTION_ROWS) fault(`a dev line over ${CAPTION_COLS * CAPTION_ROWS} characters: ${clip(c.text)}`);
+    if (c.kind === 'fx' && (!isEndingFx(c.fx) || !FX_STATES[c.fx].includes(c.state))) fault(`an effect the game has not: ${String(c.fx)} ${c.state}`);
+    if ((c.kind === 'dev' || c.kind === 'fx') && c.t > s.length) fault(`a ${c.kind} cue falls after the scene ends`);
   }
 
   const cast = s.cast.map((c) => c.who);
@@ -643,12 +675,17 @@ export interface SceneCall {
   site?: SceneSite;
 }
 
-/** Scenes waiting their turn, first in first out. A scene already waiting is not queued twice. */
+/**
+ * Scenes waiting their turn, first in first out. A scene already waiting is not queued twice. One pushed `first` goes
+ * ahead of those waiting (stage 10: an ending's movie, since the ending is reached now and nothing may play before it).
+ */
 export class SceneQueue {
   private waiting: SceneCall[] = [];
 
-  push(c: SceneCall): void {
-    if (!this.waiting.some((w) => w.id === c.id)) this.waiting.push(c);
+  push(c: SceneCall, first = false): void {
+    if (this.waiting.some((w) => w.id === c.id)) return;
+    if (first) this.waiting.unshift(c);
+    else this.waiting.push(c);
   }
 
   /** The next scene when `may` (nothing is playing and the game is free), else none. */

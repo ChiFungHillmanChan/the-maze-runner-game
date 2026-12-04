@@ -191,10 +191,41 @@
   white-space: nowrap;
 }
 
-/* The Missions tab: open missions with their objective, then the done ones struck through. */
+/* The Missions tab: open missions with their objective, then the done ones struck through, then the hidden missions.
+   All of it must be reached, so Journal.fitMissions fits it as the Endings tab is fitted: the tab shrinks
+   (--missions-fit) while its text stays readable, and a tab too full for that keeps its full size and scrolls
+   (`scrolls`): by the wheel, which the journal hears under pointer lock too, or by finger in touch mode. */
 .journal-missions {
+  --fit: var(--missions-fit, 1);
+  font-size: calc(15px * var(--fit));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* Over the cards: the tab's keys, in the footer's hand (the wheel moves the mark, T pins the marked card), and
+   "Scroll for more" at the right, only while the tab holds more than it shows. */
+.journal-missions-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  max-width: 40em;
+  font: calc(12px * var(--fit, 1)) var(--font-ui);
+  opacity: 0.6;
+  white-space: pre-wrap;
+}
+
+.journal-missions-top > span {
+  margin-bottom: 0.5em;
+}
+
+.journal-missions-more {
+  display: none;
+  margin-left: auto;
+  font: italic calc(13px * var(--fit, 1)) var(--font-serif);
+}
+
+.journal-missions.scrolls .journal-missions-more {
+  display: inline;
 }
 
 .journal-mission {
@@ -206,7 +237,7 @@
 }
 
 .journal-mission-title {
-  font-size: 17px;
+  font-size: calc(17px * var(--fit, 1));
   font-weight: 600;
 }
 
@@ -217,13 +248,92 @@
 }
 
 .journal-mission-objective {
-  font-size: 14px;
+  font-size: calc(14px * var(--fit, 1));
   font-style: italic;
   opacity: 0.75;
 }
 
 .journal-mission.done {
-  font-size: 14px;
+  font-size: calc(14px * var(--fit, 1));
+  opacity: 0.55;
+}
+
+/* A card's stars, its where and when, and who gives it and for what: small, under its objective. */
+.journal-mission-stars {
+  color: var(--c-pencil);
+  letter-spacing: 1px;
+}
+
+.journal-mission-where,
+.journal-mission-who {
+  font-size: calc(13px * var(--fit, 1));
+  opacity: 0.7;
+}
+
+/* A warning is a state, not a mission: drawn in red pencil all round, with no stars and no pin. */
+.journal-mission.warning {
+  box-shadow: inset 2px 0 0 var(--c-pencil), inset 0 0 0 1px var(--c-pencil);
+  padding: 5px 10px;
+}
+
+/* The pinned card's mark is drawn thicker. */
+.journal-mission.pinned {
+  box-shadow: inset 4px 0 0 var(--c-pencil);
+}
+
+/* The mark (Journal.missionsAt): the card T pins, boxed in ink on lighter paper, its red pencil as it was. The box is
+   drawn inside the card, so moving the mark moves no line of the tab. */
+.journal-mission.current {
+  background: var(--c-journal-card);
+  box-shadow: inset 2px 0 0 var(--c-pencil), inset 0 0 0 1px var(--c-ink);
+}
+
+.journal-mission.pinned.current {
+  box-shadow: inset 4px 0 0 var(--c-pencil), inset 0 0 0 1px var(--c-ink);
+}
+
+/* Pin, a small pencilled button at a card's foot (the panes take no clicks, so it takes its own); Pinned in its place. */
+.journal-pin,
+.journal-pinned {
+  display: inline-block;
+  margin-top: 3px;
+  font: italic calc(13px * var(--fit, 1)) var(--font-serif);
+}
+
+.journal-pin {
+  pointer-events: auto;
+  padding: 1px 10px;
+  border: 1px solid var(--c-journal-rule);
+  border-radius: 3px;
+  background: none;
+  color: var(--c-journal-idle);
+  cursor: pointer;
+}
+
+.journal-pin:hover {
+  color: var(--c-ink);
+  border-color: var(--c-pencil);
+}
+
+.journal-pinned {
+  color: var(--c-pencil);
+}
+
+/* Done and Hidden missions: the headings of the tab's last two lists. */
+.journal-missions-head {
+  margin: 1em 0 0.4em;
+  font-size: calc(13px * var(--fit, 1));
+  font-style: italic;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+}
+
+/* A hidden mission not yet found is faint: `???` and its hint. */
+.journal-mission.journal-secret {
+  font-size: calc(14px * var(--fit, 1));
+}
+
+.journal-mission.journal-secret:not(.found) {
   opacity: 0.55;
 }
 
@@ -248,6 +358,19 @@
 .touch-mode .journal-missions {
   pointer-events: auto;
   touch-action: pan-y;
+}
+
+/* Touch mode presses the Pin buttons: no keys to name and no mark (the journal draws none). */
+.touch-mode .journal-missions-keys {
+  display: none;
+}
+
+/* A finger's Pin: 44 px, as the game's other touch buttons are, in the compact layout too (the tab scrolls by finger,
+   so its cards have the room). */
+.touch-mode .journal-pin {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
 }
 
 @media (max-height: 500px) {

@@ -3,7 +3,7 @@ import type { Effect, Reply, Script } from '../talk';
 // Sol (spec §6.2, §6.4): he never talks to anyone, and gives the newcomer no reply at all until the rescue (§7, beat 8).
 // Until then, walking up to him gives one line of what he does instead. After it (Ivo brought in, or found and lost in
 // the night; never when Ivo was left, which sets no `rescue`), he tells his story in three steps, a day apart: his
-// first words; what he saw of the one who ran before and wrote everything down; and, in Act 3 once the newcomer has
+// first words; what he saw come out of the newcomer's coat, in their own hand; and, in Act 3 once the newcomer has
 // overheard something of them, where that writing went, which sets `sol.told` and plays his scene. The last is the one
 // place he names the three who keep it, so it waits on `heard.1`. No common set, and no everyday lines: he has no small
 // talk to give. He says nothing of pages or a sealed zone before Act 3.
@@ -28,7 +28,7 @@ export const SOL: Script = {
     { when: { allFlags: ['story.sol.3', 'heard.1'], notFlag: 'story.sol.4', act: [3, 4], since: { flag: 'story.sol.3', days: 1 } }, node: 'told' },
     { when: { flag: 'story.sol.2', notFlag: 'story.sol.3', since: { flag: 'story.sol.2', days: 1 } }, node: 'saw' },
     { when: { flag: 'rescue', act: [1, 2] }, node: 'sitting' },
-    // Acts 3 and 4: once Kit has set you listening and he has told you of the hut (step 3), he waits to be asked;
+    // Acts 3 and 4: once Kit has set you listening and he has told you of the coat (step 3), he waits to be asked;
     // before both, he sits with you as before.
     { when: { allFlags: ['rescue', 'kit.tip', 'story.sol.3'], act: [3, 4], notFlag: 'sol.told' }, node: 'waiting' },
     { when: { flag: 'rescue', act: [3, 4], notFlag: 'sol.told' }, node: 'sitting' },
@@ -50,8 +50,8 @@ export const SOL: Script = {
     },
     firstLost: {
       lines: [
-        "You went out there for him, {name}, and still couldn't keep him. I've seen it on your face since.",
-        "Nobody here says anything about it. I've had practice at saying nothing. It doesn't make it any lighter.",
+        "You went out there for him, {name}, and still couldn't keep the worst of it off him. I've seen it on your face since.",
+        "He'll mend, Juno says. Nobody here says anything about the rest of it. I've had practice at saying nothing. It isn't lighter.",
         "I'll tell you why I stopped talking, if you'll sit with me for it. Not today. But I will.",
       ],
       replies: [
@@ -69,9 +69,9 @@ export const SOL: Script = {
     // Step 3: what he saw. Nothing here names a page or a place the newcomer has not been told of.
     saw: {
       lines: [
-        "There was somebody here before Mara's time who ran every zone and wrote it all down. Every night, by a lamp, in the hut I sleep in.",
-        "They didn't come home one evening. The bell went, the gates shut, and their bed stayed made. That's all anyone ever said about it.",
-        'I told Rook the writing mattered, that somebody ought to look after it. He said we lose people, and I should let them rest.',
+        'The day they carried you in, I was by the fire. I saw what came out of your coat while you slept.',
+        'Writing. In your own hand, I would guess. You had a pencil stub in your fist when they found you.',
+        'I told Rook it ought to go back to you. He said you had enough to carry, and I should let it rest.',
         'After that nobody wanted to hear me say anything about it. So I stopped saying anything about anything.',
       ],
       replies: [
@@ -83,7 +83,7 @@ export const SOL: Script = {
     told: {
       lines: [
         "You've been creeping about, listening. I can tell by how you walk now. It's all right. I'm glad someone is.",
-        'The morning after the writer didn\'t come home, three people went into that hut: Dace, Lio and Wren. They came out with their coats heavy and their faces shut.',
+        'The morning after they carried you in, three people went through your coat: Dace, Lio and Wren. They came away with their pockets heavy and their faces shut.',
         "Two of them took a page each. Lio took none. I think he asked them not to let him. He can't keep his mouth shut when he's frightened.",
         "I've watched them meet in corners ever since. I never stopped them. I've wondered whether I should have. Now it's yours to decide.",
       ],
@@ -109,7 +109,7 @@ export const SOL: Script = {
     },
     // Act 3, after Kit's tip and before he has told it: he asks for nothing, and waits.
     waiting: {
-      lines: ["There's more I could tell you about that hut. I haven't forgotten it.", "Come back when you've heard enough to know what to ask. I'll say it plain then."],
+      lines: ["There's more I could tell you about your coat. I haven't forgotten it.", "Come back when you've heard enough to know what to ask. I'll say it plain then."],
       replies: [
         { text: "I'll come back.", next: 'end' },
         { text: 'Tell me now.', next: 'notNow' },

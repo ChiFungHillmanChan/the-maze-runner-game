@@ -14,8 +14,7 @@ import { COURSE } from '../../src/people/runnerPlaces';
 import type { TestEvent } from '../../src/people/runnerTest';
 import { PeopleSim } from '../../src/people/sim';
 import { F, mission, type SceneId } from '../../src/story/ids';
-import type { StoryInput } from '../../src/story/beat';
-import { earlyFlash, fastPass, offerTest, passScenes } from '../../src/story/testHooks';
+import { fastPass, offerTest, passScenes } from '../../src/story/testHooks';
 
 const T = CONFIG.RUNNER_TEST;
 
@@ -50,31 +49,9 @@ describe('offerTest', () => {
   });
 });
 
-describe('earlyFlash', () => {
-  const slam = (inBase: boolean): StoryInput => ({ kind: 'slam', inBase });
-  const pass: StoryInput = { kind: 'test', e: { kind: 'pass', seconds: 20 } };
-  const flag: StoryInput = { kind: 'test', e: { kind: 'flag', n: 1 } };
-
-  test('a slam in the base with no name brings the flash; one in the maze, or with a name, does not', () => {
-    expect(earlyFlash(false, [slam(true)])).toBe(true);
-    expect(earlyFlash(false, [slam(false)])).toBe(false);
-    expect(earlyFlash(true, [slam(true)])).toBe(false);
-    expect(earlyFlash(false, [])).toBe(false);
-    expect(earlyFlash(false, [{ kind: 'dawn', cycle: 1 }, slam(true)])).toBe(true);
-  });
-
-  test('a slam and a pass in one step belong to the pass: the flash plays once', () => {
-    expect(earlyFlash(false, [slam(true), pass])).toBe(false);
-    expect(earlyFlash(false, [pass, slam(true)])).toBe(false);
-    // A test event that is not a pass leaves the slam its own.
-    expect(earlyFlash(false, [slam(true), flag])).toBe(true);
-  });
-});
-
 describe('passScenes', () => {
-  test('a pass with no name plays nameFlash then welcome; with a name, testPass', () => {
-    expect(passScenes(false)).toEqual<SceneId[]>(['nameFlash', 'welcome']);
-    expect(passScenes(true)).toEqual<SceneId[]>(['testPass']);
+  test('a pass plays testPass, with or without a name: the name flash and the entry are gone (beta stage 01)', () => {
+    expect(passScenes()).toEqual<SceneId[]>(['testPass']);
   });
 });
 

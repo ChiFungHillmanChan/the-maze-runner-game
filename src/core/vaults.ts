@@ -12,6 +12,11 @@ export interface Vault {
   sector: number;
   /** The door opens, between waves 2 and 3, on every night that is a multiple of this (vaultOpensOn). */
   period: number;
+  /**
+   * The share of the 00:00–03:00 window the door stands open (beta 15d, P9's patch: 0.8 a fix), the close kept at 03:00:
+   * it opens that much later. Missing is the whole window. The run's to set (game/patchEffects), never the layout's.
+   */
+  window?: number;
 }
 
 /** Edge of the only open side of `c`, or -1 when `c` is not a dead end. */

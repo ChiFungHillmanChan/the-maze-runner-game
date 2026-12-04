@@ -64,7 +64,7 @@ export class Doors {
     this.h.audio.doorOpen(DOOR_OPEN_SECONDS);
   }
 
-  /** Sinks the exit door; once it is down the run is won and the end screen comes up. */
+  /** Sinks the exit door; once it is down, `won` (Game: Release, until a later beta stage builds the exit's own end). */
   stepDoor(dt: number): void {
     this.doorOpen = Math.min(1, this.doorOpen + dt / DOOR_OPEN_SECONDS);
     this.h.exitProp.setOpen(smoothstep(this.doorOpen));

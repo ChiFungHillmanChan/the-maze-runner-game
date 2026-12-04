@@ -1,0 +1,18 @@
+/* Look A role tokens owned by the cast lane (beta stage 04: the duty board). The board is cork under the paper shell;
+   TODO, name and message cards are paper pinned to it; the dev writes in a blue pen (ticks, notes, replies) and greys
+   a choice in pencil; a cut card wears a pink stamp; the unnamed character's card is grey and blank. */
+:root {
+  --c-cork: #9b7a52;
+  --c-cork-edge: rgba(60, 40, 20, 0.45);
+  --c-cast-card: #f4ecd4;
+  --c-cast-card-line: rgba(42, 29, 18, 0.22);
+  --c-cast-tab: #e9dcb8;
+  --c-cast-tab-on: #f6efd9;
+  --c-dev-pen: #2d4f94;
+  --c-pencil: rgba(42, 29, 18, 0.55);
+  --c-stamp: #d6457f;
+  --c-unnamed: #bdb8ad;
+  --c-slip: #fbf7ea;
+  --sh-cast-card: 0 2px 4px rgba(0, 0, 0, 0.35);
+  --font-hand: italic 500 1em var(--font-serif);
+}

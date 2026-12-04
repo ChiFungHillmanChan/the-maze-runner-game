@@ -28,8 +28,8 @@ export const CONFIG = {
    */
   FIRST_DAY_START: 300,
   GATE_CLOSE: 15,
-  /** Night times of the three wall waves: wave 1, the big shift, at nightfall; waves 2 and 3 settle tonight's zones. */
-  WAVE_TIMES: [0, 75, 135],
+  /** Night times of the three wall waves, the dev's builds at 21:00, 00:00 and 03:00 (beta spec §2; core/hours): wave 1, the big shift, at nightfall; waves 2 and 3 settle tonight's zones. */
+  WAVE_TIMES: [0, 56, 113],
   /** Seconds a moving shift wall takes to slide into place. */
   SHIFT_DURATION: 10,
   VAULT_DOOR_TIME: 3,
@@ -38,8 +38,8 @@ export const CONFIG = {
    * alike) until its top is down to `blockAbove` metres, below the eye, so the camera never passes through stone.
    */
   DOORS: { blockAbove: 1 },
-  /** Vault i opens on every night that is a multiple of VAULT_PERIODS[i], between waves 2 and 3. */
-  VAULT_PERIODS: [2, 3],
+  /** Vault i opens on every night that is a multiple of VAULT_PERIODS[i], between waves 2 and 3 (00:00–03:00): both on nights 2, 4 and 6 (beta spec §3.2). */
+  VAULT_PERIODS: [2, 2],
   VAULT_WARN: 15,
   /** Vaults sit in dead ends at least this ring distance from the Yard centre. */
   VAULT_MIN_RING: 55,
@@ -66,11 +66,12 @@ export const CONFIG = {
   SEALED: { size: 20, doorTime: 3 },
 
   /**
-   * The Husks: `perZone` burrows in every zone, one Husk out of each every night, at ring `minRing` or more and at least
-   * `spacing` cells apart (Chebyshev) within the zone where it has room (placeBurrows relaxes the spacing by 1 until
-   * they fit, never below 3). Only a Husk within `activeRadius` cells (Chebyshev) of the player steps; the rest stand
-   * frozen, unseen. A* gives up after `maxNodes` expansions, so a Husk chasing a player it cannot reach never searches
-   * the whole maze. The figures own no lights: `lights` pooled point lights, always in the scene, go each frame to the
+   * The Husks: `perZone` burrows in every zone, at ring `minRing` or more and at least `spacing` cells apart (Chebyshev)
+   * within the zone where it has room (placeBurrows relaxes the spacing by 1 until they fit, never below 3). The burrows
+   * all stay in the world, but the night's Husks are the people's twenty (people/husks.ts), each rising from a home
+   * burrow of its own once its person has come; the other burrows stand empty. Only a Husk within `activeRadius` cells
+   * (Chebyshev) of the player steps; the rest stand frozen, unseen. A* gives up after `maxNodes` expansions, so a Husk
+   * chasing a player it cannot reach never searches the whole maze. The figures own no lights: `lights` pooled point lights, always in the scene, go each frame to the
    * figures nearest the player (ruling R7), so every lit shader sees that many Husk lights however many Husks are out.
    */
   HUSKS: { perZone: 15, minRing: 24, spacing: 8, activeRadius: 28, maxNodes: 4000, lights: 6 },
@@ -279,6 +280,7 @@ export const CONFIG = {
   TRUST: {
     max: 100, levels: [25, 50, 75], intro: 5, talk: 1, duty: 8, meal: 6, storyStep: 10, spied: -10,
     rescue: 15, abandon: -10, rule: -4, confront: -5,
+    smash: -8, // something of their place broken (people/breakables), seen or not, every time
   },
 
   /**
@@ -359,16 +361,22 @@ export const CONFIG = {
   /**
    * The Chart House map: `forecast` is how many nights past the coming one a forecast covers, Pell's (`pell`) or the
    * rescue's (`rescue`). Both cover the same nights (spec §8: "tomorrow and the two nights after"); Pell's comes later,
-   * from day `pellDay`, and without the rescue's jump in trust. The board answers within `boardReach` m. The corner mini map
-   * spans `mini.span` cells and is `mini.size` px square (`mini.touchSize` in touch mode).
+   * from the morning after the rescue ended without Ivo home, and without the rescue's jump in trust. The board answers
+   * within `boardReach` m. The corner mini map spans `mini.span` cells and is `mini.size` px square (`mini.touchSize`
+   * in touch mode).
    */
-  MAP: { forecast: { pell: 3, rescue: 3 }, pellDay: 22, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
+  MAP: { forecast: { pell: 3, rescue: 3 }, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
 
   // Phase 4, the story: each block's starting values. The task that reads a block says there what its fields mean, and
   // tuning (the last task) moves them within what the tests pin. Times are seconds, distances metres, unless a name says cells.
 
-  /** The days each story window first opens (`windows`; the test's and Pell's are Phase 3's), and the story's small counts. */
-  STORY: { windows: { rescue: 15, whisper: 20, council: 40 }, placePartners: 3, greetDays: 3, fastTest: 23 },
+  /**
+   * The story's small counts. Missions open by progress (story/missions), not by day. `placePartners` people worked
+   * beside settle you in; a greeting holds `greetDays` days after you are named; a pass at `fastTest` s or under is a
+   * fast one (Quick feet); Early out reaches the exit door by day `earlyOut`; Mend fences goes up while the average
+   * trust of the living people you have met, at least `mendMet` of them, is under `mendBelow`.
+   */
+  STORY: { placePartners: 3, greetDays: 3, fastTest: 23, earlyOut: 30, mendBelow: 10, mendMet: 3 },
 
   /** Scenes: the skip hold, the letterbox bars, subtitle reading time, the longest a scene may run, and when staged people are released. */
   SCENES: {
@@ -423,5 +431,7 @@ export const CONFIG = {
     music: 0.5,
     /** The view (Settings › Game): third person by default; 'first' is the first-person camera. */
     view: 'third' as 'first' | 'third',
+    /** The dev's captions whole at once, untyped (Settings › Game, beta §17.1). */
+    instantText: false,
   },
 } as const;

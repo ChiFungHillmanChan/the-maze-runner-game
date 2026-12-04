@@ -16,19 +16,28 @@ import type { PeopleSave, PeopleState } from '../people/state';
 import type { TaskRun } from '../people/tasks';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { StoryHud } from '../story/beat';
-import type { MissionRow } from '../story/missions';
+import { hudClock } from '../story/hudClock';
+import { EMPTY_TAB, pinLine, pinnedCard, pinTarget, type MissionBoardView, type MissionsTabView } from '../story/missionBoard';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
+import { EndingCard } from '../ui/endingCard';
+import type { GlowView } from '../ui/glowMarks';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
+import { GunHud } from '../ui/gunHud';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
 import { penRefusal, type SketchArgs } from '../ui/mapSketch';
 import { MiniMap, miniMapShown } from '../ui/miniMap';
+import { DutyBoardPanel } from '../ui/dutyBoard';
+import type { BoardTab, DutyBoardView } from '../story/dutyBoard';
+import { S14 } from '../story/script/s14';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
-import { arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
+import type { DevSave } from '../story/devlog';
+import { devNote, nextTodo } from '../story/todos';
+import { NO_CARD, arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
 import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength } from './guidePath';
 import type { InputFrame } from './input';
@@ -64,7 +73,7 @@ const BOARD_WALK_OFF = 1;
 export type UseTarget = Interaction | { kind: 'stepOut' };
 
 /** The uses whose words never change. */
-const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse' | 'runnerTest' | 'story'>, { prompt: string; verb: string }> = {
+const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse' | 'runnerTest' | 'story' | 'break' | 'truck'>, { prompt: string; verb: string }> = {
   page: { prompt: 'Take the page', verb: 'Take' },
   hide: { prompt: 'Hide', verb: 'Hide' },
   stepOut: { prompt: 'Step out', verb: 'Step out' },
@@ -83,11 +92,11 @@ const SERVE = { eat: { prompt: 'Eat a meal', verb: 'Eat' }, bowl: { prompt: 'Tak
  * Eat or Take a bowl, and the story's uses say what the story wrote for them.
  */
 export function useText(t: UseTarget): { prompt: string; verb: string } {
-  if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
+  if (t.kind === 'talk') return { prompt: `Talk to ${t.name ?? npcDef(t.npc).name}`, verb: 'Talk' };
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
-  if (t.kind === 'task' || t.kind === 'story') return { prompt: t.prompt, verb: t.verb };
+  if (t.kind === 'task' || t.kind === 'story' || t.kind === 'break' || t.kind === 'truck') return { prompt: t.prompt, verb: t.verb };
   if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;
-  if (t.kind === 'runnerTest') return { prompt: t.again ? 'Run the course again' : 'Take the runner test', verb: 'Run' };
+  if (t.kind === 'runnerTest') return { prompt: t.again ? 'Run the course again' : 'Take the wayfinder trial', verb: 'Run' };
   return USE[t.kind];
 }
 
@@ -153,8 +162,45 @@ export function livingRows(rows: readonly PeopleRow[], people: PeopleSave): Peop
 /** What the story gives the UI each step: see GameUi.storyView. */
 export interface StoryView {
   hud: StoryHud | null;
-  missions: readonly MissionRow[];
+  /** The mission board as it stands (StorySystem.boardView, with no Today or Tonight lines): the HUD pin reads it. */
+  board: MissionBoardView;
+  missions: MissionsTabView;
   overheard: readonly string[];
+  /**
+   * Where the person a pinned person's card is for stands now (SP-6: a story step or a daily ask), while they are about
+   * in the Yard; null or left out otherwise. The HUD pin points there (pinTarget).
+   */
+  pinAt?: { x: number; z: number; label: string } | null;
+}
+
+/** A board with nothing on it: the story view's until the story's first step. */
+export const EMPTY_BOARD: MissionBoardView = { warnings: [], main: null, requests: [], more: [], today: null, tonight: null, pinned: null };
+
+/** The HUD pin's line (Hud's `pin`): the pinned card's stars and title, and where it is. */
+export interface HudPin {
+  text: string;
+  where: string | null;
+}
+
+/**
+ * A beta run's part in the HUD (beta stage 15b), which Game sets; null (the old story's run, the tests) keeps the old
+ * story's HUD. In a beta run the old mission board's pin never shows (the missions graph is gone, spec §1).
+ */
+export interface BetaHud {
+  /** Today's first TODO line not done (story/todos nextTodo), or null with none: the Today card's free time and night. */
+  todo(day: number): string | null;
+  /** You are out in the grey zone: the Today card, its trail and the line under it are put away (nothing there is the base's). */
+  inGrey(): boolean;
+  /** Page 7 is printed (the terminal, StorySave.lift.door): the pages chip counts it, out of seven. */
+  pageSeven(): boolean;
+}
+
+/**
+ * The Today card's TODO in a beta run (BetaHud.todo): today's first line not done, or null with none, and null once the
+ * dev knows you are human (the Today tab is then their note, and nothing on it is required: §5).
+ */
+export function betaTodo(dev: DevSave, day: number, idles: number): string | null {
+  return devNote(dev, day) === null ? nextTodo(dev, day, idles) : null;
 }
 
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
@@ -188,20 +234,27 @@ export class GameUi {
   readonly exitPanel: ExitPanel;
   /** The Chart House board, read where it hangs: it holds neither the player nor the clock. */
   readonly board: ChartBoardPanel;
+  /** The mission board, read at the duty board (spec 9.8): Game holds the run under it and frees the mouse while it is open. */
+  /** The duty board (beta stage 04, ui/dutyBoard), in the old mission board's shell and place. */
+  readonly missionBoard: DutyBoardPanel;
   /** A conversation's lines and replies. */
   readonly dialogue: DialoguePanel;
   /** Each person's name over their head. */
   readonly nameTags: NameTags;
   /** The running duty task: what it asks, and how far along it is. */
   readonly taskHud: TaskHud;
+  /** The gun's crosshair, count and label at the exit (stage 6): hidden until the gun is up. */
+  readonly gun: GunHud;
   /** Sleeping and being caught: time stands still under it. */
   readonly blackout: Blackout;
+  /** An ordinary ending's card the first time (spec 10.1), over the reload's black: the run is held while it is up. */
+  readonly endingCard: EndingCard;
   /** The touch controls; hidden unless touch mode is on. */
   readonly touchSource: TouchSource;
   /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
   use: UseTarget | null = null;
   /** What the story shows the player, set by the story system each step: the HUD's lines, the Missions tab and Overheard. */
-  storyView: StoryView = { hud: null, missions: [], overheard: [] };
+  storyView: StoryView = { hud: null, board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
   /** True while the story holds the night (the final run): the clock stands still, so the HUD shows no countdown. */
   clockHeld = false;
   /** Today's duty line under the day, or null (DutySystem sets it). */
@@ -216,6 +269,13 @@ export class GameUi {
    * Journal button would); until it does, taps do nothing.
    */
   miniMapTaps: () => boolean = () => false;
+  /**
+   * The glow (spec 7.2), or null for none (GlowFlow sets it): the HUD's line while its level is above 0, and the
+   * Husks' footprints on the corner map and the journal's at each map tick.
+   */
+  glow: GlowView | null = null;
+  /** A beta run's part in the HUD (BetaHud), or null for the old story's. */
+  beta: BetaHud | null = null;
   /** Touch mode (setTouch). */
   private touch = false;
   private readonly hud: Hud;
@@ -256,6 +316,7 @@ export class GameUi {
   /** What the guide was last worked out from that makes it due at once when it changes: a task's count, the story's lines. */
   private readonly guideKey = {
     run: null as TaskRun | null, step: -1, progress: -1, carrying: false, objective: null as string | null, target: null as string | null, touch: false,
+    pin: null as string | null, held: false,
   };
   /** The trail's path now (null for none), its length from its second point on, and what it was laid for. */
   private path: GuidePoint[] | null = null;
@@ -269,6 +330,8 @@ export class GameUi {
   private inMaze = false;
   /** The where line as last made, and what it was made from, so an unchanged one is not made again. */
   private readonly whereShown = { label: '', arrow: -2, metres: -2, text: null as string | null };
+  /** The HUD pin as last made, and what it was made from, likewise. */
+  private readonly pinShown = { id: '', label: null as string | null, arrow: -2, metres: -2, pin: null as HudPin | null };
 
   constructor(uiRoot: HTMLElement, private readonly r: UiRun, onEscape: () => void, onWrongCode: () => void) {
     const doc = uiRoot.ownerDocument;
@@ -279,13 +342,16 @@ export class GameUi {
     this.hud = new Hud(this.root);
     this.miniMap = new MiniMap(this.root, this.tapMiniMap);
     this.taskHud = new TaskHud(this.root);
+    this.gun = new GunHud(this.root);
     this.board = new ChartBoardPanel(this.root);
+    this.missionBoard = new DutyBoardPanel(this.root);
     this.journal = new Journal(this.root);
     this.pageOverlay = new PageOverlay(this.root);
     this.exitPanel = new ExitPanel(this.root, new ExitPanelModel(r.world.code), onEscape, onWrongCode);
     this.dialogue = new DialoguePanel(this.root);
     this.fade = new Fade(this.root);
     this.blackout = new Blackout(this.fade);
+    this.endingCard = new EndingCard(this.root); // a menu layer: over the fade
     this.ownSight = { stage: 1, memory: r.memory };
     this.miniArgs = { world: r.world, memory: r.memory, run: r.run, player: r.player, stateIndex: 0 };
   }
@@ -323,8 +389,20 @@ export class GameUi {
   }
 
   /**
-   * The duty board, open on its papers. Its words are the day's and do not turn over at nightfall, so it keeps no view
-   * to refresh, and the map tick leaves it be; it is put away on a walk off from its own face (walkedOffDutyBoard).
+   * The duty board (beta stage 04, in the mission board's place), open on `view` under `heading`. The mini map goes from this frame, as it does for the
+   * Chart House board: its corner covers the sheet's, and in touch mode it takes the taps meant for the sheet's Close.
+   * The board holds the run, so the next map step, once it is shut, brings the mini map back.
+   */
+  openMissionBoard(view: DutyBoardView, heading: string, tab?: BoardTab): void {
+    this.missionBoard.open(view, heading, tab);
+    this.miniMap.show(false);
+  }
+
+  /**
+   * The duty board's papers, open to read (main's base detail, part 2). Its words are the day's and do not turn over at
+   * nightfall, so it keeps no view to refresh, and the map tick leaves it be; it is put away on a walk off from its own
+   * face (walkedOffDutyBoard). In the beta nothing opens it: E at the board opens the mission board (openMissionBoard),
+   * which wins there; the board's words are painted on it in the yard (BaseProps.showDutyBoard).
    */
   openDutyBoard(words: DutyBoardWords): void {
     this.reading = 'duty';
@@ -390,8 +468,8 @@ export class GameUi {
    * Every frame, an open board is put away once the player has walked off from it. Then four times a second, and on
    * the frame a vault door or a lock starts or stops blocking (blockingKey): mark the cells in view as seen at the
    * current walls (at every stage), give the Husks those walls, then read what the map knows: its stage and board go
-   * to the journal, an open journal is redrawn from them, and with the journal shut the mini map shows them from
-   * stage 1.
+   * to the journal with the glow, an open journal is redrawn from them, and with the journal shut the mini map shows
+   * them, and the glow's footprints, from stage 1.
    */
   stepMap(dt: number, tp: TimePoint): void {
     const { world, memory, run, player, night, people } = this.r;
@@ -417,8 +495,9 @@ export class GameUi {
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
     // A vault is marked from the player's own sight alone (P3-X33): what markSeen writes, or the whole map under the reveal.
     const own = this.mapReveal ? seen : memory;
+    this.journal.setGlow(this.glow);
     if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, this.storyView);
-    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.mapHeld);
+    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.missionBoard.isOpen || this.mapHeld);
     this.miniMap.show(mini);
     if (mini) {
       const a = this.miniArgs;
@@ -426,6 +505,7 @@ export class GameUi {
       a.own = own;
       a.stateIndex = k;
       a.locks = known.board ? boardLocks(known.board) : undefined;
+      a.glow = this.glow;
       this.miniMap.render(a, known.stage === 3);
     }
   }
@@ -434,11 +514,13 @@ export class GameUi {
    * The HUD, every frame, `dt` real seconds after the last: the Today card's guide (worked out a few times a second, or
    * at once when a task's count or the story's lines change), its where line and the trail's path (stepTrail). While the
    * card shows a task the task panel hides, and while it shows the duty or the run the line under it does: nothing is
-   * shown twice.
+   * shown twice. While the story holds the gates or the night (storyHolds) the duty's and the run's line is not shown at
+   * all, as the card offers neither (guideFor), and a guide with nothing to say (`none`) puts the card away.
    */
   updateHud(tp: TimePoint, dt = 0): void {
-    const { player, run, night } = this.r;
-    const guide = this.stepGuide(tp, dt);
+    const { player, run, night } = this.r, beta = this.beta;
+    const grey = beta?.inGrey() === true, seven = beta?.pageSeven() === true;
+    const guide = grey ? NO_CARD : this.stepGuide(tp, dt);
     const task = guide.source === 'task';
     this.taskHud.absorb(task);
     const lineInCard = guide.source === 'run' || ((task || guide.source === 'duty') && this.runLine === null);
@@ -449,18 +531,22 @@ export class GameUi {
       day: hudDay(tp),
       phase: tp.phase,
       phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
-      pages: run.pages.filter(Boolean).length,
+      pages: run.pages.filter(Boolean).length + (seven ? 1 : 0),
+      pagesOf: seven ? CONFIG.PAGES + 1 : CONFIG.PAGES,
       prompt: this.use && this.promptFor(this.use),
       toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null,
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
-      duty: lineInCard ? null : this.runLine ?? this.duty,
+      duty: lineInCard || grey || this.storyHolds() ? null : this.runLine ?? this.duty,
       story: this.storyView.hud,
       clockHeld: this.clockHeld,
-      guide,
+      clock: hudClock(tp, this.clockHeld),
+      guide: guide.source === 'none' ? null : guide,
       where,
       task: task ? this.taskHud.state : null,
+      pin: beta ? null : this.hudPin(guide),
+      glow: (this.glow?.level ?? 0) > 0,
     });
     this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));
@@ -469,14 +555,18 @@ export class GameUi {
 
   /**
    * The guide, worked out afresh GUIDE_TICK s after the last time, or at once when what the card counts or quotes has
-   * changed: the task running, its step, count or load, the story's objective or the place it points at, touch mode, and
-   * on a run day the run line it shows. Else the last one, so nothing is made on most frames.
+   * changed: the task running, its step, count or load, the story's objective or the place it points at, touch mode, the
+   * board's pin, the story taking or letting go of the night or the gates (else the day's run stays on the card for a
+   * tick as the exit night begins), and on a run day the run line it shows. Else the last one, so nothing is made on
+   * most frames.
    */
   private stepGuide(tp: TimePoint, dt: number): Guide {
-    const { player, people, run } = this.r, story = this.storyView.hud, k = this.guideKey;
+    const { player, people } = this.r, story = this.storyView.hud, k = this.guideKey;
     const task = this.r.duties?.runner.run ?? null, objective = story?.objective ?? null, target = story?.target?.label ?? null;
+    const pin = this.storyView.board.pinned, held = this.storyHolds();
     this.guideIn -= dt;
     const due = this.guide === null || this.guideIn <= 0 || task !== k.run || objective !== k.objective || target !== k.target || this.touch !== k.touch
+      || pin !== k.pin || held !== k.held
       || (task !== null && (task.stepIndex !== k.step || task.progress !== k.progress || task.carrying !== k.carrying))
       || (this.guide.source === 'run' && this.guide.steps[0]?.text !== this.runLine);
     if (!due) return this.guide!;
@@ -488,10 +578,17 @@ export class GameUi {
     k.objective = objective;
     k.target = target;
     k.touch = this.touch;
+    k.pin = pin;
+    k.held = held;
     return (this.guide = guideFor({
-      tp, player, story, held: this.clockHeld || run.gatesHeld === true, duties: this.r.duties?.guideView(tp, player) ?? null,
-      runLine: this.runLine, flags: people.story.flags, touch: this.touch,
+      tp, player, story, held, duties: this.r.duties?.guideView(tp, player) ?? null,
+      runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin, beta: this.beta ? { todo: this.beta.todo(tp.day) } : null,
     }));
+  }
+
+  /** The story holds the night or the gates: the exit night from its dusk, the stolen gun's line, below the roots. The day's routine is over. */
+  private storyHolds(): boolean {
+    return this.clockHeld || this.r.run.gatesHeld === true;
   }
 
   /**
@@ -553,6 +650,24 @@ export class GameUi {
     return (w.text = whereText(t, player, player.yaw, m));
   }
 
+  /**
+   * The HUD pin (spec 9.8): the pinned card's line (pinLine) and the where line to its place (pinTarget: for a person's
+   * card, the person), as the crow flies; none while the Today card already speaks for that mission, or with no card
+   * pinned. Made again only when the card, its place's arrow or its metres change.
+   */
+  private hudPin(g: Guide): HudPin | null {
+    const card = pinnedCard(this.storyView.board);
+    if (card === null || g.mission === card.id) return null;
+    const t = pinTarget(card, this.storyView.hud?.target, this.storyView.pinAt), { player } = this.r, p = this.pinShown;
+    const dx = t === null ? 0 : t.x - player.x, dz = t === null ? 0 : t.z - player.z;
+    const metres = t === null ? -1 : whereMetres(Math.sqrt(dx * dx + dz * dz)) ?? -1;
+    const arrow = t === null || metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
+    const label = t?.label ?? null, text = pinLine(card);
+    if (p.pin !== null && p.id === card.id && p.pin.text === text && p.label === label && p.arrow === arrow && p.metres === metres) return p.pin;
+    Object.assign(p, { id: card.id, label, arrow, metres });
+    return (p.pin = { text, where: t === null ? null : whereText(t, player, player.yaw) });
+  }
+
   /** The prompt for what the player could interact with. */
   promptFor(t: UseTarget): string {
     return promptText(t, this.r.run.pages, this.touch);
@@ -561,7 +676,7 @@ export class GameUi {
   /** Shows a page just taken, with its glyph and hint. */
   openPage(page: number): void {
     const { world } = this.r;
-    this.pageOverlay.open(page, world.code[page - 1], world.pages[page - 1].hint, pageCloseHint(this.touch));
+    this.pageOverlay.open(page, world.code[page - 1], world.pages[page - 1].hint, pageCloseHint(this.touch), S14[page - 1]); // beta 07: the script's words
     this.pageMoveLatch = true;
   }
 
@@ -593,6 +708,7 @@ export class GameUi {
     this.pageOverlay.close();
     this.exitPanel.close();
     this.board.close();
+    this.missionBoard.close();
     this.journal.close();
   }
 

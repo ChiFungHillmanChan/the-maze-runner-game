@@ -5,15 +5,15 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { worldToCell } from '../../src/core/grid';
 import { rngFor } from '../../src/core/rng';
 import { isYard } from '../../src/core/sectors';
-import { arriveAt, cageEvent } from '../../src/people/cage';
 import { CAST, npcDef, type NpcDef } from '../../src/people/cast';
 import { FLYING_END, RUN_FROM, ownPace, paceFor, topPace, walkSeconds } from '../../src/people/gait';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
 import {
-  CYCLE, cycleSeconds, hurtToday, meetingPlace, plannedStops, poseAt, presentAt, stopsFor, type NpcPose, type Stop,
+  CYCLE, cycleSeconds, hurtToday, meetingPlace, plannedStops, poseAt, stopsFor, type NpcPose, type Stop,
 } from '../../src/people/routine';
 import { WALK_GRAPH, nodeNear, routeBetween } from '../../src/people/walkGraph';
 import { jobFor, type Job } from '../../src/people/work';
+import { wreckDay } from '../../src/people/wrecks';
 
 // Where each person is, as a pure function of seed and time (spec §6.3). Nothing here names a cell or a metre of the
 // layout: positions come from placeSpot, SPAWN, BASE_SOLIDS and the walk graph; random time points from rngFor(7, 'times').
@@ -62,9 +62,8 @@ function at(day: number, cs: number): TimePoint {
   throw new Error('unreachable');
 }
 
-/** Where a day's walking starts: the dawn idle at the hut, except on an arrival's day, when they come up in the cage. */
-const startOf = (def: NpcDef, day: number, stops: readonly Stop[]): { place: PlaceId; slot: number } =>
-  def.arrivesOn === day ? stops[0] : { place: def.hut, slot: def.hutSlot };
+/** Where a day's walking starts: the dawn idle at the hut. */
+const startOf = (def: NpcDef): { place: PlaceId; slot: number } => ({ place: def.hut, slot: def.hutSlot });
 
 const RUNNERS = CAST.filter((d) => d.gate !== undefined);
 const WHISPERERS = CAST.filter((d) => d.whisperer);
@@ -78,9 +77,8 @@ function flood(start: number): Set<number> {
   return seen;
 }
 
-/** Every present person's pose at `tp`. */
-const posesAt = (tp: TimePoint, seed: number): NpcPose[] =>
-  CAST.filter((d) => presentAt(d, tp)).map((d) => poseAt(d, tp, seed));
+/** Everyone's pose at `tp`: the routine plans a newcomer's day before they come (absentAt leaves them out). */
+const posesAt = (tp: TimePoint, seed: number): NpcPose[] => CAST.map((d) => poseAt(d, tp, seed));
 
 /**
  * One assertion for a whole sweep: the sweeps below check thousands of samples, and an expect() each made some 300k
@@ -139,7 +137,7 @@ describe('routines (spec §6.3)', () => {
       if (stops.length === 0) continue;
       const nextDay = stopsFor(def, day + 1, seed, home);
       stops.forEach((stop, i) => {
-        const from = i === 0 ? startOf(def, day, stops) : stops[i - 1];
+        const from = i === 0 ? startOf(def) : stops[i - 1];
         const next = byOf(stop, i + 1 < stops.length ? stops[i + 1].from : CYCLE + nextDay[0].from);
         const where = `${def.id} day ${day} seed ${seed}${home ? ' home' : ''} to ${stop.place} at ${stop.from}`;
         // There is time for it at their fastest...
@@ -172,7 +170,7 @@ describe('routines (spec §6.3)', () => {
     for (const seed of [1, 2]) for (const day of [1, 2, 7]) for (const def of CAST.filter((d) => d.gate === undefined)) {
       const stops = stopsFor(def, day, seed);
       stops.forEach((stop, i) => {
-        const from = i === 0 ? startOf(def, day, stops) : stops[i - 1];
+        const from = i === 0 ? startOf(def) : stops[i - 1];
         const length = routeBetween(from, stop).length;
         if (length < 5 || i + 1 >= stops.length) return;
         legs++;
@@ -209,12 +207,11 @@ describe('routines (spec §6.3)', () => {
   test('no NPC ever stands inside a BASE_SOLID', () => {
     const clear = (p: NpcPose) => BASE_SOLIDS.every((b) => pointBox(p, b) >= R - EPS);
     const bad: string[] = [];
-    // Cycles 1..3, a supplies day and an arrival's, every 2 s; the whisperers' meeting cut on the way in and once there.
+    // Cycles 1..3, a wreck day and a newcomer's old day, every 2 s; the whisperers' meeting cut on the way in and once there.
     for (const day of [1, 2, 3, 7, 18]) {
       for (let cs = 0; cs <= CYCLE; cs += 2) {
         const tp = at(day, cs);
         for (const def of CAST) {
-          if (!presentAt(def, tp)) continue;
           for (const cut of def.whisperer ? [null, 304, 330] : [null]) {
             const p = poseAt(def, tp, 7, cut);
             if (p.onStage && !clear(p)) bad.push(`${def.id} day ${day} at ${cs} cut ${cut}: in a solid`);
@@ -228,7 +225,6 @@ describe('routines (spec §6.3)', () => {
     for (let k = 0; k < 300; k++) {
       const tp = at(1 + rng.int(60), rng.next() * CYCLE);
       for (const def of CAST) {
-        if (!presentAt(def, tp)) continue;
         const p = poseAt(def, tp, 7);
         if (!p.onStage) continue;
         onStage++;
@@ -267,7 +263,7 @@ describe('routines (spec §6.3)', () => {
         for (const day of [1, 2, 3]) {
           for (let cs = 0; cs <= CYCLE; cs += STEP) {
             const tp = at(day, cs);
-            const p = presentAt(def, tp) ? poseAt(def, tp, 7, cut) : null;
+            const p = poseAt(def, tp, 7, cut);
             // From the last moment of one day (dawn t 15) to the first of the next is no time at all.
             const dt = cs === 0 ? 0 : STEP;
             if (p && last) {
@@ -283,7 +279,7 @@ describe('routines (spec §6.3)', () => {
   });
 
   test('runners leave at dawn and are home before dusk', () => {
-    expect(RUNNERS).toHaveLength(4);
+    expect(RUNNERS.map((d) => d.id)).toEqual(['ivo', 'cass', 'oren']); // Mara is the healer now (beta spec §7.8)
     const { leave, back: backAt } = CONFIG.RUNNERS;
     for (const seed of SEEDS) for (const day of DAYS) for (const def of RUNNERS) {
       expect(poseAt(def, at(day, 300), seed).onStage).toBe(false);
@@ -389,36 +385,33 @@ describe('routines (spec §6.3)', () => {
     expect(dist(before, after)).toBeLessThan(0.05);
   });
 
-  test('arrivals come up in the cage on their day', () => {
-    const cage = placeSpot('cage', 0);
-    for (const [id, day] of [['tove', 18], ['arlo', 34]] as const) {
+  test('a newcomer\'s day is planned every day, and never in the cage: whether they are there is absentAt\'s', () => {
+    for (const id of ['tove', 'arlo'] as const) {
       const def = npcDef(id);
       for (const seed of SEEDS) {
-        for (const cs of [0, arriveAt + 1, 400, CYCLE]) {
-          expect(presentAt(def, at(day - 1, cs))).toBe(false);
-          expect(poseAt(def, at(day - 1, cs), seed).onStage).toBe(false);
+        expect(stopsFor(def, 5, seed).length, `${id} seed ${seed}`).toBeGreaterThan(0);
+        for (const day of [1, 3, 18, 34]) {
+          expect(stopsFor(def, day, seed).every((s) => s.place !== 'cage'), `${id} day ${day}`).toBe(true);
+          for (let cs = 0; cs <= CYCLE; cs += 5) expect(poseAt(def, at(day, cs), seed).activity).not.toBe('cage');
         }
-        expect(presentAt(def, at(day, arriveAt - 1))).toBe(false);
-        expect(poseAt(def, at(day, arriveAt - 1), seed).onStage).toBe(false);
-        const p = poseAt(def, at(day, arriveAt + 1), seed);
-        expect(presentAt(def, at(day, arriveAt + 1))).toBe(true);
-        expect(p).toMatchObject({ onStage: true, place: 'cage', activity: 'cage', gait: 'still' });
-        expect(dist(p, cage)).toBeLessThan(EPS);
-        // From then on they are one of the base.
-        for (const cs of [0, 400]) expect(presentAt(def, at(day + 1, cs))).toBe(true);
       }
     }
+    expect(stopsFor(npcDef('tove'), 5, 1)).not.toEqual([]);
   });
 
-  test('the work places: Rook goes round three, Bram farms on odd days and cuts wood on even, the cage on supplies days', () => {
-    const rook = npcDef('rook'), ewan = npcDef('ewan'), bram = npcDef('bram');
+  test('the work places: Rook goes round three, Sol farms and Bram cuts wood every day, Mara is at the clinic, the hatch on wreck days', () => {
+    const rook = npcDef('rook'), ewan = npcDef('ewan'), bram = npcDef('bram'), sol = npcDef('sol'), mara = npcDef('mara');
     for (const seed of SEEDS) {
       // As planned: on a day someone is hurt, their work is a sickbed instead (the hurt tests below).
       const places = (def: NpcDef, day: number) => plannedStops(def, day, seed).filter((s) => s.activity === 'work').map((s) => `${s.place}:${s.slot}`);
       expect(places(rook, 1)).toEqual(['chartHouse:1', 'fields:2', 'workshop:2']);
-      expect(places(bram, 1)).toEqual(['fields:0']);
-      expect(places(bram, 2)).toEqual(['forestEdge:0']);
-      // Day 7: Rook and Ewan take the supplies off the cage, from 100 to 180, then go to their own work.
+      // The fields are Sol's every day (beta spec §7.8); Bram, cut before the test, has only the forest left.
+      for (const day of [1, 2, 3, 4]) {
+        expect(places(sol, day)).toEqual(['fields:0']);
+        expect(places(bram, day)).toEqual(['forestEdge:0']);
+        expect(places(mara, day)).toEqual(['healer:0']);
+      }
+      // Day 7: Rook and Ewan carry in a wreck's stores to the crates by the hatch, from 100 to 180, then go to their own work.
       expect(places(rook, 7)).toEqual(['cage:1', 'chartHouse:1', 'fields:2', 'workshop:2']);
       expect(places(ewan, 7)).toEqual(['cage:2', 'workshop:0']);
       for (const [def, slot] of [[rook, 1], [ewan, 2]] as const) {
@@ -486,7 +479,7 @@ describe('the hurt at the healer\'s (Task 11)', () => {
       expect(hurtToday(s, 3)).toBeNull();
       for (const d of CAST) for (const k of [1, 3]) expect(stopsFor(d, k, s)).toEqual(plannedStops(d, k, s));
     }
-    // Over days 1..60: a person at work in the base, never Juno, a runner or a whisperer; not Rook or Ewan on a supplies day.
+    // Over days 1..60: a person at work in the base, never Juno, a runner, a whisperer or a newcomer; not Rook or Ewan on a wreck day.
     const picked = new Set<string>();
     for (const s of SEEDS) {
       for (let d = 1; d <= 60; d++) {
@@ -498,8 +491,9 @@ describe('the hurt at the healer\'s (Task 11)', () => {
         expect(h).not.toBe('juno');
         expect(hd.gate, h).toBeUndefined();
         expect(hd.whisperer, h).toBeUndefined();
-        expect(hd.arrivesOn === undefined || hd.arrivesOn < d, `${h} day ${d}`).toBe(true);
-        if (cageEvent(d)?.kind === 'supplies') expect(['rook', 'ewan']).not.toContain(h);
+        expect(hd.arrivesOn, `${h} day ${d}`).toBeUndefined();
+        expect(['tove', 'arlo']).not.toContain(h);
+        if (wreckDay(d)) expect(['rook', 'ewan']).not.toContain(h);
         picked.add(h);
       }
     }

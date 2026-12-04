@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SECTORS } from '../../core/sectors';
 import { dutyBoardWords, type DutyBoardWords } from '../../people/dutyBoard';
+import { BOARD_TABS } from '../../story/script/s18';
 import { makeAware } from '../gfx/aware';
 import { DESIGN_H, DESIGN_W, WordPainter, type Mark, type Page, type Rose, type Sheet, type Stroke, type WordsEnv } from '../gfx/wordPainter';
 import { MAP_LINES, MAP_SHEET, PARCHMENT, chartSheet } from './houses';
@@ -59,7 +60,8 @@ function boardSheets(notice: readonly string[], words: DutyBoardWords): Sheet[] 
     },
     {
       x: 284, y: 114, w: 164, h: 236, tone: '#e9dfc4', tilt: 0.008, nails: 2, pad: 12,
-      lines: [{ text: 'Duties', em: 22, bold: true, centre: true }, ...words.duties.map((text) => ({ text, em: 17 }))],
+      // The roster's paper, under the mission board's tag for it (story/dutyBoard paintedRoster).
+      lines: [{ text: BOARD_TABS.roster, em: 22, bold: true, centre: true }, ...words.roster.map((text) => ({ text, em: 17 }))],
     },
     // The old notice: the board's one torn paper, darker with age.
     standing(0, 462, 108, 162, 132, '#d6c49a', 0.035, true, 1),
@@ -82,12 +84,12 @@ function chartMarks(): Mark[] {
 }
 
 /**
- * The page for the board and the map. With `words` null the notice paper is blank (the words are not told yet); the
- * header, the duty list, the standing notices and the chart stand as `dutyBoardWords` words them, because only the
- * notice depends on the day.
+ * The page for the board and the map. With `words` null the notice paper and the roster's list are blank (the words are
+ * not told yet: both are the run's); the header, the roster's head, the standing notices and the chart stand as
+ * `dutyBoardWords` words them.
  */
 export function boardPage(words: DutyBoardWords | null): Page {
-  const told = words ?? dutyBoardWords(1, null, false);
+  const told = words ?? dutyBoardWords(1, [], []);
   const strokes: Stroke[] = MAP_LINES.map(([x0, y0, x1, y1]) => {
     const a = chartPx(x0, y0), b = chartPx(x1, y1);
     return { x0: a.x, y0: a.y, x1: b.x, y1: b.y, width: 3, ink: CHART_INK };
@@ -155,7 +157,7 @@ export class BaseWords extends THREE.Mesh {
     });
   }
 
-  /** Paints the day's notice, the duty list and the standing notices (a page the same as the last paints nothing). */
+  /** Paints the day's notice, the roster and the standing notices (a page the same as the last paints nothing). */
   show(words: DutyBoardWords): void {
     this.painter.show(boardPage(words));
   }

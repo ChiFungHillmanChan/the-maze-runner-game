@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import * as lines from '../../src/people/lines';
 import { SCRIPTS, scriptFor } from '../../src/people/lines';
-import { presentAt } from '../../src/people/routine';
+import { absentAt } from '../../src/people/lives';
 import { applyTrust, livePeople, newPeople, trustLevel } from '../../src/people/state';
 import {
   caughtLine, checkScript, chooseReply, holds, LATE_MEETING_DAY, metLate, offers, openTalk, type Cond, type Script, type TalkCtx,
@@ -25,6 +25,15 @@ const same = (a: Cond | undefined, b: Cond): boolean => JSON.stringify(a) === JS
 const opener = (s: Script, when: Cond) => s.openers.findIndex((o) => same(o.when, when));
 /** A day band: an everyday line whose only condition is its days. */
 const isBand = (when: Cond | undefined): boolean => !!when && Object.keys(when).length === 1 && !!when.days;
+/**
+ * A newcomer's band: an everyday line whose only conditions are the days since they came (`came.<id>`): `flag`,
+ * `within` or `since`, each on that flag.
+ */
+const isCameBand = (when: Cond | undefined): boolean => {
+  if (!when || Object.keys(when).length === 0) return false;
+  const names = Object.entries(when).map(([k, v]) => (k === 'flag' ? v : k === 'within' || k === 'since' ? (v as { flag: string }).flag : null));
+  return names.every((n) => typeof n === 'string' && /^came\.[a-z]+$/.test(n));
+};
 /** An act line: an everyday line whose only condition is an act after the first, so Act 1 hears the bands as before. */
 const isActLine = (when: Cond | undefined): boolean => !!when && Object.keys(when).length === 1 && !!when.act && !when.act.includes(1);
 const BANDS: [number, number][] = [[1, 3], [4, 8], [9, Infinity]];
@@ -32,9 +41,9 @@ const BANDS: [number, number][] = [[1, 3], [4, 8], [9, Infinity]];
 const DUTY_LINE: readonly NpcId[] = ['bram', 'tamsin', 'juno', 'ewan', 'fen'];
 
 test('every person has their own lines', () => {
-  // All eighteen: every CAST id has its own script, scriptFor gives exactly that, and SCRIPTS holds nobody else.
+  // All nineteen: every CAST id has its own script, scriptFor gives exactly that, and SCRIPTS holds nobody else.
   const ids = CAST.map((d) => d.id);
-  expect(ids).toHaveLength(18);
+  expect(ids).toHaveLength(19);
   for (const id of ids) {
     expect(SCRIPTS[id], id).toBeDefined();
     expect(scriptFor(id), id).toBe(SCRIPTS[id]);
@@ -50,7 +59,7 @@ test('every script has no dead ends', () => {
   for (const [id, s] of scripts()) expect(checkScript(s), id).toEqual([]);
 });
 
-test('checkScript over all 18 scripts takes at most 3 s (median of 3 runs)', () => {
+test('checkScript over all 19 scripts takes at most 3 s (median of 3 runs)', () => {
   const runs = [0, 1, 2].map(() => {
     const t0 = performance.now();
     for (const [, s] of scripts()) checkScript(s);
@@ -66,24 +75,25 @@ test('checkScript over all 18 scripts takes at most 3 s (median of 3 runs)', () 
  * today's walk finds the very same faults on every script and every kind.
  */
 const SEEDED: Record<NpcId, SeededRow> = {
-  rook: { few: [39, 'ebb47661'], many: [39, '3d7a59b9'], end: [39, '345d2034'], none: [1, '858a3cb3'] },
+  rook: { few: [37, '9669c0bf'], many: [37, 'f8fe3e07'], end: [37, 'f91d26d8'], none: [1, '858a3cb3'] },
   mara: { few: [23, '44a1a8d1'], many: [23, '4033c771'], end: [23, '4feb5a10'], none: [1, '858a3cb3'] },
-  ivo: { few: [36, '77c318f4'], many: [36, '61c614bc'], end: [36, 'b5872168'], none: [1, '858a3cb3'] },
-  cass: { few: [34, 'd6ffdbb8'], many: [34, '16f26f18'], end: [34, 'ba27a862'], none: [1, '858a3cb3'] },
-  oren: { few: [35, 'fd64fc3d'], many: [35, '807e5d0d'], end: [35, '36128c8c'], none: [1, '858a3cb3'] },
-  pell: { few: [53, 'e3a8c028'], many: [53, '3ce853b4'], end: [53, '39ceb12b'], none: [1, '858a3cb3'] },
-  juno: { few: [28, '60de06a7'], many: [28, 'b3db0937'], end: [28, '17edd72b'], none: [1, '858a3cb3'] },
+  ivo: { few: [38, '93f20803'], many: [38, 'a45e9493'], end: [38, '486efa61'], none: [1, '858a3cb3'] },
+  cass: { few: [38, 'fe43e5b2'], many: [38, '565f48d2'], end: [38, '00c0a46c'], none: [1, '858a3cb3'] },
+  oren: { few: [36, '44d4cfce'], many: [36, 'd1ee3dde'], end: [36, '3b295b50'], none: [1, '858a3cb3'] },
+  pell: { few: [53, '7ba50e5c'], many: [53, '52734cd8'], end: [53, '9c666f7b'], none: [1, '858a3cb3'] },
+  juno: { few: [30, '1aac1742'], many: [30, 'd57fa432'], end: [30, '58569884'], none: [1, '858a3cb3'] },
   bram: { few: [19, '0ae97a70'], many: [19, 'fa917dd0'], end: [19, '4e2237af'], none: [1, '858a3cb3'] },
   tamsin: { few: [21, 'b84acedf'], many: [21, 'caa3a0d7'], end: [21, '6c9f99c8'], none: [1, '858a3cb3'] },
   ewan: { few: [24, 'c07a4988'], many: [24, '4d99698c'], end: [24, 'a5e04f48'], none: [1, '858a3cb3'] },
   fen: { few: [20, 'b8fa9c0b'], many: [20, 'dc952677'], end: [20, '56c2d6a5'], none: [1, '858a3cb3'] },
-  kit: { few: [25, 'c1484b4a'], many: [25, '99082c7e'], end: [25, '16c86ad5'], none: [1, '858a3cb3'] },
+  kit: { few: [27, '882949c4'], many: [27, 'dce97b84'], end: [27, '4cc06637'], none: [1, '858a3cb3'] },
   sol: { few: [9, '08a0440f'], many: [9, 'ac890673'], end: [9, 'e8e30a58'], none: [1, '858a3cb3'] },
   dace: { few: [27, '301474de'], many: [27, '8aab03e2'], end: [27, 'c9b57fdb'], none: [1, '858a3cb3'] },
   lio: { few: [19, '94d9b22c'], many: [19, 'e736dbac'], end: [19, '3170a183'], none: [1, '858a3cb3'] },
   wren: { few: [28, 'd8045497'], many: [28, '58e90cab'], end: [28, '6e3f0fef'], none: [1, '858a3cb3'] },
   tove: { few: [18, '37cf1872'], many: [18, '4ddd0e2e'], end: [18, 'd5a8ce84'], none: [1, '858a3cb3'] },
   arlo: { few: [18, '83290784'], many: [18, '252183dc'], end: [18, '90c322c2'], none: [1, '858a3cb3'] },
+  hollis: { few: [15, 'c5d30859'], many: [15, '59bf667d'], end: [15, 'a2746c92'], none: [1, '858a3cb3'] },
 };
 
 test('a cheaper walk checks no less: every seeded fault is found, at the combination it was found at before', () => {
@@ -183,14 +193,18 @@ test('each script has the common set', () => {
     for (const r of step1.replies) expect(r.effects, `${id}: ${r.text}`).toEqual(expect.arrayContaining([{ flag: story }, { trust: 'storyStep' }]));
     expect(s.storyTopics.map((t) => t.step).sort(), `${id}: storyTopics`).toEqual([2, 3, 4]);
     for (const t of s.storyTopics) expect(t.topic.length, `${id}: topic`).toBeGreaterThan(3);
-    // The day bands, last of the everyday lines (every extra stands ahead of them), each 90 characters at most.
-    const bands = s.everyday.filter((l) => isBand(l.when));
-    const firstBand = s.everyday.findIndex((l) => isBand(l.when));
-    expect(s.everyday.slice(firstBand).every((l) => isBand(l.when)), `${id}: extras ahead of the bands`).toBe(true);
+    // The day bands, last of the everyday lines (every extra stands ahead of them), each 90 characters at most. A
+    // newcomer's are by the days since they came (`came.<id>`), not the calendar.
+    const banded = def.arrivesOn ? isCameBand : isBand;
+    const bands = s.everyday.filter((l) => banded(l.when));
+    const firstBand = s.everyday.findIndex((l) => banded(l.when));
+    expect(s.everyday.slice(firstBand).every((l) => banded(l.when)), `${id}: extras ahead of the bands`).toBe(true);
     for (const l of bands) expect(l.text.length, `${id}: ${l.text}`).toBeLessThanOrEqual(90);
     if (def.arrivesOn) {
-      expect(bands, `${id}: bands`).toHaveLength(4);
-      expect(Math.min(...bands.map((l) => l.when!.days![0])), `${id}: bands start on arrival`).toBe(def.arrivesOn);
+      // Four lines, and the day they come leads with one of them (the one that needs no night here) on its own.
+      expect(new Set(bands.map((l) => l.text)).size, `${id}: bands`).toBe(4);
+      expect(bands[0].when, `${id}: the day they come`).toEqual({ flag: `came.${id}`, within: { flag: `came.${id}`, days: 0 } });
+      for (const l of bands) expect(isBand(l.when), `${id}: ${l.text}`).toBe(false);
     } else {
       expect(bands, `${id}: bands`).toHaveLength(6);
       for (const days of BANDS) expect(bands.filter((l) => same(l.when, { days })), `${id}: days ${days}`).toHaveLength(2);
@@ -215,8 +229,8 @@ const actStates = (): { act: 1 | 2 | 3 | 4; from: number; flags: Record<string, 
   return [
     { act: 1, from: 1, flags: EARLY_FLAGS, rescue: 'none' },
     { act: 2, from: pass + 1, flags: { ...EARLY_FLAGS, ...doneTo('test', pass), [F.test]: pass }, rescue: 'none' },
-    { act: 3, from: W.whisper, flags: { ...EARLY_FLAGS, ...doneTo('forecast', W.rescue), ...home }, rescue: 'home' },
-    { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('exit', W.council - 1), ...home }, rescue: 'home' },
+    { act: 3, from: W.whisper, flags: { ...EARLY_FLAGS, ...doneTo('rescue', W.rescue), ...home }, rescue: 'home' },
+    { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('box', W.council - 1), ...home }, rescue: 'home' },
   ];
 };
 
@@ -251,9 +265,9 @@ test("a new game's first talk with anyone is their intro, in whatever act it com
       }
     }
   }
-  // The arrivals come in the later acts: Tove in the first two, Arlo in any of the first three.
+  // The arrivals come in the later acts: Tove in the first (day 2, the beta's roster), Arlo in any of the first three.
   const acts = (id: NpcId) => actStates().filter((st) => npcDef(id).arrivesOn! >= st.from).map((st) => st.act);
-  expect(acts('tove')).toEqual([1, 2]);
+  expect(acts('tove')).toEqual([1]);
   expect(acts('arlo')).toEqual([1, 2, 3]);
 });
 
@@ -277,18 +291,19 @@ test("from the fourth day, nobody greets a first meeting as the newcomer's: thei
     for (const day of [1, LATE_MEETING_DAY - 1]) expect(openTalk(s, ctx(id, { day }))).toMatchObject({ view: { node: intro } });
     for (const day of [LATE_MEETING_DAY, 20, 40]) expect(openTalk(s, ctx(id, { day }))).toMatchObject({ view: { node: lateNode } });
   }
-  expect(late.sort()).toEqual(['bram', 'cass', 'fen', 'ivo', 'oren', 'pell', 'tamsin', 'wren']);
+  expect(late.sort()).toEqual(['bram', 'cass', 'fen', 'hollis', 'ivo', 'oren', 'pell', 'tamsin', 'wren']);
 });
 
 type Want = { flag: string } | { signal: StorySignal };
-const W = CONFIG.STORY.windows;
+/** The days these tests play the rescue, the whisper and the council on. */
+const W = { rescue: 15, whisper: 20, council: 40 } as const;
 /** The missions done up to and including `id`, each on `day`. */
 const doneTo = (id: MissionId, day: number): Record<string, number> =>
   Object.fromEntries(MISSION_IDS.slice(0, MISSION_IDS.indexOf(id) + 1).map((m) => [mission(m), day]));
 /** Everyone met on day 1, and Rook's rules and walk round given: what a game past its first day has. */
 const MET: Record<string, number> = { ...Object.fromEntries(CAST.map((d) => [`met.${d.id}`, 1])), [F.rules]: 1, [F.tour]: 1 };
 /** Act 3's first day, with Ivo brought home. */
-const ACT3: Record<string, number> = { ...MET, ...doneTo('forecast', 16), name: 6, [F.help]: 15, [F.helped]: 16, [F.home]: 16 };
+const ACT3: Record<string, number> = { ...MET, ...doneTo('rescue', 16), name: 6, [F.help]: 15, [F.helped]: 16, [F.home]: 16 };
 /** Then the whisperers' talk under way: Kit's tip, Sol's story to its third step, four fragments heard. */
 const LISTENING: Record<string, number> = {
   ...ACT3, [F.tip]: 20, 'story.sol.2': 17, 'story.sol.3': 18, ...Object.fromEntries([1, 2, 3, 4].map((n) => [heard(n), 20 + n])),
@@ -314,12 +329,11 @@ const WAITS: { why: string; npc: NpcId; wants: Want[]; act: 1 | 2 | 3 | 4; day: 
   { why: "the pages: Wren's", npc: 'wren', wants: [{ flag: F.pageWren }, { flag: F.confrontWren }], act: 3, day: 26, flags: { ...LISTENING, [F.told]: 25 }, rescue: 'home' },
   { why: 'the fire: what Ewan needs', npc: 'ewan', wants: [{ flag: F.fire }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27) }, rescue: 'home' },
   {
-    why: 'the fire: the trap built', npc: 'ewan', wants: [{ signal: 'buildTrap' }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27), [F.fire]: 28 },
+    why: 'the fire: the trap built', npc: 'ewan', wants: [{ signal: 'makeBrand' }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27), [F.fire]: 28 },
     rescue: 'home', stores: { resin: CONFIG.FIRE.resin, logs: CONFIG.FIRE.logs },
   },
-  { why: 'the council: called', npc: 'rook', wants: [{ flag: F.council }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39) }, rescue: 'home' },
-  { why: 'the council: tonight', npc: 'rook', wants: [{ flag: F.tonight }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
-  { why: 'the council: tomorrow', npc: 'rook', wants: [{ flag: F.tomorrow }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
+  { why: 'the council: called', npc: 'rook', wants: [{ flag: F.council }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('box', 39) }, rescue: 'home' },
+  { why: 'the council: tomorrow', npc: 'rook', wants: [{ flag: F.tomorrow }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('box', 39), [F.council]: W.council }, rescue: 'home' },
 ];
 
 /**
@@ -354,7 +368,7 @@ test('every talk set a beat waits on can be reached while it waits: in its act, 
     const flags = w.flags;
     const act = actFor(flags, w.day, Object.hasOwn(flags, mission('test')));
     expect(act, `${w.why}: the act`).toBe(w.act);
-    expect(presentAt(npcDef(w.npc), { day: w.day, phase: 'day', t: 200 }), `${w.why}: ${w.npc} there`).toBe(true);
+    expect(absentAt({ ...newPeople(), story: { act, flags } }, w.npc, w.day, 200), `${w.why}: ${w.npc} there`).toBe(false);
     const stores = { ...newPeople().stores, ...w.stores };
     for (const trust of [0, 30, 60, 90]) {
       const ok = (w.phases ?? ['day', 'dusk']).some((phase) =>
@@ -490,40 +504,48 @@ test('the whisperers are curt when caught', () => {
   }
 });
 
-/**
- * Each arrival's line for the day they come up (ruling P2-R34): in turn by day it is the one their arrival day lands
- * on, and it assumes no night spent here yet.
- */
+/** Each newcomer's line for the day they come (ruling P2-R34): it assumes no night spent here yet. */
 const FIRST_DAY: Readonly<Record<string, string>> = {
   tove: "Tamsin has me on the pots. She never stops talking. I can't keep anyone's name straight.",
   arlo: "What day is it? Don't tell me. I had it a moment ago. It's in one of my pockets.",
 };
 
-test('the arrivals speak only from their day', () => {
+test('the newcomers speak only once they have come', () => {
   const arrivals = CAST.filter((d) => d.arrivesOn !== undefined);
-  expect(arrivals.map((d) => [d.id, d.arrivesOn])).toEqual([['tove', 18], ['arlo', 34]]);
-  for (const { id, arrivesOn } of arrivals) {
+  expect(arrivals.map((d) => d.id)).toEqual(['tove', 'arlo']);
+  for (const { id } of arrivals) {
     const s = SCRIPTS[id]!;
     expect(s, id).toBeDefined();
-    const day = arrivesOn!;
-    // Every everyday line is dated from the day they come up or later.
-    for (const l of s.everyday) expect(l.when?.days?.[0] ?? 0, `${id}: ${l.text}`).toBeGreaterThanOrEqual(day);
-    const everyday = new Set(s.everyday.map((l) => l.text));
-    const flags = { [`met.${id}`]: 1 };
-    for (const trust of [20, 30, 60, 90]) {
-      for (let d = 1; d < day; d++) {
-        const t = openTalk(s, ctx(id, { day: d, trust, flags }));
-        expect(t?.kind === 'talk' && t.view.lines.filter((l) => everyday.has(l)), `${id}: day ${d}`).toEqual([]);
-      }
-      expect(everyday.has(leadOn(s, { day, trust, flags: { [`met.${id}`]: day } }) ?? ''), `${id}: day ${day}`).toBe(true);
+    const came = `came.${id}`;
+    // Every everyday line waits on their coming, never on the calendar.
+    for (const l of s.everyday) {
+      expect(l.when?.days, `${id}: ${l.text}`).toBeUndefined();
+      expect(l.when?.flag === came || l.when?.since?.flag === came, `${id}: ${l.text}`).toBe(true);
     }
-    // On the day they come up, the lead-in is their first-day line.
-    for (const trust of [20, 30]) expect(leadOn(s, { day, trust, flags: { [`met.${id}`]: day } }), `${id}: day ${day}`).toBe(FIRST_DAY[id]);
-    // Their story waits two days after you meet them: never on the day they come up, nor the next.
+    const everyday = new Set(s.everyday.map((l) => l.text));
+    // Not come: no everyday line on any day, at any trust, whatever the story has done.
+    for (const trust of [20, 30, 60, 90]) {
+      for (let d = 1; d <= 60; d++) {
+        for (const rescue of ['none', 'home', 'lost', 'left'] as const) {
+          const flags = { [`met.${id}`]: 1, ...(rescue === 'none' ? {} : { [mission('rescue')]: Math.max(1, d - 1) }) };
+          const t = openTalk(s, ctx(id, { day: d, trust, rescue, act: d > 20 ? 3 : 2, flags }));
+          expect(t?.kind === 'talk' && t.view.lines.filter((l) => everyday.has(l)), `${id}: day ${d}, ${rescue}`).toEqual([]);
+        }
+      }
+    }
+    // Come on day 12 (or any day, odd or even): the lead-in that day is their first-day line, then the bands go on.
+    const day = 12;
+    for (const d of [day, day + 1]) {
+      for (const trust of [20, 30]) {
+        expect(leadOn(s, { day: d, trust, flags: { [`met.${id}`]: d, [came]: d } }), `${id}: came on day ${d}`).toBe(FIRST_DAY[id]);
+      }
+    }
+    expect(everyday.has(leadOn(s, { day: day + 3, trust: 30, flags: { [`met.${id}`]: day, [came]: day } }) ?? ''), `${id}: later`).toBe(true);
+    // Their story waits two days after you meet them: never on the day they come, nor the next.
     const met = `met.${id}`;
     const storyWhen: Cond = { notFlag: `story.${id}.1`, since: { flag: met, days: 2 } };
     for (const [d, shown] of [[day, false], [day + 1, false], [day + 2, true], [day + 9, true]] as const) {
-      const t = openTalk(s, ctx(id, { day: d, trust: 30, flags: { [met]: day } }));
+      const t = openTalk(s, ctx(id, { day: d, trust: 30, flags: { [met]: day, [came]: day } }));
       if (t?.kind !== 'talk') throw new Error(`${id}: day ${d}: no talk`);
       const at = s.nodes[t.view.node].replies.findIndex((r) => same(r.when, storyWhen));
       expect(at, `${id}: story reply on ${t.view.node}`).toBeGreaterThanOrEqual(0);
@@ -637,7 +659,13 @@ test('Ruling P2-R33: no keepsake to hand over, and nothing brought up in the cag
 
 describe('Rook', () => {
   const rook = SCRIPTS.rook!;
-  const RULES = ['Be friendly to each other.', 'Everyone has a duty. Be part of the team and work.', 'Never go out into the maze.'];
+  /** The dusk count (spec 5.3), exactly, in order. */
+  const COUNT = [
+    "I'll answer what I can. First, the one thing we ask of everyone here.",
+    'At dusk, when the bell goes, come to the fire. We count heads, every one of us, every night.',
+    "If a name is missing, we say it aloud, once. Then we keep a place for them.",
+    "That's all. If there's light left, I'll walk you round the place: cookhouse, fields, the healer, the Chart House, the fire.",
+  ];
 
   test('Rook\'s lines keep clear of the films\' framing (ruling P2-R14)', () => {
     const all = [
@@ -653,22 +681,29 @@ describe('Rook', () => {
     expect(rook.everyday[0].text).toMatch(/dies/);
   });
 
-  test('Rook states the three rules', () => {
+  test('Rook tells of the dusk count', () => {
     const at = opener(rook, { notFlag: 'rook.rules' });
     expect(at).toBeGreaterThan(opener(rook, { notFlag: 'met.rook' })); // an extra: after the intro
-    const rules = rook.nodes[rook.openers[at].node];
-    const where = RULES.map((r) => rules.lines.indexOf(r));
-    expect(where.every((i) => i >= 0)).toBe(true);
-    expect(where).toEqual([...where].sort((a, b) => a - b)); // in order
-    expect(rules.replies.length).toBeGreaterThanOrEqual(2);
-    for (const r of rules.replies) expect(r.effects).toContainEqual({ flag: 'rook.rules' });
-    // Meeting him leads straight on to them.
+    const count = rook.nodes[rook.openers[at].node];
+    expect(count.lines).toEqual(COUNT);
+    expect(count.replies.map((r) => r.text)).toEqual(["I'll be there.", 'Why count?', 'Who started it?', 'Yes. Show me round.']);
+    for (const r of count.replies) expect(r.effects).toContainEqual({ flag: 'rook.rules' });
+    expect(count.replies.find((r) => r.text === 'Yes. Show me round.')!.effects).toContainEqual({ flag: 'rook.tour' });
+    // Meeting him leads straight on to it.
     const intro = rook.nodes[rook.openers[opener(rook, { notFlag: 'met.rook' })].node];
     for (const r of intro.replies) expect(r.next).toBe(rook.openers[at].node);
-    // The day after the first rules, a talk opens on his trust's node, not the rules again.
+    // The day after, a talk opens on his trust's node, not the count again.
     const next = openTalk(rook, ctx('rook', { day: 2, flags: { 'met.rook': 1, 'rook.rules': 1 } }));
     expect(next?.kind).toBe('talk');
-    expect(next?.kind === 'talk' && next.view.lines.some((l) => RULES.includes(l))).toBe(false);
+    expect(next?.kind === 'talk' && next.view.lines.some((l) => COUNT.includes(l))).toBe(false);
+  });
+
+  test('no line of Rook\'s speaks of rules', () => {
+    const all = [
+      ...Object.values(rook.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]),
+      ...rook.everyday.map((l) => l.text), ...rook.storyTopics.map((t) => t.topic),
+    ];
+    for (const text of all) expect(text, text).not.toMatch(/\brules?\b/i);
   });
 
   test('Rook\'s word on the maze comes after the rules, never on day 1, and leaves every day band its turn', () => {
@@ -750,8 +785,10 @@ describe('the eight of the duties and the watch', () => {
     expect(tamsinLead(17, true)).toBe(group(tamsin, { dutyToday: true })[0]); // the duty line, at level 0
     // Nothing in her gossip goes stale if Ivo dies (a group cannot be gated line by line): he is not named in it.
     for (const l of gossip) expect(l, l).not.toMatch(/\bIvo\b/);
-    // Who eats with whom: three always eat apart, and she never says why.
-    expect(gossip.some((l) => /Dace/.test(l) && /Lio/.test(l) && /Wren/.test(l))).toBe(true);
+    // Who eats with whom: Dace and Lio always eat apart, and she never says why. Wren is cut in the beta (beta §7.6), so
+    // she is a gap at the table, never a name.
+    expect(gossip.some((l) => /Dace/.test(l) && /Lio/.test(l))).toBe(true);
+    for (const l of gossip) expect(l, l).not.toMatch(/\bWren\b/);
     for (const l of gossip) expect(l, l).not.toMatch(/\bbecause\b/i);
 
     // Juno helps those who help her first: until a duty with her she asks for it, and after one she is warmer.
@@ -865,11 +902,13 @@ describe('the eight of the duties and the watch', () => {
 
   test('Kit tells who cut it close at dusk, and nobody uses the films\' places', () => {
     const kit = SCRIPTS.kit!;
-    // With Ivo alive she tells of him; once flagged dead, the dusk talk is the one that names nobody (the carry for Phase 3).
+    // Before the rescue she tells of someone early at the east gate, whom she cannot name (beta §7.6); once Ivo is hurt
+    // (spec 7.1), past his days at Juno's, the dusk talk is the evening one. Neither names him.
     const dusk = (more: Record<string, number> = {}) => view(kit, { phase: 'dusk', flags: met('kit', 1, { ...more }) }).lines;
-    expect(dusk().join(' ')).toMatch(/\bIvo\b/);
-    expect(dusk({ 'dead.ivo': 1 })).toEqual(kit.nodes[kit.openers[at(kit, { phase: ['dusk'] })].node].lines);
-    expect(dusk({ 'dead.ivo': 1 }).join(' ')).not.toMatch(/\bIvo\b/);
+    expect(dusk().join(' ')).toMatch(/east gate/);
+    expect(dusk().join(' ')).not.toMatch(/\bIvo\b/);
+    expect(dusk({ 'ivo.hurt': 1 })).toEqual(kit.nodes[kit.openers[at(kit, { phase: ['dusk'] })].node].lines);
+    expect(dusk({ 'ivo.hurt': 1 }).join(' ')).not.toMatch(/\bIvo\b/);
     for (const id of EIGHT) {
       const s = SCRIPTS[id]!;
       for (const l of [...said(s), ...Object.values(s.nodes).flatMap((n) => n.replies.map((r) => r.text))]) {

@@ -32,7 +32,7 @@ export interface Way {
 }
 
 /**
- * The days the ways are read from, in each of SEEDS' worlds: the first six (Bram's two trades, a day someone is hurt,
+ * The days the ways are read from, in each of SEEDS' worlds: the first six (odd and even days, a day someone is hurt,
  * a day the cage brings supplies, the whisperers' meeting places as each world draws them) and two after both arrivals
  * have come up.
  */

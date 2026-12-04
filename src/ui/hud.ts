@@ -3,9 +3,13 @@ import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import type { HideMeter } from '../core/hiding';
 import type { Guide } from '../game/guide';
 import type { StoryHud } from '../story/beat';
+import type { HudClockView } from '../story/hudClock';
 import { countdownText } from './clockText';
+import { GLOW_LINE } from './glowMarks';
 import { GuideCard } from './guideCard';
+import { HudClockBar } from './hudClockBar';
 import type { TaskPanelState } from './taskHud';
+import { scrub } from './scrub';
 
 /** A short toast fades this long after it appears. */
 export const TOAST_MS = 2500;
@@ -28,6 +32,8 @@ export interface HudState {
   phaseProgress: number;
   /** Pages held. */
   pages: number;
+  /** Of how many: the build's six (CONFIG.PAGES) when absent; seven once the terminal has printed page 7 (beta 15b). */
+  pagesOf?: number;
   prompt: string | null;
   /** A toast to start this frame, or null. */
   toast: string | null;
@@ -37,7 +43,7 @@ export interface HudState {
   crouched: boolean;
   /** A fed day (a meal yesterday): the sprint lasts longer, and the stamina bar is ringed in gold. */
   fed: boolean;
-  /** Today's duty under the day (`Duty: Farming with Bram`, then `Duty done`), or null for none. */
+  /** Today's duty under the day (`Duty: Farming with Sol`, then `Duty done`), or null for none. */
   duty: string | null;
   /** The story's lines: its meter, and the items beside the stamina (its objective is the Today card's). Null for none. */
   story: StoryHud | null;
@@ -49,7 +55,63 @@ export interface HudState {
   task?: TaskPanelState | null;
   /** True while the story holds the night (the final run): the clock's countdown line hides. Absent means false. */
   clockHeld?: boolean;
+  /**
+   * The dev's clock (beta §17.2, story/hudClock): when given, the chip reads `DAY 3 · 19:42` over `next build 21:00 ·
+   * 1:12` with the build bar under them. Absent or null: the day and the phase countdown, no bar.
+   */
+  clock?: HudClockView | null;
+  /**
+   * The pinned mission's line under the Today card: `★★★ Late from the maze`, and where it is, `↗ Ivo's cache · 40 m`,
+   * or null. Absent or null hides it (GameUi gives none while the card already speaks for that mission).
+   */
+  pin?: { text: string; where: string | null } | null;
+  /** The roots are glowing (spec 7.2): `GLOW_LINE` shows under the pin. Absent means false. */
+  glow?: boolean;
 }
+
+/**
+ * The pin's line in the parts the chip lays out. On a narrow stack a full-size screen cuts `rest`, then `place`
+ * (02-hud.css); a short screen leaves `place` out whole, with `sep`, and only then cuts `rest` (10-compact.css). The
+ * others are never cut. Read one after another they are the line as it was written.
+ */
+export interface PinParts {
+  /** How many stars the line starts with: 3 for `★★★ Late from the maze`, 0 for a line with none. */
+  stars: number;
+  /** The title's first word, and the rest of the title with the space before it ('' for a title of one word). */
+  first: string;
+  rest: string;
+  /** The dot and the direction marker, ` · ↗ `; ` · ` alone when the place is here; '' with no place. */
+  mark: string;
+  /** The place's name: `The truck, by the workshop`. */
+  place: string;
+  /** The dot between the place's name and how far, ` · `: the name's own, so the line reads without both ('' with no distance). */
+  sep: string;
+  /** How far: `120 m`, or `here`. */
+  far: string;
+}
+
+/** A where line's direction marker and the space after it (game/guide ARROWS). */
+const WHERE_ARROW = /^[↑↗→↘↓↙←↖] /;
+
+/**
+ * Splits the pin's line (story/missionBoard pinLine: `★★★ Late from the maze`) and its where line (game/guide whereText:
+ * `↗ Ivo's cache · 40 m`, or `Ivo's cache · here`, or null). How far is what follows the where line's last dot, so a
+ * place with a dot of its own (`Zone C · the collapsed arch`) stays whole.
+ */
+export function pinParts(text: string, where: string | null): PinParts {
+  const stars = /^★*/.exec(text)![0].length;
+  const title = stars > 0 ? text.slice(stars).replace(/^ /, '') : text;
+  const space = title.indexOf(' ');
+  const first = space < 0 ? title : title.slice(0, space), rest = space < 0 ? '' : title.slice(space);
+  if (where === null) return { stars, first, rest, mark: '', place: '', sep: '', far: '' };
+  const arrow = WHERE_ARROW.exec(where)?.[0] ?? '';
+  const dot = where.lastIndexOf(' · ');
+  const end = dot < arrow.length ? where.length : dot, sep = where.slice(end, end + 3);
+  return { stars, first, rest, mark: ` · ${arrow}`, place: where.slice(arrow.length, end), sep, far: where.slice(end + sep.length) };
+}
+
+/** The pin's parts, in the order they are read: each a `hud-pin-<name>` box. */
+const PIN_BOXES = ['stars', 'first', 'rest', 'mark', 'place', 'sep', 'far'] as const;
 
 /**
  * A prompt as the HUD draws it: the key as a keycap, then the verb. A desktop prompt comes as `'E  Take the page'`
@@ -121,7 +183,9 @@ function ringPoint(f: number): string {
  * The in-game HUD, in corner stacks (spec §5.3): each is a flex column, so a part that hides closes its stack up and
  * nothing is placed by adding up the sizes of the parts above it.
  * - Top left (`.hud-stack-tl`): the clock chip (sun dial, the day, and the countdown to the next change), the Today card
- *   (ui/guideCard: what to do now, how and where), today's duty, and then the task panel (TaskHud mounts itself there).
+ *   (ui/guideCard: what to do now, how and where), the pinned mission's one line, the glow's line while the roots glow,
+ *   today's duty, and then the task panel
+ *   (TaskHud mounts itself there).
  * - Top centre: the compass strip, on its own.
  * - Top right (`.hud-stack-tr`): pages held, then the mini map (MiniMap mounts itself there).
  * - The prompt group (`.hud-prompt-group`), 22% up the screen: the story's meter above the interaction prompt, whose
@@ -136,6 +200,7 @@ export class Hud {
   private readonly strip: HTMLElement;
   private readonly dayText: HTMLElement;
   private readonly countdownEl: HTMLElement;
+  private readonly clockBar: HudClockBar;
   private readonly hand: SVGGElement;
   private readonly orb: SVGCircleElement;
   private readonly pagesText: HTMLElement;
@@ -146,6 +211,10 @@ export class Hud {
   private readonly hideFill: HTMLElement;
   private readonly crouchEl: HTMLElement;
   private readonly dutyEl: HTMLElement;
+  private readonly pinEl: HTMLElement;
+  /** The pin's boxes, as PIN_BOXES orders them. */
+  private readonly pinBoxes: HTMLElement[];
+  private readonly glowEl: HTMLElement;
   private readonly card: GuideCard;
   private readonly storyMeter: HTMLElement;
   private readonly storyMeterLabel: HTMLElement;
@@ -158,8 +227,8 @@ export class Hud {
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
   private shown = {
-    strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
-    prompt: null as string | null, countdown: null as string | null, warn: false,
+    strip: '', head: '', hand: '', moon: false, pages: '', stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
+    pin: null as string | null, glow: false, prompt: null as string | null, countdown: null as string | null, warn: false,
     meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
 
@@ -218,12 +287,27 @@ export class Hud {
     this.dayText = clockText.appendChild(div(doc, 'hud-day-text'));
     this.countdownEl = clockText.appendChild(div(doc, 'hud-countdown'));
     this.countdownEl.hidden = true;
+    this.clockBar = new HudClockBar(doc);
+    clockText.append(this.clockBar.root);
     day.append(svg, clockText);
 
     this.card = new GuideCard(doc);
+    // The pin's line in its parts (pinParts), so that a narrow stack cuts only what its screen's rules let it. The
+    // place's name and its dot share a box (`named`), and that box shares one with how far (`tail`): a short screen
+    // leaves the name out whole and closes how far up to the marker; on a full-size screen the two are no boxes at all.
+    this.pinEl = div(doc, 'hud-pin hud-chip');
+    this.pinBoxes = PIN_BOXES.map((name) => div(doc, `hud-pin-${name}`));
+    const [stars, first, rest, mark, place, sep, far] = this.pinBoxes;
+    const named = div(doc, 'hud-pin-named'), tail = div(doc, 'hud-pin-tail');
+    named.append(place, sep);
+    tail.append(named, far);
+    this.pinEl.append(stars, first, rest, mark, tail);
+    this.pinEl.hidden = true;
+    this.glowEl = div(doc, 'hud-glow hud-chip', GLOW_LINE);
+    this.glowEl.hidden = true;
     this.dutyEl = div(doc, 'hud-duty hud-chip');
     this.dutyEl.hidden = true;
-    topLeft.append(day, this.card.root, this.dutyEl);
+    topLeft.append(day, this.card.root, this.pinEl, this.glowEl, this.dutyEl);
 
     this.pagesText = div(doc, 'hud-pages hud-chip');
     topRight.append(this.pagesText);
@@ -261,7 +345,9 @@ export class Hud {
     const strip = (STRIP_W / 2 - (headingDeg(s.yaw) + STRIP_SPAN / 2) * PX_PER_DEG).toFixed(1);
     if (strip !== shown.strip) this.strip.style.transform = `translateX(${(shown.strip = strip)}px)`;
 
-    if (s.day !== shown.day) this.dayText.textContent = dayLabel((shown.day = s.day));
+    const clock = s.clock ?? null;
+    const head = clock?.head ?? dayLabel(s.day);
+    if (head !== shown.head) this.dayText.textContent = shown.head = head;
     const hand = (cycleFraction(s.phase, Math.min(1, Math.max(0, s.phaseProgress))) - NOON) * 360;
     const handText = hand.toFixed(1);
     if (handText !== shown.hand) this.hand.setAttribute('transform', `rotate(${(shown.hand = handText)} ${DIAL / 2} ${DIAL / 2})`);
@@ -269,7 +355,7 @@ export class Hud {
     if (moon !== shown.moon) this.orb.classList.toggle('moon', (shown.moon = moon));
 
     // The countdown changes its words at most once a second, and only then is it written.
-    const count = countdownText(s.phase, s.phaseProgress, s.clockHeld);
+    const count = clock ? (clock.line === null ? null : { text: clock.line, warn: clock.warn }) : countdownText(s.phase, s.phaseProgress, s.clockHeld);
     const countText = count?.text ?? null;
     if (countText !== shown.countdown) {
       this.countdownEl.hidden = countText === null;
@@ -277,8 +363,10 @@ export class Hud {
     }
     const warn = count?.warn ?? false;
     if (warn !== shown.warn) this.countdownEl.classList.toggle('warn', (shown.warn = warn));
+    this.clockBar.update(clock);
 
-    if (s.pages !== shown.pages) this.pagesText.textContent = `Pages ${(shown.pages = s.pages)} / ${CONFIG.PAGES}`;
+    const pages = `Pages ${s.pages} / ${s.pagesOf ?? CONFIG.PAGES}`;
+    if (pages !== shown.pages) this.pagesText.textContent = shown.pages = pages;
 
     const stamina = s.stamina >= 1 ? 'full' : s.stamina.toFixed(3);
     if (stamina !== shown.stamina) {
@@ -311,6 +399,22 @@ export class Hud {
     }
 
     this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null);
+
+    const pin = s.pin ? (s.pin.where === null ? s.pin.text : `${s.pin.text} · ${s.pin.where}`) : null;
+    if (pin !== shown.pin) {
+      shown.pin = pin;
+      this.pinEl.hidden = !s.pin;
+      if (s.pin) {
+        const p = pinParts(s.pin.text, s.pin.where);
+        // The row of stars is the line's own text; a short screen shows the number in its place (10-compact.css).
+        const texts = [p.stars > 0 ? `${'★'.repeat(p.stars)} ` : '', p.first, p.rest, p.mark, p.place, p.sep, p.far];
+        this.pinBoxes.forEach((box, i) => (box.textContent = texts[i]));
+        this.pinEl.setAttribute('data-count', p.stars > 0 ? `${p.stars}★ ` : '');
+      }
+    }
+
+    const glow = s.glow === true;
+    if (glow !== shown.glow) this.glowEl.hidden = !(shown.glow = glow);
 
     const story = s.story;
     const items = story?.items ?? null;
@@ -345,7 +449,7 @@ export class Hud {
   }
 
   private showToast(text: string): void {
-    this.toastEl.textContent = text;
+    this.toastEl.textContent = scrub(text); // beta stage 10: a deleted name is blank squares
     this.toastEl.classList.add('show');
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), toastMs(text));

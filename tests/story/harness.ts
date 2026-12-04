@@ -8,7 +8,8 @@ import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 import { canSleep } from '../../src/game/interact';
-import { continueTime, dawnCrossed, dawnSave, finalSave, startSave } from '../../src/game/runFlow';
+import { continueTime, dawnCrossed, dawnSave, startSave } from '../../src/game/runFlow';
+import { setBroken } from '../../src/people/breakables';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import { historyOf } from '../../src/people/history';
 import { absentAt, isAlive } from '../../src/people/lives';
@@ -20,12 +21,22 @@ import { testOpen } from '../../src/people/runnerTest';
 import { PeopleSim } from '../../src/people/sim';
 import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type Stores } from '../../src/people/state';
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
-import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
+import type { HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
+import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
+import type { EndingsBook } from '../../src/story/book';
+import { ROUTE, TOP, lookAt } from '../../src/story/climbRoute';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
 import { copyStory, newStory, type StorySave } from '../../src/story/state';
 import { offerTest } from '../../src/story/testHooks';
+
+/**
+ * The story's beats as a run has them, with the old opening (Found, Rook's talk, the tour) ahead of them. Beta stage 01
+ * took the old opening out of makeBeats; the kept systems (the rescue, the whisper, the newcomers, the runner test) are
+ * still reached through it here, so their tests go on driving them as they did.
+ */
+const harnessBeats = () => [...makeOpeningBeats(), ...makeBeats()];
 
 // The story rig (Phase 4, Task 33): the real beats, scripts and runner life driven through whole playthroughs with no
 // game. It holds the run's people, runner block and story, a clock, the people's sim and the player, and stands in for
@@ -81,9 +92,13 @@ export class StoryRig {
   story!: StorySave;
   run!: RunState;
   /** The player: where they stand and how. Their cell and whether they are in the base follow from x and z. */
-  readonly player = { x: 0, z: 0, yaw: 0, crouched: false, sprinting: false, hidden: false };
+  readonly player = { x: 0, z: 0, yaw: 0, pitch: 0, crouched: false, sprinting: false, hidden: false };
+  /** Where the story's rules held the player at the last frame (its `perch` rule: Kit's route up the wall), as Game holds them there. */
+  private perch: { x: number; z: number } | null = null;
   husks: HuskView[] = [];
-  /** The save a death reloads: the latest dawn's, or the final run's from its start. */
+  /** The browser's endings book the beats read (StoryCtx.book) and GameHooks.book hands the missions whose needs name an ending: empty unless a test fills it. */
+  book: EndingsBook = {};
+  /** The save a death reloads: the latest dawn's (stage 6 writes no dusk save). */
   latest!: SaveData;
   /** The scenes cued and the missions done, in order, over the rig's whole life (a reload drops the missions it undoes). */
   readonly scenes: SceneId[] = [];
@@ -93,33 +108,39 @@ export class StoryRig {
   readonly saves = new Map<number, SaveData>();
   /** The last talk a beat asked to open, until it is had. */
   asked: NpcId | null = null;
-  /** The roll call the story ended on, once it has. */
-  ending: Ending | null = null;
+  /** The talks a beat asked for that could not open (the game's talkTo refuses: they lay hurt, were away or off stage), in order. */
+  readonly refused: NpcId[] = [];
   /** The days Pell's forecast was granted on, as RunnerSystem would grant it. */
   readonly pellGrants: number[] = [];
 
   private readonly kv = memoryKv();
   private clock!: GameClock;
   private sim!: PeopleSim;
-  private beats = makeBeats();
+  private beats = harnessBeats();
   private stageCalls: readonly StageCall[] = [];
   private poses: NpcPose[] = [];
   /** Inputs for the next frame: the answers to the last frame's cues, and what talks sent. */
   private pending: StoryInput[] = [];
   /** Scenes waiting to play, in order, as SceneQueue holds them (a duplicate is dropped while it waits). */
   private queue: SceneId[] = [];
-  private naming: string | null = null;
   private skipNext = false;
   private stepDay = 0;
   private gatesHeld = false;
   /** Whether the story let the player sleep at the last frame (its `sleep` rule): a jump to a dawn needs it. */
   private sleepOk = true;
   private huskId = 1;
+  /** While true a frame's seconds pass for the beats alone and the clock stands (resolveStand). */
+  private clockHeld = false;
 
-  /** A New Game on `seed`, or a run taken up from `from` as it stands. */
+  /**
+   * A New Game on `seed`, or a run taken up from `from` as it stands. The old line's New Game: its pockets empty (the beta's
+   * start save holds pages 1 and 2; in the old line the whisperers hand them over).
+   */
   constructor(readonly seed: number, from?: SaveData) {
     this.world = worldFor(seed);
-    this.load(from ? structuredClone(from) : startSave(seed));
+    const start = startSave(seed);
+    start.pages.fill(false);
+    this.load(from ? structuredClone(from) : start);
   }
 
   /** A Continue from `save`, as the title menu's: stored in a slot and read back through the real save code. */
@@ -184,8 +205,16 @@ export class StoryRig {
   /** One frame: the clock runs `dt` s (none for 0), then the beats step with these inputs and the answers to the last frame's cues. */
   step(inputs: readonly StoryInput[] = [], dt = 1): BeatsOut {
     const from = this.tp;
-    this.clock.advance(dt);
+    if (!this.clockHeld) this.clock.advance(dt);
     return this.frame(inputs, dt, dawnCrossed(from, this.tp));
+  }
+
+  /**
+   * One frame of `dt` s with the clock standing still, as the game holds a held night at its mark (runFlow holdClock):
+   * the beats step with these inputs, and the clock does not run.
+   */
+  held(dt = 1, inputs: readonly StoryInput[] = []): BeatsOut {
+    return this.frame(inputs, dt, null);
   }
 
   /**
@@ -223,7 +252,7 @@ export class StoryRig {
   /** Frames of no time until no scene waits and no name is asked for. */
   settle(): this {
     for (let i = 0; i < SETTLE_MAX; i++) {
-      if (this.queue.length === 0 && this.naming === null && this.pending.length === 0) return this;
+      if (this.queue.length === 0 && this.pending.length === 0) return this;
       this.step([], 0);
     }
     throw new Error(`the story never settled: ${this.queue.join(', ')}`);
@@ -250,10 +279,33 @@ export class StoryRig {
     return this.step([{ kind: 'use', use: kind }], 0);
   }
 
+  /**
+   * Kit's route (ending 14) as a player climbs it from the Use at its foot: the look put on the next mark, a Use once
+   * the reach before it has run out, and a rest on each ledge gained, up to mark `to` (the rim by default, which is the
+   * ending). Frames of a tenth of a second.
+   */
+  climbRoute(to: number = TOP): BeatsOut {
+    let out = this.use('climbWall');
+    for (let at = 0; at < to; at++) {
+      Object.assign(this.player, lookAt(at, at + 1));
+      for (let i = 0; i < 40 && !out.uses.some((u) => u.use === 'wallReach'); i++) out = this.step([], 0.1);
+      if (ROUTE.ledges.includes(at)) out = this.step([], ROUTE.rest);
+      out = this.use('wallReach');
+    }
+    for (let i = 0; i < 12; i++) out = this.step([], 0.1); // the last reach runs out
+    return out;
+  }
+
   /** The exit's panel takes the code: the pages must all be found and the final run must have armed the exit. */
   openExit(): BeatsOut {
     if (!this.run.pages.every(Boolean) || !this.step([], 0).rules.exitLive) throw new Error('the exit is not live');
     return this.step([{ kind: 'panel', result: 'win' }], 0);
+  }
+
+  /** A shot at the exit's stand: the look from the player's eye at (x, z), `y` m up (a Husk's chest by default). */
+  fire(x: number, z: number, y = 1.2): BeatsOut {
+    const dx = x - this.player.x, dz = z - this.player.z;
+    return this.step([{ kind: 'fire', yaw: Math.atan2(dx, -dz), pitch: Math.atan2(y - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) }], 0);
   }
 
   /**
@@ -321,15 +373,16 @@ export class StoryRig {
       }
     }
     session.close();
-    if (this.asked === npc) this.asked = null;
-    this.pending.push({ kind: 'talkClosed', npc });
+    const story = this.asked === npc; // the talk the story opened, and not a press on them
+    if (story) this.asked = null;
+    this.pending.push({ kind: 'talkClosed', npc, scene: this.queue.length > 0, story }); // a scene its reply asked for waits, as in Game
     this.logMissions();
     return this;
   }
 
   // ---- saves ----
 
-  /** The save a death would reload now (the latest dawn's, or the final run's), copied. */
+  /** The save a death would reload now (the latest dawn's), copied. */
   snapshot(): SaveData {
     return structuredClone(this.latest);
   }
@@ -357,14 +410,14 @@ export class StoryRig {
     Object.assign(this.player, { x: at.x, z: at.z, yaw: at.yaw, crouched: false, sprinting: false, hidden: false });
     this.sim = new PeopleSim(this.seed);
     this.sim.absent = (id, day, cs) => absentAt(this.people, id, day, cs);
-    this.beats = makeBeats();
+    this.beats = harnessBeats();
     this.stageCalls = [];
     this.pending = [];
     this.queue = [];
-    this.naming = null;
     this.stepDay = 0;
     this.gatesHeld = false;
     this.sleepOk = true;
+    this.perch = null;
     this.husks = [];
     this.asked = null;
     // Missions undone by the reload leave the log; the rest keep their order.
@@ -373,6 +426,7 @@ export class StoryRig {
 
   private frame(inputs: readonly StoryInput[], dt: number, dawnCycle: number | null): BeatsOut {
     const tp = this.tp;
+    if (this.perch) this.at(this.perch.x, this.perch.z); // on the wall the game holds the player on the perch
     if (tp.day !== this.stepDay) {
       // RunnerSystem's first step of a day: Pell hands over her forecast once it is due.
       this.stepDay = tp.day;
@@ -387,40 +441,36 @@ export class StoryRig {
       all.push({ kind: 'sceneDone', id: playing, skipped: this.skipNext });
       this.skipNext = !this.skipNext;
     }
-    if (this.naming !== null) {
-      all.push({ kind: 'named', name: this.naming });
-      this.naming = null;
-    }
     if (dawnCycle !== null) all.push({ kind: 'dawn', cycle: dawnCycle });
     const run = this.run;
     const ctx: StoryCtx = {
       seed: this.seed, world: this.world, tp, dt, people: this.people, runner: this.runner, zone: this.zone, story: this.story, run,
       walls: wallsAt(this.world, tp, { coreDoorOpen: run.coreDoorOpen, gatesHeld: this.gatesHeld }), player: this.storyPlayer,
       // Talks are had between frames, and the player keeps out of the whisperers' sight.
-      poses: this.poses, husks: this.husks, seenBy: () => false, talking: null,
+      poses: this.poses, husks: this.husks, seenBy: () => false, talking: null, book: this.book,
     };
     const out = runBeats(this.beats, ctx, all);
     this.stageCalls = out.stage;
     this.gatesHeld = out.rules.gatesHeld;
     this.sleepOk = out.rules.sleep;
+    this.perch = out.rules.perch ?? null;
     for (const cue of out.cues) this.cue(cue);
     this.logMissions();
     if (dawnCycle !== null) this.dawnWork(dawnCycle);
     return out;
   }
 
-  /** Answers a cue as the game would: scenes queue, the name entry is filled in, pages and the core door open, Husks go. */
+  /** Answers a cue as the game would: scenes queue, pages and the core door open, Husks go. */
   private cue(cue: StoryCue): void {
     switch (cue.kind) {
       case 'scene':
         if (!this.queue.includes(cue.id)) this.queue.push(cue.id);
         this.scenes.push(cue.id);
         break;
-      case 'nameEntry':
-        this.naming = cue.suggestion;
-        break;
       case 'talk':
-        this.asked = cue.npc;
+        // As the game's talkTo: the talk opens now or never. Refused, the story does not ask again.
+        if (this.canTalk(cue.npc)) this.asked = cue.npc;
+        else this.refused.push(cue.npc);
         break;
       case 'page':
         this.run.pages[cue.page - 1] = true;
@@ -428,18 +478,17 @@ export class StoryRig {
       case 'coreDoor':
         this.run.coreDoorOpen = true;
         break;
+      case 'ignite':
+        // As BreakSystem would, a burn later: the piece is burnt, on today's day (a root wall costs nobody).
+        setBroken(this.people, cue.id, this.day, 'burnt');
+        break;
       case 'removeHusk':
         this.husks = this.husks.filter((h) => h.id !== cue.id);
         break;
       case 'place':
         this.at(cue.spot.x, cue.spot.z);
         this.player.yaw = cue.spot.yaw;
-        break;
-      case 'finalSave':
-        this.latest = finalSave(this.seed, this.day, this.run, cue.spot, this.seen0(), this.people, this.runner, this.story);
-        break;
-      case 'end':
-        this.ending = cue.ending;
+        if (cue.level) this.player.pitch = 0;
         break;
       default:
         break;
@@ -453,7 +502,7 @@ export class StoryRig {
     this.husks = [];
     this.latest = dawnSave(this.seed, cycle, this.run, this.player, this.seen0(), this.people, this.runner, this.story);
     this.saves.set(cycle, this.latest);
-    this.dawns.push({ day: cycle + 1, open: openMissions(this.people.story.flags, cycle + 1) });
+    this.dawns.push({ day: cycle + 1, open: openMissions(this.people.story.flags, cycle + 1, this.book) });
   }
 
   private pell(day: number): void {

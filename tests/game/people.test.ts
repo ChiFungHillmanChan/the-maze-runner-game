@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { COMPILE_DEADLINE_MS, LOOK_EASE, PeopleSystem, placeAt, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { COMPILE_DEADLINE_MS, LOOK_EASE, PeopleSystem, placeAt, type PeopleHost, type TalkPanel, gunToast } from '../../src/game/people';
 import { QUIET_TIMEOUT_MS } from '../../src/render/gfx/startup';
 import { talkAnchors } from '../../src/game/interact';
 import type { StepFrame } from '../../src/game/system';
@@ -10,9 +10,9 @@ import { BODY_IDS } from '../../src/people/bodies';
 import { CAST, npcDef } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { SOL } from '../../src/people/lines/sol';
-import { placeSpot } from '../../src/people/places';
-import { hurtToday, meetingPlace, poseAt, presentAt } from '../../src/people/routine';
-import { SPECIALS, hasFlag, livePeople, newPeople } from '../../src/people/state';
+import { PLACE_IDS, placeSpot } from '../../src/people/places';
+import { hurtToday, meetingPlace, poseAt } from '../../src/people/routine';
+import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { caughtLine, type TalkView } from '../../src/people/talk';
 import { EYE_LINE, prepareBody, type CharacterKit } from '../../src/render/characters';
 import { VIEW_FOV } from '../../src/render/scene';
@@ -204,7 +204,7 @@ test('the figures follow the clock even with no step since it moved (a wake unde
   const people = new PeopleSystem(ph);
   await new Promise((r) => setTimeout(r, 0));
   people.draw(0, 1 / 60);
-  const want = (tp: TimePoint) => CAST.filter((d) => presentAt(d, tp)).map((d) => poseAt(d, tp, 4));
+  const want = (tp: TimePoint) => CAST.map((d) => poseAt(d, tp, 4));
   expect(people.sim.poses).toEqual(want(h.tp));
   h.tp = { day: 3, phase: 'dawn', t: 0 };
   people.draw(0, 1 / 60);
@@ -492,6 +492,51 @@ test("every way a talk ends hushes the partner's murmur, once: ×/Esc, the last 
   }
 });
 
+test('a talk closing tells onTalkClosed once, with the partner: by its × and by its last reply (stage 5)', () => {
+  const ends: Record<string, (h: ReturnType<typeof host>['h']) => void> = {
+    'the panel closed (× or Esc)': (h) => h.panel.onClose(),
+    'the last reply': (h) => {
+      h.panel.onChoose(1); // Rook's intro: "Who are all of you?", then the rules
+      h.panel.onChoose(0); // "I'll keep them.": the last reply, which ends it
+    },
+  };
+  for (const [how, end] of Object.entries(ends)) {
+    const { h, ph } = host(Promise.resolve(kit()));
+    const people = new PeopleSystem(ph);
+    const closed = vi.fn();
+    people.onTalkClosed = closed;
+    people.step(frame(h.tp, 0));
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+    people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+    expect(closed, how).not.toHaveBeenCalled();
+    now += 1;
+    end(h);
+    expect(people.holding(), how).toBe(false);
+    expect(closed.mock.calls, how).toEqual([['rook', false]]); // a press on him: not the story's
+    h.panel.onClose(); // nothing open: nothing more
+    people.endTalk();
+    expect(closed, how).toHaveBeenCalledTimes(1);
+    people.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+test('a talk the story opened (talkTo) says so as it closes, and a press on them after it does not (NG-6)', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  const closed = vi.fn();
+  people.onTalkClosed = closed;
+  people.step(frame(h.tp, 0));
+  expect(people.talkTo('rook')).toBe(true);
+  people.endTalk();
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(people.talkingTo).toBe('rook');
+  people.endTalk();
+  expect(closed.mock.calls).toEqual([['rook', true], ['rook', false]]);
+  people.dispose();
+});
+
 test("a live special's unlock is a toast, once; a hook special's unlocks without a word", () => {
   const { h, ph } = host(Promise.resolve(kit()));
   const people = new PeopleSystem(ph);
@@ -594,6 +639,38 @@ test('someone lying hurt opens no talk: a toast says Juno is seeing to them, and
   h.notify.mockClear();
   people.use({ kind: 'talk', npc: hurt }, frame(morning, 1 / 60));
   expect(h.notify).not.toHaveBeenCalledWith(`${def.name} is hurt. Juno is seeing to them.`);
+});
+
+test('with the stolen gun in your hand nobody talks (SL-12): a toast says they keep away, and no talk opens, by a press or by the story; no trust, not met', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  expect(people.gunOut()).toBe(false); // nobody holds it until the story says so
+  let gun = true;
+  people.gunOut = () => gun;
+  const trust = h.people.trust.rook;
+  expect(gunToast('Rook')).toBe('Rook keeps away from the gun, and says nothing.');
+  expect(people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60))).toBe(true);
+  expect(h.notify.mock.calls).toEqual([[gunToast('Rook')]]);
+  expect(people.talkTo('rook')).toBe(false);
+  expect(people.holding()).toBe(false);
+  expect(h.panel.opened).toBe(0);
+  expect(h.freeLock).not.toHaveBeenCalled();
+  expect(h.people.trust.rook).toBe(trust); // no talk, no trust
+  expect(h.people.story.flags['met.rook']).toBeUndefined();
+  // Sol's silent line is a talk too: not said, and he is not met by it.
+  h.notify.mockClear();
+  people.use({ kind: 'talk', npc: 'sol' }, frame(h.tp, 1 / 60));
+  expect(h.notify.mock.calls).toEqual([[gunToast('Sol')]]);
+  expect(h.people.story.flags['met.sol']).toBeUndefined();
+  // Their anchors stay, so the prompt appears, as it does for someone lying hurt.
+  expect(talkAnchors(people.sim.poses).some((a) => a.target.kind === 'talk' && a.target.npc === 'rook')).toBe(true);
+  // With no gun out, the same person talks as ever.
+  gun = false;
+  h.notify.mockClear();
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(h.panel.opened).toBe(1);
+  expect(h.notify).not.toHaveBeenCalledWith(gunToast('Rook'));
 });
 
 test('nobody is a use target until the figures are in, nor ever after a failed load (C8)', async () => {
@@ -734,6 +811,29 @@ test("a talk's `at` holds where the partner stands at that place and not elsewhe
   }
 });
 
+test("Ivo's bed talk opens where the story lays him, at the healer's third spot, and not once he is up (UI-7)", () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  // Lost in the night of day 16, found hurt at his gate at its dawn: beats/maptube lays him at the healer's on day 17 only.
+  for (const flag of ['met.ivo', 'rescue.found', 'rescue', 'rescue.lost', 'm.rescue', 'ivo.hurt']) setFlag(h.people, flag, flag === 'met.ivo' ? 1 : 16);
+  h.tp = { day: 17, phase: 'day', t: 200 };
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const bed = placeSpot('healer', 2), fire = placeSpot('campfire', 0);
+  // The place a talk reads at the bed is the healer's, whatever place his day has him bound for.
+  for (const place of PLACE_IDS) expect(placeAt({ x: bed.x, z: bed.z, place }), place).toBe('healer');
+  people.stage('story', [{ id: 'ivo', x: bed.x, z: bed.z, yaw: bed.yaw, motion: 'lie' }]);
+  expect(people.talkTo('ivo')).toBe(true);
+  expect(h.panel.shown?.view.node).toBe('laidUp');
+  people.endTalk();
+  // The day after he is on his feet: he no longer says he is lying still, wherever he stands.
+  h.tp = { day: 18, phase: 'day', t: 200 };
+  people.stage('story', [{ id: 'ivo', x: fire.x, z: fire.z, yaw: 0, motion: 'idle' }]);
+  expect(people.talkTo('ivo')).toBe(true);
+  expect(h.panel.shown?.view.node).not.toBe('laidUp');
+  people.endTalk();
+  people.dispose();
+});
+
 test('a staged person the story hides is off stage: neither met nor talked to, and talkTo opens nothing', async () => {
   const { h, ph } = host(Promise.resolve(kit()));
   const people = new PeopleSystem(ph);
@@ -745,5 +845,85 @@ test('a staged person the story hides is off stage: neither met nor talked to, a
   expect(people.talkTo('ivo')).toBe(false);
   expect(h.panel.isOpen).toBe(false);
   expect(people.talkingTo).toBeNull();
+  people.dispose();
+});
+
+test('the work layer stages people under the story, and lets them go', async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const at = (id: string) => people.poses.find((p) => p.id === id)!;
+  const before = { x: at('ewan').x, z: at('ewan').z };
+  people.stage('work', [{ id: 'ewan', x: 38, z: -11.57, yaw: 0, motion: 'idle' }]);
+  expect(at('ewan')).toMatchObject({ x: 38, z: -11.57, onStage: true });
+  people.stage('story', [{ id: 'ewan', x: 5, z: 6, yaw: 0, motion: 'idle' }]);
+  expect(at('ewan')).toMatchObject({ x: 5, z: 6 }); // the story's wins over work's
+  people.stage('story', null);
+  expect(at('ewan')).toMatchObject({ x: 38, z: -11.57 });
+  people.stage('work', null);
+  expect({ x: at('ewan').x, z: at('ewan').z }).toEqual(before);
+  people.dispose();
+});
+
+test("the drive layer stages people over work and under the story, hides them, and lets them go", async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const at = (id: string) => people.poses.find((p) => p.id === id)!;
+  const before = { x: at('lio').x, z: at('lio').z };
+  people.stage('drive', [{ id: 'lio', x: -34, z: 42.6, yaw: 0, motion: 'idle' }]);
+  expect(at('lio')).toMatchObject({ x: -34, z: 42.6, onStage: true });
+  people.stage('work', [{ id: 'lio', x: 38, z: -11.57, yaw: 0, motion: 'idle' }]);
+  expect(at('lio')).toMatchObject({ x: -34, z: 42.6 }); // the truck's wins over work's
+  people.stage('story', [{ id: 'lio', x: 5, z: 6, yaw: 0, motion: 'idle' }]);
+  expect(at('lio')).toMatchObject({ x: 5, z: 6 }); // the story's wins over the truck's
+  people.stage('story', null);
+  people.stage('work', null);
+  people.stage('drive', [{ id: 'lio', x: -32.5, z: 42.6, yaw: 0, motion: 'sit', hidden: true }]);
+  expect(at('lio')).toMatchObject({ x: -32.5, z: 42.6, onStage: false });
+  people.stage('drive', null);
+  expect({ x: at('lio').x, z: at('lio').z }).toEqual(before);
+  people.dispose();
+});
+
+test("the beta's part in talks (beta stage 04): its opening, its name, its own replies, and a silent approach", async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  const silent = vi.fn();
+  const answer: TalkView = { npc: 'rook', node: 'cast.strike', lines: ['Nobody moves. Got it.'], replies: [{ text: 'All right.', index: -2 }] };
+  people.beta = {
+    nameOf: (id) => (id === 'rook' ? 'Unnamed' : npcDef(id).name),
+    own: (id) => (id === 'mara' ? { npc: 'mara', node: 'cast.unnamed', lines: ['(unwritten)'], replies: [{ text: '…', index: -2 }] } : null),
+    opening: (_id, view) => ({ ...view, lines: ['Lead.', ...view.lines], replies: [...view.replies, { text: 'Mine', index: -1 }] }),
+    pick: (_id, view, shown) => (view.replies[shown]?.index === -1 ? answer : view.replies[shown]?.index === -2 ? null : undefined),
+    silent,
+  };
+  people.step(frame(h.tp, 0));
+  let now = 100;
+  vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+  expect(people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60))).toBe(true);
+  const opened = h.panel.shown!;
+  expect(opened.name).toBe('Unnamed');
+  expect(opened.view.lines[0]).toBe('Lead.');
+  now += CONFIG.TALK.openGrace * 2;
+  h.panel.onChoose(opened.view.replies.length - 1); // the beta's own reply: its answer shows, the session untouched
+  expect(h.panel.shown!.view).toBe(answer);
+  expect(hasFlag(h.people, 'rook.rules')).toBe(false);
+  h.panel.onChoose(0); // its end
+  expect([people.holding(), h.panel.isOpen]).toEqual([false, false]);
+  expect(h.requestLock).toHaveBeenCalledTimes(1);
+  people.use({ kind: 'talk', npc: 'sol' }, frame(h.tp, 1 / 60)); // Sol's silence still counts
+  expect(silent).toHaveBeenCalledWith('sol');
+  const mara = h.people.trust.mara;
+  expect(people.use({ kind: 'talk', npc: 'mara' }, frame(h.tp, 1 / 60))).toBe(true); // the beta's own talk, in place of hers
+  expect(h.panel.shown!.view.lines).toEqual(['(unwritten)']);
+  expect(h.people.trust.mara).toBe(mara); // no trust for it
+  h.panel.onChoose(0);
+  expect(people.holding()).toBe(false);
+  await settle();
+  people.stage('scene', [{ id: 'rook', x: 0, z: -3, yaw: 0, motion: 'idle' }]);
+  expect(people.anchors().find((a) => a.target.kind === 'talk' && a.target.npc === 'rook')?.target).toEqual({ kind: 'talk', npc: 'rook', name: 'Unnamed' });
+  people.setFaceless(['arlo']);
+  expect([...people.view.faceless]).toEqual(['arlo']);
   people.dispose();
 });
