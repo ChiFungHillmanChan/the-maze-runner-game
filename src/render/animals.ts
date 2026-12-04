@@ -264,8 +264,8 @@ const GOAT_HEAD = /* glsl */ `
 #include <common>
 attribute float aPart;
 attribute float aTip;
-attribute vec4 aGait;  // legs' phase (rad), walk, graze, idle
-attribute vec4 aLife;  // head's turn (rad), chew, tail, ears
+attribute vec4 aGait;  // phase of the legs (rad), walk, graze, idle
+attribute vec4 aLife;  // the head turn (rad), chew, tail, ears
 attribute float aTorn;
 vec3 gtRotX(vec3 p, vec3 o, float a) {
   vec3 q = p - o;
@@ -282,7 +282,7 @@ vec3 gtRotZ(vec3 p, vec3 o, float a) {
   float c = cos(a), s = sin(a);
   return o + vec3(q.x * c - q.y * s, q.x * s + q.y * c, q.z);
 }
-// The goat's pose: \`p\` a point of part \`part\` (and \`n\` its normal, turned about the origin alike).
+// The pose of a goat: \`p\` a point of part \`part\` (and \`n\` its normal, turned about the origin alike).
 void goatPose(inout vec3 p, inout vec3 n, float part, float tip) {
   vec3 zero = vec3(0.0);
   float walk = aGait.y, graze = aGait.z, idle = aGait.w;
@@ -307,16 +307,16 @@ void goatPose(inout vec3 p, inout vec3 n, float part, float tip) {
     return;
   }
   if (part < 0.5) return;
-  if (part > 3.5) {
-    // An ear: drooped, flicked up now and then; the grey goat's left one torn short.
+  if (3.5 < part) {
+    // An ear: drooped, flicked up now and then; the left one of the grey goat torn short.
     float side = part < 4.5 ? 1.0 : -1.0;
     vec3 o = part < 4.5 ? ${v3(JOINT.earL)} : ${v3(JOINT.earR)};
-    if (aTorn > 0.5 && part < 4.5 && tip > 0.6) p = mix(o, p, 0.62 / tip) + vec3(0.0, 0.0, 0.012);
+    if (0.5 < aTorn && part < 4.5 && 0.6 < tip) p = mix(o, p, 0.62 / tip) + vec3(0.0, 0.0, 0.012);
     float a = side * (-0.35 + 0.7 * aLife.w);
     p = gtRotZ(p, o, a);
     n = gtRotZ(n, zero, a);
   }
-  if (part > 2.5 && part < 3.5) {
+  if (2.5 < part && part < 3.5) {
     // The jaw chews.
     float a = 0.14 * aLife.y;
     p = gtRotX(p, ${v3(JOINT.jaw)}, a);
