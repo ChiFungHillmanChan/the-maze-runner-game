@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 // @ts-expect-error: a plain .mjs script, no types
-import { extract, marks, notText } from '../../scripts/i18n-extract.mjs';
+import { extra, extract, marks, notText } from '../../scripts/i18n-extract.mjs';
 import { planLine } from '../../src/story/typer';
 
 // The catalogs hold every player-facing string of src (scripts/i18n-extract.mjs's inventory) in 繁體中文 and 简体中文,
@@ -73,7 +73,6 @@ test('the not-text list names strings the extractor would otherwise take, each o
 
 test("the title's and pause menu's key reminder, one whole line, is in the extra keys (so it has a translation)", async () => {
   const { menuHint } = await import('../../src/ui/menus');
-  const { extra } = await import('../../scripts/i18n-extract.mjs');
   const keys: string[] = extra();
   expect(keys).toContain(menuHint(false));
   expect(keys).toContain(menuHint(true));

@@ -91,9 +91,9 @@ function compile(cat: Catalog): Loaded {
     }
     if (slots.length === 0 || !/[A-Za-z]/.test(literal)) continue; // a key of slots alone would match anything
     // Too loose to trust on text it was not written for: two slots side by side ("{listed} in {1}{zoneLetter}"), or a
-    // key that starts with a slot and has fewer than five letters of its own ("{0} in {mss}" would take "The ring in
-    // the middle…"; "{who} saw you." is kept).
-    if (/\}\{/.test(en.replace(TYPING, '')) || (/^\{/.test(en) && literal.replace(/[^A-Za-z]/g, '').length < 5)) continue;
+    // key that starts with a slot and has fewer than four letters of its own ("{0} in {mss}" would take "The ring in
+    // the middle…"; "{0} with {name}" is kept).
+    if (/\}\{/.test(en.replace(TYPING, '')) || (/^\{/.test(en) && literal.replace(/[^A-Za-z]/g, '').length < 4)) continue;
     patterns.push({ re: new RegExp(`${re}$`), slots, needle, value, weight: literal.length });
   }
   patterns.sort((a, b) => b.weight - a.weight);

@@ -67,7 +67,7 @@ export function looksLikeCode(s) {
   const bare = s.replace(/\{\w+\}/g, 'x');
   if (/^[a-z][\w-]*(?:\s+[a-z][\w-]*)*$/.test(bare) && /[a-z]-[a-z{]/.test(s)) return true; // a class list: 'dialogue dialogue-touch', `menu-cap menu-cap-${kind}`
   if (/^[\w$.-]*[./_$][\w$./-]*$/.test(s) && !/\s/.test(s)) return true; // 'a.b', 'x_y', 'path/to', '$x'
-  if (/^(?:[A-Z][a-z]+){2,}\d*$/.test(s) || /^(?:Key[A-Z]|Digit\d|Numpad|Arrow(?:Up|Down|Left|Right)$|Shift(?:Left|Right)$|Control|Alt(?:Left|Right)$|Meta)/.test(s)) return true; // KeyE, ShiftLeft, PascalCase ids
+  if (/^(?:[A-Z][a-z]+){2,}\d*$/.test(s) || /^(?:Key[A-Z]|Digit\d|Numpad|Arrow(?:Up|Down|Left|Right)$|Shift(?:Left|Right)$|Control(?:Left|Right)$|Alt(?:Left|Right)$|Meta(?:Left|Right)$)/.test(s)) return true; // KeyE, ShiftLeft, PascalCase ids
   if (/px\b.*\b(?:serif|monospace|sans-serif|Menlo|Georgia|system-ui)\b/.test(s) || /^"[^"]+"(?:,\s*"[^"]+")+$/.test(s)) return true; // a font
   if (/^(?:rgba?|hsla?|url|linear-gradient|radial-gradient|var|calc|translate|rotate|scale|cubic-bezier)\(/.test(s)) return true;
   if (/^\[[\w-]+\]|^\d/.test(s) && !/\s[a-z]{3,}/.test(s)) return true;
