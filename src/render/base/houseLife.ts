@@ -8,7 +8,7 @@ import { curtainsDrawn, fireLevel, flicker, lampLevel } from './pure/roomLight';
 import type { HouseDoors, Comer } from './doors';
 import type { HouseGlass } from './glass';
 import { HOUSES, LIGHTS_PER_HOUSE, interiorDay, type InteriorShared } from './interior';
-import { lifeOfBeds, type LifePose } from './life';
+import { lifeOfBeds, lifeOfKitchen, type LifePose } from './life';
 import { ROOM_FORMS, lightsOf } from './rooms';
 
 // The walk-in houses' life each frame (base detail parts 6.3, 6.4, 6.6 and 6.8): which rooms are drawn (in the camera's
@@ -35,8 +35,10 @@ export interface HouseFrame {
   /** Who may open a door: the first `n` of `comers`. */
   readonly comers: readonly Comer[];
   readonly n: number;
-  /** The people as the sim poses them: who lies in which bed, who pulls the bell rope (render/base/life). */
+  /** The people as the sim poses them: who lies in which bed, who pulls the bell rope, who chops (render/base/life). */
   readonly people: readonly LifePose[];
+  /** Your meal's vegetables are on your board: past its first chop (game/duties). False by default. */
+  readonly yourBoard?: boolean;
 }
 
 const _frustum = new THREE.Frustum();
@@ -120,6 +122,7 @@ export class HouseLife implements Aware {
     }
     this.anyShown = any;
     lifeOfBeds(f.people, this.shared.uLife.value);
+    lifeOfKitchen(f.people, f.cycle, f.yourBoard === true, this.shared.uLife.value);
     this.doors.step(f.dt, f.comers, f.n);
   }
 }

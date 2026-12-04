@@ -4425,11 +4425,11 @@ function views(): Record<ShotName, View> {
     'room-tower': roomView('bellTower', [1.3, 1.35], [0.2, -1.1], 0.3, AFTERNOON_POINT),
     'door-third': thirdOnly(asked, doorThird),
     // Part 6b's people in the houses (LIFE_VIEWS).
-    'life-sleep': lifeView('hut1', [0.75, 1.65], [-0.5, -0.9], -0.42, LIFE_SLEEP, ['rook', 'pell', 'kit']),
-    'life-cook': lifeView('cookhouse', [-0.6, 2.6], [3.0, -1.0], -0.2, LIFE_COOK, ['tamsin']),
-    'life-healer': lifeView('healer', [0.6, 2.2], [-2.4, -0.8], -0.22, LIFE_HEALER, ['mara']),
-    'life-workshop': lifeView('workshop', [2.6, 1.6], [0.2, -3.4], -0.2, LIFE_WORKSHOP, ['hollis']),
-    'life-bell': lifeView('bellTower', [1.2, 1.4], [-0.3, -0.5], 0.05, LIFE_BELL, ['kit']),
+    'life-sleep': lifeView('hut1', [0.75, 1.65], [-0.5, -0.9], -0.42, () => LIFE_SLEEP, ['rook', 'pell', 'kit']),
+    'life-cook': lifeView('cookhouse', [0.1, 1.5], [3.1, -1.4], -0.3, lifeCook, ['tamsin']),
+    'life-healer': lifeView('healer', [0.6, 2.2], [-2.4, -0.8], -0.22, () => LIFE_HEALER, ['mara']),
+    'life-workshop': lifeView('workshop', [4.2, 2.9], [-1.2, -1.2], -0.2, () => LIFE_WORKSHOP, ['hollis']),
+    'life-bell': lifeView('bellTower', [1.2, 1.4], [-0.3, -0.5], 0.05, () => LIFE_BELL, ['kit']),
   };
 }
 
@@ -4467,25 +4467,37 @@ const roomView = (id: string, from: readonly [number, number], to: readonly [num
 
 /** At people/routine's BED_BY, 100 s into the night: everyone asleep, the hut's lamp not yet out (render/base/pure/roomLight HUT_LATE). */
 const LIFE_SLEEP: TimePoint = { day: DAY, phase: 'night', t: 100 };
-/** Mid-morning, everyone at their work: Tamsin's round in the cookhouse, Mara's at the healer's, Hollis's at his bench. */
-const LIFE_COOK: TimePoint = { day: DAY, phase: 'day', t: 260 };
+/** Mid-morning, everyone at their work: Mara's round at the healer's, Hollis's in the workshop. */
 const LIFE_HEALER: TimePoint = { day: DAY, phase: 'day', t: 250 };
 const LIFE_WORKSHOP: TimePoint = { day: DAY, phase: 'day', t: 255 };
 /** Dusk's second toll: Kit at the rope in the tower's ground room (people/work BELL_TOLLS). */
 const LIFE_BELL: TimePoint = { day: DAY, phase: 'dusk', t: 3 };
 
+/** The cook chopping at her board, mid-morning (people/work kitchen): her first knife stroke landing on a held clock. */
+const lifeCook = (seed: number): TimePoint => {
+  const tp = workMoment(seed, 'tamsin', 'pound', 'cookhouse', { day: DAY, phase: 'day', t: 200 }, 240, TASK_BEATS.pound[0]);
+  if (tp === null) throw new Error('Tamsin never chops at her board in the morning');
+  return tp;
+};
+
 /**
- * Inside house `id` at `tp` as roomView stands you, once each of `who` is in that house's room where the routine puts
- * them (core/baseLayout roomAt), so a picture never shows an empty room by mistake.
+ * Inside house `id` at the moment `when` gives for the run's seed, on a held clock (heldAt), as roomView stands you,
+ * once each of `who` is in that house's room where the routine puts them (core/baseLayout roomAt), so a picture never
+ * shows an empty room by mistake.
  */
-const lifeView = (id: string, from: readonly [number, number], to: readonly [number, number], pitch: number, tp: TimePoint, who: readonly NpcId[]): View => async (game) => {
-  await roomView(id, from, to, pitch, tp)(game);
-  const house = WALKIN_HOUSES.findIndex((h) => h.id === id);
-  await until(() => who.every((w) => {
-    const p = game.peopleSystem.poses.find((q) => q.id === w);
-    return p !== undefined && roomAt(p.x, p.z) === house;
-  }), HELD_WAIT_MS, `${who.join(', ')} not all in ${id}`);
-  await frames(PROGRAM_FRAMES);
+const lifeView = (
+  id: string, from: readonly [number, number], to: readonly [number, number], pitch: number, when: (seed: number) => TimePoint, who: readonly NpcId[],
+): View => async (game) => {
+  const tp = when(game.seed);
+  return heldAt(tp, () => async (g) => {
+    await roomView(id, from, to, pitch, tp)(g);
+    const house = WALKIN_HOUSES.findIndex((h) => h.id === id);
+    await until(() => who.every((w) => {
+      const p = g.peopleSystem.poses.find((q) => q.id === w);
+      return p !== undefined && roomAt(p.x, p.z) === house;
+    }), HELD_WAIT_MS, `${who.join(', ')} not all in ${id}`);
+    await frames(PROGRAM_FRAMES);
+  })(game);
 };
 
 /**

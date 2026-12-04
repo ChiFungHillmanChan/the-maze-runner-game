@@ -37,10 +37,10 @@ test('the base costs what the ledger says on High', () => {
   tell(look, HIGH); look.forest.fell(1);
   const c = drawCost(look);
   // Part 6a's rooms: 9 more (the shells 3, the furniture 2, the doors and the shutters 1 and 1 shadow call each). Part
-  // 6b's rooms' life: 1 more draw, casting none.
-  expect(BASE_CALLS_HIGH).toBe(39);
+  // 6b's rooms' life and the pot's steam: 2 more draws, casting none.
+  expect(BASE_CALLS_HIGH).toBe(40);
   expect(c.draws + c.casting + 2).toBeLessThanOrEqual(BASE_CALLS_HIGH); // + 2: the bell, drawn and casting, stays base.ts's
-  expect(c.draws).toBeLessThanOrEqual(27); expect(c.casting).toBeLessThanOrEqual(10);
+  expect(c.draws).toBeLessThanOrEqual(28); expect(c.casting).toBeLessThanOrEqual(10);
   // The rooms' 150k on High (part 6.8) on top of the base's own.
   expect(c.triangles).toBeLessThan(40_000 + 30_000 + 200_000 + 240_000 + 3_000 + 2_000 + 150_000);
 });
@@ -64,7 +64,7 @@ test('a second base paints its own words', () => {
 
 test('Low draws less: short grass, thin leaves, no haze', () => {
   tell(look, LOW); const c = drawCost(look);
-  expect(c.triangles).toBeLessThan(40_000 + 30_000 + 120_000 + 27_000 + 3_000 + 2_000); expect(c.draws).toBeLessThanOrEqual(26); // part 6b: + the rooms' life
+  expect(c.triangles).toBeLessThan(40_000 + 30_000 + 120_000 + 27_000 + 3_000 + 2_000); expect(c.draws).toBeLessThanOrEqual(27); // part 6b: + the rooms' life and the steam
   tell(look, HIGH);
 });
 

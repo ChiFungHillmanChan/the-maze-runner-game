@@ -4,6 +4,7 @@ import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT, MID, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { stationSpot } from '../../src/people/duties';
+import { segmentClear } from '../../src/people/walkGraph';
 import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
 import {
   ARROWS, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask,
@@ -305,6 +306,14 @@ test('the trail: the walk graph in the Yard; through the maze, the cells A* find
   expect(guidePath(MAZE, pile, null)).toBeNull();
   expect(guidePath(MAZE, pile, new Uint8Array(EDGE_COUNT).fill(1))).toBeNull();
   expect(guidePath({ x: 1e6, z: 0 }, pile, open)).toBeNull();
+});
+
+test('the trail to a station indoors goes in by its door, clear of every wall and thing (part 6b)', () => {
+  for (const id of ['hearth', 'pantry', 'chopTable', 'healerDoor', 'workbench'] as const) {
+    const at = stationSpot(id, DAY.day, 1, 0), way = guidePath(BOARD, at, null)!;
+    expect(way.at(-1), id).toEqual(at);
+    for (let i = 1; i < way.length; i++) expect(segmentClear(way[i - 1].x, way[i - 1].z, way[i].x, way[i].z), `${id} leg ${i}`).toBe(true);
+  }
 });
 
 test("a mission's place can carry its own step: the card says it in place of the objective (Earn your place: who and what)", () => {

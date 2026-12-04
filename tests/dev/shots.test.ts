@@ -4,7 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
 import { BASE_PROPS, BASE_SOLIDS, WALKIN_HOUSES, footprint, roomAt, toWorld } from '../../src/core/baseLayout';
-import { POT } from '../../src/core/houseRooms';
+import { BOARDS, POT } from '../../src/core/houseRooms';
 import { CONFIG } from '../../src/config';
 import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, cellXY, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
@@ -42,7 +42,7 @@ import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCar
 import { HELD_AT, HELD_VIEWS, heldEye, workMoment } from '../../src/dev/shots';
 import { CARRY_AT, DUST_AT, GO_BEFORE_MS, HOUSE_VIEWS, LIFE_VIEWS, MOVE_VIEWS, holdMove } from '../../src/dev/shots';
 import { PeopleSim } from '../../src/people/sim';
-import { TASK_SECONDS, workMotion } from '../../src/people/work';
+import { TASK_BEATS, TASK_SECONDS, workMotion } from '../../src/people/work';
 import { BELL_ROPE } from '../../src/render/held';
 import {
   BEYOND_VIEWS, GREY_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_BACK, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
@@ -2617,6 +2617,15 @@ describe("part 4's movement in pictures (MOVE_VIEWS): the cook at her pot inside
     expect(SHOTS.slice(-move() - house() - life() - sights(), -house() - life() - sights())).toEqual(MOVE_VIEWS);
     expect(SHOTS.slice(-house() - life() - sights(), -life() - sights())).toEqual(HOUSE_VIEWS);
     expect(SHOTS.slice(-life() - sights(), -sights())).toEqual([...LIFE_VIEWS]);
+    // life-cook's moment (dev/shots lifeCook): Tamsin at her board inside, chopping, in the morning.
+    const tp = workMoment(BENCH_SEED, 'tamsin', 'pound', 'cookhouse', { day: 1, phase: 'day', t: 200 }, 240, TASK_BEATS.pound[0]);
+    expect(tp).not.toBeNull();
+    const sim = new PeopleSim(BENCH_SEED);
+    sim.step(tp!, 0, { x: 1e6, z: 1e6 });
+    const tamsin = sim.poses.find((q) => q.id === 'tamsin')!, cook = BASE_PROPS.find((q) => q.id === 'cookhouse')!;
+    const board = toWorld(cook, BOARDS[1].x, BOARDS[1].z);
+    expect(roomAt(tamsin.x, tamsin.z)).toBe(WALKIN_HOUSES.findIndex((h) => h.id === 'cookhouse'));
+    expect(Math.hypot(tamsin.x - board.x, tamsin.z - board.z)).toBeLessThan(1.2);
     for (const v of MOVE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     const order = shotOrder(SHOTS), at = order.indexOf(MOVE_VIEWS[0]);
     expect(order.slice(at, at + move())).toEqual([...MOVE_VIEWS]);

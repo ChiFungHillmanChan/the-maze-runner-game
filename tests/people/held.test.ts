@@ -35,10 +35,16 @@ test('every row of the table', () => {
   expect(heldByPerson({ place: 'fields', activity: 'work', gait: 'still' })).toBeNull(); // at no step of the job
 });
 
+test('eating, standing, a bowl in hand; walking to or from the meal, none (part 6b)', () => {
+  expect(heldByPerson({ place: 'cookhouse', activity: 'eat', gait: 'still' })).toBe('bowl');
+  expect(heldByPerson({ place: 'campfire', activity: 'eat', gait: 'still' })).toBe('bowl');
+  expect(heldByPerson({ place: 'cookhouse', activity: 'eat', gait: 'walk' })).toBeNull();
+});
+
 test('nothing is held walking, at rest, asleep, or away', () => {
   for (const gait of ['walk', 'jog'] as const) expect(heldByPerson(at('tend', 'fields', { gait })), gait).toBeNull();
   expect(heldByPerson(at('rest', 'workshop'))).toBeNull();
-  const others: Activity[] = ['eat', 'meet', 'fire', 'sleep', 'away', 'idle', 'watch', 'ring', 'hurt'];
+  const others: Activity[] = ['meet', 'fire', 'sleep', 'away', 'idle', 'watch', 'ring', 'hurt'];
   for (const activity of others) {
     expect(heldByPerson(at('tend', 'fields', { activity })), activity).toBeNull();
     expect(heldByPerson(at('bench', 'healer', { activity })), activity).toBeNull();

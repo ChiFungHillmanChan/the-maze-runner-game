@@ -433,7 +433,7 @@ describe('DutySystem (game/duties)', () => {
     expect(r.sys.runner.run!.def.id).toBe('farm.plant');
     const anchor = () => r.sys.anchors(r.tp()).filter((a) => a.target.kind === 'task');
     const store = spot('store');
-    expect(anchor()).toEqual([{ x: store.x, z: store.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Fetch the seed from the store', verb: 'Fetch seed' } }]);
+    expect(anchor()).toEqual([{ x: store.x, z: store.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Fetch the seed from the store', verb: 'Fetch seed' }, walled: true }]);
     // While a task runs no other bed offers work: a stray press never swaps tasks.
     expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'duty')).toBe(false);
     r.stand('store');
@@ -441,7 +441,7 @@ describe('DutySystem (game/duties)', () => {
     r.frame({ interact: true });
     expect(r.sys.runner.run!.carrying).toBe(true);
     const bed = spot('bed3');
-    expect(anchor()).toEqual([{ x: bed.x, z: bed.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Put it down', verb: 'Put down' } }]);
+    expect(anchor()).toEqual([{ x: bed.x, z: bed.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Put it down', verb: 'Put down' }, walled: true }]);
     // The panel follows: the task, the step, and what it asks now.
     expect(r.panels.at(-1)).toMatchObject({ title: 'Planting a field', step: 'Step 1 of 3', prompt: 'Carry it to the field', count: '0 / 1' });
   });

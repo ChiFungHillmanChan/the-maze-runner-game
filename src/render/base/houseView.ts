@@ -7,13 +7,18 @@ import type { HouseGlass } from './glass';
 import { HouseLife, type HouseFrame } from './houseLife';
 import { interiorMaterial, interiorShared, type InteriorShared } from './interior';
 import { SLOT_SETS, type BaseMaterials } from './materials';
-import { buildLife } from './life';
+import { LIFE, buildLife } from './life';
+import { buildSteam } from './steam';
 import { SHELL_SLOTS, buildFurniture, buildShells } from './rooms';
+
+/** The cookhouse's place among the walk-in houses: the steam's room. */
+const COOKHOUSE = WALKIN_HOUSES.findIndex((p) => p.kind === 'cookhouse');
 
 // The walk-in houses' insides and moving parts (base detail part 6a), as one group under the base's look: the rooms'
 // shells (three draws, casting nothing), their furniture once the props file is in (two draws: the code-built
 // placeholders and the file's models, casting nothing), the rooms' life (part 6b, render/base/life: one draw, casting
-// nothing), and the doors' leaves and the shutters (render/base/doors: one draw and one shadow call each). HouseLife runs them each frame. Built at load.
+// nothing), the steam off the cookhouse pot (render/base/steam: one draw, only while that room is drawn), and the doors'
+// leaves and the shutters (render/base/doors: one draw and one shadow call each). HouseLife runs them each frame. Built at load.
 
 export class HouseView extends THREE.Group {
   readonly doors: HouseDoors;
@@ -21,6 +26,8 @@ export class HouseView extends THREE.Group {
   readonly shells: readonly THREE.Mesh[];
   /** The rooms' life (render/base/life): blankets over sleepers, the cook's work, the hanging bell rope. One draw, built at load. */
   readonly living: THREE.Mesh;
+  /** The steam off the cookhouse pot (render/base/steam): drawn only while the cookhouse's room is and its pot is on. One draw. */
+  readonly steam: THREE.Mesh;
   /** The furniture: the placeholders' mesh and the models', each null until the props file is in (furnish). */
   placeholders: THREE.Mesh | null = null;
   models: THREE.Mesh | null = null;
@@ -48,7 +55,8 @@ export class HouseView extends THREE.Group {
     this.living = new THREE.Mesh(buildLife(), interiorMaterial(this.shared, this.woodMap, this.woodMetres, this.dimU));
     this.living.name = 'rooms:life';
     this.living.castShadow = this.living.receiveShadow = false;
-    this.add(...this.shells, this.living, this.doors);
+    this.steam = buildSteam();
+    this.add(...this.shells, this.living, this.steam, this.doors);
     makeAware(this, this.life);
   }
 
@@ -59,6 +67,9 @@ export class HouseView extends THREE.Group {
     const on = this.life.anyShown;
     for (const m of this.shells) m.visible = on;
     this.living.visible = on;
+    const steaming = this.life.shown[COOKHOUSE] && this.shared.uLife.value[LIFE.pot] > 0.5;
+    this.steam.visible = steaming;
+    (this.steam.material as THREE.ShaderMaterial).uniforms.uOn.value = steaming ? 1 : 0;
     if (this.placeholders) this.placeholders.visible = on;
     if (this.models) this.models.visible = on;
   }

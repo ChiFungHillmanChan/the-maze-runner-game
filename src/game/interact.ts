@@ -66,6 +66,12 @@ export interface UseAnchor {
   reach: number;
   target: Interaction;
   priority: number;
+  /**
+   * Answers only from the same walk-in house's room as (x, z), or with both outside (part 6b): a duty's station and a
+   * person, never used or talked to through a wall. Unset, an anchor answers from anywhere in its reach (the story's,
+   * such as the climb's logs at the workshop, reached round it).
+   */
+  walled?: boolean;
 }
 
 /**
@@ -103,12 +109,12 @@ export function findInteraction(
   // The sealed door has no anchor of its own: the Husk's core opens it, at its socket (the story's use, Task 26).
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
   if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, REACH, 0)) best = { kind: 'bedroll' };
-  // A walk-in house's walls stand between its room and the yard (part 6b): an anchor answers only from the same room
-  // as it, or both outside, so nothing indoors is used, or anyone talked to, through a wall.
+  // A walk-in house's walls stand between its room and the yard (part 6b): a walled anchor answers only from the same
+  // room as it, or both outside, so no station indoors is used, or anyone talked to, through a wall.
   const room = roomAt(p.x, p.z);
   for (let i = 0; i < extra.length; i++) {
     const a = extra[i];
-    if (roomAt(a.x, a.z) !== room) continue;
+    if (a.walled === true && roomAt(a.x, a.z) !== room) continue;
     if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
   }
   return best;
@@ -148,12 +154,13 @@ function onWall(here: number, cell: number, side: Dir): boolean {
 
 /**
  * Everyone on stage can be talked to (spec §6.4): one anchor each where they stand, within CONFIG.PEOPLE.talkReach and
- * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins. Asleep, out past the gate
+ * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins; never through a house's
+ * wall (walled, part 6b). Asleep, out past the gate
  * or out on a run (activity 'away', on stage when the maze shows them), nobody answers.
  */
 export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
   return poses.filter((p) => p.onStage && p.activity !== 'away').map((p) => ({
-    x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0,
+    x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0, walled: true,
   }));
 }
 

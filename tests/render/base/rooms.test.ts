@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
-import { WALKIN_HOUSES } from '../../../src/core/baseLayout';
+import { WALKIN_HOUSES, roomAt } from '../../../src/core/baseLayout';
 import { FLOOR_Y } from '../../../src/core/houseForm';
 import { GONE_HUT, roomItems } from '../../../src/core/houseRooms';
 import { DOOR_NEAR, HouseDoors, SHUT_AFTER_S, SWING_S, type Comer } from '../../../src/render/base/doors';
@@ -10,7 +10,9 @@ import { HouseView } from '../../../src/render/base/houseView';
 import { baseMaterials } from '../../../src/render/base/materials';
 import { windowGlow } from '../../../src/render/base/pure/glow';
 import { BED_AT, DUSK_AT, HUT_LATE, WAKE_AT, curtainsDrawn, fireLevel, lampLevel } from '../../../src/render/base/pure/roomLight';
-import { HURT_LIFE, LIFE, LIFE_BEDS, SLEEP_LIFE, buildLife, lifeOfBeds, type LifePose } from '../../../src/render/base/life';
+import { HURT_LIFE, LIFE, LIFE_BEDS, SLEEP_LIFE, buildLife, lifeOfBeds, lifeOfKitchen, type LifePose } from '../../../src/render/base/life';
+import { STEAM, STEAM_PUFFS } from '../../../src/render/base/steam';
+import { BREAKFAST_FROM, SUPPER_FROM } from '../../../src/people/mealTimes';
 import { LIFE_SLOTS } from '../../../src/render/base/interior';
 import { ROOM_FORMS, buildFurniture, buildShells } from '../../../src/render/base/rooms';
 import { CAST } from '../../../src/people/cast';
@@ -277,11 +279,11 @@ describe("the rooms' life (render/base/life, part 6b)", () => {
 
   test('a sleeper\'s blanket shows over their own bed, the hurt\'s over the cot, the rope folds while it is pulled', () => {
     const life = new Array<number>(LIFE_SLOTS).fill(0);
-    const asleep = (k: number): LifePose => ({ id: CAST[k].id, activity: 'sleep', lift: 0.44, gait: 'still' });
-    lifeOfBeds([asleep(0), asleep(3), { id: CAST[5].id, activity: 'work', gait: 'walk' }], life);
+    const asleep = (k: number): LifePose => ({ id: CAST[k].id, place: 'hut1Beds', activity: 'sleep', lift: 0.44, gait: 'still' });
+    lifeOfBeds([asleep(0), asleep(3), { id: CAST[5].id, place: 'fields', activity: 'work', gait: 'walk' }], life);
     LIFE_BEDS.forEach((_, i) => expect(life[i]).toBe(i === SLEEP_LIFE[0] || i === SLEEP_LIFE[3] ? 1 : 0));
     expect(life[LIFE.rope]).toBe(1);
-    lifeOfBeds([{ id: CAST[2].id, activity: 'hurt', lift: 0.44, gait: 'still' }, { id: 'kit', activity: 'work', task: 'ring', gait: 'still' }], life);
+    lifeOfBeds([{ id: CAST[2].id, place: 'healerCots', activity: 'hurt', lift: 0.44, gait: 'still' }, { id: 'kit', place: 'bellTower', activity: 'ring', task: 'ring', gait: 'still' }], life);
     LIFE_BEDS.forEach((_, i) => expect(life[i]).toBe(i === HURT_LIFE ? 1 : 0));
     expect(life[LIFE.rope]).toBe(0);
   });
@@ -290,12 +292,55 @@ describe("the rooms' life (render/base/life, part 6b)", () => {
     const v = view(), hut = WALKIN_HOUSES.findIndex((p) => p.id === 'hut2'), at = ROOM_FORMS[hut].frame.elements;
     tell(v, HIGH);
     const mara = CAST.findIndex((d) => d.id === 'mara');
-    v.update(frame(camAt(at[12] + 5, at[14], at[12], at[14]), BED_AT + 60, NOBODY, 1 / 60, [{ id: 'mara', activity: 'sleep', lift: 0.44, gait: 'still' }]));
+    v.update(frame(camAt(at[12] + 5, at[14], at[12], at[14]), BED_AT + 60, NOBODY, 1 / 60, [{ id: 'mara', place: 'hut2Beds', activity: 'sleep', lift: 0.44, gait: 'still' }]));
     const u = (v.living.material as THREE.ShaderMaterial).uniforms.uLife.value as number[];
     expect(u[SLEEP_LIFE[mara]]).toBe(1);
     expect(v.living.visible).toBe(true);
     v.update(frame(camAt(at[12], at[14] - 300, at[12], at[14] - 400), BED_AT + 60));
     expect(u[SLEEP_LIFE[mara]]).toBe(0);
     expect(v.living.visible).toBe(false);
+  });
+});
+
+describe("the kitchen's life and the pot's steam (render/base/life, render/base/steam, part 6b)", () => {
+  const cook = WALKIN_HOUSES.findIndex((p) => p.kind === 'cookhouse'), at = ROOM_FORMS[cook].frame.elements;
+  const tamsin = (task: string, gait = 'still'): LifePose => ({ id: 'tamsin', place: 'cookhouse', activity: 'work', task, gait });
+
+  test("your board's pieces with your chopping, the cook's with hers, the stew with the hearth's fire and the bowls through the meals", () => {
+    const life = new Array<number>(LIFE_SLOTS).fill(0);
+    lifeOfKitchen([tamsin('pound')], 300, true, life);
+    expect([life[LIFE.board0], life[LIFE.board1], life[LIFE.pot], life[LIFE.bowls]]).toEqual([1, 1, 1, 0]);
+    // Walking past her board, or stirring, she is not chopping; supper is on.
+    lifeOfKitchen([tamsin('pound', 'walk')], SUPPER_FROM + 10, false, life);
+    expect([life[LIFE.board0], life[LIFE.board1], life[LIFE.pot], life[LIFE.bowls]]).toEqual([0, 0, 1, 1]);
+    lifeOfKitchen([tamsin('bench')], BREAKFAST_FROM + 10, false, life);
+    expect(life[LIFE.board1]).toBe(0);
+    expect(life[LIFE.bowls]).toBe(1);
+    // The night: the hearth is embers, the pot off it.
+    lifeOfKitchen([], BED_AT + 30, false, life);
+    expect(life[LIFE.pot]).toBe(0);
+  });
+
+  test('the steam is one small draw over the pot, shown only while the cookhouse is drawn and its pot is on', () => {
+    const v = view();
+    tell(v, HIGH);
+    expect(v.steam.geometry.getIndex()!.count).toBe(STEAM_PUFFS * 6);
+    const m = v.steam.material as THREE.ShaderMaterial;
+    expect(m.transparent).toBe(true);
+    expect(m.depthWrite).toBe(false);
+    expect(v.steam.castShadow).toBe(false);
+    const look = camAt(at[12] + 6, at[14], at[12], at[14]);
+    v.update(frame(look, 300));
+    expect(v.steam.visible).toBe(true);
+    expect(m.uniforms.uOn.value).toBe(1);
+    v.update(frame(look, BED_AT + 30)); // the pot off the fire
+    expect(v.steam.visible).toBe(false);
+    v.update(frame(camAt(at[12], at[14] - 300, at[12], at[14] - 400), 300)); // the room not drawn
+    expect(v.steam.visible).toBe(false);
+    // Over the pot: its foot inside the cookhouse's room, above the hearth.
+    const foot = m.uniforms.uFoot.value as THREE.Vector3;
+    expect(roomAt(foot.x, foot.z)).toBe(cook);
+    expect(foot.y).toBeGreaterThan(0.5);
+    expect(STEAM.rise).toBeLessThan(1.5);
   });
 });

@@ -3,7 +3,9 @@ import { BOARDS, POT, roomItems, type RoomItem } from '../../core/houseRooms';
 import { CAST, type NpcId } from '../../people/cast';
 import { bedOf, type PlaceId } from '../../people/places';
 import { buildItem } from './furniture';
+import { MEAL_TIMES } from '../../people/mealTimes';
 import { LIFE_SLOTS } from './interior';
+import { fireLevel } from './pure/roomLight';
 import { Build, ROOM_FORMS, bake, itemFrame, type RoomForm } from './rooms';
 import { Solid } from './solid';
 
@@ -123,6 +125,7 @@ export function buildLife(): THREE.BufferGeometry {
 /** Who lies where this frame: the people as the sim poses them (id, place, activity, lift). */
 export interface LifePose {
   readonly id: NpcId;
+  readonly place: string;
   readonly activity: string;
   readonly lift?: number;
   readonly task?: string;
@@ -148,4 +151,24 @@ export function lifeOfBeds(poses: readonly LifePose[], life: number[]): void {
     if (slot >= 0) life[slot] = 1;
   }
   life[LIFE.rope] = ringing ? 0 : 1;
+}
+
+/**
+ * Writes into `life` the kitchen this frame: the vegetables on your board while you are past the first chop of a meal
+ * (`yourBoard`, game/duties), on the cook's while she chops at it (pound in the cookhouse, people/work kitchen); the stew
+ * in the pot while the hearth is kept up (render/base/pure/roomLight fireLevel, from the dawn to after supper), and in the
+ * dining table's bowls through the meals (people/mealTimes). Makes nothing: it runs every frame.
+ */
+export function lifeOfKitchen(poses: readonly LifePose[], cycle: number, yourBoard: boolean, life: number[]): void {
+  let chopping = false;
+  for (let i = 0; i < poses.length; i++) {
+    const p = poses[i];
+    if (p.place === 'cookhouse' && p.activity === 'work' && p.task === 'pound' && p.gait === 'still') chopping = true;
+  }
+  life[LIFE.board0] = yourBoard ? 1 : 0;
+  life[LIFE.board1] = chopping ? 1 : 0;
+  life[LIFE.pot] = fireLevel('cookhouse', cycle) > 0.5 ? 1 : 0;
+  let meal = 0;
+  for (let i = 0; i < MEAL_TIMES.length; i++) if (cycle >= MEAL_TIMES[i][0] && cycle < MEAL_TIMES[i][1]) meal = 1;
+  life[LIFE.bowls] = meal;
 }
