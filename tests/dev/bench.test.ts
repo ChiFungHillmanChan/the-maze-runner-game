@@ -21,6 +21,7 @@ import type { SceneCall } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes';
 import { AT_FIRST_FRAME, partCSite } from '../../src/dev/shots';
 import { TestStart } from '../../src/game/testStart';
+import { WAIT_MAX, WAIT_SHOWN } from '../../src/ui/overlays';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, FILM_WAIT_MS, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
@@ -28,7 +29,7 @@ import {
   tallyFrame, yawToward, type BenchReport, type Course, type Phase, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 import {
-  CROWD_GAP, CROWD_SPEED, SUNK_MS, DOWN_FRAMES, GLOW_DAYS, GLOW_IN_MS, OPENING_FRAMES, ROOM_BACK, STAND_CROWD, STAND_LOOK, alongWay, burrowPhase, exitStandPhase, glowNight, goBelow, heartStand, mazeGlowPhase, pastOpening, roomStand,
+  CROWD_GAP, CROWD_SPEED, SUNK_MS, DOWN_FRAMES, GLOW_DAYS, GLOW_IN_MS, OPENING_MS, ROOM_BACK, STAND_CROWD, STAND_LOOK, alongWay, burrowPhase, exitStandPhase, glowNight, goBelow, heartStand, mazeGlowPhase, pastOpening, roomStand,
 } from '../../src/dev/bench';
 import { SINK_SECONDS } from '../../src/render/husk';
 import { socketSite } from '../../src/story/beats/fire';
@@ -1235,12 +1236,12 @@ test('goBelow: a cave never drawn throws after DOWN_FRAMES frames, the player le
   expect(isBelow(game.player.x, game.player.z)).toBe(true);
 });
 
-test("pastOpening: the test begun as a first input begins it, then the New Game's opening black waited out; a black that never lifts throws", async () => {
-  const fakeGame = (liftAfter: number) => {
+test("pastOpening: the test begun as a first input begins it, then the New Game's opening black waited out; a black that never lifts throws after OPENING_MS, however quick the frames", async () => {
+  const fakeGame = (liftAfter: number, frameMs = 16) => {
     const start = new TestStart(false);
     let n = 0;
     const blackout = { get active() { return n < liftAfter; } };
-    const next = async (): Promise<number> => ++n;
+    const next = async (): Promise<number> => ++n * frameMs;
     return { game: { testStart: start, ui: { blackout } } as unknown as Pick<Game, 'testStart' | 'ui'>, next, frames: () => n, start };
   };
   const a = fakeGame(5);
@@ -1254,7 +1255,13 @@ test("pastOpening: the test begun as a first input begins it, then the New Game'
   expect(none.frames()).toBe(0); // a run with no opening black waits for nothing
   const stuck = fakeGame(Infinity);
   await expect(pastOpening(stuck.game, stuck.next)).rejects.toThrow('the opening black did not lift');
-  expect(stuck.frames()).toBe(OPENING_FRAMES);
+  expect(stuck.frames()).toBe(OPENING_MS / 16 + 1); // the first frame starts the clock, then OPENING_MS of 16 ms ones
+  // The black runs on real seconds (at most WAIT_MAX, WAIT_SHOWN, its 0.6 s hold and 1.2 s fade): uncapped frames of
+  // 3 ms, as the bench's are on Low, wait it out where a count of 720 frames (about 2 s of them) threw.
+  expect(OPENING_MS).toBeGreaterThanOrEqual((WAIT_MAX + WAIT_SHOWN + 0.6 + 1.2) * 1000);
+  const quick = fakeGame(1300, 3); // a black of 3.9 s at 3 ms a frame
+  await pastOpening(quick.game, quick.next);
+  expect(quick.frames()).toBe(1300);
 });
 
 test('the bench and the shots pass the opening before what needs a story step: the bench after the start it measures, the shots before the first view not counted at the first frame', () => {
