@@ -53,17 +53,18 @@ export interface Grip {
 }
 
 /**
- * A headed tool (the hoe, the axe, the hammer: R13), standing on its head in the file: held near the top of its haft,
- * `at` of its height up from its foot, its own −Y (toward its head) along the fist's +Z, out of the thumb's side.
- * Tuned on the hoe (1.4 m) in the held-farmer picture after pound's strike was reworked: at 0.85, at the first beat,
- * the right fist is 0.21 m below the haft's top, the left on the haft below it, and the blade rests on the bed's top in
- * front of him; at 0.93 the blade sinks into the bed. The axe and the hammer take the same until their models come.
+ * A headed tool (the hoe, the axe, the hammer, the sickle, the ladle: R13), standing on its head in the file: held near
+ * the top of its haft, `at` of its height up from its foot, its own −Y (toward its head) along the fist's +Z, out of the
+ * thumb's side. Tuned on the hoe (1.4 m) in the held-farmer picture after pound's strike was reworked: at 0.85, at the
+ * first beat, the right fist is 0.21 m below the haft's top, the left on the haft below it, and the blade rests on the
+ * bed's top in front of him; at 0.93 the blade sinks into the bed. The website's models (2026-12-04) bear it out: the
+ * axe and the hammer stand head down, and so do the sickle (its hook at the foot, its grip the top third) and the ladle
+ * (its bowl at the foot), so they are held as the rest, by the handle's top, not 30% up, which was the blade and the bowl.
  */
 const HEAD: Grip = Object.freeze({ at: 0.85, turn: Object.freeze([-Math.PI / 2, 0, 0] as const) });
 /**
  * Another long tool (`axis: 'long'` in scripts/props/prompts.json, standing along +Y), held 30% up its length from its
- * foot, its +Y out of the thumb's side. The ladle, the knife and the sickle are not in the props file yet: which way
- * each stands in it, and so this grip, is to be checked in pictures when their models come.
+ * foot, its +Y out of the thumb's side: the knife, which stands on its handle (the lower 40% of it) with its blade up.
  */
 const HAFT: Grip = Object.freeze({ at: 0.3, turn: Object.freeze([Math.PI / 2, 0, 0] as const) });
 /** A small thing, held at its middle. */
@@ -71,7 +72,7 @@ const MIDDLE: Grip = Object.freeze({ at: 0.5, turn: Object.freeze([Math.PI / 2, 
 
 /** Each thing's grip (THE GRIP): the one table to tune from pictures. */
 export const GRIP: Readonly<Record<PropId, Grip>> = Object.freeze({
-  hoe: HEAD, axe: HEAD, hammer: HEAD, ladle: HAFT, knife: HAFT, sickle: HAFT,
+  hoe: HEAD, axe: HEAD, hammer: HEAD, ladle: HEAD, sickle: HEAD, knife: HAFT,
   seedBag: MIDDLE, wateringCan: MIDDLE, bucket: MIDDLE, mortar: MIDDLE, bowl: MIDDLE, basket: MIDDLE, resinPot: MIDDLE, log: MIDDLE,
 });
 
@@ -83,10 +84,13 @@ export const GRIP: Readonly<Record<PropId, Grip>> = Object.freeze({
 export const CARRY_AT = 0.9;
 /**
  * A log is carried on the right shoulder: its middle SHOULDER_TOP m over the shoulder's joint (the upper arm's root),
- * and half its thickness more, its length along your front. The joint and not the fist, as the fist swings with the
- * walk and the run (R40): the log stays on the shoulder whatever the arm does. Untuned: the props file has no log yet.
+ * and half its thickness more, SHOULDER_OUT m further to your right, its length along your front. The joint and not the
+ * fist, as the fist swings with the walk and the run (R40): the log stays on the shoulder whatever the arm does.
+ * SHOULDER_OUT is tuned in the carry-you picture with the website's log (0.6 m by 0.24): straight over the joint it ran
+ * through the figure's cheek, the heads being wide.
  */
 export const SHOULDER_TOP = 0.1;
+export const SHOULDER_OUT = 0.12;
 
 /**
  * The thing `e` as you carry it, in your figure's upright frame in metres with the grip point at its origin, into
@@ -222,6 +226,12 @@ export class HeldThings {
   private readonly dir = new THREE.Vector3();
   private readonly scale = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
+  /**
+   * Dev only (the shots page's ?hold= and ?carry=, src/dev/shots): a thing shown in place of whatever a working person
+   * holds, and in place of what you carry, so each model's grip can be seen in the same pose. Null in play.
+   */
+  devHold: PropId | null = null;
+  devCarry: PropId | null = null;
 
   /** `uploader` (the renderer) uploads the atlas as the props arrive, and after (PropsAtlas.uploadWith); null uploads nothing. */
   constructor(
@@ -362,11 +372,12 @@ export class HeldThings {
     for (let i = 0; i < hands.length; i++) {
       const hand = hands[i];
       const fist = hand.fist, pose = fist === null ? null : hand.pose;
-      shown += this.place(i, pose === null ? null : heldByPerson(pose), fist);
+      const tool = pose === null ? null : heldByPerson(pose);
+      shown += this.place(i, tool !== null && this.devHold !== null ? this.devHold : tool, fist);
       if (pose !== null && !roped && pose.task === 'ring' && pose.gait === 'still') roped = this.placeRope(fist!);
     }
     // Yours: at work, the duty's tool (or nothing), over a meal held (R37); not at work, what you carry.
-    const p = this.player, carried = this.duty.carried;
+    const p = this.player, carried = this.duty.carried !== null && this.devCarry !== null ? this.devCarry : this.duty.carried;
     shown += carried !== null && p.working === null ? this.carry(carried, p.fist, p.figure)
       : this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working), p.fist);
     if (roped) shown++;
@@ -422,7 +433,7 @@ export class HeldThings {
     }
     figure!.getWorldQuaternion(this.turn);
     const upper = id === 'log' ? this.shoulderOf(fist!) : null;
-    if (upper !== null) upper.getWorldPosition(this.at).y += SHOULDER_TOP;
+    if (upper !== null) upper.getWorldPosition(this.at).add(this.dir.set(-SHOULDER_OUT, SHOULDER_TOP, 0).applyQuaternion(this.turn)); // −x: your right
     else this.at.set(HAND.x, HAND.y, HAND.z).applyMatrix4(this.metres(fist!, this.m));
     batch.setMatrixAt(slot, this.m.compose(this.at, this.turn, this.scale.set(1, 1, 1)).multiply(this.carries[id]));
     if (this.slotGeometry[slot] !== g) {

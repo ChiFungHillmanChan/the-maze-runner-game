@@ -13,7 +13,7 @@ import { awareIn, makeAware, type Aware } from '../../src/render/gfx/aware';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { presetValues } from '../../src/render/gfx/settings';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
-import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
+import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_OUT, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
 import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
 import { ATLAS_GRID, PROP_IDS, ROPE_CELL, decodeProps, type PropId, type Props } from '../../src/render/propsFile';
@@ -33,6 +33,10 @@ afterEach(() => vi.restoreAllMocks());
 const { draw: DRAW } = CONFIG.PEOPLE;
 const file = readFileSync('src/render/baked/props.bin');
 const props = (): Props => decodeProps(new Uint8Array(file.buffer, file.byteOffset, file.byteLength));
+/** The committed props less `id`: a thing the file lacks, which no hand shows (R34). */
+function lacking(id: PropId, p: Props = props()): Props {
+  return { entries: p.entries.filter((e) => e.id !== id), geometry: new Map([...p.geometry].filter(([k]) => k !== id)), images: p.images };
+}
 
 /** Props with only the ids kept: what a file with fewer models gives. */
 function only(p: Props, keep: readonly PropId[]): Props {
@@ -173,7 +177,7 @@ test('first person shows no tool; a hidden figure shows none; a figure beyond th
   fig.setKit(k);
   const duty = { workTask: 'farm.till' as TaskId | null, workStep: 0, carried: null as PropId | null };
   const held = new HeldThings(view, fig, duty);
-  held.arrive(props(), new PropsAtlas(props(), 'high'));
+  held.arrive(lacking('seedBag'), new PropsAtlas(props(), 'high'));
   const mesh = held.mesh!, cam = camera();
   const rook = CAST.findIndex((d) => d.id === 'rook');
   const shows = (): boolean => {
@@ -235,8 +239,8 @@ test('first person shows no tool; a hidden figure shows none; a figure beyond th
   duty.workTask = 'farm.plant'; // step 0 is a carry: no tool in hand, and nothing carried till it is taken up
   expect(yours()).toBe(false);
   duty.workStep = 1;
-  expect(yours()).toBe(false); // the seed bag is not in the props file yet: skipped
-  // Carrying a meal at that work: the work's tool (not in the file yet), not the bowl (R37). Not at work: the bowl,
+  expect(yours()).toBe(false); // the seed bag, left out of these props: skipped
+  // Carrying a meal at that work: the work's tool (left out), not the bowl (R37). Not at work: the bowl,
   // shown in third person, and in first person nothing.
   duty.carried = 'bowl';
   expect(yours()).toBe(false);
@@ -315,12 +319,13 @@ test('a headed tool is held near the top of its haft, its head out of the thumb\
   const hoe = p.entries.find((e) => e.id === 'hoe')!, bowl = p.entries.find((e) => e.id === 'bowl')!;
   // R13: the hoe, the axe and the hammer stand on their heads in the file (scripts/props), so the hand near the top of
   // the haft holds them far from the foot, and the foot's way (their own −Y) goes out of the thumb's side (the fist's +Z).
-  for (const id of ['hoe', 'axe', 'hammer'] as const) {
+  // The website's sickle and ladle stand the same way (hook and bowl at the foot), so they are held so too.
+  for (const id of ['hoe', 'axe', 'hammer', 'sickle', 'ladle'] as const) {
     expect(GRIP[id].at, id).toBeGreaterThanOrEqual(0.8);
     expect(GRIP[id].at, id).toBeLessThanOrEqual(0.95);
     expect(GRIP[id].turn, id).toEqual([-Math.PI / 2, 0, 0]);
   }
-  for (const id of ['ladle', 'knife', 'sickle'] as const) {
+  for (const id of ['knife'] as const) {
     expect(GRIP[id].at, id).toBe(0.3);
     expect(GRIP[id].turn, id).toEqual([Math.PI / 2, 0, 0]);
   }
@@ -365,15 +370,15 @@ function figureWithArm(yaw: number, at: [number, number, number]): { figure: THR
   return { figure, fist, upper };
 }
 
-/** The committed props with a log of `length` m (a box standing along +Y, 0.2 m thick) added. */
+/** The committed props with their log swapped for one of `length` m (a box standing along +Y, 0.2 m thick). */
 function withLog(length = 1.2): Props {
-  const p = props();
+  const p = lacking('log');
   const log: Props['entries'][number] = { id: 'log', cell: [6, 7, 1], tris: 12, bounds: { min: [-0.1, 0, -0.1], max: [0.1, length, 0.1] } };
   return { entries: [...p.entries, log], geometry: new Map([...p.geometry, ['log', new THREE.BoxGeometry(0.2, length, 0.2).translate(0, length / 2, 0)]]), images: p.images };
 }
 
 test('what you carry is in your right fist in place of the tool, upright, turned with you; nothing else is held', () => {
-  const { held, mesh, you, duty } = built();
+  const { held, mesh, you, duty } = built(sources(), lacking('seedBag'));
   const { figure, fist: f } = figureWithArm(0.7, [4, 0, -3]);
   you.fist = f;
   you.figure = figure;
@@ -404,7 +409,7 @@ test('what you carry is in your right fist in place of the tool, upright, turned
   const k = 1 / new THREE.Vector3().setFromMatrixColumn(f.matrixWorld, 0).length();
   const hand = new THREE.Vector3(HAND.x, HAND.y, HAND.z).applyMatrix4(f.matrixWorld.clone().multiply(m4().makeScale(k, k, k)));
   expect(point.distanceTo(hand)).toBeLessThan(1e-5);
-  // Put down, at work: the tool again. A thing the file lacks (the seed bag, for now): nothing, not the tool.
+  // Put down, at work: the tool again. A thing the file lacks (the seed bag, left out here): nothing, not the tool.
   duty.carried = null;
   you.working = 'tend';
   held.update();
@@ -464,13 +469,14 @@ test('a log rests on your right shoulder, along your front, whatever the arm doe
     expect(mesh.getVisibleAt(PLAYER)).toBe(true);
     const log = mesh.getMatrixAt(PLAYER, m4());
     // Its length (its own +Y here) along your front; its middle over the shoulder's joint, SHOULDER_TOP above it and half
-    // its 0.2 m thickness more, so it lies on the shoulder.
+    // its 0.2 m thickness more, so it lies on the shoulder, and SHOULDER_OUT to your right (the figure's −x), clear of the head.
     const along = new THREE.Vector3(0, 1, 0).transformDirection(log);
     const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(figure.quaternion);
     expect(Math.abs(along.dot(facing))).toBeCloseTo(1, 6);
     const middle = new THREE.Vector3(0, 0.6, 0).applyMatrix4(log);
     const joint = upper.getWorldPosition(new THREE.Vector3());
-    expect(middle.distanceTo(joint.add(new THREE.Vector3(0, SHOULDER_TOP + 0.1, 0)))).toBeLessThan(1e-5);
+    const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(figure.quaternion);
+    expect(middle.distanceTo(joint.add(new THREE.Vector3(0, SHOULDER_TOP + 0.1, 0)).addScaledVector(right, SHOULDER_OUT))).toBeLessThan(1e-5);
   };
   check();
   // The forearm and the fist turn (a gait's swing): the log stays on the shoulder.

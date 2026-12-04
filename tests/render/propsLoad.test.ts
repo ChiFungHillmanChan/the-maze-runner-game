@@ -39,7 +39,7 @@ test('the page fetches the props file raw, once, and gets the tools the file hol
   const props = await loadProps('/p.bin', async () => {});
   expect(fetched).toEqual(['/p.bin']);
   expect(props).not.toBeNull();
-  expect([...props!.geometry.keys()]).toEqual(['hoe', 'bowl']);
+  expect([...props!.geometry.keys()]).toEqual(decodeProps(new Uint8Array(committed())).entries.map((e) => e.id));
   expect(props!.entries).toEqual(decodeProps(new Uint8Array(committed())).entries);
   expect(warn).not.toHaveBeenCalled();
 });
@@ -67,14 +67,17 @@ test('a yield that throws is a failed load, not a throw', async () => {
 });
 
 test('it yields whenever the steps since the last yield add up to KIT_SLICE_MS, and never after the last', async () => {
-  // The file has an index step, one step per tool (two), then the finishing call: 3 yielding steps and the last.
+  // The file has an index step, one step per tool (n), then the finishing call: n + 1 yielding steps and the last.
+  const n = decodeProps(new Uint8Array(committed())).entries.length;
   let yields = 0;
   await loadProps('/p.bin', async () => { yields++; }, stepClock(() => KIT_SLICE_MS));
-  expect(yields).toBe(3);
+  expect(yields).toBe(n + 1);
 
   yields = 0;
   await loadProps('/p.bin', async () => { yields++; }, stepClock(() => KIT_SLICE_MS / 2));
-  expect(yields).toBe(1); // after the 2nd step; the 3rd and the last add 3 ms each, which reaches 6 only on the last
+  // after every 2nd step; with n + 1 odd (n even), the last step and the finishing call reach the slice only on the last
+  expect(n % 2).toBe(0);
+  expect(yields).toBe(n / 2);
 
   yields = 0;
   await loadProps('/p.bin', async () => { yields++; }, stepClock(() => 0.1));
@@ -311,7 +314,7 @@ test('the material is there at once, and an image that decodes after a size chan
   expect(atlas.material.map).toBeTruthy(); // before any image has decoded
   atlas.graphics(values('low')); // changed before the decodes land
   await flush();
-  expect(page.draws.filter((d) => d.canvas === 1)).toHaveLength(2);
+  expect(page.draws.filter((d) => d.canvas === 1)).toHaveLength(props().entries.length);
   expect(page.draws.filter((d) => d.canvas === 0)).toHaveLength(0); // the first build's decodes were stale: closed, not drawn
 });
 
@@ -320,7 +323,7 @@ test('an image that will not decode warns once, leaves its block blank, and the 
   const atlas = new PropsAtlas(props(), 'high');
   await flush();
   expect(warn).toHaveBeenCalledTimes(1);
-  expect(page.draws).toHaveLength(1);
+  expect(page.draws).toHaveLength(props().entries.length - 1);
   atlas.graphics(values('low'));
   await flush();
   expect(warn).toHaveBeenCalledTimes(1); // the rebuild's decodes succeed, and a second failure would not warn again
@@ -424,7 +427,7 @@ test('importing the module fetches nothing; listeners are called once on load, a
   await m.startProps('/p.bin', () => 'high', async () => {});
   expect(early).toHaveBeenCalledTimes(1);
   const [p, atlas] = early.mock.calls[0];
-  expect([...p.geometry.keys()]).toEqual(['hoe', 'bowl']);
+  expect([...p.geometry.keys()]).toEqual(decodeProps(new Uint8Array(committed())).entries.map((e) => e.id));
   expect(atlas).toBeInstanceOf(m.PropsAtlas);
   const late = vi.fn();
   m.onProps(late);
