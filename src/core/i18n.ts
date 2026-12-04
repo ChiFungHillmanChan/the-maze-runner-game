@@ -90,6 +90,10 @@ function compile(cat: Catalog): Loaded {
       } else re += escape(`{${parts[i]}}`);
     }
     if (slots.length === 0 || !/[A-Za-z]/.test(literal)) continue; // a key of slots alone would match anything
+    // Too loose to trust on text it was not written for: two slots side by side ("{listed} in {1}{zoneLetter}"), or a
+    // key that starts with a slot and has fewer than five letters of its own ("{0} in {mss}" would take "The ring in
+    // the middle…"; "{who} saw you." is kept).
+    if (/\}\{/.test(en.replace(TYPING, '')) || (/^\{/.test(en) && literal.replace(/[^A-Za-z]/g, '').length < 5)) continue;
     patterns.push({ re: new RegExp(`${re}$`), slots, needle, value, weight: literal.length });
   }
   patterns.sort((a, b) => b.weight - a.weight);
@@ -170,12 +174,31 @@ function translate(c: Loaded, s: string, depth: number): string {
       out = m[1] + tidy(fill(p.value, fills)) + m[3];
       break;
     }
-    // Sentences glued by code ("You broke the pen gate." + " Bram saw you."): each translated on its own.
+    // Sentences glued by code ("You broke the pen gate." + " Bram saw you."): the longest run of them a key holds,
+    // from the first on, then the next run, and so on; a sentence no key holds stays as it is.
     if (out === s && depth > 0) {
       const parts = core.split(SENTENCE);
       if (parts.length > 1) {
-        const each = parts.map((x) => translate(c, x, depth - 1));
-        if (each.some((x, i) => x !== parts[i])) out = m[1] + tidy(each.join(' ')) + m[3];
+        const each: string[] = [];
+        let changed = false;
+        for (let i = 0; i < parts.length;) {
+          let k = parts.length;
+          let got: string | null = null;
+          for (; k > i; k--) {
+            if (k - i === parts.length) continue; // the whole is what missed
+            got = sentences(c, parts.slice(i, k).join(' '), depth - 1);
+            if (got !== null) break;
+          }
+          if (got === null) {
+            each.push(parts[i]!);
+            i++;
+          } else {
+            each.push(got);
+            changed = true;
+            i = k;
+          }
+        }
+        if (changed) out = m[1] + tidy(each.join(' ')) + m[3];
       }
     }
   }
@@ -183,6 +206,19 @@ function translate(c: Loaded, s: string, depth: number): string {
   if (c.cache.size >= CACHE_MAX) c.cache.clear();
   c.cache.set(s, out);
   return out;
+}
+
+/**
+ * A run of sentences as a key holds it, or null: as written, or without the full stop code put after a key that has
+ * none (the stop is then the language's own).
+ */
+function sentences(c: Loaded, run: string, depth: number): string | null {
+  const t = translate(c, run, depth);
+  if (t !== run) return t;
+  if (!run.endsWith('.')) return null;
+  const bare = run.slice(0, -1);
+  const u = translate(c, bare, depth);
+  return u !== bare ? `${u}。` : null;
 }
 
 /**
@@ -233,6 +269,17 @@ function miss(s: string): void {
 export function tr(en: string): string {
   if (loaded === null || en === '') return en;
   return translate(loaded, en, 2);
+}
+
+/**
+ * `en` where one English word means two things (the trust level "Close", the button "Close"): the catalog's
+ * `<en> [<context>]` when it holds one, else tr(en). The context's key is listed in src/i18n/extra.json.
+ */
+export function trIn(context: string, en: string): string {
+  if (loaded === null) return en;
+  const key = `${en} [${context}]`;
+  const t = tr(key);
+  return t !== key ? t : tr(en);
 }
 
 /** `{slot}` marks filled from `fills`; a mark with no fill stays as written. */

@@ -101,6 +101,18 @@ function redo(root: Node, l: Lang): void {
   }
 }
 
+/** An element's text as the code wrote it, in English: each translated text node read as its kept English. */
+export function englishText(el: Element): string {
+  const walker = el.ownerDocument.createTreeWalker(el, 0x4);
+  let out = '';
+  for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+    const t = n as Text;
+    const kept = texts.get(t);
+    out += kept !== undefined && t.data === kept.shown ? kept.en : t.data;
+  }
+  return out;
+}
+
 /** The `lang` attribute for `l`: the CSS picks the Chinese fonts by it. */
 export const htmlLang = (l: Lang): string => (l === 'en' ? 'en' : l);
 
@@ -111,7 +123,11 @@ export const htmlLang = (l: Lang): string => (l === 'en' ? 'en' : l);
 export function installDomTranslator(doc: Document): () => void {
   const root = doc.body;
   // A dev build shows what a play-through in Chinese still met in English (the browser checks read it).
-  if (import.meta.env.DEV) (globalThis as { __i18nMisses?: Set<string> }).__i18nMisses = misses;
+  if (import.meta.env.DEV) {
+    const g = globalThis as { __i18nMisses?: Set<string>; __i18nText?: (el: Element) => string };
+    g.__i18nMisses = misses;
+    g.__i18nText = englishText; // the smoke finds buttons by their English in any language
+  }
   const title = doc.title;
   const apply = (l: Lang): void => {
     doc.documentElement.lang = htmlLang(l);

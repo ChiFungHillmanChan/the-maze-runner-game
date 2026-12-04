@@ -1,3 +1,4 @@
+import { trIn } from '../core/i18n';
 import { tr } from '../core/i18n';
 import { CAST, type NpcId } from '../people/cast';
 import { HUSK_HOLDS, type HuskOwner } from '../people/husks';
@@ -45,7 +46,7 @@ export function peopleRows(s: PeopleState, day: number): PeopleRow[] {
       id: d.id,
       name: d.name,
       duty: d.dutyLabel,
-      trust: TRUST_WORDS[trustLevel(trust)],
+      trust: trIn('trust', TRUST_WORDS[trustLevel(trust)]),
       bar: Math.round(trust / 20),
       special: sp && hasFlag(s, `special.${d.id}`) ? sp.label : null,
       remembered: remembers(s.story.flags, d.id) ? memoryDef(d.id).gain : null,

@@ -1,4 +1,4 @@
-import { listOf } from '../core/i18n';
+import { lang, listOf, tidy, trf } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import type { Layout } from '../core/layout';
 import { lockLabels, type NightView } from '../core/schedule';
@@ -18,25 +18,27 @@ function listed(items: readonly string[]): string {
 }
 
 /** `zone B`, `zones B, D and F`. */
-const zonesNamed = (zones: readonly number[]): string => {
-  const letters = listed(zones.map(zoneLetter));
-  return zones.length === 1 ? `zone ${letters}` : `zones ${letters}`;
-};
+const zonesNamed = (zones: readonly number[]): string =>
+  trf(zones.length === 1 ? 'zone {letters}' : 'zones {letters}', { letters: listed(zones.map(zoneLetter)) });
+
+/** The separators the board's lists use, in the language on: `; ` and `, ` in English. */
+const semi = (): string => (lang() === 'en' ? '; ' : '；');
+const comma = (): string => (lang() === 'en' ? ', ' : '，');
 
 /** What a night's moves read as: `zones B, D and F move`, `zone B moves`, or `no zone moves` (a night of fallbacks). */
 function moves(zones: readonly number[]): string {
-  if (zones.length === 0) return 'no zone moves';
-  return `${zonesNamed(zones)} ${zones.length === 1 ? 'moves' : 'move'}`;
+  if (zones.length === 0) return trf('no zone moves', {});
+  return trf(zones.length === 1 ? '{zones} moves' : '{zones} move', { zones: zonesNamed(zones) });
 }
 
 /** A board's names for its passages: edge to name (boardLockNames). */
 type LockNames = ReadonlyMap<number, string>;
 
 /** The locks' names on the board, `; ` between them. */
-const lockNames = (names: LockNames, edges: readonly number[]): string => edges.map((e) => names.get(e)).join('; ');
+const lockNames = (names: LockNames, edges: readonly number[]): string => edges.map((e) => trf(names.get(e) ?? '', {})).join(semi());
 
 /** `night 8`, `nights 8 and 10`. */
-const nightsNamed = (nights: readonly number[]): string => `${nights.length === 1 ? 'night' : 'nights'} ${listed(nights.map(String))}`;
+const nightsNamed = (nights: readonly number[]): string => trf(nights.length === 1 ? 'night {nights}' : 'nights {nights}', { nights: listed(nights.map(String)) });
 
 /**
  * Who runs where today: `you in zone B, Mara in A, …`, the first zone named in full. Runners who share a zone (the
@@ -46,14 +48,15 @@ function runnersLine(entries: readonly RotaEntry[], unrun: readonly number[]): s
   const byZone = new Map<number, string[]>();
   for (const e of entries) {
     const names = byZone.get(e.zone) ?? [];
-    names.push(e.who === 'player' ? 'you' : npcDef(e.who).name);
+    names.push(e.who === 'player' ? trf('you', {}) : npcDef(e.who).name);
     byZone.set(e.zone, names);
   }
-  const groups = [...byZone].map(([zone, names], i) => `${listed(names)} in ${i === 0 ? 'zone ' : ''}${zoneLetter(zone)}`);
-  const runners = groups.length > 0 ? `Wayfinders today: ${groups.join(', ')}.` : 'No wayfinders today.';
+  const groups = [...byZone].map(([zone, names], i) =>
+    trf(i === 0 ? '{names} in zone {letter}' : '{names} in {letter}', { names: listed(names), letter: zoneLetter(zone) }));
+  const runners = groups.length > 0 ? trf('Wayfinders today: {groups}.', { groups: groups.join(comma()) }) : trf('No wayfinders today.', {});
   if (unrun.length === 0) return runners;
   const letters = listed(unrun.map(zoneLetter));
-  return `${runners} ${unrun.length === 1 ? `Zone ${letters} goes` : `Zones ${letters} go`} unrun.`;
+  return tidy(`${runners} ${trf(unrun.length === 1 ? 'Zone {letters} goes unrun.' : 'Zones {letters} go unrun.', { letters })}`);
 }
 
 /**
@@ -70,10 +73,10 @@ function lockSplit(locks: readonly number[], before: readonly number[]): { fresh
  */
 function forecastLine(names: LockNames, n: NightView, before: readonly number[]): string {
   const { fresh, held } = lockSplit(n.locks, before);
-  const locks = fresh.length > 0 ? `Locks: ${lockNames(names, fresh)}.` : 'No new locks.';
-  const still = held.length > 0 ? ` Still locked: ${lockNames(names, held)}.` : '';
-  const unlocks = n.unlocks.length > 0 ? ` Unlocks: ${lockNames(names, n.unlocks)}.` : '';
-  return `Night ${n.night}: ${moves(n.zones)}. ${locks}${still}${unlocks}`;
+  const locks = fresh.length > 0 ? trf('Locks: {locks}.', { locks: lockNames(names, fresh) }) : trf('No new locks.', {});
+  const still = held.length > 0 ? ` ${trf('Still locked: {locks}.', { locks: lockNames(names, held) })}` : '';
+  const unlocks = n.unlocks.length > 0 ? ` ${trf('Unlocks: {locks}.', { locks: lockNames(names, n.unlocks) })}` : '';
+  return tidy(`${trf('Night {night}: {moves}.', { night: n.night, moves: moves(n.zones) })} ${locks}${still}${unlocks}`);
 }
 
 /**
@@ -98,20 +101,21 @@ export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[]
   const { fresh, held } = lockSplit(next.locks, v.lockedNow);
   const names = boardLockNames(v, world);
   const lines = [
-    `Night ${next.night}${tonight ? ' (tonight)' : ''}: ${moves(next.zones)}.`,
-    fresh.length > 0 ? `Locks at nightfall: ${lockNames(names, fresh)}.` : 'No new locks.',
+    trf(tonight ? 'Night {night} (tonight): {moves}.' : 'Night {night}: {moves}.', { night: next.night, moves: moves(next.zones) }),
+    fresh.length > 0 ? trf('Locks at nightfall: {locks}.', { locks: lockNames(names, fresh) }) : trf('No new locks.', {}),
   ];
-  if (held.length > 0) lines.push(`Still locked at nightfall: ${lockNames(names, held)}.`);
-  if (next.unlocks.length > 0) lines.push(`Unlocks at nightfall: ${lockNames(names, next.unlocks)}.`);
-  lines.push(v.lockedNow.length > 0 ? `Locked now: ${lockNames(names, v.lockedNow)}.` : 'Nothing is locked now.');
+  if (held.length > 0) lines.push(trf('Still locked at nightfall: {locks}.', { locks: lockNames(names, held) }));
+  if (next.unlocks.length > 0) lines.push(trf('Unlocks at nightfall: {locks}.', { locks: lockNames(names, next.unlocks) }));
+  lines.push(v.lockedNow.length > 0 ? trf('Locked now: {locks}.', { locks: lockNames(names, v.lockedNow) }) : trf('Nothing is locked now.', {}));
   if (v.vaults.length > 0) {
-    const vaults = v.vaults.map((x, i) => `zone ${zoneLetter(x.zone)}'s ${i === 0 ? 'opens ' : ''}on ${nightsNamed(x.nights)}`);
-    lines.push(`Vaults: ${vaults.join('; ')}.`);
+    const vaults = v.vaults.map((x, i) =>
+      trf(i === 0 ? "zone {letter}'s opens on {nights}" : "zone {letter}'s on {nights}", { letter: zoneLetter(x.zone), nights: nightsNamed(x.nights) }));
+    lines.push(trf('Vaults: {vaults}.', { vaults: vaults.join(semi()) }));
   }
   lines.push(runnersLine(v.rota.entries, v.rota.unrun));
   if (v.charted) {
     const { day, zones } = v.charted;
-    lines.push(zones.length > 0 ? `Charted at dusk on day ${day}: ${zonesNamed(zones)}.` : `Nothing was charted at dusk on day ${day}.`);
+    lines.push(zones.length > 0 ? trf('Charted at dusk on day {day}: {zones}.', { day, zones: zonesNamed(zones) }) : trf('Nothing was charted at dusk on day {day}.', { day }));
   }
   v.forecast.forEach((n, i) => lines.push(forecastLine(names, n, i === 0 ? next.locks : v.forecast[i - 1].locks)));
   return lines;

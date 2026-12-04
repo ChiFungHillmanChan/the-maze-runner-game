@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { tr } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
@@ -178,7 +179,8 @@ const STEP_TEXT: Readonly<Record<TaskId, readonly string[]>> = {
 export const placeOf = (at: StepAt, repair: string): string => (at === 'bed' ? 'the field' : at === 'repair' ? repair : PLACE[at]);
 
 /** A place as the where line names it: without its `the`. */
-const bare = (place: string): string => place.replace(/^the /, '');
+/** A place without its article, in the language on (a translation has none to drop). */
+const bare = (place: string): string => tr(place).replace(/^the /, '');
 
 /** Step `index` of task `def` as the card says it, with its places; `repair` names the day's repair. */
 export function stepText(def: TaskDef, index: number, repair: string, touch = false): string {
@@ -221,7 +223,8 @@ export const whereMetres = (m: number): number | null => (m < HERE ? null : Math
  */
 export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number): string {
   const m = whereMetres(pathLength ?? Math.hypot(target.x - player.x, target.z - player.z));
-  return m === null ? `${target.label} · here` : `${ARROWS[arrowIndex(target, player, yaw)]} ${target.label} · ${m} m`;
+  const label = tr(target.label);
+  return m === null ? `${label} · here` : `${ARROWS[arrowIndex(target, player, yaw)]} ${label} · ${m} m`;
 }
 
 const plain = (t: StoryTarget | null | undefined): GuideTarget | null => (t ? { x: t.x, z: t.z, label: t.label } : null);
