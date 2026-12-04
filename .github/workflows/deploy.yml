@@ -16,7 +16,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The beta's suite (about 7,900 tests) takes over 20 minutes on a hosted runner.
+    timeout-minutes: 45
     concurrency:
       group: check-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
