@@ -8,7 +8,7 @@ import { castsInTurn, type InTurn } from './gfx/shadowWarm';
 import type { TextureUploader } from './gfx/surfaces';
 import { tierCasts, type PersonHand } from './people';
 import type { PlayerWork } from './playerFigure';
-import { ATLAS_GRID, PROP_IDS, ROPE_CELL, type PropEntry, type PropId, type Props } from './propsFile';
+import { ATLAS_GRID, ROPE_CELL, TOOL_IDS, isTool, type PropEntry, type Props, type ToolId } from './propsFile';
 import type { PropsAtlas } from './propsLoad';
 import type { Tier } from './quality';
 
@@ -71,7 +71,7 @@ const HAFT: Grip = Object.freeze({ at: 0.3, turn: Object.freeze([Math.PI / 2, 0,
 const MIDDLE: Grip = Object.freeze({ at: 0.5, turn: Object.freeze([Math.PI / 2, 0, 0] as const) });
 
 /** Each thing's grip (THE GRIP): the one table to tune from pictures. */
-export const GRIP: Readonly<Record<PropId, Grip>> = Object.freeze({
+export const GRIP: Readonly<Record<ToolId, Grip>> = Object.freeze({
   hoe: HEAD, axe: HEAD, hammer: HEAD, ladle: HEAD, sickle: HEAD, knife: HAFT,
   seedBag: MIDDLE, wateringCan: MIDDLE, bucket: MIDDLE, mortar: MIDDLE, bowl: MIDDLE, basket: MIDDLE, resinPot: MIDDLE, log: MIDDLE,
 });
@@ -112,13 +112,19 @@ export function carryMatrix(e: PropEntry, out: THREE.Matrix4): THREE.Matrix4 {
   return out.makeTranslation(0, up / 2, 0).multiply(turn).multiply(middle);
 }
 
+/** `e`'s id, which must be a tool's: grips and carries are only made for the tools in hand. */
+function toolOf(e: PropEntry): ToolId {
+  if (!isTool(e.id)) throw new RangeError(`${e.id} is not a tool in hand`);
+  return e.id;
+}
+
 /**
  * The thing `e` as its fist holds it, in the fist's frame in metres, into `out`: its point GRIP[e.id].at of its height
  * up from its foot, in the middle of its bounds across, put at HAND, turned by GRIP[e.id].turn. Made once a thing, when
  * the props arrive.
  */
 export function gripMatrix(e: PropEntry, out: THREE.Matrix4): THREE.Matrix4 {
-  const g = GRIP[e.id], { min, max } = e.bounds;
+  const g = GRIP[toolOf(e)], { min, max } = e.bounds;
   const foot = new THREE.Matrix4().makeTranslation(-(min[0] + max[0]) / 2, -(min[1] + g.at * (max[1] - min[1])), -(min[2] + max[2]) / 2);
   const turn = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(g.turn[0], g.turn[1], g.turn[2], 'XYZ'));
   return out.makeTranslation(HAND.x, HAND.y, HAND.z).multiply(turn).multiply(foot);
@@ -170,7 +176,7 @@ export interface PlayerHand {
 export interface PlayerTask {
   readonly workTask: TaskId | null;
   readonly workStep: number;
-  readonly carried: PropId | null;
+  readonly carried: ToolId | null;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -194,11 +200,11 @@ export class HeldThings {
   readonly root = new THREE.Group();
   private batch: THREE.BatchedMesh | null = null;
   /** Each thing's geometry in the batch, or -1 where the props file holds none. */
-  private readonly geometryOf = Object.fromEntries(PROP_IDS.map((id) => [id, -1])) as Record<PropId, number>;
+  private readonly geometryOf = Object.fromEntries(TOOL_IDS.map((id) => [id, -1])) as Record<ToolId, number>;
   /** Each thing's grip (gripMatrix), made once. */
-  private readonly grips = Object.fromEntries(PROP_IDS.map((id) => [id, new THREE.Matrix4()])) as Record<PropId, THREE.Matrix4>;
+  private readonly grips = Object.fromEntries(TOOL_IDS.map((id) => [id, new THREE.Matrix4()])) as Record<ToolId, THREE.Matrix4>;
   /** Each thing as it is carried (carryMatrix), made once. */
-  private readonly carries = Object.fromEntries(PROP_IDS.map((id) => [id, new THREE.Matrix4()])) as Record<PropId, THREE.Matrix4>;
+  private readonly carries = Object.fromEntries(TOOL_IDS.map((id) => [id, new THREE.Matrix4()])) as Record<ToolId, THREE.Matrix4>;
   /** The fist shoulderOf last looked up from, and the upper arm it found (null: none within reach). */
   private armFist: THREE.Object3D | null = null;
   private upperArm: THREE.Object3D | null = null;
@@ -230,8 +236,8 @@ export class HeldThings {
    * Dev only (the shots page's ?hold= and ?carry=, src/dev/shots): a thing shown in place of whatever a working person
    * holds, and in place of what you carry, so each model's grip can be seen in the same pose. Null in play.
    */
-  devHold: PropId | null = null;
-  devCarry: PropId | null = null;
+  devHold: ToolId | null = null;
+  devCarry: ToolId | null = null;
   /**
    * The axe you swing at a Husk (beta 15e, game/axeSwing), set once the run has it: while it swings and your body plays
    * the swing's stroke (pound), the axe is in your fist, as at a duty's felling. Null: no swing is ever shown with one.
@@ -285,18 +291,19 @@ export class HeldThings {
     let batch: THREE.BatchedMesh | null = null;
     try {
       let verts = rope.getAttribute('position').count, indices = rope.getIndex()!.count;
-      for (const g of props.geometry.values()) {
+      for (const [id, g] of props.geometry) {
+        if (!isTool(id)) continue; // the file's other things (crops, food, furniture) are drawn by their own views
         verts += g.getAttribute('position').count;
         indices += g.getIndex()?.count ?? 0;
       }
       const slots = this.warmSlot + 1;
       batch = new THREE.BatchedMesh(slots, verts, indices, atlas.material);
       for (const e of props.entries) {
-        const g = props.geometry.get(e.id);
-        if (!g) continue;
-        this.geometryOf[e.id] = batch.addGeometry(g);
-        gripMatrix(e, this.grips[e.id]);
-        carryMatrix(e, this.carries[e.id]);
+        const g = props.geometry.get(e.id), id = e.id;
+        if (!g || !isTool(id)) continue;
+        this.geometryOf[id] = batch.addGeometry(g);
+        gripMatrix(e, this.grips[id]);
+        carryMatrix(e, this.carries[id]);
       }
       const ropeId = batch.addGeometry(rope);
       this.slotGeometry = new Int32Array(slots).fill(ropeId);
@@ -306,7 +313,7 @@ export class HeldThings {
     } catch (e) {
       batch?.dispose();
       rope.dispose();
-      for (const id of PROP_IDS) this.geometryOf[id] = -1;
+      for (const id of TOOL_IDS) this.geometryOf[id] = -1;
       if (!this.warned) console.warn(`[shiftwall] the tools in hand could not be built; hands stay empty: ${e instanceof Error ? e.message : String(e)}`);
       this.warned = true;
       return false;
@@ -354,7 +361,7 @@ export class HeldThings {
    * (holdUntil: nothing shows then), and the file holds a model of it: update shows a thing in a hand only then (R34,
    * R39). It makes nothing.
    */
-  has(id: PropId): boolean {
+  has(id: ToolId): boolean {
     return this.batch !== null && !this.held && this.geometryOf[id] >= 0;
   }
 
@@ -409,7 +416,7 @@ export class HeldThings {
   }
 
   /** Instance `slot` holding `id` in `fist`, or hidden for none (or a thing the props file lacks): 1 if shown, else 0. */
-  private place(slot: number, id: PropId | null, fist: THREE.Object3D | null): number {
+  private place(slot: number, id: ToolId | null, fist: THREE.Object3D | null): number {
     const batch = this.batch!;
     const g = id === null || fist === null ? -1 : this.geometryOf[id];
     if (g < 0) {
@@ -430,7 +437,7 @@ export class HeldThings {
    * on the shoulder over the arm's upper joint (SHOULDER_TOP; at the fist as the rest where the arm has none). Hidden in
    * first person (no fist), with no figure, or for a thing the props file lacks: 1 if shown, else 0.
    */
-  private carry(id: PropId, fist: THREE.Object3D | null, figure: THREE.Object3D | null): number {
+  private carry(id: ToolId, fist: THREE.Object3D | null, figure: THREE.Object3D | null): number {
     const batch = this.batch!, slot = this.playerSlot;
     const g = fist === null || figure === null ? -1 : this.geometryOf[id];
     if (g < 0) {

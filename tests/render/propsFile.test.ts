@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { finish } from '../../src/render/clips';
 import {
   PROPS_MAGIC, PROPS_VERSION, PROP_IDS, PropsError, atlasUv, decodeProps, decodePropsSteps, encodeProps,
-  type BakedProp, type PropId,
+  TOOL_IDS, isTool, type BakedProp, type PropId,
 } from '../../src/render/propsFile';
 
 // The props file (render/propsFile) on two small synthetic objects: it decodes to the geometry, cells and image bytes it
@@ -136,9 +136,12 @@ test('the encoder refuses what the format cannot hold', () => {
   expect(() => encodeProps([{ ...ok[0], jpeg: new Uint8Array([1, 2, 3]) }])).toThrow(/JPEG/);
 });
 
-test('the ids are the 14 hand tools', () => {
-  expect(PROP_IDS.length).toBe(14);
-  expect(new Set(PROP_IDS).size).toBe(14);
+test('the ids are the 14 hand tools first, then batch 2\'s 35 objects, each once', () => {
+  expect(TOOL_IDS.length).toBe(14);
+  expect(PROP_IDS.slice(0, 14)).toEqual([...TOOL_IDS]);
+  expect(PROP_IDS.length).toBe(49);
+  expect(new Set(PROP_IDS).size).toBe(49);
+  expect(PROP_IDS.filter(isTool)).toEqual([...TOOL_IDS]);
 });
 
 // ——— A file with a good header and index checksum but a bad entry ———

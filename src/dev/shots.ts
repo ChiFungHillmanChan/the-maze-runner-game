@@ -43,7 +43,7 @@ import { HuskMesh } from '../render/husk';
 import { HERD_NAME } from '../render/husk/herd';
 import { CORE_COLOR } from '../render/husk/pure/frame';
 import { EXIT_DOOR, type ExitProp } from '../render/props';
-import { PROP_IDS, type PropId } from '../render/propsFile';
+import { TOOL_IDS, type ToolId } from '../render/propsFile';
 import { VIEW_FOV } from '../render/scene';
 import type { Ending, SceneSite } from '../story/beat';
 import { BOX_STAND, boxSite } from '../story/box';
@@ -4561,7 +4561,7 @@ function prepare(game: Game, canvas: HTMLCanvasElement): void {
 export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: readonly ShotName[] = SHOTS): Promise<void> {
   try {
     prepare(game, canvas);
-    const q = new URLSearchParams(location.search), isProp = (v: string | null): v is PropId => PROP_IDS.some((id) => id === v);
+    const q = new URLSearchParams(location.search), isProp = (v: string | null): v is ToolId => TOOL_IDS.some((id) => id === v);
     const hold = q.get('hold'), carry = q.get('carry'); // a model's grip in the held and carry views (HeldThings.devHold)
     if (isProp(hold)) game.heldThings.devHold = hold;
     if (isProp(carry)) game.heldThings.devCarry = carry;

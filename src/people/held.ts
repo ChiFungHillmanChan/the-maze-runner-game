@@ -9,7 +9,7 @@ import type { StrokeTask } from './work';
 // hold is simply not drawn (render/held). A carry's step holds no tool: what you carry (carriedByPlayer, R8) is taken up
 // at the step's source and takes the tool's place in the hand while it is carried.
 
-/** A tool a hand holds at its work: one of the props file's ids (render/propsFile PropId). */
+/** A tool a hand holds at its work: one of the props file's ids (render/propsFile ToolId). */
 export type HeldId = 'hoe' | 'axe' | 'hammer' | 'ladle' | 'mortar' | 'bucket' | 'seedBag' | 'wateringCan' | 'sickle' | 'knife';
 /** A thing you carry: one of the props file's ids too. */
 export type CarriedId = 'bowl' | 'seedBag' | 'basket' | 'bucket' | 'wateringCan' | 'log' | 'resinPot';

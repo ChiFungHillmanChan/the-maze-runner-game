@@ -16,7 +16,7 @@ import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, t
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
 import type { DutyWork as PlayerWork } from '../render/playerFigure';
-import type { PropId } from '../render/propsFile';
+import type { ToolId } from '../render/propsFile';
 import type { DevSave } from '../story/devlog';
 import { paintedRoster, paintedToday } from '../story/dutyBoard';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
@@ -456,7 +456,7 @@ export class DutySystem implements RunSystem {
    * nothing. It is in your right fist while you are not at work (render/held; at work the step's tool, R37), hanging
    * there through your own walk, jog and sprint (R40). It makes nothing: it is read every frame.
    */
-  get carried(): PropId | null {
+  get carried(): ToolId | null {
     const run = this.runner.run;
     return carriedByPlayer(run?.def.id ?? null, run?.stepIndex ?? 0, run?.carrying ?? false, this.host.people.hands);
   }
