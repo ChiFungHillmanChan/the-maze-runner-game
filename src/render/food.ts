@@ -4,6 +4,7 @@ import type { Stores } from '../people/state';
 import { propYaw } from './base';
 import { Shape, tube } from './cropPlants';
 import type { PropId, Props } from './propsFile';
+import { fitModel } from './propsFit';
 import type { PropsAtlas } from './propsLoad';
 
 // Food you can see (base detail part 5, §5.2): the harvest standing in baskets at the store, one a crop in the stores
@@ -212,7 +213,8 @@ export class FoodView extends THREE.Group {
 
   /**
    * The props file is in: each of the basket, the bowl and the table it holds a model of is drawn with it from now on,
-   * on the atlas's material, stood on its foot (its placeholder's geometry freed). What it lacks stays a placeholder.
+   * on the atlas's material, stood on its foot (the table fitted to the serving table's box; its placeholder's geometry
+   * freed). What it lacks stays a placeholder.
    */
   useProps(props: Props, atlas: PropsAtlas): void {
     ITEMS.forEach((it, k) => {
@@ -220,7 +222,9 @@ export class FoodView extends THREE.Group {
       if (!g || this.modelled.has(it.prop)) return;
       const mesh = [this.baskets, this.bowls, this.table][k];
       mesh.geometry.dispose();
-      mesh.geometry = standing(g);
+      // The table is fitted to the serving table's box, its top at TABLE.top where the bowls stand; the basket and the
+      // bowl stand at their own size.
+      mesh.geometry = it.prop === 'tableSmall' ? fitModel(g, [TABLE.w, TABLE.d, TABLE.top], 'surface') : standing(g);
       mesh.material = atlas.material;
       mesh.boundingSphere = null;
       const n = mesh.count;

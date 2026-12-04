@@ -16,7 +16,7 @@ import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_OUT, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
 import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
-import { ATLAS_GRID, PROP_IDS, ROPE_CELL, TOOL_IDS, decodeProps, type PropId, type Props, type ToolId } from '../../src/render/propsFile';
+import { ATLAS_GRID, PROP_IDS, ROPE_CELL, TOOL_IDS, decodeProps, isTool, type PropId, type Props, type ToolId } from '../../src/render/propsFile';
 import { PropsAtlas } from '../../src/render/propsLoad';
 import { createScene } from '../../src/render/scene';
 import { codeOnly } from '../codeOnly';
@@ -544,11 +544,13 @@ test('has(id) is false while the arrival\'s compile holds the tools back, as not
   expect([stuck.has('bowl'), stuck.holding]).toEqual([false, true]);
 });
 
-test('its room is sized from the geometries present when the props arrive, the rope with them', () => {
+test('its room is sized from the tools present when the props arrive, the rope with them', () => {
   const p = props();
   const { mesh } = built(sources(), p);
   let verts = ropeGeometry().getAttribute('position').count, indices = ropeGeometry().getIndex()!.count;
-  for (const g of p.geometry.values()) {
+  // The tools alone: the file's other things (batch 2's crops, food, goat and furniture) are drawn by their own views.
+  for (const [id, g] of p.geometry) {
+    if (!isTool(id)) continue;
     verts += g.getAttribute('position').count;
     indices += g.getIndex()!.count;
   }

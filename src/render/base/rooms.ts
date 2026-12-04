@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
 import { FLOOR_Y, HOUSE_FORMS, PLINTH_H, SIDES, TOWER_CEILING, outerHalf, sideFrame, type Side, type WalkInKind } from '../../core/houseForm';
-import { FURNITURE_MODEL, HEARTHS, HEARTH_TOP, roomItems, roomLights, type RoomItem } from '../../core/houseRooms';
+import { FURNITURE_MODEL, HEARTHS, HEARTH_TOP, roomItems, roomLights, type FurnitureKind, type RoomItem } from '../../core/houseRooms';
+import { fitModel, type FitMode } from '../propsFit';
 import { buildItem } from './furniture';
 import { OAK } from './materials';
 import { Solid, frameOf, type Slot } from './solid';
@@ -346,14 +347,27 @@ function gather(F: THREE.Matrix4, edge: number): (at: THREE.Vector3, out: THREE.
   };
 }
 
-/** A model's geometry fitted into item `i`'s box: turned, scaled the same every way to fit its size, on its foot, in the world. */
+/**
+ * How each kind's model fills its item's box (render/propsFit): the tables, the desk, the workbench, the benches, the
+ * chests and the sawhorse to the box with their working surface at its height (what the layout sets on them stands
+ * there); a bed and the small pan and board to the footprint; the things against a wall by its width and height; the
+ * herbs hung from their beam. Every other kind is one scale inside its box.
+ */
+export const MODEL_FIT: Partial<Readonly<Record<FurnitureKind, FitMode>>> = {
+  tableLong: 'surface', tableSmall: 'surface', writingDesk: 'surface', workbench: 'surface', bench: 'surface', chest: 'surface', sawhorse: 'surface',
+  bed: 'footprint', pan: 'footprint', choppingBoard: 'footprint',
+  shelfJars: 'wall', scrollRack: 'wall', toolWall: 'wall', pegsClothes: 'wall',
+  hangingHerbs: 'hang',
+};
+
+/** A model's geometry fitted into item `i`'s box (MODEL_FIT), placed in the world. */
 function fitted(model: THREE.BufferGeometry, r: RoomForm, i: RoomItem): THREE.BufferGeometry {
-  const g = model.clone();
-  g.computeBoundingBox();
-  const b = g.boundingBox!, size = b.getSize(new THREE.Vector3()), [w, d, h] = i.size;
-  const k = Math.min(w / Math.max(size.x, 1e-3), d / Math.max(size.z, 1e-3), h / Math.max(size.y, 1e-3));
-  g.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2).scale(k, k, k).applyMatrix4(itemFrame(r, i));
-  return g;
+  return fitModel(model, i.size, MODEL_FIT[i.kind]).applyMatrix4(itemFrame(r, i));
+}
+
+/** A hung lantern's chain, from its top up to the ceiling, in its item's frame. */
+function chain(s: Solid, r: RoomForm, i: RoomItem): void {
+  s.cyl('stone', 0, i.size[2], 0, 0.008, ceilingAt(r, i.z) - i.y - i.size[2], 4, { color: 0x3a3c3e });
 }
 
 /** The furniture: the code-built placeholders' geometry and the props file's models' (null when none is in yet). */
@@ -381,6 +395,14 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
         if (!g.getIndex()) g.setIndex(Array.from({ length: n }, (_, k) => k));
         md.absorb(g, 1, 0);
         counts.models++;
+        // A hung lantern's chain is code-built, whatever draws the lantern.
+        if (i.kind === 'lantern' && i.y > 1) {
+          const s = new Solid();
+          s.at(itemFrame(r, i));
+          s.tag = r.index;
+          chain(s, r, i);
+          ph.absorb(s.geometry('stone'), 0, 0);
+        }
         continue;
       }
       const s = new Solid();
@@ -388,7 +410,7 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
       s.tag = r.index;
       buildItem(s, i);
       // A lantern hangs on a chain from the ceiling; a curtain is gathered to its side by day.
-      if (i.kind === 'lantern' && i.y > 1) s.cyl('stone', 0, i.size[2], 0, 0.008, ceilingAt(r, i.z) - i.y - i.size[2], 4, { color: 0x3a3c3e });
+      if (i.kind === 'lantern' && i.y > 1) chain(s, r, i);
       const pull = i.kind === 'curtain' ? gather(itemFrame(r, i), (i.variant ?? 1) * (i.size[0] / 2)) : undefined;
       ph.absorb(s.geometry('wood'), 1, 0, pull);
       ph.absorb(s.geometry('plaster'), 0, 0, pull);
