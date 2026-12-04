@@ -68,8 +68,8 @@ class Build {
     return this.pos.length / 3;
   }
 
-  /** Appends `g` (a Solid's slot, in the world), with this texture share and glow for every vertex, and each one's pull. */
-  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number, pull?: (at: THREE.Vector3, out: THREE.Vector3) => void): void {
+  /** Appends `g` (a Solid's slot, in the world), with this texture share and glow for every vertex (or each its own), and each one's pull. */
+  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number | ((y: number) => number), pull?: (at: THREE.Vector3, out: THREE.Vector3) => void): void {
     if (!g) return;
     const base = this.count, p = g.getAttribute('position'), n = g.getAttribute('normal'), u = g.getAttribute('uv'), c = g.getAttribute('color'), h = g.getAttribute('aHouse');
     for (let i = 0; i < p.count; i++) {
@@ -78,7 +78,7 @@ class Build {
       this.uv.push(u.getX(i), u.getY(i));
       this.col.push(c.getX(i), c.getY(i), c.getZ(i));
       this.house.push(h.getX(i));
-      this.glow.push(glow);
+      this.glow.push(typeof glow === 'number' ? glow : glow(p.getY(i)));
       this.tex.push(tex);
       if (pull) pull(_p.set(p.getX(i), p.getY(i), p.getZ(i)), _n);
       else _n.set(0, 0, 0);
@@ -365,6 +365,19 @@ function fitted(model: THREE.BufferGeometry, r: RoomForm, i: RoomItem): THREE.Bu
   return fitModel(model, i.size, MODEL_FIT[i.kind]).applyMatrix4(itemFrame(r, i));
 }
 
+/** Share of a lantern model's height, from its foot, that is its glass (lit as the placeholder's glass is: aGlow −1). */
+export const LANTERN_GLASS: readonly [number, number] = [0.18, 0.78];
+
+/** A modelled lantern's glow by height (world y, the model `g` stood upright): its glass band glows as a lit lamp, the rest not. */
+function lanternGlass(g: THREE.BufferGeometry): (y: number) => number {
+  g.computeBoundingBox();
+  const lo = g.boundingBox!.min.y, h = Math.max(g.boundingBox!.max.y - lo, 1e-3);
+  return (y) => {
+    const t = (y - lo) / h;
+    return t >= LANTERN_GLASS[0] && t <= LANTERN_GLASS[1] ? -1 : 0;
+  };
+}
+
 /** A hung lantern's chain, from its top up to the ceiling, in its item's frame. */
 function chain(s: Solid, r: RoomForm, i: RoomItem): void {
   s.cyl('stone', 0, i.size[2], 0, 0.008, ceilingAt(r, i.z) - i.y - i.size[2], 4, { color: 0x3a3c3e });
@@ -393,7 +406,7 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
         g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
         g.setAttribute('aHouse', new THREE.Float32BufferAttribute(new Float32Array(n).fill(r.index), 1));
         if (!g.getIndex()) g.setIndex(Array.from({ length: n }, (_, k) => k));
-        md.absorb(g, 1, 0);
+        md.absorb(g, 1, i.kind === 'lantern' ? lanternGlass(g) : 0);
         counts.models++;
         // A hung lantern's chain is code-built, whatever draws the lantern.
         if (i.kind === 'lantern' && i.y > 1) {

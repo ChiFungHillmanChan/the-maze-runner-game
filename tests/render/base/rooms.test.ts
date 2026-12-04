@@ -10,7 +10,7 @@ import { HouseView } from '../../../src/render/base/houseView';
 import { baseMaterials } from '../../../src/render/base/materials';
 import { windowGlow } from '../../../src/render/base/pure/glow';
 import { BED_AT, DUSK_AT, HUT_LATE, WAKE_AT, curtainsDrawn, fireLevel, lampLevel } from '../../../src/render/base/pure/roomLight';
-import { ROOM_FORMS, buildFurniture, buildShells } from '../../../src/render/base/rooms';
+import { LANTERN_GLASS, ROOM_FORMS, buildFurniture, buildShells } from '../../../src/render/base/rooms';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { skyAt } from '../../../src/render/sky';
 import { HIGH, LOW, tell, tellSky } from '../drawCost';
@@ -219,6 +219,23 @@ describe('the furniture (part 6.5)', () => {
     expect(spy).toHaveBeenCalled();
     expect(v.models).toBeNull();
     expect(v.placeholders).not.toBeNull();
+  });
+
+  test('a modelled lantern glows as the placeholder\'s glass does, across its glass band (LANTERN_GLASS) alone', () => {
+    const f = buildFurniture(new Map([['lantern', new THREE.BoxGeometry(0.2, 1, 0.2, 1, 20, 1)]]));
+    const glow = f.models!.getAttribute('aGlow');
+    let lit = 0, dark = 0;
+    for (let i = 0; i < glow.count; i++) {
+      expect([0, -1]).toContain(glow.getX(i));
+      if (glow.getX(i) === -1) lit++;
+      else dark++;
+    }
+    expect(lit).toBeGreaterThan(0);
+    expect(dark).toBeGreaterThan(0);
+    expect(LANTERN_GLASS[0]).toBeLessThan(LANTERN_GLASS[1]);
+    // nothing else glows
+    const other = buildFurniture(new Map([['cot', new THREE.BoxGeometry(2, 1, 4)]])).models!.getAttribute('aGlow');
+    for (let i = 0; i < other.count; i++) expect(other.getX(i)).toBe(0);
   });
 
   test('every interior mesh is one program: the same shaders, casting no shadow', () => {
