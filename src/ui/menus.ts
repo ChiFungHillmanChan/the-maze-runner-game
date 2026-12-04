@@ -129,7 +129,7 @@ export function downloadText(doc: Document, name: string, text: string): void {
 }
 
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
-export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
+export const resumeHeading = (touch: boolean): string => (touch ? 'Tap to resume' : 'Click to resume');
 
 /**
  * The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. Where the

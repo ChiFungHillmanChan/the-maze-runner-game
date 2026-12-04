@@ -1,3 +1,4 @@
+import { tr, trf } from '../../core/i18n';
 import { cellCenter } from '../../core/grid';
 import { npcDef, type NpcId } from '../../people/cast';
 import { isAlive } from '../../people/lives';
@@ -181,7 +182,7 @@ function hud(c: StoryCtx, slots: Map<MemoryId, StoryTarget>): Partial<StoryHud> 
   }
   if (remembers(flags, 'tove')) {
     const at = fragmentAt(c, m.npc);
-    return { target: aim(slot, at.x, at.z, `${nameOf(m.npc)}'s ${m.thing}`) };
+    return { target: aim(slot, at.x, at.z, trf("{name}'s {thing}", { name: nameOf(m.npc), thing: tr(m.thing) })) };
   }
   const { slot: lm, name } = landmarkOf(m);
   const mark = c.world.landmarks.find((l) => l.zone === m.zone && l.slot === lm);

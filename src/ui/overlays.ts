@@ -10,7 +10,7 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
 
 /** The line under a page on how to put it away. In touch mode the sheet takes taps (see .touch-mode .page-overlay). */
-export const pageCloseHint = (touch: boolean): string => `${touch ? 'Tap' : 'E'} or move to put it away`;
+export const pageCloseHint = (touch: boolean): string => (touch ? 'Tap or move to put it away' : 'E or move to put it away');
 
 /** A collected page, read in full: its glyph, its place in the code and its hint. In touch mode a tap closes it. */
 export class PageOverlay {
