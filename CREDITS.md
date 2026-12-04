@@ -1,9 +1,10 @@
 # Credits
 
-Third-party work used in UNSUPERVISED, with its authors and licences. Everything not listed here (the maze, the Husks,
-the base's buildings and props, the textures, every sound but those listed under Music and Sounds, and all the writing)
-is made for the game, in code. The title screen's video and pictures, in `src/ui/title/`, are recorded from the game
-itself.
+Third-party work used in UNSUPERVISED, with its authors and licences, and what was made for it with AI
+tools. Everything not listed here is made for the game, in code: the maze, the Husks, the base's buildings, every prop
+but the hand tools and objects listed under Models (AI-generated with Tripo), the textures, every sound but the
+recordings listed under Music and Sounds, and all the writing. Those recordings are the base's music, the Husks' roars
+and the footsteps. The title screen's video and pictures, in `src/ui/title/`, are recorded from the game itself.
 
 ## People
 
@@ -16,6 +17,13 @@ Female, with the pack's 17 animations. Repacked to GLB by `scripts/pack-characte
 (one file per body, about 7 MB in all); clips stored once, in `anims.glb`; OldClassy's top hats left out. The game
 tints each figure per person and paints the eyes and brows dark; crouch-walk and other missing motions are built in
 code from the pack's clips. CC0 asks for no credit; it is given here anyway, with thanks.
+
+## Models
+
+The hand tools and objects, in `assets/props/clean/`, were generated with Tripo AI's text-to-model
+service (AI-generated) for this game: the hoe and the stew bowl. Each was cleaned with Blender by
+`scripts/props/clean.mjs` (cut to its triangle budget, stood upright and sized in metres, its texture shrunk) and baked
+into `src/render/baked/props.bin` by `npm run bake:props`.
 
 ## Music
 
@@ -32,6 +40,20 @@ The CC0 licence on the piece's own page was read on 2026-11-29.
 The Husks' roars, in `src/audio/sfx/`, were generated with ElevenLabs' sound-effects model (AI-generated) for this
 game: three takes kept of a dozen, trimmed, made mono, levelled to one loudness and encoded as AAC by
 `scripts/level-music.mjs --mono`. If they can't load, the game falls back to a scream made in code.
+
+The footsteps, in `src/audio/sfx/steps/`, five takes for each ground a foot can stand on:
+
+- **Impact Sounds** by Kenney (www.kenney.nl), released under
+  [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) (public domain). Source:
+  https://kenney.nl/assets/impact-sounds. The steps on grass (`footstep_grass_000` to `004`), on planks
+  (`footstep_wood_000` to `004`) and on stone (`footstep_concrete_000` to `004`). The pack's licence file says
+  crediting Kenney is welcome but not required; it is given here anyway, with thanks.
+- The steps on dirt paths and on tilled soil were generated with ElevenLabs' sound-effects model (AI-generated) for this
+  game: five takes of each kept of a dozen.
+
+Each was trimmed to its one footfall, made mono and encoded as AAC by `scripts/level-music.mjs --mono`, each ground's
+takes levelled to one loudness, the harder grounds a little louder. Until they load, or if they can't, the game plays a
+step made in code.
 
 ## Fonts
 

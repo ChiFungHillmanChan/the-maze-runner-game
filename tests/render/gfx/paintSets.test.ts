@@ -624,3 +624,25 @@ test("the noise is the mockup's, function for function (its fbm offsets octaves 
   expect(fbm(0.3, 0.6, 4, 4, 2, 5)).toBeCloseTo((0.5 * vnoise(0.3, 0.6, 4, 4, 5) + 0.25 * vnoise(0.3, 0.6, 8, 8, 22)) / 0.75, 12);
   expect(vnoise(0, 0.37, 8, 4, 3)).toBeCloseTo(vnoise(1, 0.37, 8, 4, 3), 12); // it tiles
 });
+
+test('noise3 builds no closure per call and gives, bit for bit, what its closure form gave: negative and fractional points, the default seed and others', () => {
+  // The reference: noise3 as it was written, its corner a closure over the lattice cell and the seed.
+  const was = (x: number, y: number, z: number, s = 1): number => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
+    const h = (a: number, b: number, c: number): number => hash2(xi + a + Math.imul(zi + c, 1619), yi + b + Math.imul(zi + c, 31337), s);
+    const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+    const x00 = mix(h(0, 0, 0), h(1, 0, 0), u), x10 = mix(h(0, 1, 0), h(1, 1, 0), u);
+    const x01 = mix(h(0, 0, 1), h(1, 0, 1), u), x11 = mix(h(0, 1, 1), h(1, 1, 1), u);
+    return mix(mix(x00, x10, v), mix(x01, x11, v), w);
+  };
+  let n = 0;
+  for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) for (const z of [-7.5, -1, -0.25, 0, 0.4, 3, 19.75]) {
+    const x = i * 0.73, y = j * 1.31;
+    expect(noise3(x, y, z)).toBe(was(x, y, z));
+    expect(noise3(x, y, z, 11)).toBe(was(x, y, z, 11));
+    expect(noise3(x, y, z, -3)).toBe(was(x, y, z, -3));
+    n++;
+  }
+  expect(n).toBe(25 * 25 * 7);
+});

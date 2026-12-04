@@ -1,9 +1,9 @@
-// The sound effects' loader: a few small recorded files (the Husk's roars, about 40 KB each), fetched and decoded all at
-// once, and only once the game arms it, so the first frames never wait on a download. It is armed through armWhenReady,
-// as the music is, once the sound's graph is built (a decode before it rejects: ruling R24); unlike the music it does not
-// care whether Music is on, as the roars are effects. It arms once: later asks do nothing. A file that cannot be fetched
-// or decoded is left out and the rest still land; if none does, nothing is handed over and the engine keeps its synthesised
-// roar. Free of WebAudio and the DOM beyond AudioBuffer and fetch.
+// The sound effects' loader: a few small recorded files (the Husk's roars, about 40 KB each; a ground's footsteps, 5–10 KB
+// each), fetched and decoded all at once, and only once the game arms it, so the first frames never wait on a download.
+// It is armed through armWhenReady, as the music is, once the sound's graph is built (a decode before it rejects: ruling
+// R24); unlike the music it does not care whether Music is on, as these are effects. It arms once: later asks do nothing.
+// A file that cannot be fetched or decoded is left out and the rest still land; if none does, nothing is handed over and
+// the engine keeps its sound made in code (the roar, the step). Free of WebAudio and the DOM beyond AudioBuffer and fetch.
 
 /** The file's bytes, or a rejection: the network failed or the server answered with an error status. */
 const fetchWhole = (url: string): Promise<ArrayBuffer> =>

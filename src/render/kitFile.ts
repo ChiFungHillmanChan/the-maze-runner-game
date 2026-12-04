@@ -59,8 +59,8 @@ interface KitIndex { bodies: BodyEntry[]; clips: ClipEntry[] }
 
 const pad8 = (n: number): number => Math.ceil(n / 8) * 8;
 
-/** FNV-1a 32 over bytes. */
-function sumBytes(bytes: Uint8Array): number {
+/** FNV-1a 32 over bytes (the props file, render/propsFile, takes its checksums with it too). */
+export function sumBytes(bytes: Uint8Array): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0;
   return h;

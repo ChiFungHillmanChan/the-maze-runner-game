@@ -1,0 +1,120 @@
+[
+  {
+    "id": "hoe",
+    "prompt": "A single farm hoe: a long worn ash-wood handle, straight, about 1.4 m, and a forged iron blade set at a right angle, slightly rusted at the edge. Hand-crafted rustic village tool, grounded realistic, matte materials, softly weathered, game-ready asset, the whole tool shown, no background.",
+    "size": 1.4,
+    "axis": "long",
+    "tris": 1500,
+    "upright": true,
+    "cell": 1
+  },
+  {
+    "id": "bowl",
+    "prompt": "A single hand-carved wooden bowl, about 16 cm across, filled with thick vegetable stew with chunks of carrot and bean. Rustic village kitchenware, grounded realistic, matte, softly worn wood, game-ready asset, no background.",
+    "size": 0.16,
+    "axis": "long",
+    "tris": 1500,
+    "cell": 1
+  },
+  {
+    "id": "seedBag",
+    "prompt": "A single small burlap seed sack, about 40 cm tall, tied at the neck with twine, slightly slumped, a few seeds spilling at the mouth. Hand-crafted rustic village farm supply, grounded realistic, matte coarse cloth, softly worn, game-ready asset, no background.",
+    "size": 0.4,
+    "axis": "height",
+    "tris": 1500,
+    "cell": 1
+  },
+  {
+    "id": "wateringCan",
+    "prompt": "A single hand-made tin watering can, about 40 cm long including the spout, with a curved carrying handle on top and a long spout with a rose, dull grey metal with a few dents and rust spots. Hand-crafted rustic village farm tool, grounded realistic, matte, game-ready asset, the whole can shown, no background.",
+    "size": 0.4,
+    "axis": "long",
+    "tris": 1500,
+    "cell": 2
+  },
+  {
+    "id": "bucket",
+    "prompt": "A single wooden bucket, about 30 cm tall, made of oak staves bound with two iron hoops, with a rope handle, damp and darkened with use. Hand-crafted rustic village farm vessel, grounded realistic, matte, softly worn, game-ready asset, no background.",
+    "size": 0.3,
+    "axis": "height",
+    "tris": 1500,
+    "cell": 1
+  },
+  {
+    "id": "sickle",
+    "prompt": "A single hand sickle, about 40 cm long: a short worn wooden grip and a curved forged iron blade with a slightly rusted edge. Hand-crafted rustic village harvesting tool, grounded realistic, matte materials, softly weathered, game-ready asset, the whole tool shown, no background.",
+    "size": 0.4,
+    "axis": "long",
+    "upright": true,
+    "tris": 1500,
+    "cell": 1
+  },
+  {
+    "id": "basket",
+    "prompt": "A single woven willow basket, about 35 cm across and 20 cm deep, with a low arched handle, an open top and a plain, tight weave in pale brown. Hand-crafted rustic village kitchenware, grounded realistic, matte, softly worn, game-ready asset, no background.",
+    "size": 0.35,
+    "axis": "long",
+    "tris": 7000,
+    "cell": 1
+  },
+  {
+    "id": "axe",
+    "prompt": "A single wood-cutting axe: a straight ash-wood handle, about 70 cm, and a forged iron head with a keen edge, slightly rusted, the wood dark with handling. Hand-crafted rustic village tool, grounded realistic, matte materials, softly weathered, game-ready asset, the whole tool shown, no background.",
+    "size": 0.7,
+    "axis": "long",
+    "tris": 1500,
+    "upright": true,
+    "cell": 1
+  },
+  {
+    "id": "knife",
+    "prompt": "A single small utility knife, about 22 cm long: a short forged iron blade, slightly dull and stained, in a plain worn wooden handle bound with a leather strip. Hand-crafted rustic village tool, grounded realistic, matte materials, softly weathered, game-ready asset, the whole knife shown, no background.",
+    "size": 0.22,
+    "axis": "long",
+    "upright": true,
+    "tris": 1500,
+    "cell": 1
+  },
+  {
+    "id": "resinPot",
+    "prompt": "A single small clay pot, about 12 cm tall, wide-mouthed and unglazed, holding thick amber tree resin with a wooden stirring stick leaning in it, streaks of resin down the side. Hand-crafted rustic village vessel, grounded realistic, matte clay, softly worn, game-ready asset, no background.",
+    "size": 0.12,
+    "axis": "height",
+    "tris": 1500,
+    "cell": 1
+  },
+  {
+    "id": "ladle",
+    "prompt": "A single wooden cooking ladle, about 35 cm long: a long straight handle and a deep round bowl carved from one piece of pale wood, darkened by use. Hand-crafted rustic village kitchenware, grounded realistic, matte, softly worn wood, game-ready asset, the whole ladle shown, no background.",
+    "size": 0.35,
+    "axis": "long",
+    "tris": 1500,
+    "upright": true,
+    "cell": 1
+  },
+  {
+    "id": "mortar",
+    "prompt": "A single stone mortar and pestle, about 15 cm tall: a thick rough-cut grey stone bowl with a short rounded wooden pestle standing in it, a few green herb crumbs inside. Hand-crafted rustic village kitchenware, grounded realistic, matte stone and wood, softly worn, game-ready asset, no background.",
+    "size": 0.15,
+    "axis": "height",
+    "tris": 1500,
+    "cell": 1
+  },
+  {
+    "id": "hammer",
+    "prompt": "A single claw-less smith's hammer: a short ash-wood handle, about 35 cm, and a heavy forged iron head, dark and scuffed, the wood polished by hands. Hand-crafted rustic village tool, grounded realistic, matte materials, softly weathered, game-ready asset, the whole tool shown, no background.",
+    "size": 0.35,
+    "axis": "long",
+    "tris": 1500,
+    "upright": true,
+    "cell": 1
+  },
+  {
+    "id": "log",
+    "prompt": "A single short cut log of oak, about 60 cm long and 25 cm across, rough bark on the sides and a pale cut end showing growth rings, a few stubs where branches were trimmed. Hand-crafted rustic village firewood, grounded realistic, matte, softly weathered, game-ready asset, no background.",
+    "size": 0.6,
+    "axis": "long",
+    "tris": 1500,
+    "cell": 2
+  }
+]

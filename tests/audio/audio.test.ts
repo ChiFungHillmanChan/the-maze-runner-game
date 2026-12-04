@@ -25,6 +25,8 @@ function playEverything(a: AudioEngine): void {
   a.setMaster(0.5);
   a.footstep(false);
   a.footstep(true);
+  a.step('grass', null, false);
+  a.step('stone', { x: 1, z: 2 }, true, 0.5, 1.2);
   a.grindStart(1, { x: 3, z: 4 });
   a.grindStop(1);
   a.horn();
@@ -648,6 +650,7 @@ const ONE_SHOTS: [string, (a: AudioEngine) => void][] = [
   ['story chains', (a) => a.story('chains')], // the opening's first sound, at its t = 0
   ['story bell', (a) => a.story('bell', { x: 1, z: 1 })],
   ['footstep', (a) => a.footstep(false)],
+  ['step', (a) => a.step('dirt', { x: 1, z: 1 }, false)],
   ['horn', (a) => a.horn()],
   ['bell', (a) => a.bell({ x: 5, z: 5 })],
   ['cageLift', (a) => a.cageLift({ x: 0, z: 0 }, 4)],

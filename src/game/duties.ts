@@ -10,11 +10,13 @@ import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardW
 import { perkScale } from '../people/perks';
 import { presence, rosterOf, type RosterSave, type SlotWho } from '../people/roster';
 import { cycleSeconds, type NpcPose } from '../people/routine';
+import { carriedByPlayer } from '../people/held';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
 import type { DutyWork as PlayerWork } from '../render/playerFigure';
+import type { PropId } from '../render/propsFile';
 import type { DevSave } from '../story/devlog';
 import { paintedRoster, paintedToday } from '../story/dutyBoard';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
@@ -98,12 +100,13 @@ export const STEP_TOOLS: Readonly<Record<TaskId, readonly (Tool | null)[]>> = {
 
 /**
  * What your own body does at each task's steps, in step order (render/playerFigure PlayerWork): the motion the people
- * do the same work with, empty-handed. Bent to the soil for digging, sowing, watering and picking; the fist knocking
- * home for chopping, splitting and hammering; hands at a sill for the rest; and a carry's taking up and setting down
- * is gather, one go of it.
+ * do the same work with (people/work workMotion). Hands hold the tool of the job while working, and are empty otherwise
+ * (people/held heldByPlayer gives each step's tool, render/held puts it in your fist). A headed tool struck down in both
+ * hands for digging with the hoe, chopping, splitting and hammering (R14); bent to the soil for sowing, watering and
+ * picking; hands at a sill for the rest; and a carry's taking up and setting down is gather, one go of it.
  */
 export const STEP_WORK: Readonly<Record<TaskId, readonly PlayerWork[]>> = {
-  'farm.till': ['tend'], 'farm.plant': ['gather', 'tend', 'gather'], 'farm.water': ['gather', 'tend'], 'farm.harvest': ['tend', 'gather'],
+  'farm.till': ['pound'], 'farm.plant': ['gather', 'tend', 'gather'], 'farm.water': ['gather', 'tend'], 'farm.harvest': ['tend', 'gather'],
   'wood.fell': ['pound', 'gather', 'pound'], 'wood.resin': ['bench', 'gather'], 'cook.meal': ['gather', 'bench', 'gather', 'bench'],
   'heal.herbs': ['tend', 'gather'], 'heal.bandage': ['bench', 'bench'], 'build.repair': ['gather', 'bench', 'gather', 'pound'],
   'herd.feed': ['gather', 'bench'], 'herd.mend': ['gather', 'bench', 'pound'],
@@ -290,6 +293,9 @@ export class DutySystem implements RunSystem {
    * toward its count, 0 to 1.
    */
   private work: PlayerWork | null = null;
+  /** The task and step that work was last done at (workTask, workStep): what your hand holds for it (render/held). */
+  private taskWorked: TaskId | null = null;
+  private stepWorked = 0;
   private workHow: Gesture = 'tap';
   private workUntil = 0;
   private workFrom = 0;
@@ -432,6 +438,30 @@ export class DutySystem implements RunSystem {
   }
 
   /**
+   * The task whose step the work your body shows was done at (working), and that step's index in it: your hand holds
+   * that step's tool (people/held heldByPlayer, render/held), through the work's tail too, after the step has counted
+   * out and the task moved on. Null before any work, and with no work shown they are not read (heldByPlayer's work is null).
+   */
+  get workTask(): TaskId | null {
+    return this.taskWorked;
+  }
+
+  get workStep(): number {
+    return this.stepWorked;
+  }
+
+  /**
+   * What your hand carries now (people/held carriedByPlayer, R8): the bowl while your hands hold a meal, or what the
+   * running task's carry has you take up at its source, from the press there to the press where it goes; null for
+   * nothing. It is in your right fist while you are not at work (render/held; at work the step's tool, R37), hanging
+   * there through your own walk, jog and sprint (R40). It makes nothing: it is read every frame.
+   */
+  get carried(): PropId | null {
+    const run = this.runner.run;
+    return carriedByPlayer(run?.def.id ?? null, run?.stepIndex ?? 0, run?.carrying ?? false, this.host.people.hands);
+  }
+
+  /**
    * What your body shows of this frame's step result `r`, heard at step `index` of `run` at `station` (see working
    * and workTime). A spell of work goes on while the same motion is done by the same gesture and has not stopped;
    * anything else begins one. `felled` is the trees down before the frame counted.
@@ -452,6 +482,8 @@ export class DutySystem implements RunSystem {
       }
     }
     if (!acted) return;
+    this.taskWorked = run.def.id;
+    this.stepWorked = index;
     if (!going) {
       this.work = motion;
       this.workHow = how;

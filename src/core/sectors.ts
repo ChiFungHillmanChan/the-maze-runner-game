@@ -45,7 +45,8 @@ export interface Landmark {
 }
 
 export const isYard = (c: number): boolean => {
-  const [x, y] = cellXY(c);
+  // cellXY's two numbers, without its tuple: asked for every footstep (render/base/pure/surface), so it makes nothing.
+  const x = c % N, y = Math.floor(c / N);
   return x >= CONFIG.YARD_MIN && x <= CONFIG.YARD_MAX && y >= CONFIG.YARD_MIN && y <= CONFIG.YARD_MAX;
 };
 

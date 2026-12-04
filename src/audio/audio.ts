@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import type { Surface } from '../render/base/pure/surface';
 import type { StorySound } from '../story/ids';
 import { STUCK, TUNE_GAP, playTune, startStuck, type Playing } from './endingSounds';
 import { MazeVoice } from './mazeMusic';
@@ -7,9 +8,9 @@ import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 import { typeClick } from './typing';
 import type { KeyKind } from '../story/typer';
 
-// Every sound in the game is synthesised with WebAudio except the files: the base music's pieces and the Husk's recorded
-// roars, played once decoded (decode, basePlay, setRoars). AudioEngine only makes sounds; when to make them is soundscape.ts's job (ruling R16), and
-// the music's is its director's.
+// Every sound in the game is synthesised with WebAudio except the files: the base music's pieces, the Husk's recorded
+// roars and the recorded footsteps, played once decoded (decode, basePlay, setRoars, setSteps). AudioEngine only makes
+// sounds; when to make them is soundscape.ts's job (ruling R16), and the music's is its director's.
 //
 // - Nothing is built until unlock(), which must run inside a user gesture: it resumes the context there (made at idle
 //   after load by prewarm(), or in the tap if that hasn't run), and the graph is built a task later, so the tap that
@@ -116,6 +117,21 @@ const TOOL_FALLOFF: Falloff = { ref: 3, rolloff: 1.2 };
 const LIFT_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
 /** A story sound carries about a scene: full level within 6 m, and a steady fall beyond (40 m away is about a seventh). */
 const STORY_FALLOFF: Falloff = { ref: 6, rolloff: 1 };
+/** Someone's step is heard close by, as a voice is: full level within 2 m, and a fast fall beyond (15 m away is a tenth). */
+export const STEP_FALLOFF: Readonly<Falloff> = { ref: 2, rolloff: 1.4 };
+
+/**
+ * A recorded step's level (AudioEngine.step), one for every ground (R26): each ground's takes keep the loudness they were
+ * levelled to, the harder grounds a little louder (src/audio/stepFiles). Set so a walking step on grass is as loud as the
+ * step made in code it replaces, footstep(false, 1). Measured outside the browser: footstep's graph rendered sample by
+ * sample in Node (its filters by the Web Audio formulas, 200 renders of its random grit), against the grass takes
+ * decoded by afconvert, each K-weighted (scripts/loudness.mjs's filters) over its loudest 400 ms: footstep -38.7 LUFS,
+ * the grass takes -24.7, so 0.201 (-13.9 dB) matches them; a grass take's peak would match at 0.145, its loudest 50 ms
+ * RMS at 0.229.
+ */
+export const STEP_LEVEL = 0.2;
+/** A running step against a walking one: `gain` times as loud, and played `rate` times as fast, so a touch higher. */
+const STEP_RUN = { gain: 1.25, rate: 1.06 } as const;
 
 /**
  * A toll of the dusk bell: [ratio to its strike note `note` Hz, level, seconds to die away] for each partial (the hum
@@ -359,6 +375,10 @@ export class AudioEngine {
   private roars: readonly AudioBuffer[] = [];
   /** Screams played so far, so the same spot does not always pick the same roar. */
   private screams = 0;
+  /** The recorded steps on each ground a step can play (setSteps); a ground with none steps in code (footstep). */
+  private readonly steps: Record<Surface, readonly AudioBuffer[]> = { grass: [], dirt: [], soil: [], plank: [], stone: [] };
+  /** The take each ground played last, -1 for none yet: the next is another. */
+  private readonly lastTake: Record<Surface, number> = { grass: -1, dirt: -1, soil: -1, plank: -1, stone: -1 };
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
   /** The player's ears as last told (setListener): where the listener goes back to when a scene's film lets go of it. */
@@ -940,6 +960,46 @@ export class AudioEngine {
     pulse(knockEnv.gain, t, (sprint ? 0.16 : 0.1) * v, 0.003, 0.03);
     knock.start(t);
     knock.stop(t + 0.25);
+  }
+
+  /** Sets the recorded steps on `surface`, replacing any set before; none goes back to the step made in code (footstep). */
+  setSteps(surface: Surface, buffers: readonly AudioBuffer[]): void {
+    this.steps[surface] = buffers;
+    this.lastTake[surface] = -1;
+  }
+
+  /**
+   * One step on `surface` (render/base/pure/surface): one of its recorded takes (setSteps), never the one it played last,
+   * at STEP_LEVEL times `volume` (0..1: crouched steps are soft), louder and a touch higher at a run (STEP_RUN), and
+   * `rate` times as fast on top (a goat's hoof). At `at` it sounds there (STEP_FALLOFF: someone's); null plays it on the
+   * listener with no panner (your own). Before the ground's takes decode, or if none did, it is the step made in code
+   * (footstep), placed the same way. Its sources are logged (sourceLog), so a story's hush cuts it.
+   */
+  step(surface: Surface, at: SoundPos | null, run: boolean, volume = 1, rate = 1): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, takes = this.steps[surface], n = takes.length;
+    if (n === 0) {
+      if (at === null) return this.footstep(run, volume);
+      // footstep builds on g.master: for this call that is a gain into the step's place, as story() does with its fade.
+      const real = g.master;
+      g.master = gain(ctx, 1, panner(ctx, STEP_FALLOFF, at, real));
+      try {
+        this.footstep(run, volume);
+      } finally {
+        g.master = real;
+      }
+      return;
+    }
+    const to = at === null ? g.master : panner(ctx, STEP_FALLOFF, at, g.master);
+    // Any take but the last one played, at random (cosmetic, so Math.random).
+    const last = this.lastTake[surface], other = last >= 0 && last < n && n > 1;
+    let k = Math.floor(Math.random() * (other ? n - 1 : n));
+    if (other && k >= last) k++;
+    this.lastTake[surface] = k;
+    const src = sample(ctx, takes[k], (run ? STEP_RUN.rate : 1) * rate);
+    src.connect(gain(ctx, STEP_LEVEL * (run ? STEP_RUN.gain : 1) * finite01(volume), to));
+    src.start(ctx.currentTime);
   }
 
   /** The dusk horn: a low brass chord that swells, holds and dies away, with two echoes off far walls. */

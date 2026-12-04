@@ -48,12 +48,16 @@ export function fbm(u: number, v: number, px: number, py: number, oct: number, s
   return sum / n;
 }
 
-/** Value noise in 3D, 0..1, on a unit lattice (it does not wrap). */
+/** One corner of noise3's lattice cell: the hash of the point (xi + a, yi + b), shifted by the layer zi + c, and the seed. */
+function corner(xi: number, yi: number, zi: number, a: number, b: number, c: number, s: number): number {
+  return hash2(xi + a + Math.imul(zi + c, 1619), yi + b + Math.imul(zi + c, 31337), s);
+}
+
+/** Value noise in 3D, 0..1, on a unit lattice (it does not wrap). Makes nothing per call: its corners are `corner`, not a closure. */
 export function noise3(x: number, y: number, z: number, s = 1): number {
   const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi;
   const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
-  const h = (a: number, b: number, c: number) => hash2(xi + a + Math.imul(zi + c, 1619), yi + b + Math.imul(zi + c, 31337), s);
-  const x00 = mix(h(0, 0, 0), h(1, 0, 0), u), x10 = mix(h(0, 1, 0), h(1, 1, 0), u);
-  const x01 = mix(h(0, 0, 1), h(1, 0, 1), u), x11 = mix(h(0, 1, 1), h(1, 1, 1), u);
+  const x00 = mix(corner(xi, yi, zi, 0, 0, 0, s), corner(xi, yi, zi, 1, 0, 0, s), u), x10 = mix(corner(xi, yi, zi, 0, 1, 0, s), corner(xi, yi, zi, 1, 1, 0, s), u);
+  const x01 = mix(corner(xi, yi, zi, 0, 0, 1, s), corner(xi, yi, zi, 1, 0, 1, s), u), x11 = mix(corner(xi, yi, zi, 0, 1, 1, s), corner(xi, yi, zi, 1, 1, 1, s), u);
   return mix(mix(x00, x10, v), mix(x01, x11, v), w);
 }

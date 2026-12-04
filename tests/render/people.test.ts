@@ -59,7 +59,7 @@ const riggedClip = (name: string, seconds = 1) =>
  */
 function kit(without: Motion[] = [], opts: { rig?: boolean } = {}): CharacterKit {
   const motions: Motion[] = [
-    'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'carry', 'sit', 'lie', 'hurt', 'pickUp', 'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
+    'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'sit', 'lie', 'hurt', 'pickUp', 'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
   ];
   const parts = opts.rig ? ['Skin', 'Shirt', 'Pants', 'Face'] : ['Skin', 'Shirt', 'Pants'];
   return {
@@ -159,10 +159,15 @@ test('motionFor', () => {
   expect(playedAt('fields')).toEqual(new Set(['scan', 'idle']));
   expect(playedAt('workshop')).toEqual(new Set(['scan', 'idle']));
   expect(playedAt('chartHouse')).toEqual(new Set(['chart', 'idle']));
-  // At a step of work the figure plays the motion of the task the hands are at, whatever the place; a rest is the idle.
+  // At a step of work the figure plays the motion of the task the hands are at (people/work workMotion); a rest is the
+  // idle. The hoe and the axe are swung standing, two-handed, as pound is (R14): tend at the fields or the forest's edge
+  // plays pound, and tend anywhere else stays the crouched hands' work.
   for (const task of ['tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart'] as const) {
-    expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'fields', task }))).toBe(task);
+    expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'workshop', task }))).toBe(task);
   }
+  expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'fields', task: 'tend' }))).toBe('pound');
+  expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'forestEdge', task: 'tend' }))).toBe('pound');
+  expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'healer', task: 'tend' }))).toBe('tend');
   expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'fields', task: 'rest' }))).toBe('idle');
   // Standing at work with no task to it (a place nobody works at, someone the story stood there): the idle. Nobody
   // swings an axe or a spade they do not hold.

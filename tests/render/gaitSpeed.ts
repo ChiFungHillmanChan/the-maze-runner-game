@@ -18,12 +18,15 @@ export interface FootContact {
   share: number;
   /** How fast it travels backwards while planted, in the figure's frame (m/s). */
   speed: number;
+  /** Its touch-down: where in the cycle (0–1 of the clip's duration) it met the ground on the way into that run. */
+  down: number;
 }
 
 /**
  * `body` playing `motion` from its start, with the people's proportions on, standing at the origin facing +z: for each
- * foot (the skinned vertices within 0.1 m of the ground in the bind pose, by side), its longest planted run and how far
- * its middle travels backwards (−z) over it, per second. The clip's natural speed is the mean of the feet that count.
+ * foot (the skinned vertices within 0.1 m of the ground in the bind pose, by side), its longest planted run, how far its
+ * middle travels backwards (−z) over it, per second, and where in the cycle it touched down for it. The clip's natural
+ * speed is the mean of the feet that count.
  */
 export function footContacts(kit: CharacterKit, body: BodyId, motion: Motion): FootContact[] {
   const person = makePerson(kit.bodies.get(body)!, PALETTE);
@@ -72,7 +75,12 @@ export function footContacts(kit: CharacterKit, body: BodyId, motion: Motion): F
       if (n > length) [start, length] = [s, n];
     }
     const from = mid[k][start], to = mid[k][(start + length - 1) % SAMPLES];
-    return { share: length / SAMPLES, speed: length > 1 ? (from - to) / ((length - 1) * dt) : 0 };
+    // It touched down where it first met the ground on the way into that run: back from the run's start while the samples
+    // before stand at or under the ground. The same as the run's start for a foot set down and held, but the Run's right
+    // foot meets the ground and then sinks through it, its run (within PLANTED of its lowest) only the deepest of that.
+    let met = start;
+    for (let n = 0; n < SAMPLES && low[k][(met - 1 + SAMPLES) % SAMPLES] <= 0; n++) met = (met - 1 + SAMPLES) % SAMPLES;
+    return { share: length / SAMPLES, speed: length > 1 ? (from - to) / ((length - 1) * dt) : 0, down: met / SAMPLES };
   });
 }
 

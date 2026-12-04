@@ -29,15 +29,20 @@ import { buildBase, type BaseProps } from '../render/base';
 import { centreGrassOn } from '../render/base/grass';
 import { FOLIAGE_SEE } from '../render/base/trees';
 import type { CharacterKit } from '../render/characters';
+import { FootDust, StopWatch } from '../render/footDust';
+import { FootRing } from '../render/footfall';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
+import { HeldThings } from '../render/held';
 import { GREY_SKY, GREY_VIEW } from '../render/grey/greySky';
 import { GreyView } from '../render/grey/greyView';
 import { roomLook } from '../render/roomView';
 import { HuskGlowLayer } from '../render/husk/glowLayer';
 import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
+import type { Props } from '../render/propsFile';
+import { onProps, type PropsAtlas } from '../render/propsLoad';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, sceneSky, skyAt } from '../render/sky';
@@ -384,6 +389,8 @@ export class Game {
   readonly duties: DutySystem;
   /** The runner test, the runners' days and the Chart House board (game/runner). */
   readonly runnerSystem: RunnerSystem;
+  /** The base's own life (game/baseLife): it hears the people's steps each frame (footsteps). */
+  private readonly life: BaseLife;
   /** The story's cutscenes (game/cutscene): while one plays time stands still, and Game films it from the scene's camera. */
   readonly cutscene: CutscenePlayer;
   /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
@@ -430,6 +437,13 @@ export class Game {
    * world's origin, and shown only while third person draws with the camera out of the head (ChaseRig.bodyShown).
    */
   readonly you: PlayerFigure;
+  /**
+   * The tools in hand (render/held): the people's and yours, one draw. In the scene only once the props file has come and
+   * the root hears its atlas; placed each frame after both figures' mixers, before the draw. The dev views read what it shows.
+   */
+  readonly heldThings: HeldThings;
+  /** Takes the run's props listener off the list (render/propsLoad onProps): a run freed before the file comes. */
+  private dropProps: () => void = () => {};
   /** Whether the last step walked (a move asked for and let through), and the way: the player's yaw turned by the move's angle. */
   private walking = false;
   private walkYaw = 0;
@@ -508,6 +522,15 @@ export class Game {
   private bodyLate = false;
   private armSettled = false;
   private readonly dust = new WallDust();
+  /**
+   * This frame's touch-downs (render/footfall): cleared as each frame starts, filled as a frame is drawn (your figure's,
+   * then the people's near), and heard after it: yours by the soundscape, the people's by base life. A frame the limit
+   * leaves undrawn hears none, so none is heard twice.
+   */
+  private readonly feet = new FootRing();
+  /** The dust the frame's touch-downs kick up on dirt and soil, and the watch on your speed for the puff of a stop. */
+  private readonly footDust = new FootDust();
+  private readonly stopWatch = new StopWatch();
   /** Indexed by page - 1. */
   private readonly pageProps: Object3D[];
   private readonly exitProp: ExitProp;
@@ -597,7 +620,7 @@ export class Game {
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       for (const t of Object.values(tex)) t.anisotropy = anisotropy;
       this.maze = buildMazeMeshes(this.world, tex);
-      this.view.scene.add(this.maze.group, this.dust.points);
+      this.view.scene.add(this.maze.group, this.dust.points, this.footDust.points);
       this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
       this.exitProp = buildExit(this.world.exit);
       this.base = buildBase(tex);
@@ -657,6 +680,7 @@ export class Game {
       this.sound = {
         // Only the Husks in range of the player: the frozen ones far off make no sound.
         dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
+        view: 'first', feet: this.feet,
       };
 
       const run: UiRun = {
@@ -712,11 +736,21 @@ export class Game {
       // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
       this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
       run.duties = this.duties; // the Today card reads the day's duty and the task running
-      const life = new BaseLife({
+      // The tools in hand: the people's from their view's hands, yours from your figure and the duty's step. When the props
+      // file has come (at once, if a run before this one had it), arrive marks the root as hearing the atlas, and only then
+      // does the root join the scene: the scene hears an aware thing as it joins (gfx/aware), and tells it the graphics in
+      // force. Nothing shows until the compile it asks for has built the batch's programs and its warm draws have drawn
+      // it; it is held before it joins, so a compile that throws leaves it held (the throw is the listener's, and logged),
+      // and nothing shows that no compile built. The renderer uploads the atlas at the arrival, not at a tool's first frame.
+      this.heldThings = new HeldThings(this.peopleSystem.view, this.you, this.duties, this.view.renderer);
+      // The session's listener list holds the run only weakly (Game.propsTo): a run that is never disposed (a test's, a
+      // failed start's) is not kept alive by the props file it waited for.
+      this.dropProps = onProps(Game.propsTo(new WeakRef(this)));
+      const life = (this.life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
         inBase: (id) => this.cast.inBase(id), // beta 15a: the wreck's toast names Ewan, a Husk
-      });
+      }));
       // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
       const runnerSys = (this.runnerSystem = new RunnerSystem({
         seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
@@ -823,6 +857,7 @@ export class Game {
         swing: (at) => this.audio.story('swing', at), hit: (at) => this.audio.tool('chop', at),
         blocked: () => this.cutscene.filming() || this.ui.journal.isOpen || this.husks.ringOpen,
       });
+      this.heldThings.axeSwing = this.axe; // the axe in your fist while you swing it (render/held)
       this.systems.push(this.axe);
       this.remy = new RemySystem({ roster: () => this.cast.roster, timePoint: () => this.clock.timePoint() }, this.view.scene, opts.characters, this.ui.nameTags.root); // beta 15e
       this.systems.push(this.remy);
@@ -1025,6 +1060,11 @@ export class Game {
           () => this.input?.dispose(),
           () => this.control?.dispose(),
           () => this.peopleSystem?.dispose(),
+          () => {
+            this.dropProps();
+            this.heldThings?.root.removeFromParent();
+            this.heldThings?.dispose(); // done: a props file landing later builds nothing
+          },
           () => this.ui?.dispose(),
           () => {
             this.trail?.root.removeFromParent();
@@ -1120,9 +1160,34 @@ export class Game {
         this.you.removeFromParent();
         this.you.dispose();
       },
+      () => {
+        // Out of the scene first too: the scene's disposal would free the props' geometries and the atlas, which the
+        // session keeps for the next run. A props file landing later builds nothing.
+        this.dropProps();
+        this.heldThings.root.removeFromParent();
+        this.heldThings.dispose();
+      },
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
     ]);
+  }
+
+  /**
+   * The props listener for `run`, holding it only weakly. Made in a static method, apart from the constructor's scope: a
+   * closure made there shares that scope's context, which holds the run itself, and the session's listener list would
+   * keep every run ever started alive.
+   */
+  private static propsTo(run: WeakRef<Game>): (props: Props, atlas: PropsAtlas) => void {
+    return (props, atlas) => run.deref()?.propsArrived(props, atlas);
+  }
+
+  /** The props file is in (onProps): the tools in hand are built on it, held until the compile it asks for has run. */
+  private propsArrived(props: Props, atlas: PropsAtlas): void {
+    if (!this.heldThings.arrive(props, atlas)) return;
+    let compiled!: (done: PromiseLike<unknown>) => void;
+    this.heldThings.holdUntil(new Promise<unknown>((settle) => (compiled = settle)));
+    this.view.scene.add(this.heldThings.root);
+    compiled(this.compileAll());
   }
 
   private readonly frame = (now: number): void => {
@@ -1132,6 +1197,7 @@ export class Game {
     if (this.bodyFrom < 0) this.bodyFrom = now;
     else if (!this.bodyLate && now - this.bodyFrom >= COMPILE_DEADLINE_MS) this.bodyLate = true;
     const workStart = performance.now();
+    this.feet.clear();
 
     const paused = this.control.checkPause();
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
@@ -1162,7 +1228,9 @@ export class Game {
       sound.tp = tp;
       sound.hidden = this.night.hiddenIn >= 0;
       sound.silentSteps = this.ui.blackout.active || this.doors.escaping || this.truck.seated; // stage 9: no footsteps from the seat
+      sound.view = this.you.figure !== null ? 'third' : 'first'; // your body shown at the last frame drawn: your steps are its feet's
       this.soundscape.update(sound);
+      this.life.footsteps(this.feet, this.player, realDt); // on the real seconds the people are stepped by
       this.updateMusic(tp);
     }
     this.armMusicLater(now);
@@ -1935,10 +2003,12 @@ export class Game {
     // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
     // crouch with no step holds its clip where it is. In a scene with a third track, where the scene has you; in one
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
+    // Something in your hand (the duty's carried, R8) changes nothing of your gait (R40): render/held hangs it in the fist.
+    const bodyShown = third && this.rig.bodyShown && this.bodyIn;
     this.you.outline(inGrey); // beta stage 09: out in the grey your body is a faint outline, with no shadow
     if (filming) {
       const you = shot.you!;
-      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
+      this.you.update(you.x, you.y, you.z, you.yaw, false, bodyShown, realDt);
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
       // Sat on a wall top (beta stage 05), the body sits down and stays sat.
@@ -1946,13 +2016,24 @@ export class Game {
       this.satFor = sat ? this.satFor + realDt : 0;
       const swung = third && chase && this.axe.swinging; // beta 15e: the axe's swing, shown as the pound's stroke
       const work = sat ? 'sit' : swung ? 'pound' : third && chase ? this.workShown : null;
-      this.you.update(p.x, liftOf(rules), p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime);
+      this.you.update(p.x, liftOf(rules), p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime);
     }
+    // Your touch-downs, while your body is shown: the soundscape hears them. At a run only sprinting, as first person's
+    // steps (R33): your walk plays the jog clip. A scene's film of you is no sprint of yours.
+    this.you.feet(this.feet, !filming && p.noisy);
+    // Your stop, kicking up dust where you stand on dirt or soil, while your body is shown (not in a scene's film of you).
+    if (!bodyShown || filming) this.stopWatch.reset();
+    else if (this.stopWatch.step(realDt, this.you.groundSpeed)) this.footDust.stop(p.x, p.z);
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
     // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
     this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex());
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
+    this.peopleSystem.view.feet(this.feet); // theirs, as just drawn, near the eye: base life hears them
+    this.footDust.update(dt, this.feet, this.dustFog.getHex()); // the frame's touch-downs, yours and theirs, kick up dust (dustFog: the fog just placed)
+    // The tools in hand, at the fists as this frame's mixers and proportions left them: yours above, the people's in
+    // their draw. None in first person (your body is not shown) nor in a hand that is not fully animated.
+    this.heldThings.update();
     if (this.endFx?.frozen !== true) this.view.draw(); // beta stage 11: a frozen frame (Not Responding) draws nothing new
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.

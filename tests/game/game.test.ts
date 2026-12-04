@@ -92,6 +92,8 @@ import { MID, SIDE_UNIT, anchorOf, cellCenter, cellIdx, worldToCell } from '../.
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
+import { FootDust } from '../../src/render/footDust';
+import type { FootRing } from '../../src/render/footfall';
 import { ROOM_WAKE } from '../../src/core/baseLayout';
 import { tpAt } from '../../src/core/hours';
 import { ROSTER_START, UNNAMED_ACTORS, rosterOf } from '../../src/people/roster';
@@ -818,7 +820,7 @@ const seen = (...ids: BookId[]): EndingsBook => Object.fromEntries(ids.map((id) 
 
 /** The synthetic people's kit (tests/render/scene's): every body rigged with a face, and a clip for every motion. */
 function peopleKit(): CharacterKit {
-  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'sit', 'lie', 'hurt', 'pickUp'];
   const clip = (name: string) => new THREE.AnimationClip(name, 1, [
     new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
     ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),
@@ -2156,6 +2158,25 @@ describe('the story wired in (Task 12)', () => {
     r.tick();
     expect(r.ui.mapHeld).toBe(false); // the first frame after: the mini map back on its next step
     expect(r.ui.holds).toEqual([true, true, false]); // the start, the test's reset under it, the end
+  });
+
+  test('the foot dust reads the frame\'s one ring after your feet and the people\'s are in it, and takes the dust\'s fog colour', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const order: string[] = [], fogs: number[] = [];
+    const ring = (g as unknown as { feet: FootRing }).feet;
+    vi.spyOn(g.you, 'feet').mockImplementation(() => void order.push('you'));
+    vi.spyOn(g.peopleSystem.view, 'feet').mockImplementation(() => void order.push('people'));
+    vi.spyOn(WallDust.prototype, 'update').mockImplementation((_dt, _moving, fog) => void fogs.push(fog));
+    vi.spyOn(FootDust.prototype, 'update').mockImplementation((_dt, fed, fog) => {
+      order.push(fed === ring ? 'dust' : 'other ring');
+      fogs.push(fog);
+    });
+    r.tick();
+    expect(order).toEqual(['you', 'people', 'dust']);
+    expect(fogs).toHaveLength(2);
+    expect(fogs[1]).toBe(fogs[0]);
   });
 
   describe('the wall dust takes the fog colour as it is drawn', () => {
@@ -5002,16 +5023,44 @@ describe('third person', () => {
     expect(draw()).toEqual(own);
   });
 
+  test('your feet are at a run only while you sprint (R33): the walk plays the jog clip, so the clip does not say', async () => {
+    const { r, g } = await openRun();
+    const feet = vi.spyOn(g.you, 'feet');
+    r.tick(0);
+    r.tick();
+    const runs = (): unknown[] => feet.mock.calls.map((c) => c[1]);
+    for (const [sprint, want] of [[false, false], [true, true], [false, false]] as const) {
+      feet.mockClear();
+      for (let i = 0; i < 5; i++) {
+        r.input.next = { forward: 1, sprint };
+        r.tick();
+      }
+      expect(g.player.noisy).toBe(want);
+      expect(runs(), `sprint ${sprint}`).toEqual([want, want, want, want, want]);
+    }
+  });
+
   test("at a duty's work your body does the work, turned to the thing worked at; walking, a talk and first person show none, and your own facing stays the camera's", async () => {
     const { r, g, settings, at } = await openRun();
     const update = vi.spyOn(g.you, 'update');
-    /** The work and its moment the figure was last given, and the facing. */
-    const given = (): unknown[] => update.mock.calls.at(-1)!.slice(7);
+    /** The work and its moment the figure was last given, how much it was told, and the facing. */
+    const given = (): unknown[] => update.mock.calls.at(-1)!.slice(7, 9);
+    const told = (): number => update.mock.calls.at(-1)!.length;
     const faced = (): number => update.mock.calls.at(-1)![3];
     r.tick(0);
     r.tick();
     expect(given()).toEqual([null, 0]); // no task: nothing, as it ever was
     expect(faced()).toBe(0);
+    // Something in your hand (the duty's carried, R8), drawn there or not, is none of the figure's business (R40): you
+    // walk, jog and sprint with it as with none, so the figure is told the work and its moment, and nothing past them.
+    expect(told()).toBe(9);
+    const carried = vi.spyOn(g.duties, 'carried', 'get').mockReturnValue('bowl');
+    vi.spyOn(g.heldThings, 'has').mockImplementation((id) => id === 'bowl');
+    r.tick();
+    expect(told()).toBe(9);
+    carried.mockReturnValue(null);
+    r.tick();
+    expect(told()).toBe(9);
     // A task's work heard (the duty system's own reading, stood in for): the thing worked at is 3 m east of you.
     const working = vi.spyOn(g.duties, 'working', 'get').mockReturnValue('pound');
     vi.spyOn(g.duties, 'workTime', 'get').mockReturnValue(0.5);

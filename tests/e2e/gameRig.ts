@@ -432,7 +432,7 @@ export interface RigOver {
  * the kit's compile is a promise) and the people answer a talk.
  */
 export function kit(): CharacterKit {
-  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'sit', 'lie', 'hurt', 'pickUp'];
   const clip = (name: string) => new THREE.AnimationClip(name, 1, [
     new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
     ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),

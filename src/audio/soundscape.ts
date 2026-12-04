@@ -3,12 +3,15 @@ import type { TimePoint } from '../core/clock';
 import type { Husk, HuskMode } from '../core/husk';
 import { vaultWarningAt } from '../core/timeline';
 import type { Vault } from '../core/vaults';
+import { surfaceAt } from '../render/base/pure/surface';
+import type { FootRing } from '../render/footfall';
 import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
 
-// When the game makes which sound: footstep cadence, Husk clicks, sniffs and breathing, the heartbeat, the wind, and
-// which moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door)
-// straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17). The base's own
-// sounds (the bell, the cage, the tools and the cookhouse) are base life's (game/baseLife), levelled here like the wind.
+// When the game makes which sound: your footsteps (on the timer in first person, on your body's feet in third), Husk
+// clicks, sniffs and breathing, the heartbeat, the wind, and which moving pieces grind. Game calls update() once a frame
+// and the one-off moments (horn, pickup, buzz, door) straight on the AudioEngine (ruling R16). A vault door grinds through
+// its whole warning (ruling R17). The base's own sounds (the bell, the cage, the tools, the cookhouse, the people's steps
+// and the goats') are base life's (game/baseLife), levelled here like the wind.
 
 const A = CONFIG.AUDIO;
 /** Moving at least this fast (m/s) counts as walking; faster than STEP_MAX is a teleport (a wake, stepping out). */
@@ -18,7 +21,7 @@ const STEP_MAX = CONFIG.PLAYER.sprint * 1.5;
 /** The AudioEngine calls the soundscape makes; the tests stand a recorder in for it. */
 export type SoundOut = Pick<
   AudioEngine,
-  'footstep' | 'grindStart' | 'grindStop' | 'breathStart' | 'breathStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener' | 'silence'
+  'step' | 'grindStart' | 'grindStop' | 'breathStart' | 'breathStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener' | 'silence'
 >;
 
 /**
@@ -46,6 +49,13 @@ export interface SoundFrame {
   husks: readonly Husk[];
   /** The pieces that moved on this frame's pose. */
   movers: readonly Mover[];
+  /**
+   * How your steps are heard: 'third' while your body is shown (third person, the camera out of your head), on its feet
+   * as they touch down (`feet`); 'first' otherwise, on the timer.
+   */
+  view: 'first' | 'third';
+  /** This frame's touch-downs (render/footfall): yours are who −1; the people's are base life's to hear. */
+  feet: FootRing;
 }
 
 /** Wind by day: full all day, dying away over dusk, still at night, rising again over dawn. */
@@ -127,29 +137,47 @@ export class Soundscape {
   }
 
   /**
-   * Every 0.5 s walking and 0.33 s sprinting; crouched, CROUCH.stepInterval times as far apart as walking, at
-   * CROUCH.stepVolume. The first step of a walk falls at once.
+   * Your steps, each on the ground under it (surfaceAt), on the listener. In first person every 0.5 s walking and 0.33 s
+   * sprinting; crouched, CROUCH.stepInterval times as far apart as walking, at CROUCH.stepVolume; the first step of a
+   * walk falls at once. With your body shown (view 'third'), on its feet instead (yourFeet), and the timer stands down.
+   * None while hidden or with your steps silenced.
    */
   private footsteps(f: SoundFrame): void {
     const p = f.player;
     const speed = Math.hypot(p.x - this.lastX, p.z - this.lastZ) / f.dt; // NaN on the first frame
     this.lastX = p.x;
     this.lastZ = p.z;
-    const walking = !f.hidden && !f.silentSteps && speed >= STEP_MIN && speed <= STEP_MAX;
+    const heard = !f.hidden && !f.silentSteps;
+    if (f.view === 'third' && heard) this.yourFeet(f.feet, p.crouched);
+    const walking = f.view !== 'third' && heard && speed >= STEP_MIN && speed <= STEP_MAX;
     if (!walking) {
       this.stepWait = Math.max(0, this.stepWait - f.dt);
       return;
     }
     if (this.stepWait <= 0) {
+      const ground = surfaceAt(p.x, p.z);
       if (p.crouched) {
-        this.out.footstep(false, CONFIG.CROUCH.stepVolume);
+        this.out.step(ground, null, false, CONFIG.CROUCH.stepVolume);
         this.stepWait += A.stepWalk * CONFIG.CROUCH.stepInterval;
       } else {
-        this.out.footstep(p.noisy);
+        this.out.step(ground, null, p.noisy);
         this.stepWait += p.noisy ? A.stepSprint : A.stepWalk;
       }
     }
     this.stepWait -= f.dt;
+  }
+
+  /**
+   * Your body's touch-downs this frame (who −1 in `feet`): each a step on the ground under that foot, on the listener, at
+   * a run as its stride was, and at CROUCH.stepVolume crouched.
+   */
+  private yourFeet(feet: FootRing, crouched: boolean): void {
+    for (let i = 0; i < feet.count; i++) {
+      const e = feet.events[i];
+      if (e.who !== -1) continue;
+      if (crouched) this.out.step(surfaceAt(e.x, e.z), null, e.run, CONFIG.CROUCH.stepVolume);
+      else this.out.step(surfaceAt(e.x, e.z), null, e.run);
+    }
   }
 
   /** Each Husk clicks every 1–3 s, and sniffs as it starts a sniff. */

@@ -38,6 +38,8 @@ function rig(day = 1, poses: NpcPose[] = []) {
   let line: string | null = null;
   const cuts: [NpcId, number, number][] = [];
   const tools: [string, { x: number; z: number }][] = [];
+  /** Each step made in code the duties asked for: at a run, and its volume. */
+  const footsteps: [boolean, number | undefined][] = [];
   const crowd = { sim: { poses, cut: (id: NpcId, d: number, at: number) => void cuts.push([id, d, at]) }, dutyNpc: null as NpcId | null };
   const scene = new THREE.Group();
   let journal = false;
@@ -49,7 +51,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const host: DutyHost = {
     seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
     dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), openBoard: (today) => void boards.push(today), audio: {
-      footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
+      footstep: (sprint, volume) => void footsteps.push([sprint, volume]), pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
     },
     journalOpen: () => journal,
     boardWords: (w) => void painted.push(w),
@@ -116,7 +118,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const setDay = (d: number) => void (tp = { day: d, phase: 'day', t: 100 });
   /** No Response restarted the day `n` times in all. */
   const setIdles = (n: number) => void (idles = n);
-  return { painted, dev, setIdles, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
+  return { painted, dev, setIdles, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, footsteps, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -582,6 +584,20 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(s.cuts).toEqual([]);
   });
 
+  test('the rhythm beat still calls footstep(false, 0.8)', () => {
+    // A counted beat of a step with no tool of its own (STEP_TOOLS null: the bandage's Bind) is the step made in code, at
+    // 0.8, and stays so with the recorded steps in (spec line 228): never a recorded step, never on a ground.
+    expect(STEP_TOOLS['heal.bandage'][1]).toBeNull();
+    const r = rig(2, [lying('bram')]);
+    r.stand('healerDoor');
+    r.frame({ interact: true }, 'duty', 'healerDoor');
+    expect(r.sys.runner.run!.def.id).toBe('heal.bandage');
+    r.work();
+    expect(r.toasts.at(-1)).toBe('Bram is bandaged.');
+    expect(r.footsteps.length).toBeGreaterThan(0);
+    expect(r.footsteps.every(([sprint, volume]) => sprint === false && volume === 0.8)).toBe(true);
+  });
+
   test("a live special a task unlocks is told with the task's toast; a hook's unlocks without a word", () => {
     // Tamsin's gossip: a cook duty beside her, at her level already, unlocks it (it needs a duty: ruling P2-R43).
     const hearth = spot('hearth');
@@ -726,11 +742,12 @@ describe('your own work, as your body shows it in third person (STEP_WORK, worki
       expect(STEP_WORK[id].length, id).toBe(steps.length);
       steps.forEach((s, i) => expect(STEP_WORK[id][i] === 'gather', `${id} step ${i}`).toBe(s.gesture === 'carry'));
     }
-    // The same work is the same motion wherever it is done: every hammering and chopping the fist, every digging the soil.
+    // The same work is the same motion wherever it is done: every hammering, chopping and digging with the hoe the
+    // headed tool struck down in both hands (R14), every sowing, watering and picking the hands at the soil.
     expect(STEP_WORK['build.repair'][3]).toBe('pound');
     expect(STEP_WORK['herd.mend'][2]).toBe('pound');
     expect(STEP_WORK['wood.fell'][0]).toBe('pound');
-    expect(STEP_WORK['farm.till'][0]).toBe('tend');
+    expect(STEP_WORK['farm.till'][0]).toBe('pound');
     expect(STEP_WORK['heal.herbs'][0]).toBe('tend');
   });
 
@@ -744,27 +761,26 @@ describe('your own work, as your body shows it in third person (STEP_WORK, worki
     for (let i = 1; i < frames(D.beat); i++) r.frame();
     expect(r.sys.working).toBeNull(); // nor is standing there
     r.frame({ interact: true }); // on the first beat
-    expect(r.sys.working).toBe('tend');
+    expect(r.sys.working).toBe('pound'); // the hoe, swung standing (R14)
     expect(r.sys.workSpot).toEqual(stationWork('bed4', 1, 1, 0));
     expect(r.sys.workSpot).toBe(r.sys.workSpot);
-    // On each beat a landing (tend's two hands in turn), and between two beats the round evenly on, pressed or not.
-    expect(r.sys.workTime).toBeCloseTo(strokeTime('tend', 1), 6);
+    // On each beat a landing (the hoe's blade in the ground), and between two beats the round evenly on, pressed or not.
+    expect(r.sys.workTime).toBeCloseTo(strokeTime('pound', 1), 6);
     for (let beat = 2; beat <= 5; beat++) {
       for (let i = 1; i < frames(D.beat); i++) {
         r.frame();
-        expect(r.sys.workTime).toBeCloseTo(strokeTime('tend', beat - 1 + i / frames(D.beat)), 6);
+        expect(r.sys.workTime).toBeCloseTo(strokeTime('pound', beat - 1 + i / frames(D.beat)), 6);
       }
       r.frame({ interact: beat !== 3 }); // the third is let pass: one beat missed does not stop the work
-      expect(r.sys.working, `beat ${beat}`).toBe('tend');
-      expect(r.sys.workTime, `beat ${beat}`).toBeCloseTo(strokeTime('tend', beat), 6);
-      // A landing: the right hand's at the round's start on an even beat, the left's half way round on an odd one.
-      const round = TASK_STROKES.tend.to - TASK_STROKES.tend.from, off = Math.abs(r.sys.workTime - (beat % 2) * (round / 2));
-      expect(Math.min(off, round - off), `beat ${beat} lands`).toBeLessThan(1e-6);
+      expect(r.sys.working, `beat ${beat}`).toBe('pound');
+      expect(r.sys.workTime, `beat ${beat}`).toBeCloseTo(strokeTime('pound', beat), 6);
+      // A landing: pound lands once a round, its `first` s in.
+      expect(r.sys.workTime, `beat ${beat} lands`).toBeCloseTo(TASK_STROKES.pound.first, 6);
     }
     // No more presses: it goes on WORK_BEATS beats from the last (to a frame), and stops.
     for (let i = 1; i < frames(WORK_BEATS * D.beat); i++) {
       r.frame();
-      expect(r.sys.working, `frame ${i} after`).toBe('tend');
+      expect(r.sys.working, `frame ${i} after`).toBe('pound');
     }
     r.frame();
     r.frame();
@@ -774,7 +790,7 @@ describe('your own work, as your body shows it in third person (STEP_WORK, worki
     r.frame();
     r.frame({ interact: true });
     expect(r.panels.at(-1)!.flash).toBe('miss');
-    expect(r.sys.working).toBe('tend');
+    expect(r.sys.working).toBe('pound');
   });
 
   test('a hold: the stroke rises as it is held and lands as its count does; between holds it rests landed, and let go early it comes back down', () => {
@@ -877,7 +893,7 @@ describe('your own work, as your body shows it in third person (STEP_WORK, worki
     expect(r.sys.working).toBeNull();
     for (let i = 1; i < frames(D.beat); i++) r.frame();
     r.frame({ interact: true });
-    expect(r.sys.working).toBe('tend');
+    expect(r.sys.working).toBe('pound');
     // Walked away: dropped, and the work with it.
     r.player.x += D.leave + 5;
     r.frame();

@@ -5,11 +5,12 @@ import { hashKey } from '../core/rng';
 import type { BodyId, Palette } from '../people/bodies';
 import { blinkAmount } from '../people/faces';
 import { TASK_STROKES, type StrokeTask } from '../people/work';
-import { applyProportions, disposePerson, figureYaw, type CharacterKit } from './characters';
+import { applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit } from './characters';
 import { roundClip } from './clips';
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type DressedFigure } from './figure/person';
+import { feetOf, phaseOf, putFeet, type Feet, type FootMotion, type FootRing } from './footfall';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
 import { sessionSurfaces } from './gfx/surfaces';
@@ -40,11 +41,15 @@ export const PLAYER_IRIS = 0x3a2414;
 /** The body each pick at the start wears. */
 export const PLAYER_BODY: Readonly<Record<PlayerBody, BodyId>> = Object.freeze({ man: 'Casual_Male', woman: 'Casual_Female' });
 
-/** What the player's figure can be doing. */
+/**
+ * What the player's figure can be doing. With a thing in hand it is the same (R40): you walk, jog and sprint as with none,
+ * and render/held hangs the thing in your fist through them.
+ */
 export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk';
 /**
- * A duty's work the figure can show, with empty hands (people/work's tasks of those names): bent to the ground, taking
- * something up or setting it down, hands at a sill, the fist knocking something home.
+ * A duty's work the figure can show (people/work's tasks of those names): bent to the ground, taking something up or
+ * setting it down, hands at a sill, a headed tool struck down in both hands. Hands hold the tool of the job while working, and
+ * are empty otherwise (render/held puts the step's tool, people/held heldByPlayer, in the right fist).
  */
 export type DutyWork = StrokeTask | 'gather';
 /** And sat on a wall top (beta stage 05), held. */
@@ -150,6 +155,12 @@ interface Built extends DressedFigure {
   readonly works: Readonly<Record<PlayerWork, THREE.AnimationAction | null>>;
   /** The action playing, or fading in; null before the first update shows it. */
   action: THREE.AnimationAction | null;
+  /** Every action above, each once, for a cut to stop all but one (cutTo). */
+  readonly all: readonly THREE.AnimationAction[];
+  /** The right Fist bone, which holds a tool (render/held); null for a body without one. */
+  readonly fist: THREE.Bone | null;
+  /** The Foot bones, where its steps fall (render/footfall feetOf). */
+  readonly feet: Feet;
 }
 
 /**
@@ -182,6 +193,15 @@ export class PlayerFigure extends THREE.Group {
   private pendingFrames = 0;
   /** The body was hidden at the last update, or never shown since it was built: the next shown frame cuts to its gait (M3). */
   private hidden = true;
+  /** What the last update showed, for the tool in hand (render/held): the body, and the work it played (null: none). */
+  private shownNow = false;
+  private workingNow: PlayerWork | null = null;
+  /** The stride the last update stepped, shown and moving (null: none), and its clip's phase before and after its step (feet). */
+  private pace: FootMotion | null = null;
+  private paceFrom = 0;
+  private paceTo = 0;
+  /** Where a foot set down stands, read into once a step (feet). */
+  private readonly footAt = new THREE.Vector3();
   /** Drawn as an outline only (outline): out in the grey zone. */
   private outlined = false;
   /** The outline's hull and the body's depth-only material, made the first time the figure is outlined, freed with it. */
@@ -232,8 +252,7 @@ export class PlayerFigure extends THREE.Group {
     setFaceHidden(dressed.material, dressed.face !== null);
     const mixer = new THREE.AnimationMixer(dressed.root);
     const actions = {
-      idle: mixer.clipAction(idle), walk: mixer.clipAction(walk), jog: mixer.clipAction(jog),
-      crouchWalk: mixer.clipAction(crouchWalk),
+      idle: mixer.clipAction(idle), walk: mixer.clipAction(walk), jog: mixer.clipAction(jog), crouchWalk: mixer.clipAction(crouchWalk),
     };
     const round = (task: StrokeTask): THREE.AnimationAction | null => {
       const clip = kit.clips.get(task), s = TASK_STROKES[task];
@@ -245,7 +264,8 @@ export class PlayerFigure extends THREE.Group {
       tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound'),
       sit: sit ? mixer.clipAction(sit) : null,
     };
-    this.built = { ...dressed, mixer, actions, works, action: null };
+    const all = [...new Set([...Object.values(actions), ...Object.values(works)])].filter((a): a is THREE.AnimationAction => a !== null);
+    this.built = { ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones), feet: feetOf(dressed.root) };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
     if (this.outlined) this.applyOutline(this.built);
   }
@@ -301,6 +321,8 @@ export class PlayerFigure extends THREE.Group {
    * frame (M3). Its gait is still chosen every frame, so the frame the work is not named, or the body moves, the gait
    * playing takes over by its own rules: a whole-body work never slides over the ground, and a gap of a frame flashes
    * no step. A crouch waits for the work to end. A work the kit has no motion for plays the gait.
+   * A thing in your hand changes nothing here (R40): render/held hangs it in the fist through whatever the body plays.
+   * Shown at a stride and moving at STILL_SPEED or more, the stride's phase over the step is kept for feet.
    * Not shown, the body and its face are hidden and nothing is stepped. Not ready, it does nothing. It makes nothing:
    * it runs every frame.
    */
@@ -319,6 +341,9 @@ export class PlayerFigure extends THREE.Group {
     }
     this.lastX = x;
     this.lastZ = z;
+    this.shownNow = false;
+    this.workingNow = null;
+    this.pace = null;
     const b = this.built;
     if (b === null) return;
     if (!shown) {
@@ -333,6 +358,8 @@ export class PlayerFigure extends THREE.Group {
     b.root.position.set(x, y, z);
     b.root.rotation.y = figureYaw(yaw);
     const doing = work !== null && this.speed < STILL_SPEED ? b.works[work] : null;
+    this.shownNow = true;
+    this.workingNow = doing !== null ? work : null;
     if (this.hidden) {
       // Shown again (or for the first time): the gait its speed says now, at once, with nothing of a stale clip faded out.
       this.hidden = false;
@@ -347,7 +374,15 @@ export class PlayerFigure extends THREE.Group {
     }
     // The work's moment is the game's: put a step before it, the mixer's step lands on it.
     if (doing !== null) this.putWork(doing, workTime - dt, HELD_WORK.has(work!));
+    // Its feet (feet): the phase of the stride it plays now, the one fading in, before and after the step. A new one's is
+    // read from its own start, so a change of clip passes no foot of the last.
+    const pace = doing === null && this.gait.motion !== 'idle' && this.speed >= STILL_SPEED ? this.gait.motion : null;
+    if (pace !== null) this.paceFrom = phaseOf(b.action!);
     b.mixer.update(dt);
+    if (pace !== null) {
+      this.pace = pace;
+      this.paceTo = phaseOf(b.action!);
+    }
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
     this.faces.begin();
@@ -408,16 +443,8 @@ export class PlayerFigure extends THREE.Group {
    * it is; another starts from its start. It returns it.
    */
   private cutTo(b: Built, next: THREE.AnimationAction): THREE.AnimationAction {
-    const a = b.actions, w = b.works;
-    if (a.idle !== next) a.idle.stop();
-    if (a.walk !== next) a.walk.stop();
-    if (a.jog !== next) a.jog.stop();
-    if (a.crouchWalk !== next) a.crouchWalk.stop();
-    if (w.tend !== null && w.tend !== next) w.tend.stop();
-    if (w.gather !== null && w.gather !== next) w.gather.stop();
-    if (w.bench !== null && w.bench !== next) w.bench.stop();
-    if (w.pound !== null && w.pound !== next) w.pound.stop();
-    if (w.sit !== null && w.sit !== next) w.sit.stop();
+    const all = b.all;
+    for (let i = 0; i < all.length; i++) if (all[i] !== next) all[i].stop();
     if (next !== b.action || !next.isRunning()) fadeInto(null, next, 0, next === b.works.sit);
     next.stopFading();
     next.enabled = true;
@@ -425,11 +452,46 @@ export class PlayerFigure extends THREE.Group {
     return next;
   }
 
+  /**
+   * Pushes this frame's touch-downs into `ring`, as the player's (who −1; render/footfall putFeet): each foot whose
+   * FOOT_DOWN the last update's mixer step passed, by the clip its stride played, while the body was shown and moving at
+   * STILL_SPEED or more (not standing, nor at work, nor in a crouch held), where that foot is in the world, at a run
+   * when `run` (your sprint, as first person's steps have it, R33: your walk is fast enough to play the jog clip, so the
+   * clip does not say). Once a frame, after update: they are put once, so a second call before the next update puts
+   * none (R25).
+   */
+  feet(ring: FootRing, run: boolean): void {
+    const b = this.built;
+    if (b !== null && this.pace !== null) putFeet(ring, this.pace, this.paceFrom, this.paceTo, b.feet, b.root, -1, this.footAt, run);
+    this.pace = null;
+  }
+
   // ---- end of per call
 
   /** The flat ground speed (m/s) the last update read: how far the body moved since the one before, over its `dt`. */
   get groundSpeed(): number {
     return this.speed;
+  }
+
+  /**
+   * The right Fist bone while the last update showed the body (the same bone every frame), for the tool in hand
+   * (render/held); null in first person, hidden, or with no figure: then no tool shows.
+   */
+  get fist(): THREE.Object3D | null {
+    return this.shownNow && this.built !== null ? this.built.fist : null;
+  }
+
+  /** The duty's work the last update played (standing at it: a walk between strokes plays the gait), or null. */
+  get working(): PlayerWork | null {
+    return this.workingNow;
+  }
+
+  /**
+   * The figure's own root while the last update showed the body (placed and turned by it), for a carried thing, which
+   * is carried upright and turned with you (render/held); null in first person, hidden, or with no figure.
+   */
+  get figure(): THREE.Object3D | null {
+    return this.shownNow && this.built !== null ? this.built.root : null;
   }
 
   /**
@@ -450,6 +512,7 @@ export class PlayerFigure extends THREE.Group {
     const b = this.built;
     if (b === null) return;
     this.built = null;
+    this.pace = null;
     // The outline's hull goes first (it shares the body's geometry and skeleton, which the body frees), and the body has
     // its own material back, which disposeBodyMaterial frees.
     if (this.hull) {
@@ -493,7 +556,7 @@ export function playerGait(speed: number, crouched: boolean, last: PlayerMotion,
   const jog = last === 'jog' ? speed >= GAIT_SWITCH * (1 - GAIT_HYSTERESIS)
     : last === 'walk' ? speed > GAIT_SWITCH * (1 + GAIT_HYSTERESIS) : speed > GAIT_SWITCH;
   out.motion = jog ? 'jog' : 'walk';
-  out.rate = strideRate(speed, jog ? CLIP_SPEED.jog : CLIP_SPEED.walk);
+  out.rate = strideRate(speed, CLIP_SPEED[out.motion]);
   return out;
 }
 
