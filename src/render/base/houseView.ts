@@ -15,8 +15,9 @@ import { SHELL_SLOTS, buildFurniture, buildShells } from './rooms';
 const COOKHOUSE = WALKIN_HOUSES.findIndex((p) => p.kind === 'cookhouse');
 
 // The walk-in houses' insides and moving parts (base detail part 6a), as one group under the base's look: the rooms'
-// shells (three draws, casting nothing), their furniture once the props file is in (two draws: the code-built
-// placeholders and the file's models, casting nothing), the rooms' life (part 6b, render/base/life: one draw, casting
+// shells (three draws, casting nothing), their furniture once the props file is in (the code-built placeholders and
+// the file's models: two geometries, each drawn a house at a time, by its index's run, and only the houses shown, so a
+// room out of reach costs nothing; casting nothing), the rooms' life (part 6b, render/base/life: one draw, casting
 // nothing), the steam off the cookhouse pot (render/base/steam: one draw, only while that room is drawn), and the doors'
 // leaves and the shutters (render/base/doors: one draw and one shadow call each). HouseLife runs them each frame. Built at load.
 
@@ -28,9 +29,12 @@ export class HouseView extends THREE.Group {
   readonly living: THREE.Mesh;
   /** The steam off the cookhouse pot (render/base/steam): drawn only while the cookhouse's room is and its pot is on. One draw. */
   readonly steam: THREE.Mesh;
-  /** The furniture: the placeholders' mesh and the models', each null until the props file is in (furnish). */
-  placeholders: THREE.Mesh | null = null;
-  models: THREE.Mesh | null = null;
+  /**
+   * The furniture: the placeholders' meshes and the models', one a house that has any (its userData.house: its index),
+   * all on one geometry each, a house's run its drawRange; each null until the props file is in (furnish).
+   */
+  placeholders: readonly THREE.Mesh[] | null = null;
+  models: readonly THREE.Mesh[] | null = null;
   private readonly shared: InteriorShared = interiorShared();
   private readonly dimU = { value: 1 };
   private readonly woodMap: THREE.Texture;
@@ -62,16 +66,15 @@ export class HouseView extends THREE.Group {
 
   /** One frame (HouseLife.update). */
   update(f: HouseFrame): void {
-    if (this.models && this.atlasMat) (this.models.material as THREE.ShaderMaterial).uniforms.uMap.value = this.atlasMat.map;
+    if (this.models && this.atlasMat) (this.models[0].material as THREE.ShaderMaterial).uniforms.uMap.value = this.atlasMat.map;
     this.life.update(f);
-    const on = this.life.anyShown;
+    const on = this.life.anyShown, shown = this.life.shown;
     for (const m of this.shells) m.visible = on;
+    for (const set of [this.placeholders, this.models]) if (set) for (const m of set) m.visible = shown[m.userData.house as number];
     this.living.visible = on;
-    const steaming = this.life.shown[COOKHOUSE] && this.shared.uLife.value[LIFE.pot] > 0.5;
+    const steaming = shown[COOKHOUSE] && this.shared.uLife.value[LIFE.pot] > 0.5;
     this.steam.visible = steaming;
     (this.steam.material as THREE.ShaderMaterial).uniforms.uOn.value = steaming ? 1 : 0;
-    if (this.placeholders) this.placeholders.visible = on;
-    if (this.models) this.models.visible = on;
   }
 
   /**
@@ -81,26 +84,20 @@ export class HouseView extends THREE.Group {
   furnish(models: ReadonlyMap<string, THREE.BufferGeometry> | null, atlas: THREE.MeshStandardMaterial | null): void {
     for (const old of [this.placeholders, this.models]) {
       if (!old) continue;
-      this.remove(old);
-      old.geometry.dispose();
-      (old.material as THREE.Material).dispose();
+      this.remove(...old);
+      for (const m of old) m.geometry.dispose(); // the runs share their buffers: freed with the first
+      (old[0].material as THREE.Material).dispose();
     }
     this.placeholders = this.models = null;
     const f = buildFurniture(atlas ? models : null);
     if (f.placeholders) {
-      this.placeholders = new THREE.Mesh(f.placeholders, interiorMaterial(this.shared, this.woodMap, this.woodMetres, this.dimU));
-      this.placeholders.name = 'rooms:things';
+      this.placeholders = perHouse(f.placeholders, interiorMaterial(this.shared, this.woodMap, this.woodMetres, this.dimU), f.spans.placeholders, 'rooms:things');
     }
     if (f.models && atlas) {
       this.atlasMat = atlas;
-      this.models = new THREE.Mesh(f.models, interiorMaterial(this.shared, atlas.map, 1, this.dimU));
-      this.models.name = 'rooms:models';
+      this.models = perHouse(f.models, interiorMaterial(this.shared, atlas.map, 1, this.dimU), f.spans.models, 'rooms:models');
     }
-    for (const mesh of [this.placeholders, this.models]) {
-      if (!mesh) continue;
-      mesh.castShadow = mesh.receiveShadow = false;
-      this.add(mesh);
-    }
+    for (const set of [this.placeholders, this.models]) if (set) this.add(...set);
   }
 
   /** The door of the house `prop` (a BaseProp id) is broken or burnt, or whole again: its leaves hidden or hung. */
@@ -108,4 +105,31 @@ export class HouseView extends THREE.Group {
     const h = WALKIN_HOUSES.findIndex((p) => p.id === prop);
     if (h >= 0) this.doors.setBroken(h, broken);
   }
+}
+
+/**
+ * A mesh a house with any of `g` (its run in `spans`, ROOM_FORMS order), named `<name>:<house>`, on `material`: each its
+ * own geometry over `g`'s attributes and index (the same buffers, uploaded once), drawing its run alone (drawRange), its
+ * bounds its run's. Casting nothing, hidden till shown.
+ */
+function perHouse(g: THREE.BufferGeometry, material: THREE.Material, spans: readonly (readonly [number, number])[], name: string): THREE.Mesh[] {
+  const out: THREE.Mesh[] = [], index = g.getIndex()!, pos = g.getAttribute('position'), p = new THREE.Vector3();
+  spans.forEach(([start, count], h) => {
+    if (count === 0) return;
+    const run = new THREE.BufferGeometry();
+    for (const [key, a] of Object.entries(g.attributes)) run.setAttribute(key, a);
+    run.setIndex(index);
+    run.setDrawRange(start, count);
+    const box = new THREE.Box3();
+    for (let k = start; k < start + count; k++) box.expandByPoint(p.fromBufferAttribute(pos, index.getX(k)));
+    run.boundingBox = box;
+    run.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(run, material);
+    m.userData.house = h;
+    m.name = `${name}:${h}`;
+    m.castShadow = m.receiveShadow = false;
+    m.visible = false;
+    out.push(m);
+  });
+  return out;
 }

@@ -13,7 +13,7 @@
     "prompt": "A single hand-carved wooden bowl, about 16 cm across, filled with thick vegetable stew with chunks of carrot and bean. Rustic village kitchenware, grounded realistic, matte, softly worn wood, game-ready asset, no background.",
     "size": 0.16,
     "axis": "long",
-    "tris": 1500,
+    "tris": 500,
     "cell": 1
   },
   {
@@ -72,7 +72,7 @@
     "size": 0.22,
     "axis": "long",
     "upright": true,
-    "tris": 1500,
+    "tris": 700,
     "cell": 1
   },
   {
@@ -88,7 +88,7 @@
     "prompt": "A single wooden cooking ladle, about 35 cm long: a long straight handle and a deep round bowl carved from one piece of pale wood, darkened by use. Hand-crafted rustic village kitchenware, grounded realistic, matte, softly worn wood, game-ready asset, the whole ladle shown, no background.",
     "size": 0.35,
     "axis": "long",
-    "tris": 1500,
+    "tris": 700,
     "upright": true,
     "cell": 1
   },
@@ -123,6 +123,7 @@
     "size": 0.4,
     "axis": "long",
     "tris": 300,
+    "remesh": 0.006,
     "cell": 1
   },
   {
@@ -131,6 +132,7 @@
     "size": 0.95,
     "axis": "height",
     "tris": 600,
+    "remesh": 0.005,
     "cell": 1
   },
   {
@@ -139,6 +141,7 @@
     "size": 1.0,
     "axis": "long",
     "tris": 400,
+    "remesh": 0.003,
     "cell": 1
   },
   {
@@ -146,7 +149,7 @@
     "prompt": "A single woven willow basket, about 45 cm across, heaped with freshly harvested vegetables: carrots with green tops, onions, a cabbage and a small orange squash. Hand-crafted rustic village harvest, grounded realistic, matte materials, softly weathered, game-ready asset, no background.",
     "size": 0.45,
     "axis": "long",
-    "tris": 1200,
+    "tris": 700,
     "cell": 1
   },
   {
@@ -154,7 +157,8 @@
     "prompt": "A single full burlap grain sack, about 70 cm tall, tied at the top with twine, slightly slumped, a little grain spilled at its foot. Hand-crafted rustic village farm supply, grounded realistic, matte materials, softly weathered, game-ready asset, no background.",
     "size": 0.7,
     "axis": "height",
-    "tris": 600,
+    "tris": 400,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -171,6 +175,7 @@
     "size": 0.35,
     "axis": "long",
     "tris": 500,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -179,6 +184,7 @@
     "size": 0.35,
     "axis": "long",
     "tris": 600,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -186,7 +192,8 @@
     "prompt": "A single thick wooden chopping board, about 45 cm long, scarred with knife marks, with chopped carrot and onion pieces in a heap on it and a small kitchen knife lying beside them. Hand-crafted rustic village kitchenware, grounded realistic, matte materials, softly weathered, game-ready asset, no background.",
     "size": 0.45,
     "axis": "long",
-    "tris": 800,
+    "tris": 400,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -195,14 +202,18 @@
     "size": 0.45,
     "axis": "long",
     "tris": 400,
+    "turn": -45,
     "cell": 1
   },
   {
     "id": "goat",
     "prompt": "A single domestic goat standing on four legs, about 75 cm tall at the shoulder: short coarse grey-brown coat, curved swept-back horns, a small beard, floppy ears, cloven hooves, a short upturned tail, natural proportions. Hand-crafted rustic village farm animal, grounded realistic, matte materials, softly weathered, game-ready asset, the whole animal shown, no background.",
-    "size": 0.75,
+    "size": 0.95,
     "axis": "height",
     "tris": 6000,
+    "turn": -90,
+    "rig": "goat_rigged",
+    "lift": 170,
     "cell": 2
   },
   {
@@ -210,7 +221,7 @@
     "prompt": "A single long heavy plank table, about 2.4 m long and 0.8 m wide, thick oak top of three planks with gaps and stains, four square legs with stretchers. Hand-crafted rustic village furniture, grounded realistic, matte materials, softly weathered, game-ready asset, the whole table shown, no background.",
     "size": 2.4,
     "axis": "long",
-    "tris": 1500,
+    "tris": 1000,
     "cell": 1
   },
   {
@@ -227,6 +238,7 @@
     "size": 1.8,
     "axis": "long",
     "tris": 700,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -243,6 +255,7 @@
     "size": 0.9,
     "axis": "height",
     "tris": 900,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -251,6 +264,7 @@
     "size": 2.0,
     "axis": "long",
     "tris": 1500,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -266,7 +280,8 @@
     "prompt": "A single tall open wooden shelf unit, about 1.8 m tall and 1 m wide, four shelves crowded with clay jars, crocks, glass bottles, folded cloths and small sacks. Hand-crafted rustic village furniture, grounded realistic, matte materials, softly weathered, game-ready asset, the whole shelf with everything on it shown, no background.",
     "size": 1.8,
     "axis": "height",
-    "tris": 2500,
+    "tris": 1400,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -274,7 +289,7 @@
     "prompt": "A single oak barrel, about 90 cm tall, staves bound with three iron hoops, a wooden lid. Hand-crafted rustic village container, grounded realistic, matte materials, softly weathered, game-ready asset, no background.",
     "size": 0.9,
     "axis": "height",
-    "tris": 800,
+    "tris": 500,
     "cell": 1
   },
   {
@@ -282,7 +297,9 @@
     "prompt": "A single wooden pole about 1 m long with bundles of dried herbs and a braided string of onions and garlic hanging down from it by twine. Hand-crafted rustic village kitchen, grounded realistic, matte materials, softly weathered, game-ready asset, the whole pole and everything hanging from it shown, no background.",
     "size": 1.0,
     "axis": "long",
-    "tris": 1200,
+    "tris": 700,
+    "remesh": 0.005,
+    "turn": 90,
     "cell": 1
   },
   {
@@ -291,6 +308,7 @@
     "size": 1.4,
     "axis": "height",
     "tris": 1500,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -299,6 +317,7 @@
     "size": 0.8,
     "axis": "height",
     "tris": 1000,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -315,6 +334,7 @@
     "size": 2.0,
     "axis": "long",
     "tris": 2500,
+    "turn": -90,
     "cell": 2
   },
   {
@@ -323,6 +343,7 @@
     "size": 1.6,
     "axis": "long",
     "tris": 2500,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -347,6 +368,7 @@
     "size": 0.5,
     "axis": "long",
     "tris": 600,
+    "remesh": 0.01,
     "cell": 1
   },
   {
@@ -355,6 +377,7 @@
     "size": 1.2,
     "axis": "long",
     "tris": 2000,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -363,6 +386,7 @@
     "size": 1.0,
     "axis": "long",
     "tris": 2000,
+    "turn": -90,
     "cell": 1
   },
   {
@@ -371,6 +395,7 @@
     "size": 1.2,
     "axis": "long",
     "tris": 1500,
+    "turn": -90,
     "cell": 1
   },
   {

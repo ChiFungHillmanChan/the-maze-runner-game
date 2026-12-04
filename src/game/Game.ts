@@ -1205,8 +1205,8 @@ export class Game {
   }
 
   /**
-   * The props file is in (onProps): the fields' crops and the food swap their placeholders for the models it holds
-   * (base detail part 5), and the tools in hand are built on it, held until the compile it asks for has run. The one
+   * The props file is in (onProps): the fields' crops, the food and the goats swap their placeholders for the models it
+   * holds (base detail part 5), and the tools in hand are built on it, held until the compile it asks for has run. The one
    * compile builds the programs of all of it.
    */
   private propsArrived(props: Props, atlas: PropsAtlas): void {
@@ -1214,6 +1214,7 @@ export class Game {
     this.base.houses.furnish(props.geometry, atlas.material);
     this.duties.beds.useProps(props, atlas);
     this.life.food.useProps(props, atlas);
+    this.life.goats.useProps(props, atlas); // the rigged goat, skinned from its bones' texture
     if (!this.heldThings.arrive(props, atlas)) {
       void this.compileAll(); // the crops' and the food's models, if any came
       return;

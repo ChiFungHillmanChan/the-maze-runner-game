@@ -3,8 +3,12 @@ import { CONFIG } from '../config';
 import type { BaseBox } from '../core/baseLayout';
 import { figureYaw } from './characters';
 import { Shape, tube } from './cropPlants';
+import { followMap } from './cropSway';
+import { GoatRig, bonesTexture, skinnedBy, GRAZE_TIME, type GoatPoseIn } from './goatRig';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
+import type { PropsAtlas } from './propsLoad';
+import type { Props } from './propsFile';
 import type { Tier } from './quality';
 
 // The goats in the pen (spec §6.1, the herder's; base detail part 5, §5.3): five, built in code as one instanced draw
@@ -25,8 +29,16 @@ import type { Tier } from './quality';
 //
 // Look C's material: a smooth, matte standard material over the coat's colour, the shape's normals averaged where its
 // faces meet, so the light rolls over a goat's body and head.
+//
+// THE MODEL (base detail batch 2). Once the props file is in (useProps), the code-built goat gives way to the file's
+// rigged goat, still one instanced draw and one shadow call: its joints posed in code each frame and skinned on the GPU
+// (render/goatRig), its legs from the clip at the pace of the ground (a loop each rig.stride metres), its graze and idle
+// in code; the coats become tints over its texture (MODEL_TINTS; the grey goat's torn ear is the code goat's alone). On
+// the low tier the modelled goats cast no shadow (as the ripe crops do not).
 
 export const GOAT_COUNT = 5;
+/** A modelled goat's bounding sphere's radius (m), about its middle: it is 0.95 m tall and about 1.1 m long. */
+const GOAT_SPHERE = 0.9;
 
 /** Metres a goat's middle keeps inside the pen's fence: room for its body. */
 const KEEP_IN = 1.1;
@@ -181,6 +193,15 @@ const INNER_EAR: [number, number, number] = [0.85, 0.62, 0.58];
 export const COATS = [0xe8e2d4, 0x8a6a4a, 0xd8c8a8, 0x5a4a40, 0xa9a59e] as const;
 /** Which goat is the grey one, its left ear torn. */
 export const GREY_GOAT = 4;
+/**
+ * The modelled goats' tints over its texture (light grey and white fur, lifted at the clean: scripts/props/pad.py): four
+ * near white with a slight shift a goat (warm, cool, warmer, neutral) and one brown. Linear multipliers.
+ */
+export const MODEL_TINTS: readonly (readonly [number, number, number])[] = [
+  [1, 0.96, 0.9], [0.93, 0.95, 0.98], [1, 0.92, 0.85], [0.74, 0.56, 0.4], [0.97, 0.96, 0.94],
+];
+/** Which modelled goat is the brown one. */
+export const BROWN_GOAT = 3;
 
 const M = new THREE.Matrix4();
 const Q = new THREE.Quaternion();
@@ -396,10 +417,22 @@ export class Goats extends THREE.InstancedMesh {
   private tier: Tier = 'high';
   /** Where the eye was at the last draw (x, z); NaN for none yet: every goat animates. */
   private eyeX = NaN;
+  /** The eye's frustum as last drawn (onBeforeRender), and a goat's sphere for the test against it (inView). */
+  private readonly view = new THREE.Frustum();
+  private readonly viewM = new THREE.Matrix4();
+  private viewKnown = false;
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), GOAT_SPHERE);
   private eyeZ = NaN;
   private readonly at: GoatSpot = { x: 0, z: 0, yaw: 0 };
   private readonly mood: GoatMood = { walk: 0, graze: 0, idle: 0 };
   private readonly lives: GoatLife = { turn: 0, chew: 0, tail: 0, ears: 0 };
+  /** The model, once the props file is in (useProps): its rig, its bones' texture, each goat's clip time and how far its head is down. */
+  private model: { rig: GoatRig; bones: THREE.DataTexture; depth: THREE.MeshDepthMaterial } | null = null;
+  private readonly clip = new Float64Array(GOAT_COUNT);
+  private readonly down = new Float64Array(GOAT_COUNT);
+  private readonly poseIn: GoatPoseIn = { clip: 0, walk: 0, down: 0, turn: 0, chew: 0, seconds: 0 };
+  /** The dev views' clock: when set, update() poses the goats at it, whatever it is given (src/dev/shots: the goat series). */
+  devClock: number | null = null;
 
   constructor(private readonly pen: BaseBox) {
     const { material, depth } = goatMaterials();
@@ -427,13 +460,78 @@ export class Goats extends THREE.InstancedMesh {
       const e = camera.matrixWorld.elements;
       this.eyeX = e[12];
       this.eyeZ = e[14];
+      this.view.setFromProjectionMatrix(this.viewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      this.viewKnown = true;
     };
     makeAware(this, {
       graphics: (v) => {
         this.tier = legacyTier(v);
+        if (this.model) this.castShadow = this.tier !== 'low';
       },
     });
     this.update(0);
+  }
+
+  /** Whether the props file's goat is drawn (useProps found it), not the code-built one. */
+  get modelled(): boolean {
+    return this.model !== null;
+  }
+
+  /** The model's rig, once modelled (for the dev view and tests). */
+  get rig(): GoatRig | null {
+    return this.model?.rig ?? null;
+  }
+
+  /** The bones' texture, once modelled: a row a goat (for tests). */
+  get bones(): THREE.DataTexture | null {
+    return this.model?.bones ?? null;
+  }
+
+  /**
+   * The props file is in: the goats become its rigged goat, if it has one (and not already), on the atlas's texture.
+   * Its geometry is a copy, with each goat's row (aRow) for the bones' texture.
+   */
+  useProps(props: Props, atlas: PropsAtlas): void {
+    const g = props.geometry.get('goat'), rig = props.rigs?.get('goat');
+    if (!g || !rig || this.model) return;
+    const r = new GoatRig(rig), bones = bonesTexture(r.joints, GOAT_COUNT);
+    const geo = g.clone();
+    geo.setAttribute('aRow', new THREE.InstancedBufferAttribute(Float32Array.from({ length: GOAT_COUNT }, (_, i) => i), 1));
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
+    followMap(material, atlas.material);
+    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    this.geometry.dispose();
+    (this.material as THREE.Material).dispose();
+    this.depth.dispose();
+    this.geometry = geo;
+    this.material = skinnedBy(material, bones, false);
+    this.customDepthMaterial = skinnedBy(depth, bones, true);
+    this.model = { rig: r, bones, depth };
+    this.castShadow = this.tier !== 'low';
+    const c = new THREE.Color();
+    for (let i = 0; i < GOAT_COUNT; i++) {
+      const t = MODEL_TINTS[i % MODEL_TINTS.length];
+      this.setColorAt(i, c.setRGB(t[0], t[1], t[2], THREE.LinearSRGBColorSpace));
+    }
+    this.instanceColor!.needsUpdate = true;
+    const now = Number.isNaN(this.last) ? 0 : this.last;
+    this.last = NaN; // posed afresh: every goat's row written, in view or not
+    this.eyeAt(NaN, NaN);
+    this.viewKnown = false;
+    this.update(now);
+  }
+
+  /** Whether a goat standing at (x, z) is in the eye's frustum as last drawn (true till the first draw). */
+  private inView(x: number, z: number): boolean {
+    if (!this.viewKnown) return true;
+    this.sphere.center.set(x, GOAT_SPHERE * 0.6, z);
+    return this.view.intersectsSphere(this.sphere);
+  }
+
+  /** Sets where the eye is (NaN: none, every goat animates). */
+  private eyeAt(x: number, z: number): void {
+    this.eyeX = x;
+    this.eyeZ = z;
   }
 
   /** Whether goat `i` is posed this frame: within the people's animate distance of the eye (or no eye yet). */
@@ -453,9 +551,11 @@ export class Goats extends THREE.InstancedMesh {
    * speed and mood unless it stands beyond the animate distance (it then holds its pose). A jump of the clock (back, or
    * more than a second on) snaps the facing. It makes nothing.
    */
-  update(seconds: number): void {
+  update(at: number): void {
+    const seconds = this.devClock ?? at;
     const o = this.o, dt = seconds - this.last, snap = !(dt >= 0 && dt <= 1);
     const animate = CONFIG.PEOPLE.draw.animate[this.tier];
+    let posed = false;
     for (let i = 0; i < GOAT_COUNT; i++) {
       const g = goatInto(i, seconds, this.pen, this.at);
       const yaw = (this.yaw[i] = snap ? g.yaw : smoothYaw(this.yaw[i], g.yaw, dt));
@@ -470,11 +570,32 @@ export class Goats extends THREE.InstancedMesh {
       const mood = goatMood(i, seconds, speed, this.mood), life = goatLife(i, seconds, mood, this.lives);
       this.gait.setXYZW(i, this.phase[i], mood.walk, mood.graze, mood.idle);
       this.life.setXYZW(i, life.turn, life.chew, life.tail, life.ears);
+      const m = this.model;
+      if (!m) continue;
+      // The model: its clip runs on a loop each stride of ground; its head goes down over GRAZE_TIME s once it grazes more than it does anything else.
+      if (!snap) {
+        this.clip[i] = (this.clip[i] + (speed * dt * m.rig.length) / m.rig.stride) % m.rig.length;
+        const want = mood.graze > 0.5 ? 1 : 0;
+        this.down[i] += Math.sign(want - this.down[i]) * Math.min(Math.abs(want - this.down[i]), dt / GRAZE_TIME);
+      } else this.down[i] = mood.graze > 0.5 ? 1 : 0;
+      const p = this.poseIn;
+      p.clip = this.clip[i];
+      p.walk = mood.walk;
+      p.down = this.down[i];
+      p.turn = life.turn;
+      p.chew = life.chew;
+      p.seconds = seconds + i * 1.3;
+      // A goat out of the eye's view keeps its bones' pose, when no goat casts a shadow (low), so a view with none in
+      // it uploads no bones (the texture's upload costs about 0.09 ms a frame on Low). One frame late at most.
+      if (!this.castShadow && !this.inView(g.x, g.z)) continue;
+      m.rig.pose(p, m.bones.image.data as Float32Array, i * m.rig.joints * 16);
+      posed = true;
     }
     this.last = seconds;
     this.instanceMatrix.needsUpdate = true;
     this.gait.needsUpdate = true;
     this.life.needsUpdate = true;
+    if (posed) this.model!.bones.needsUpdate = true; // uploaded only when a goat's pose changed
   }
 
   /** Frees its own geometry, materials and instance buffers. */
@@ -482,6 +603,10 @@ export class Goats extends THREE.InstancedMesh {
     this.geometry.dispose();
     (this.material as THREE.Material).dispose();
     this.depth.dispose();
+    if (this.model) {
+      this.model.depth.dispose();
+      this.model.bones.dispose();
+    }
     super.dispose();
   }
 }

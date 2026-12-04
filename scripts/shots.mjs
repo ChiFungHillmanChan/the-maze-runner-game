@@ -7,7 +7,7 @@
 // preset opens src/dev/shots.ts's page (?shots=1&preset=<p>) in headless Chrome and, over the DevTools protocol, takes a
 // picture each time the page logs a SHOT line: <dir>/<preset>-<view>.png. Each view's luma, as the page measured it, goes
 // to <dir>/luma.json ({preset: {view: {mean, p10, p90, centre, calls, reads}}}, merged into the file already there: centre is
-// the middle half's mean, calls the frame's draw calls, reads whether it reads as a night frame (shots.ts's reads), crops
+// the middle half's mean, calls the frame's draw calls (tris its triangles), reads whether it reads as a night frame (shots.ts's reads), crops
 // the luma, colour and canvas box of a view's crops by name, and period their means over a Husk core's pulse, for the
 // views that have them: R8-1's). A view the page could not reach (a SHOT-SKIPPED line) is
 // printed with its reason, and goes to luma.json's "skipped" ({"<preset>-<view>": why}); its picture and luma from an
@@ -283,7 +283,7 @@ async function shootPreset(preset, record) {
         delete record.skipped[`${preset}-${name}`];
         shot++;
         const centre = typeof luma.centre === 'number' ? `  centre ${fmt(luma.centre)}` : '';
-        const calls = typeof luma.calls === 'number' ? `  calls ${luma.calls}` : '';
+        const calls = (typeof luma.calls === 'number' ? `  calls ${luma.calls}` : '') + (typeof luma.tris === 'number' ? `  tris ${luma.tris}` : '');
         const reads = typeof luma.reads === 'boolean' ? `  reads ${luma.reads ? 'yes' : 'no'}` : '';
         console.log(`${preset.padEnd(7)} ${name.padEnd(24)} mean ${fmt(luma.mean)}  p10 ${fmt(luma.p10)}  p90 ${fmt(luma.p90)}${centre}${calls}${reads}`);
         for (const [crop, l] of Object.entries(luma.crops ?? {})) { // the view's crops (R8-1), each on its own line

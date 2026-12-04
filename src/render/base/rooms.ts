@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
 import { FLOOR_Y, HOUSE_FORMS, PLINTH_H, SIDES, TOWER_CEILING, outerHalf, sideFrame, type Side, type WalkInKind } from '../../core/houseForm';
-import { FURNITURE_MODEL, HEARTHS, HEARTH_TOP, roomItems, roomLights, type RoomItem } from '../../core/houseRooms';
+import { FURNITURE_MODEL, HEARTHS, HEARTH_TOP, roomItems, roomLights, type FurnitureKind, type RoomItem } from '../../core/houseRooms';
+import { fitModel, type FitMode } from '../propsFit';
 import { buildItem } from './furniture';
 import { OAK } from './materials';
 import { Solid, frameOf, type Slot } from './solid';
@@ -68,8 +69,8 @@ export class Build {
     return this.pos.length / 3;
   }
 
-  /** Appends `g` (a Solid's slot, in the world), with this texture share and glow for every vertex, and each one's pull. */
-  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number, pull?: (at: THREE.Vector3, out: THREE.Vector3) => void, life = 0): void {
+  /** Appends `g` (a Solid's slot, in the world), with this texture share and glow for every vertex (or each its own), each one's pull, and its life slot. */
+  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number | ((y: number) => number), pull?: (at: THREE.Vector3, out: THREE.Vector3) => void, life = 0): void {
     if (!g) return;
     const base = this.count, p = g.getAttribute('position'), n = g.getAttribute('normal'), u = g.getAttribute('uv'), c = g.getAttribute('color'), h = g.getAttribute('aHouse');
     for (let i = 0; i < p.count; i++) {
@@ -78,7 +79,7 @@ export class Build {
       this.uv.push(u.getX(i), u.getY(i));
       this.col.push(c.getX(i), c.getY(i), c.getZ(i));
       this.house.push(h.getX(i));
-      this.glow.push(glow);
+      this.glow.push(typeof glow === 'number' ? glow : glow(p.getY(i)));
       this.tex.push(tex);
       if (pull) pull(_p.set(p.getX(i), p.getY(i), p.getZ(i)), _n);
       else _n.set(0, 0, 0);
@@ -353,14 +354,40 @@ function gather(F: THREE.Matrix4, edge: number): (at: THREE.Vector3, out: THREE.
   };
 }
 
-/** A model's geometry fitted into item `i`'s box: turned, scaled the same every way to fit its size, on its foot, in the world. */
+/**
+ * How each kind's model fills its item's box (render/propsFit): the tables, the desk, the workbench, the benches, the
+ * chests and the sawhorse to the box with their working surface at its height (what the layout sets on them stands
+ * there); a bed and the small pan and board to the footprint; the things against a wall by its width and height; the
+ * herbs hung from their beam. Every other kind is one scale inside its box.
+ */
+export const MODEL_FIT: Partial<Readonly<Record<FurnitureKind, FitMode>>> = {
+  tableLong: 'surface', tableSmall: 'surface', writingDesk: 'surface', workbench: 'surface', bench: 'surface', chest: 'surface', sawhorse: 'surface',
+  bed: 'footprint', pan: 'footprint', choppingBoard: 'footprint',
+  shelfJars: 'wall', scrollRack: 'wall', toolWall: 'wall', pegsClothes: 'wall',
+  hangingHerbs: 'hang',
+};
+
+/** A model's geometry fitted into item `i`'s box (MODEL_FIT), placed in the world. */
 function fitted(model: THREE.BufferGeometry, r: RoomForm, i: RoomItem): THREE.BufferGeometry {
-  const g = model.clone();
+  return fitModel(model, i.size, MODEL_FIT[i.kind]).applyMatrix4(itemFrame(r, i));
+}
+
+/** Share of a lantern model's height, from its foot, that is its glass (lit as the placeholder's glass is: aGlow −1). */
+export const LANTERN_GLASS: readonly [number, number] = [0.18, 0.78];
+
+/** A modelled lantern's glow by height (world y, the model `g` stood upright): its glass band glows as a lit lamp, the rest not. */
+function lanternGlass(g: THREE.BufferGeometry): (y: number) => number {
   g.computeBoundingBox();
-  const b = g.boundingBox!, size = b.getSize(new THREE.Vector3()), [w, d, h] = i.size;
-  const k = Math.min(w / Math.max(size.x, 1e-3), d / Math.max(size.z, 1e-3), h / Math.max(size.y, 1e-3));
-  g.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2).scale(k, k, k).applyMatrix4(itemFrame(r, i));
-  return g;
+  const lo = g.boundingBox!.min.y, h = Math.max(g.boundingBox!.max.y - lo, 1e-3);
+  return (y) => {
+    const t = (y - lo) / h;
+    return t >= LANTERN_GLASS[0] && t <= LANTERN_GLASS[1] ? -1 : 0;
+  };
+}
+
+/** A hung lantern's chain, from its top up to the ceiling, in its item's frame. */
+function chain(s: Solid, r: RoomForm, i: RoomItem): void {
+  s.cyl('stone', 0, i.size[2], 0, 0.008, ceilingAt(r, i.z) - i.y - i.size[2], 4, { color: 0x3a3c3e });
 }
 
 /** The furniture: the code-built placeholders' geometry and the props file's models' (null when none is in yet). */
@@ -369,6 +396,11 @@ export interface Furniture {
   readonly models: THREE.BufferGeometry | null;
   /** How many items each holds. */
   readonly counts: { readonly placeholders: number; readonly models: number };
+  /**
+   * Each house's run of each one's index (ROOM_FORMS order: [start, count]), so a house is drawn alone (its drawRange):
+   * the rooms not shown cost nothing, not even their vertices.
+   */
+  readonly spans: { readonly placeholders: readonly (readonly [number, number])[]; readonly models: readonly (readonly [number, number])[] };
 }
 
 /**
@@ -377,7 +409,9 @@ export interface Furniture {
  */
 export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry> | null): Furniture {
   const ph = new Build(), md = new Build(), counts = { placeholders: 0, models: 0 };
+  const spans = { placeholders: [] as [number, number][], models: [] as [number, number][] };
   for (const r of ROOM_FORMS) {
+    const at = [ph.idx.length, md.idx.length];
     for (const i of roomItems(r.prop.id, r.prop.kind)) {
       // The bell rope hangs with the rooms' life (render/base/life): hidden while someone pulls it.
       if (i.kind === 'bellRope') continue;
@@ -388,8 +422,16 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
         g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
         g.setAttribute('aHouse', new THREE.Float32BufferAttribute(new Float32Array(n).fill(r.index), 1));
         if (!g.getIndex()) g.setIndex(Array.from({ length: n }, (_, k) => k));
-        md.absorb(g, 1, 0);
+        md.absorb(g, 1, i.kind === 'lantern' ? lanternGlass(g) : 0);
         counts.models++;
+        // A hung lantern's chain is code-built, whatever draws the lantern.
+        if (i.kind === 'lantern' && i.y > 1) {
+          const s = new Solid();
+          s.at(itemFrame(r, i));
+          s.tag = r.index;
+          chain(s, r, i);
+          ph.absorb(s.geometry('stone'), 0, 0);
+        }
         continue;
       }
       const s = new Solid();
@@ -397,7 +439,7 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
       s.tag = r.index;
       buildItem(s, i);
       // A lantern hangs on a chain from the ceiling; a curtain is gathered to its side by day.
-      if (i.kind === 'lantern' && i.y > 1) s.cyl('stone', 0, i.size[2], 0, 0.008, ceilingAt(r, i.z) - i.y - i.size[2], 4, { color: 0x3a3c3e });
+      if (i.kind === 'lantern' && i.y > 1) chain(s, r, i);
       const pull = i.kind === 'curtain' ? gather(itemFrame(r, i), (i.variant ?? 1) * (i.size[0] / 2)) : undefined;
       ph.absorb(s.geometry('wood'), 1, 0, pull);
       ph.absorb(s.geometry('plaster'), 0, 0, pull);
@@ -405,8 +447,10 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
       ph.absorb(s.geometry('glass'), 0, -1, pull);
       counts.placeholders++;
     }
+    spans.placeholders.push([at[0], ph.idx.length - at[0]]);
+    spans.models.push([at[1], md.idx.length - at[1]]);
   }
-  const out = { placeholders: ph.geometry(), models: md.geometry(), counts };
+  const out = { placeholders: ph.geometry(), models: md.geometry(), counts, spans };
   if (out.placeholders) bake(out.placeholders, true);
   if (out.models) bake(out.models, true);
   return out;

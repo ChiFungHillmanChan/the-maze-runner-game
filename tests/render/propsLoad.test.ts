@@ -75,9 +75,9 @@ test('it yields whenever the steps since the last yield add up to KIT_SLICE_MS, 
 
   yields = 0;
   await loadProps('/p.bin', async () => { yields++; }, stepClock(() => KIT_SLICE_MS / 2));
-  // after every 2nd step; with n + 1 odd (n even), the last step and the finishing call reach the slice only on the last
-  expect(n % 2).toBe(0);
-  expect(yields).toBe(n / 2);
+  // after every 2nd of the n + 1 yielding steps (the finishing call never yields): with n odd (49 objects since batch 2)
+  // the last entry's step fills a slice and yields; with n even it is left half full
+  expect(yields).toBe(Math.floor((n + 1) / 2));
 
   yields = 0;
   await loadProps('/p.bin', async () => { yields++; }, stepClock(() => 0.1));
