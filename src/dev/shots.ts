@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, footprint, toWorld, type BaseBox } from '../core/baseLayout';
+import { BASE_PROPS, WALKIN_HOUSES, footprint, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import { GLOW } from '../core/glow';
 import type { ViewSetting } from '../core/save';
@@ -122,6 +122,7 @@ export type ShotName =
   | 'board-near' | 'board-far' | 'chart-map'
   | 'held-farmer' | 'held-ringer'
   | 'held-cook' | 'carry-you' | 'dust-run'
+  | 'house-day' | 'house-night' | 'house-bed' | 'room-hut' | 'room-hut-dusk' | 'room-cook' | 'room-workshop' | 'room-healer' | 'room-chart' | 'room-tower' | 'door-third'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
@@ -478,6 +479,17 @@ export type HeldView = (typeof HELD_VIEWS)[number];
  * view is (shotOrder).
  */
 export const MOVE_VIEWS = ['held-cook', 'carry-you', 'dust-run'] as const satisfies readonly ShotName[];
+/**
+ * Base detail part 6a's walk-in houses: a hut from outside by day, at night as its lamp is lit and after bed time with its
+ * curtains drawn; inside a hut (and at dusk, its lamp lit), the cookhouse, the workshop, the healer's and the Chart House
+ * by afternoon; the bell tower's ground room; and you walking up to a hut's door in third person as it swings open
+ * (thirdOnly: skipped without ?view=third). The rooms' views wait for the props file (their furniture). After the
+ * movement views, before the sights.
+ */
+export const HOUSE_VIEWS = [
+  'house-day', 'house-night', 'house-bed', 'room-hut', 'room-hut-dusk', 'room-cook', 'room-workshop', 'room-healer', 'room-chart', 'room-tower', 'door-third',
+] as const satisfies readonly ShotName[];
+
 /** A view of someone at a step of their work, by HELD_AT: the held views, and the cook's. */
 export type WorkView = HeldView | 'held-cook';
 
@@ -511,6 +523,7 @@ export const SHOTS: readonly ShotName[] = [
   ...BOARD_VIEWS,
   ...HELD_VIEWS,
   ...MOVE_VIEWS,
+  ...HOUSE_VIEWS,
   ...SIGHT_VIEWS,
   ...BEYOND_VIEWS,
 ];
@@ -4388,8 +4401,64 @@ function views(): Record<ShotName, View> {
     'held-cook': heldView('held-cook'),
     'carry-you': thirdOnly(asked, carryYou),
     'dust-run': thirdOnly(asked, dustRun),
+    // Part 6a's houses (HOUSE_VIEWS).
+    'house-day': houseOut(AFTERNOON_POINT),
+    'house-night': houseOut(NIGHT_POINT),
+    'house-bed': houseOut(BED_POINT),
+    'room-hut': roomView('hut2', [-1.35, 1.25], [1.4, -1.6], -0.12, AFTERNOON_POINT),
+    'room-hut-dusk': roomView('hut2', [-1.35, 1.25], [1.4, -1.6], -0.12, DUSK_POINT),
+    'room-cook': roomView('cookhouse', [-4.9, 3.0], [4.6, -0.4], -0.1, AFTERNOON_POINT),
+    'room-workshop': roomView('workshop', [-4.6, 3.3], [1.5, -3.6], -0.12, AFTERNOON_POINT),
+    'room-healer': roomView('healer', [-4.0, 2.5], [2.6, -2.2], -0.12, AFTERNOON_POINT),
+    'room-chart': roomView('chartHouse', [4.0, 2.4], [-3.6, -0.3], -0.12, AFTERNOON_POINT),
+    'room-tower': roomView('bellTower', [1.3, 1.35], [0.2, -1.1], 0.3, AFTERNOON_POINT),
+    'door-third': thirdOnly(asked, doorThird),
   };
 }
+
+// --- Part 6a's walk-in houses (HOUSE_VIEWS) ------------------------------------------------------------------------
+
+/** The night after bed time (people/routine 690 s; night starts at 660): the huts' curtains drawn, their lamps still glowing. */
+const BED_POINT: TimePoint = { day: DAY, phase: 'night', t: 45 };
+/** The hut the house views look at: Mara's, on the east row. */
+const HOUSE_HUT = 'hut2';
+const propById = (id: string): BaseProp => {
+  const p = BASE_PROPS.find((q) => q.id === id);
+  if (!p) throw new Error(`no prop ${id}`);
+  return p;
+};
+
+/** A hut from outside at `tp`: 6.5 m out from its front, a little to the left of its door, its window and door in view. */
+const houseOut = (tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const p = propById(HOUSE_HUT), at = toWorld(p, -2.6, p.d / 2 + 6.5), face = toWorld(p, 0.2, p.d / 2);
+  stand(game, at.x, at.z, yawToward(at.x, at.z, face.x, face.z), 0.06);
+};
+
+/**
+ * Inside house `id` at `tp`: standing at `from` (in its frame: x along its front, z out of it) looking toward `to`, once
+ * the props file is in and the rooms are furnished (render/base/houseView furnish), so its things show.
+ */
+const roomView = (id: string, from: readonly [number, number], to: readonly [number, number], pitch: number, tp: TimePoint): View => async (game) => {
+  await jump(game, tp);
+  const p = propById(id), at = toWorld(p, from[0], from[1]), look = toWorld(p, to[0], to[1]);
+  stand(game, at.x, at.z, yawToward(at.x, at.z, look.x, look.z), pitch);
+  await until(() => game.houses.placeholders !== null, HELD_WAIT_MS, 'the props file never came in, so the rooms were never furnished');
+};
+
+/**
+ * door-third: you walking up to a hut's door by afternoon, 2.6 m out, the orbit a little to your left: the door swings
+ * in as you come within 2 m of it (render/base/doors). Each frame read checks you are walking and the door is opening.
+ */
+const doorThird: View = (game) => {
+  const p = propById(HOUSE_HUT), at = toWorld(p, 0, p.d / 2 + 2.6), door = toWorld(p, 0, p.d / 2);
+  const go: GoAt = { x: at.x, z: at.z, yaw: yawToward(at.x, at.z, door.x, door.z), pitch: 0.05, orbit: 0.55, sprint: false };
+  const leaf = WALKIN_HOUSES.findIndex((h) => h.id === HOUSE_HUT);
+  return goView(game, go, async () => {}, (ms) => {
+    going(game, ms);
+    if (game.houses.doors.swingOf(leaf) <= 0) throw new Error('the hut\'s door had not begun to open as the frame was read');
+  });
+};
 
 /** How long a held view waits for its tool to show (the props file after the page's first frame, and its compile), in ms. */
 const HELD_WAIT_MS = 20_000;
