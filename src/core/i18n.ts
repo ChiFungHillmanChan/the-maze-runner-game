@@ -159,7 +159,9 @@ function translate(c: Loaded, s: string, depth: number): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(s)!;
   const core = m[2]!;
   const hit = core !== s ? c.map.get(core) : undefined;
+  const wrapped = hit === undefined && depth > 0 ? unwrap(c, core, depth) : null;
   if (hit !== undefined) out = m[1] + hit + m[3];
+  else if (wrapped !== null) out = m[1] + wrapped + m[3];
   else {
     for (const p of c.patterns) {
       if (!core.includes(p.needle)) continue;
@@ -207,6 +209,24 @@ function translate(c: Loaded, s: string, depth: number): string {
   if (c.cache.size >= CACHE_MAX) c.cache.clear();
   c.cache.set(s, out);
   return out;
+}
+
+/**
+ * A key that code wrapped, or null: in straight or curly quotes (a Husk's old line shown as a quote), or with a count
+ * after it ("Cut the chain (2/5)"). The quotes become the language's own, the count's brackets full width.
+ */
+function unwrap(c: Loaded, core: string, depth: number): string | null {
+  const quoted = /^["“]([\s\S]+)["”]$/.exec(core);
+  if (quoted) {
+    const t = translate(c, quoted[1]!, depth - 1);
+    return t === quoted[1] ? null : current === 'zh-Hant' ? `「${t}」` : `“${t}”`;
+  }
+  const counted = /^([\s\S]*\S) \((\d+\s*\/\s*\d+)\)$/.exec(core);
+  if (counted) {
+    const t = translate(c, counted[1]!, depth - 1);
+    return t === counted[1] ? null : `${t}（${counted[2]}）`;
+  }
+  return null;
 }
 
 /**

@@ -168,3 +168,11 @@ test('a slot named in capitals with an underscore matches, and may hold two sent
   // A capture that is not a key still never swallows the next sentence.
   expect(tr('You broke the gate. Bram saw you.')).not.toContain('你弄坏了the gate. Bram');
 });
+
+test('a key in quotes or with a count after it is translated, the quotes and brackets the language’s own', () => {
+  setCatalog('zh-Hant', { "This map's wrong…": '這地圖不對……', 'Cut the chain': '砍斷鐵鏈' });
+  useLang('zh-Hant');
+  expect(tr('"This map\'s wrong…"')).toBe('「這地圖不對……」');
+  expect(tr('Cut the chain (2/5)')).toBe('砍斷鐵鏈（2/5）');
+  expect(tr('Nothing here (2/5)')).toBe('Nothing here (2/5)');
+});
