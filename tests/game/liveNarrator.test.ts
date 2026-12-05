@@ -118,10 +118,19 @@ describe('the live narrator', () => {
     const r = rig(tpAt(1, '22:40'));
     r.step(tpAt(1, '22:40'));
     r.run(GAP + 0.1);
-    r.step({ day: 2, phase: 'dawn', t: 0 }, true); // Clock.wakeAtDawn: what Sleep until dawn wakes to
+    // Clock.wakeAtDawn(cycle): Sleep until dawn wakes to the dawn of the same day number (the day turns after the dawn).
+    r.step({ day: 1, phase: 'dawn', t: 0 }, true);
     r.player.x += 1;
     r.run(GAP + 0.1);
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);
+    // ...and the dawn running on past 05:30 is not a night stayed up: no "it stayed up all night".
+    r.step(tpAt(1, '05:45'));
+    r.player.x += 1;
+    r.run(GAP + 0.1);
+    r.step(tpAt(1, '05:55'));
+    r.player.x += 1;
+    r.run(GAP + 0.1);
+    expect(r.said.map((l) => l.id).filter((id) => id.startsWith('nightlife.dawnUp.'))).toEqual([]);
   });
 
   test('the ignored TODO is logged at its give-up', () => {

@@ -72,6 +72,8 @@ export class LiveNarrator implements RunSystem {
   private lastEvent = 0;
   private stillAt = { x: 0, z: 0, since: 0, told: false };
   private prev: TimePoint | null = null;
+  /** The day number of the night last slept through: its dawn is no night stayed up (nightWant held). */
+  private slept = -1;
   private settledFrom: number | null = null;
   private note: PatchNote | null = null;
   private rolls = 0;
@@ -93,9 +95,12 @@ export class LiveNarrator implements RunSystem {
     const tp = f.tp, abs = absOf(tp.day, ctOf(tp));
     this.settledFrom ??= abs + SETTLE;
     const log = this.host.log, stage = log.stage();
-    // The night slept through: the clock jumped from after 21:00 to the next morning (the bedroll wakes you at dawn).
+    // The night slept through: the clock jumped from after 21:00 to the morning. The bedroll wakes you at the dawn of the
+    // same day number (Clock.wakeAtDawn: the day turns after the dawn); a jump can land in the next day.
     const prev = this.prev;
-    if (f.jumped && prev && tp.day === prev.day + 1 && ctOf(prev) >= ctOf(tpAt(prev.day, '21:00')) && (tp.phase === 'dawn' || tp.phase === 'day')) {
+    const morning = prev !== null && ((tp.phase === 'dawn' && tp.day === prev.day && prev.phase !== 'dawn') || (tp.phase === 'day' && tp.day === prev.day + 1));
+    if (f.jumped && prev && morning && ctOf(prev) >= ctOf(tpAt(prev.day, '21:00'))) {
+      this.slept = prev.day;
       this.offer({ kind: 'night', id: 'goodnight' });
     }
     this.prev = tp;
@@ -108,7 +113,7 @@ export class LiveNarrator implements RunSystem {
     const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom);
     for (const id of p.ignored) log.logEvent('ignored', id);
     for (const w of p.wants) this.offer(w);
-    const n = nightWant(tp, log.dev);
+    const n = this.slept === tp.day ? null : nightWant(tp, log.dev);
     if (n) this.offer(n);
   }
 
