@@ -109,6 +109,7 @@ describe('the live narrator', () => {
     r.run(GAP + 0.1);
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.notAsleep\./);
     r.step(tpAt(2, '06:00'), true);
+    r.player.x += 1; // awake and moving (standing still would be its own line)
     r.run(GAP + 0.1);
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);
   });

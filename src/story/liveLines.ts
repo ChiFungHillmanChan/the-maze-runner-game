@@ -25,8 +25,10 @@ export type Want =
 export const PRIORITY: Readonly<Record<Want['kind'], number>> = { prompt: 4, react: 3, night: 2, doubt: 1 };
 /** The least real seconds between two live lines. */
 export const GAP = 40;
+/** A reaction to what you just did needs only this long since the last live line (the owner: climbing talks more). */
+export const REACT_GAP = 15;
 /** How long a want waits to be said (real s): a reaction goes stale fast; the rest wait. */
-export const STALE: Readonly<Record<Want['kind'], number>> = { prompt: 120, react: 8, night: 90, doubt: 20 };
+export const STALE: Readonly<Record<Want['kind'], number>> = { prompt: 120, react: 12, night: 90, doubt: 20 };
 /** The odds a reaction is said, by tier. */
 export const TIER_ODDS: Readonly<Record<1 | 2 | 3, number>> = { 1: 1, 2: 0.7, 3: 0.4 };
 /** The odds a trigger's first time in a later pass is said as "you did this last time". */
@@ -83,10 +85,15 @@ export class LivePicker {
    */
   next(now: number, c: VoiceCtx, day: number, busy: boolean): DevLine | null {
     this.wants = this.wants.filter((x) => now - x.at <= STALE[x.w.kind]);
-    if (this.wants.length === 0 || busy || now - this.last < GAP) return null;
-    // The highest priority; the latest of equals.
-    let best = this.wants[0]!;
-    for (const x of this.wants) if (PRIORITY[x.w.kind] >= PRIORITY[best.w.kind]) best = x;
+    if (this.wants.length === 0 || busy) return null;
+    // Of those whose gap has passed (a reaction's is shorter), the highest priority; the latest of equals.
+    const since = now - this.last;
+    let best: { w: Want; at: number } | null = null;
+    for (const x of this.wants) {
+      if (since < (x.w.kind === 'react' ? REACT_GAP : GAP)) continue;
+      if (!best || PRIORITY[x.w.kind] >= PRIORITY[best.w.kind]) best = x;
+    }
+    if (!best) return null;
     this.wants = this.wants.filter((x) => x !== best);
     const line = this.lineOf(best.w, c, day);
     if (line) this.last = now;

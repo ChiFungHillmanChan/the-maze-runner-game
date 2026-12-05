@@ -1269,6 +1269,32 @@ function steps(S, G) {
     },
 
     /** 6. Step 1 of the ladder: Kit's chalked route climbed to the top, a walk on it, down again, and the 21:00 build's fix. */
+    pieces: async () => {
+      // S20 (the spoken dev's test branch): day 2, the Button in zone B: walked up to, pressed three times, each press
+      // logged and answered by the dev aloud.
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.jump(2, '10:00');
+      await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'); const s = p.pieceSites(game.world).find((x) => x.id === 'button');
+        // 1.3 m out and 0.7 m aside, turned to it: the figure (third person) does not stand in front of the button.
+        const x = s.x + Math.sin(s.yaw) * 1.3 + Math.cos(s.yaw) * 0.7, z = s.z - Math.cos(s.yaw) * 1.3 + Math.sin(s.yaw) * 0.7;
+        Object.assign(game.player, { x, z, yaw: Math.atan2(s.x - x, -(s.z - z)), pitch: -0.35 }); })()`);
+      await S.wait(`game.ui.use && game.ui.use.use === 'pieceButton'`, 8, 'Press the button');
+      G.did('at the Button in zone B the use is Press');
+      await G.both('piece-button');
+      for (let i = 0; i < 3; i++) {
+        await S.key('KeyE');
+        await sleep(2500);
+      }
+      const presses = await S.eval(`game.betaLog.dev.log.filter((e) => e.kind === 'setpiece' && e.subject === 'button').length`);
+      // The dev's lines queue: the third press's answer begins once the lines before it are said.
+      const said = await S.wait(`(() => { const ids = game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^piece\\.button\\./.test(e.subject ?? '')).map((e) => e.subject); return ids.some((i) => /press3/.test(i)) ? ids.join(', ') : null; })()`, 60, "the dev's answer to the third press");
+      G.check(presses === 3 && /press1/.test(said) && /press3/.test(said), `three presses logged (${presses}), the dev answered: ${said}`);
+      const voiced = await S.wait(`(window.__devVoice?.said ?? []).some((t) => /button|Please|logged|Three/i.test(t)) || null`, 30, 'a button line said aloud');
+      G.check(voiced === true, 'a button line is said aloud');
+      await G.both('piece-pressed');
+    },
     climb: async () => {
       await S.load('', fresh());
       await G.start();

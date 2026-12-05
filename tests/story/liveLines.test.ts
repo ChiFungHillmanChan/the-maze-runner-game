@@ -4,7 +4,7 @@ import { lineTemplate, type VoiceCtx } from '../../src/story/devLines';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import type { HumanityStage } from '../../src/story/humanity';
 import { liveTemplate } from '../../src/story/liveIds';
-import { GAP, LivePicker } from '../../src/story/liveLines';
+import { GAP, LivePicker, REACT_GAP } from '../../src/story/liveLines';
 import { fixLines, nightWant } from '../../src/story/nightLife';
 import { promptStep, rungsOf, windowOf } from '../../src/story/promptWatch';
 import { DOUBT, FIX_LINES, LIVE, LIVE_TRIGGERS, NIGHT_LIFE, PROMPTS } from '../../src/story/script/s19live';
@@ -65,6 +65,16 @@ describe('LivePicker', () => {
     expect(p.next(5, ctx(dev), 1, false)).toBeNull(); // within the gap
     p.offer({ kind: 'prompt', todo: 'todo.1.a', rung: 'ask' }, GAP);
     expect(p.next(GAP, ctx(dev), 1, false)?.id).toMatch(/^prompt\.ask\.1a\.\d$/);
+  });
+
+  test('a reaction needs only REACT_GAP after a line; a prompt the full GAP', () => {
+    const dev = newDev(), p = new LivePicker(1);
+    p.offer({ kind: 'prompt', todo: 'todo.1.a', rung: 'ask' }, 0);
+    said(dev, p.next(0, ctx(dev), 1, false)!.id);
+    p.offer({ kind: 'react', trigger: 'climbStart' }, REACT_GAP);
+    expect(p.next(REACT_GAP, ctx(dev), 1, false)?.id).toMatch(/^live\.climbStart\./);
+    p.offer({ kind: 'prompt', todo: 'todo.1.a', rung: 'again' }, REACT_GAP * 2);
+    expect(p.next(REACT_GAP * 2, ctx(dev), 1, false)).toBeNull();
   });
 
   test('the highest priority wins a burst, and nothing while busy', () => {
