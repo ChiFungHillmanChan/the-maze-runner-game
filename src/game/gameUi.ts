@@ -37,6 +37,7 @@ import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
 import type { DevSave } from '../story/devlog';
 import { devNote, nextTodo } from '../story/todos';
+import { isBelow } from '../story/burrow';
 import { NO_CARD, arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
 import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength } from './guidePath';
@@ -635,11 +636,16 @@ export class GameUi {
     return Math.sqrt(dx * dx + dz * dz) + this.pathTail;
   }
 
-  /** The where line for the guide's target (whereText), made again only when its arrow, metres or place change. */
+  /**
+   * The where line for the guide's target (whereText), made again only when its arrow, metres or place change. None
+   * while the player and the target are on different floors (one in `_cut/`, the other up top): `_cut/` lies a kilometre
+   * off the maze in the world's plan, so the line would point across it (`→ duty board · 990 m`, the endings play-test).
+   */
   private whereLine(g: Guide, along: number | null): string | null {
     const t = g.target;
     if (t === null) return null;
     const { player } = this.r, w = this.whereShown;
+    if (isBelow(player.x, player.z) !== isBelow(t.x, t.z)) return null;
     const dx = t.x - player.x, dz = t.z - player.z;
     const m = along ?? Math.sqrt(dx * dx + dz * dz);
     const metres = whereMetres(m) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
