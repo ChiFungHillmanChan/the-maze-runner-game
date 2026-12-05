@@ -47,6 +47,13 @@ const isEdgeKey = (code: string): code is EdgeKey => (EDGE_KEYS as readonly stri
 
 const clamp1 = (v: number): number => Math.max(-1, Math.min(1, v));
 
+/** Whether `el` takes typed text (a name's field, a text box, an editable block): Space there is a space, not a jump. */
+const typesText = (el: unknown): boolean => {
+  if (el === null || typeof el !== 'object') return false;
+  const e = el as { tagName?: unknown; isContentEditable?: unknown };
+  return e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' || e.isContentEditable === true;
+};
+
 /** The keys' frame with the touch controls' added: walking summed and held to ±1, look travel summed, presses ORed. */
 export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
   const frame: InputFrame = {
@@ -68,6 +75,7 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
   if (keys.orbitHeld) frame.orbitHeld = true; // the glass has no right button: the mouse's alone
   if (keys.callHeld) frame.callHeld = true;
   if (keys.tool) frame.tool = true;
+  if (keys.jump || t.jump) frame.jump = true;
   return frame;
 }
 
@@ -81,7 +89,7 @@ export class Input {
   locked = false;
   /**
    * A cutscene is playing (Game sets it each frame): the mouse looks nowhere, and Space, held to skip, is kept from
-   * pressing whatever button has the focus.
+   * pressing whatever button has the focus, and is no jump.
    */
   filming = false;
   private readonly held = new Set<string>();
@@ -90,6 +98,8 @@ export class Input {
   private dy = 0;
   /** The left button pressed under the lock since the last poll. */
   private fired = false;
+  /** Space pressed (not a repeat, not in a scene, not into a text field) since the last poll: a jump. */
+  private jumped = false;
   /** The right button went down while locked and has not come up, nor the lock gone, nor the window blurred. */
   private orbit = false;
 
@@ -123,6 +133,7 @@ export class Input {
     this.pressed.clear();
     this.dx = this.dy = 0;
     this.fired = false;
+    this.jumped = false;
     this.touch?.poll(); // its taps and look travel go the same way; a held stick holds on
   }
 
@@ -157,8 +168,10 @@ export class Input {
     if (this.orbit) frame.orbitHeld = true;
     if (k.has('KeyQ')) frame.callHeld = true;
     if (this.pressed.has('KeyX')) frame.tool = true;
+    if (this.jumped && !this.filming) frame.jump = true; // a press as a scene began is its skip's, not a jump
     this.dx = this.dy = 0;
     this.fired = false;
+    this.jumped = false;
     this.pressed.clear();
     return this.touch ? withTouch(frame, this.touch.poll()) : frame;
   }
@@ -177,15 +190,31 @@ export class Input {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     // Unlocked (or disengaged in touch mode), a menu is up and Tab moves its focus.
     if (e.code === 'Tab' && (this.locked || this.touch?.engaged)) e.preventDefault();
-    if (e.code === 'Space' && this.filming) e.preventDefault();
+    if (e.code === 'Space') this.onSpace(e);
     if (isEdgeKey(e.code) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
     this.held.add(e.code);
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
-    if (e.code === 'Space' && this.filming) e.preventDefault(); // a button takes Space's click as it comes up
+    if (e.code === 'Space' && this.filming && !this.typing(e)) e.preventDefault(); // a button takes Space's click as it comes up
     this.held.delete(e.code);
   };
+
+  /**
+   * Space down: in a scene, held, it is the skip (skipHeld) and nothing else; in play a press is a jump, once (not its
+   * auto-repeat). Into a text field (the name's) it is a space, left alone. In a scene it is kept from pressing a button
+   * that has the focus; out of one the page has it as ever.
+   */
+  private onSpace(e: KeyboardEvent): void {
+    if (this.typing(e)) return;
+    if (this.filming) e.preventDefault();
+    if (!this.filming && !e.repeat && !this.held.has('Space')) this.jumped = true;
+  }
+
+  /** Whether the key goes into a text field: the event's target's, or the page's focus. */
+  private typing(e: KeyboardEvent): boolean {
+    return typesText(e.target) || typesText(this.doc.activeElement);
+  }
 
   private readonly onMouseMove = (e: MouseEvent): void => {
     if (!this.locked || this.filming) return;

@@ -62,6 +62,8 @@ import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
 import { newLiftRun } from '../../src/story/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
+import { shiftPoseAt } from '../../src/core/timeline';
+import { gapSite, nowhereSite } from '../story/jumpSites';
 import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowBoxes, burrowStart, heartSpot, isBelow, mouthAt, pathCentre, upSpot } from '../../src/story/burrow';
 import { GREY_ORIGIN, isGray } from '../../src/story/grey';
@@ -7029,6 +7031,86 @@ describe('beta 15e: the wall-top name notes', () => {
     r.tick();
     expect(hasFlag(g.people, 'learned.cass')).toBe(true);
     expect(g.husks.learned).toContain('cass');
+  });
+});
+
+describe('the jump (Space; live dev narrator, Task 2)', () => {
+  /**
+   * A day-2 run whose one beat is the climb's, up on a top at the start of `pick`'s jump (as a reload there puts you),
+   * looking its way; every eye drawn and every height your body is drawn at kept.
+   */
+  const upRig = (pick: typeof gapSite) => {
+    fakes.story.make = () => [climbBeat()];
+    const r = rig(), g = r.game;
+    // Up there before the beat's first step, as a load is: it takes the save's top then (and only then).
+    const raised = isRaised(ladderStep(g.betaLog.dev)), tp = g.clock.timePoint();
+    const s = pick({ layout: g.world, pose: shiftPoseAt(g.world, tp), raised, pads: [] }, 3);
+    g.story.climb.up = { ...s.from, y: CONFIG.WALL_H, sit: false };
+    Object.assign(g.player, { ...s.from, yaw: s.yaw, pitch: 0 });
+    r.tick(0);
+    r.tick();
+    expect(g.storySystem.rules()).toMatchObject({ sprint: true, top: { y: CONFIG.WALL_H } });
+    const eyes: number[] = [], bodies: number[] = [];
+    Object.assign(g.view, { placeEye: (_p: unknown, _shake: number, _seconds: number, eye: number) => void eyes.push(eye) });
+    const update = g.you.update.bind(g.you);
+    vi.spyOn(g.you, 'update').mockImplementation((x, y, ...rest) => {
+      bodies.push(y);
+      update(x, y, ...rest);
+    });
+    return { r, g, s, eyes, bodies };
+  };
+  const logged = (g: Game): string[] => g.betaLog.dev.log.filter((e) => ['jump', 'jumpgap', 'fell'].includes(e.kind)).map((e) => `${e.kind} ${e.n}`);
+
+  test('a sprint jump crosses a gap to the next top: Space with Shift held, 12 m through the air, the eye and your body up 1.2 m at its height, and you stand on the top across', () => {
+    const { r, g, s, eyes, bodies } = upRig(gapSite);
+    const y = CONFIG.WALL_H, eye = CONFIG.PLAYER.eye;
+    r.input.next = { forward: 1, sprint: true, jump: true };
+    r.tick();
+    expect(g.airborne).toBe(true);
+    for (let i = 0; i < 80 && g.airborne; i++) r.tick(); // the stick let go: a jump flies on as it left
+    expect(g.airborne).toBe(false);
+    expect(Math.hypot(g.player.x - s.to.x, g.player.z - s.to.z)).toBeLessThan(0.5); // the take-off step's walk and a frame's rounding
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(g.storySystem.rules().top).toMatchObject({ y });
+    expect(r.deaths).toEqual([]);
+    expect(Math.max(...eyes)).toBeGreaterThan(eye + y + 1.1);
+    expect(eyes.at(-1)).toBeCloseTo(eye + y, 6);
+    expect(Math.max(...bodies)).toBeGreaterThan(y + 1.1);
+    expect(bodies.at(-1)).toBeCloseTo(y, 6);
+    expect(logged(g)).toEqual(['jump 1', 'jumpgap 1']);
+  });
+
+  test('a jump to nowhere falls to your room (fell)', () => {
+    const { r, g } = upRig(nowhereSite);
+    r.input.next = { forward: 1, jump: true };
+    r.tick();
+    for (let i = 0; i < 80 && g.airborne; i++) r.tick();
+    r.tick();
+    expect(g.storySystem.rules().top).toBeUndefined();
+    expect(Math.hypot(g.player.x - BEDROLL_ANCHOR.x, g.player.z - BEDROLL_ANCHOR.z)).toBeLessThan(0.01);
+    expect(logged(g)).toEqual(['jump 1', 'fell 1']);
+  });
+
+  test('on the ground a jump is a hop where you stand: up and down in a second, no walk under it, one press one jump; sat on a top there is none', () => {
+    fakes.story.make = () => [climbBeat()];
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 60 });
+    r.tick();
+    const eyes: number[] = [];
+    Object.assign(g.view, { placeEye: (_p: unknown, _shake: number, _seconds: number, eye: number) => void eyes.push(eye) });
+    const at = { x: g.player.x, z: g.player.z };
+    r.input.next = { jump: true };
+    r.tick();
+    expect(g.airborne).toBe(true);
+    let frames = 0;
+    for (; frames < 120 && g.airborne; frames++) r.tick();
+    expect(frames).toBeGreaterThan(50); // a second at 60 frames a second
+    expect(frames).toBeLessThan(70);
+    expect([g.player.x, g.player.z]).toEqual([at.x, at.z]);
+    expect(Math.max(...eyes)).toBeCloseTo(CONFIG.PLAYER.eye + 1.225, 1);
+    expect(eyes.at(-1)).toBeCloseTo(CONFIG.PLAYER.eye, 6);
+    expect(logged(g)).toEqual(['jump 1']);
   });
 });
 

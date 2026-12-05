@@ -10,7 +10,7 @@ const none: InputFrame = { forward: 0, strafe: 0, sprint: false, lookDX: 0, look
 test('any move, look, press or hold is input; Esc (pause) alone is not', () => {
   expect(touched(none)).toBe(false);
   expect(touched({ ...none, pause: true })).toBe(false);
-  for (const over of [{ forward: 1 }, { strafe: -1 }, { lookDX: 2 }, { lookDY: -1 }, { sprint: true }, { crouch: true }, { interact: true }, { useHeld: true }, { lantern: true }, { journal: true }, { pen: true }, { fire: true }, { orbitHeld: true }]) {
+  for (const over of [{ forward: 1 }, { strafe: -1 }, { lookDX: 2 }, { lookDY: -1 }, { sprint: true }, { crouch: true }, { interact: true }, { useHeld: true }, { lantern: true }, { journal: true }, { pen: true }, { fire: true }, { orbitHeld: true }, { jump: true }]) {
     expect(touched({ ...none, ...over }), JSON.stringify(over)).toBe(true);
   }
 });
