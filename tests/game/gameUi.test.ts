@@ -13,6 +13,7 @@ import { EMPTY_DUTY_BOARD } from '../../src/story/dutyBoard';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
+import { BURROW_ORIGIN } from '../../src/story/burrow';
 import { EMPTY_TAB, missionBoard, pinLine, pinnedCard, pinTarget } from '../../src/story/missionBoard';
 import { MISSION_IDS, mission } from '../../src/story/ids';
 import { stationSpot } from '../../src/people/duties';
@@ -366,6 +367,25 @@ test("out in the maze a Yard target gets the card's arrow and its distance as th
   ui.updateHud(TP, 0.6);
   expect(paths).toHaveLength(3);
   expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, there]);
+});
+
+test("in `_cut/` the card keeps its place but no where line points up to it across the world's plan (the endings play-test's `duty board · 990 m`)", () => {
+  const { ui, hud, player, out } = trailUi();
+  ui.stepMap(0.3, TP);
+  Object.assign(player, { x: BURROW_ORIGIN.x, z: BURROW_ORIGIN.z - 10 }); // below, a kilometre west of the maze in plan
+  ui.updateHud(TP, 0.6);
+  const guide = hud.state.guide as Guide;
+  expect([guide.source, guide.target?.label]).toEqual(['duty', 'duty board']);
+  expect(hud.state.where).toBeNull();
+  // A place the story names below, the player below too: pointed at as ever.
+  const near = { x: BURROW_ORIGIN.x + 3, z: BURROW_ORIGIN.z - 14 };
+  ui.storyView = { hud: storyAt(near, 'the console'), board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
+  ui.updateHud(TP, 0.6);
+  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] the console · (\d+ m|here)$/);
+  // That place below, the player back up in the maze: no line down to it either.
+  Object.assign(player, out);
+  ui.updateHud(TP, 0.6);
+  expect(hud.state.where).toBeNull();
 });
 
 test("the trail is laid afresh when the walls change under a player standing still, and only then (guide review M4)", () => {

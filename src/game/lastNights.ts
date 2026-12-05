@@ -30,6 +30,7 @@ import { S18W } from '../story/script/s18w';
 import { NIGHT_TALK } from '../story/script/s7night';
 import { tooSoonDue } from '../story/messages';
 import { worldSpots } from '../story/worldSpots';
+import { isBelow } from '../story/burrow';
 import type { EditorPanel } from '../ui/editorNight';
 import { CUTBAR_FOR, isScreenId, type EndingScreens } from '../ui/endingScreens';
 import type { NightTalkPanel } from '../ui/nightTalk';
@@ -230,7 +231,9 @@ export class LastNights implements RunSystem {
     if (this.reached) return;
     const mode = lastMode(this.host.people.story.flags);
     if (this.lastNight(tp, now)) {
-      if (mode === 'release') this.skyBar(f.dt);
+      // Release's bar is the sky's: none below, where night 7's 21:00 is Recycle Bin's, with its own bar on the tunnel's
+      // ceiling (two bars at once, two counts, in the endings play-test).
+      if (mode === 'release' && !isBelow(this.host.player.x, this.host.player.z)) this.skyBar(f.dt);
       if (mode === 'all') this.talkOn(now);
       // Everyone's dawn: at the deadline's hold, ahead of its Release (game: one ending a run), while §11.1's needs still
       // hold (a cut or a deletion since the pick: the deadline's Release; beta 15d).
