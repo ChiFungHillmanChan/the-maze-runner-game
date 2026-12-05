@@ -7072,7 +7072,7 @@ describe('the jump (Space; live dev narrator, Task 2)', () => {
     }
     // The browser (2026-12-05): on the take-off frame the top's walk put you back on its line (2 cm), and the flight,
     // moved since its step, was over the next frame. Nothing puts you on the tops once you are in the air.
-    const ride = vi.spyOn(g.topWalk, 'step');
+    const ride = vi.spyOn(g['topWalk'], 'step'); // private: the top's walk, watched for the take-off frame
     r.input.next = { forward: 1, jump: true };
     r.tick();
     expect(g.airborne).toBe(true);
