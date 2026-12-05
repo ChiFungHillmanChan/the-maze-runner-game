@@ -1,4 +1,4 @@
-import { Color, type Object3D, type WebGLRenderer } from 'three';
+import { Color, Vector3, type Object3D, type WebGLRenderer } from 'three';
 import type { AudioEngine } from '../audio/audio';
 import type { MusicDirector, MusicFrame } from '../audio/musicDirector';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
@@ -90,6 +90,7 @@ import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lanternShown, lightPoint, stepBoxes } from './below';
+import { holdBack } from './lanternClear';
 import { Beacons } from '../render/beacons';
 import { withStacks } from './stackBoxes';
 import { BreakSystem } from './breaks';
@@ -454,6 +455,12 @@ export class Game {
   private chaseOn = false;
   /** The last frame drawn was third person (the chase placed): the lantern hangs at the hand, and a talk's look is measured from the eye. */
   private lastThird = false;
+  /** First person, the lantern's light hangs in the scene where lanternClear put it (not on the camera): it goes back once unlit. */
+  private lanternFree = false;
+  /** Where the lantern's light goes this frame and its strength (lanternClear holdBack's), reused. */
+  private readonly lanternAt = { x: 0, y: 0, z: 0, scale: 1 };
+  /** The camera's facing this frame, reused. */
+  private readonly lanternLook = new Vector3();
   /** The last frame drawn was a scene's, in third person: the first frame after it hands back blended from lastCam. */
   private sceneThird = false;
   /** That frame was a third track's (filmThird): its hand-back is near within ARM of your pivot, not sceneNear (R30). */
@@ -2057,9 +2064,23 @@ export class Game {
     // your eye, and a scene's own camera, which may be a cut-away far from you.
     centreGrassOn(third && !filming ? p.x : null, p.z);
     // The lantern at your hand each frame third person draws, and back on the camera once as it stops: a run that never
-    // draws third person never moves it.
-    if (third) this.view.mountLantern(this.rig.hand);
-    else if (this.lastThird) this.view.mountLantern(null);
+    // draws third person never moves it. Lit, its light keeps LANTERN_NEAR from the walls (game/lanternClear), in either
+    // view: close up its inverse-square falloff turned a wall white.
+    if (this.night.lanternOn && !shot) {
+      const at = third ? this.rig.hand : this.view.lanternEye(this.lanternAt);
+      const look = this.view.camera.getWorldDirection(this.lanternLook), flat = Math.hypot(look.x, look.z) || 1;
+      const held = holdBack(at, look.x / flat, look.z / flat, this.boxesAt(tp, p.x, p.z), CONFIG.LANTERN_NEAR, this.lanternAt);
+      this.view.mountLantern(held);
+      this.view.scaleLantern(held.scale);
+      this.lanternFree = !third;
+    } else {
+      this.view.scaleLantern(1);
+      if (third) this.view.mountLantern(this.rig.hand);
+      else if (this.lastThird || this.lanternFree) {
+        this.view.mountLantern(null);
+        this.lanternFree = false;
+      }
+    }
     this.lastThird = third;
     this.seeFoliage(third, chase, shot); // the foliage fade's edge for this frame's camera (R32)
     // Your body, shown only then and with the camera out of your head. Its legs keep pace with how far it really moved

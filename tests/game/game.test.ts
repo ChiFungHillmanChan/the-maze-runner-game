@@ -88,7 +88,7 @@ import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/se
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
 import type { DutyBoardView } from '../../src/story/dutyBoard';
-import { MID, SIDE_UNIT, anchorOf, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
+import { MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
@@ -604,6 +604,14 @@ vi.mock('../../src/render/scene', async (orig) => {
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
         start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
         placeEye() {},
+        mountLantern() {},
+        scaleLantern() {},
+        // As the real kit's: the camera-held lantern's place in the world (LANTERN_AT, low and right of the eye).
+        lanternEye: (out: { x: number; y: number; z: number }) => {
+          camera.updateMatrixWorld();
+          const v = new THREE.Vector3(0.25, -0.35, -0.15).applyMatrix4(camera.matrixWorld);
+          return Object.assign(out, { x: v.x, y: v.y, z: v.z });
+        },
         placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
         dispose() {
           made.disposed++;
@@ -4915,6 +4923,53 @@ describe('third person', () => {
     Object.assign(run.g.player, { x: at.x, z: at.z, yaw, pitch: 0 });
     return { ...run, at };
   }
+
+  // fix/lantern-near-wall: a step from a maze wall at night, the lantern lit, the screen went white (first person) or a
+  // white blot hung round you (third): the light sat 0.35 m from the wall, its inverse-square falloff ~70x the light at 3 m.
+  test("a lit lantern half a metre from a maze wall: its light is held LANTERN_NEAR clear, first and third person; unlit, it is on the camera as ever", async () => {
+    const { r, g, settings, hands } = await thirdRun({ view: 'first' });
+    // The kit's eye where the player stands (the fake's placeEye moves nothing): the camera-held lantern is read off it.
+    vi.spyOn(g.view, 'placeEye').mockImplementation((p: { x: number; z: number; yaw: number }) => {
+      g.view.camera.position.set(p.x, 1.6, p.z);
+      g.view.camera.rotation.set(0, -p.yaw, 0);
+    });
+    r.tick(0);
+    g.clock.jumpTo(night(1, 30));
+    r.tick();
+    const walls = wallsAt(g.world, g.clock.timePoint(), g.run);
+    const cell = SECTOR_OF_CELL.findIndex((_, c) => !isYard(c) && !canPass(walls, c, 'N') && canPass(walls, c, 'S') && canPass(walls, c + CONFIG.GRID, 'S'));
+    expect(cell).toBeGreaterThanOrEqual(0);
+    const m = cellCenter(cell), face = m.z - WALL_FACE;
+    Object.assign(g.player, { x: m.x, z: face + 0.5, yaw: 0, pitch: 0 });
+    g.night.lanternOn = true;
+    for (const view of ['first', 'third'] as const) {
+      settings.view = view;
+      Object.assign(g.player, { x: m.x, z: face + 0.5, yaw: 0, pitch: 0 });
+      r.tick();
+      r.tick();
+      const h = hands.at(-1)!;
+      expect(h).not.toBeNull();
+      // Was 0.35 m from the wall (the hand, or LANTERN_AT on the eye): now as far as LANTERN_NEAR, or dimmed for what it lacks.
+      const back = h.z - face, scale = (h as unknown as { scale: number }).scale;
+      expect(back).toBeGreaterThan(0.35);
+      expect(scale / back ** 2).toBeLessThanOrEqual(1 / CONFIG.LANTERN_NEAR ** 2 + 1e-9);
+      expect(Math.abs(h.x - m.x)).toBeLessThan(0.5); // straight back from the wall, not off to a side
+    }
+    // Three metres off, nothing moves: the light is at the hand, at its own strength, as before.
+    Object.assign(g.player, { x: m.x, z: face + 3, yaw: 0, pitch: 0 });
+    r.tick();
+    r.tick();
+    expect(hands.at(-1)).toMatchObject({ ...g.rig.hand, scale: 1 });
+    // Put out, first person: back on the camera once, and left there.
+    g.night.lanternOn = false;
+    settings.view = 'first';
+    r.tick();
+    r.tick();
+    expect(hands.at(-1)).toBeNull();
+    const n = hands.length;
+    r.tick();
+    expect(hands.length).toBe(n);
+  });
 
   test('view first is as today: placeEye every frame, mountLantern never, the figure hidden', async () => {
     const { r, g, cams, hands, eyes, at } = await openRun(0, { view: 'first' });

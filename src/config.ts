@@ -154,6 +154,11 @@ export const CONFIG = {
   HIDE: { air: 12, breathe: 1.5 },
 
   LANTERN_RANGE: 15,
+  /**
+   * Metres the lantern's light keeps from the wall you face (game/lanternClear holdBack): nearer, its inverse-square
+   * falloff turned that wall white on screen. With no wall that close ahead the light is where the lantern is.
+   */
+  LANTERN_NEAR: 2.5,
   /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
   SIGHT_DAY: 20,
   SIGHT_DARK: 6,

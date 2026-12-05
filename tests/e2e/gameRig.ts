@@ -380,6 +380,7 @@ vi.mock('../../src/render/scene', async (orig) => {
         keepSkyFog() {}, showSky() {}, renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() },
         sunDir: new THREE.Vector3(), start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {},
         followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {}, placeEye() {}, placeCamera() {}, dimLights() {},
+        mountLantern() {}, scaleLantern() {}, lanternEye: (out: { x: number; y: number; z: number }) => Object.assign(out, { x: camera.position.x, y: camera.position.y, z: camera.position.z }),
         placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
         dispose() {}, draw: () => renderer.render(scene, camera), compile: () => renderer.compileAsync(scene, camera),
       };
