@@ -97,6 +97,8 @@ interface Ground {
    * Yard in every wall state, locks and all (core/shiftWalls allReachable, core/locks planLocks): no lock cuts one off.
    */
   ok: Uint8Array;
+  /** The landmarks' cells and those round them: their own (a memento, a name, a keepsake is used there), so no prop stands in one. */
+  marks: ReadonlySet<number>;
   /** Fixed walls something else hangs on (a hide spot, a page, the exit, a wall-top note): never a doorway or a prop's wall. */
   busy: Set<number>;
   /** The wall tops by cell (topIndex), for the pads; made when first asked for. */
@@ -135,7 +137,13 @@ function groundOf(world: World): Ground {
     const b = n.yaw === 0 ? worldToCell(n.x + half, n.z) : worldToCell(n.x, n.z + half);
     if (a >= 0 && b >= 0) busy.add(edgeBetween(a, b));
   }
-  return { world, open, ok, busy };
+  // A landmark's cell and the eight round it: its memento lies off its centre, in reach from the cell next door.
+  const marks = new Set<number>();
+  for (const l of world.landmarks) {
+    const [lx, ly] = cellXY(l.cell);
+    for (let y = Math.max(0, ly - 1); y <= Math.min(N - 1, ly + 1); y++) for (let x = Math.max(0, lx - 1); x <= Math.min(N - 1, lx + 1); x++) marks.add(cellIdx(x, y));
+  }
+  return { world, open, ok, busy, marks };
 }
 
 /** A fixed wall nothing else hangs on. */
@@ -204,7 +212,7 @@ const doorsFit: Fit = (g, c, rng) => {
 /** The button and the prompt mark: a bare fixed wall of `c` to stand against, the side across from it always open. */
 function propFit(zone: number): Fit {
   return (g, c, rng) => {
-    if (!zoneCell(g, c, zone)) return null;
+    if (!zoneCell(g, c, zone) || g.marks.has(c)) return null;
     for (const w of rng.shuffle(DIRS.slice())) {
       const wall = edgeOfSide(c, w), ahead = edgeOfSide(c, BACK[w]);
       if (!bareWall(g, wall) || ahead < 0 || g.open[ahead] === 0) continue;

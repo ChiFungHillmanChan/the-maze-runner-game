@@ -15,6 +15,7 @@ import { day1Dev, newDev, type DevSave, type PatchNote } from '../../src/story/d
 import { PIECE_IDS, PIECE_ZONE, type PieceId } from '../../src/story/pieceIds';
 import { fixedEdits, pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../../src/story/setPieces';
 import { isShortcut } from '../../src/story/shortcuts';
+import { mementoSpots } from '../../src/story/mementos';
 import { WHITE_RING } from '../../src/story/tops';
 
 const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
@@ -209,6 +210,17 @@ describe('set pieces: where they stand (story/setPieces)', () => {
         expect(w.fixed[s.edges[0]]).toBe(1);
         expect(open[edgeOfSide(s.cell, ahead)]).toBe(1);
       }
+    }
+  }, 60_000);
+
+  test("button and prompt mark: never in or next to a landmark's cell, where its memento, name or keepsake is used (one Use, one place)", () => {
+    // The browser (2026-12-05): seed's button stood 1.1 m from Ashen Reach's memento, whose Take (priority 2) always
+    // won over Press (0), so the button could never be pressed. A landmark's cell is its own.
+    for (const seed of SEEDS) {
+      const w = worldOf(seed), marks = new Set(w.landmarks.map((l) => l.cell));
+      for (const id of ['button', 'promptMark'] as const) expect(marks.has(site(w, id).cell), `seed ${seed} ${id}`).toBe(false);
+      const b = site(w, 'button');
+      for (const m of mementoSpots(w)) expect(Math.hypot(m.lies.x - b.x, m.lies.z - b.z), `seed ${seed}`).toBeGreaterThan(3.3);
     }
   }, 60_000);
 
