@@ -93,9 +93,9 @@ export class LiveNarrator implements RunSystem {
     const tp = f.tp, abs = absOf(tp.day, ctOf(tp));
     this.settledFrom ??= abs + SETTLE;
     const log = this.host.log, stage = log.stage();
-    // The night slept through: the clock jumped from after 21:00 to the next morning.
+    // The night slept through: the clock jumped from after 21:00 to the next morning (the bedroll wakes you at dawn).
     const prev = this.prev;
-    if (f.jumped && prev && tp.day === prev.day + 1 && ctOf(prev) >= ctOf(tpAt(prev.day, '21:00')) && tp.phase === 'day') {
+    if (f.jumped && prev && tp.day === prev.day + 1 && ctOf(prev) >= ctOf(tpAt(prev.day, '21:00')) && (tp.phase === 'dawn' || tp.phase === 'day')) {
       this.offer({ kind: 'night', id: 'goodnight' });
     }
     this.prev = tp;

@@ -114,6 +114,16 @@ describe('the live narrator', () => {
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);
   });
 
+  test('a night slept on the bedroll gets the morning-after line: the wake is at dawn, before the day (browser 2026-12-05)', () => {
+    const r = rig(tpAt(1, '22:40'));
+    r.step(tpAt(1, '22:40'));
+    r.run(GAP + 0.1);
+    r.step({ day: 2, phase: 'dawn', t: 0 }, true); // Clock.wakeAtDawn: what Sleep until dawn wakes to
+    r.player.x += 1;
+    r.run(GAP + 0.1);
+    expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);
+  });
+
   test('the ignored TODO is logged at its give-up', () => {
     const r = rig(tpAt(2, '07:00'));
     const n = new LiveNarrator({
