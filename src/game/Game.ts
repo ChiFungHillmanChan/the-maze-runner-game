@@ -126,6 +126,7 @@ import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
 import { LOOK_RATE, MAX_PITCH, eyeHeight, followRules, lookOnly, newPlayer, stepPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
+import { flyStep, startJump, type Flight } from './jump';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
@@ -226,6 +227,8 @@ const CUT_FADE = 0.12;
  * Shift, no C press), and the look is not yours (the rig takes it). One frame for every such step, made once.
  */
 const ORBIT_STILL: Readonly<MoveInput> = Object.freeze({ forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false });
+/** Metres a second a jump's landing on a lower top falls the rest of the way: about as fast as it came down. */
+const SETTLE_RATE = 5;
 
 /** What the session (main.ts) hears from a run, and the things a run asks of it. */
 export interface GameHooks {
@@ -436,6 +439,19 @@ export class Game {
   readonly rig = new ChaseRig(VIEW_FOV);
   /** Beta stage 05: the walk on the wall tops while the story holds you up there. */
   private readonly topWalk = new TopWalk();
+  /**
+   * The jump in the air now (Space; game/jump), or null on your feet; where the last step left it (placed anywhere
+   * else since, by a fall, a catch or the story, the flight is over), and the feet's height it left from.
+   */
+  private flight: Flight | null = null;
+  private readonly flightAt = { x: 0, z: 0 };
+  private flightY0 = 0;
+  /**
+   * A jump just come down onto a lower top: the height it left, read at the next frame drawn against the top's, and
+   * the drop still to fall to it (eased out at SETTLE_RATE), so a landing up to CONFIG.JUMP.landBelow down never snaps.
+   */
+  private settleFrom: number | null = null;
+  private settle = 0;
   /** Beta 15c: the grey worlds' glowing cubes, seen far off from a top (spec §9.4; render/beacons). */
   private readonly beacons = new Beacons();
   /**
@@ -1271,7 +1287,7 @@ export class Game {
       sound.dt = dt;
       sound.tp = tp;
       sound.hidden = this.night.hiddenIn >= 0;
-      sound.silentSteps = this.ui.blackout.active || this.doors.escaping || this.truck.seated; // stage 9: no footsteps from the seat
+      sound.silentSteps = this.ui.blackout.active || this.doors.escaping || this.truck.seated || this.flight !== null; // stage 9: no footsteps from the seat; none in the air
       sound.view = this.you.figure !== null ? 'third' : 'first'; // your body shown at the last frame drawn: your steps are its feet's
       this.soundscape.update(sound);
       this.life.footsteps(this.feet, this.player, realDt); // on the real seconds the people are stepped by
@@ -1435,20 +1451,21 @@ export class Game {
     // round you instead of turning you (ChaseRig.look), its pitch as first person's (invertY applied above). Never with
     // the gun up, on a perch or in the truck's seat: those frames are first person's or the truck's (chaseWanted).
     const orbiting = input.orbitHeld === true && !this.control.touch && this.chaseWanted();
+    let flew = false;
     if (rules.armed) {
       this.stepArmed(input, free && sees, look); // stage 6: the gun up at the exit, the look alone
       this.walking = false;
+      this.flight = null;
     } else {
-      const move = orbiting ? ORBIT_STILL : free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false };
-      stepPlayer(this.player, move, hidden || top ? NO_BOXES : boxes, dt, look);
-      this.walking = move.forward !== 0 || move.strafe !== 0;
-      this.walkYaw = this.player.yaw + Math.atan2(move.strafe, move.forward);
+      const move = orbiting ? ORBIT_STILL : free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false, jump: false };
+      flew = this.stepFlight(move, rules, boxes, hidden, dt, look);
       this.ui.gun.show(null);
     }
     this.rig.look(orbiting, input.lookDX * look, -input.lookDY * look, this.player.pitch);
     if (perch) holdOnWall(this.player, perch);
-    if (top) this.topWalk.step(this.player, top, this.world, tp);
-    else this.topWalk.reset();
+    // In the air (and the step it lands, before the story has said at what height) nothing puts you on the tops.
+    if (top && !flew) this.topWalk.step(this.player, top, this.world, tp);
+    else if (!top) this.topWalk.reset();
     night.up = liftOf(rules) > UP_SAFE;
     night.holdView(this.player);
     // Under the opening's black (a New Game's Found due, not yet started) no panel opens and nothing is offered: the
@@ -1465,7 +1482,7 @@ export class Game {
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
     const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
     // On the wall nothing but the route's own offer; and no way onto it from the seat or with the gun up.
-    const target = hidden || busy || covered ? null
+    const target = hidden || busy || covered || flew ? null // nothing is in reach in the air
       : perch || top ? wallTarget(anchors)
       : findInteraction(this.player, this.world, this.run, tp, rules.armed || this.truck.seated ? withoutClimb(anchors) : anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
@@ -1508,6 +1525,68 @@ export class Game {
     // asked for its movie instead, which goes ahead of any scene waiting and starts here.
     if (this.run.status === 'playing') this.cutscene.startNext();
     if (this.cutscene.filming()) this.ui.holdMap(true); // on the frame it starts, not the next
+  }
+
+  /** A jump is in the air (Space; game/jump): the live dev reads it. */
+  get airborne(): boolean {
+    return this.flight !== null;
+  }
+
+  /** How far a jump lifts the eye and your body over the feet's height the story holds: its flight, or a drop still to fall. */
+  private get jumpH(): number {
+    return (this.flight?.h ?? 0) + this.settle;
+  }
+
+  /**
+   * A frame drawn `dt` s on: a jump that came down on a lower top (the story has its height by now) starts the drop to
+   * it from the height it left, and a drop under way falls on at SETTLE_RATE. A fall or a climb down is no drop.
+   */
+  private settleJump(dt: number): void {
+    if (this.settleFrom !== null) {
+      const d = this.settleFrom - liftOf(this.storySystem.rules());
+      this.settleFrom = null;
+      if (d > 0 && d <= CONFIG.JUMP.landBelow + 1e-6) this.settle = d;
+    }
+    this.settle = Math.max(0, this.settle - SETTLE_RATE * dt);
+  }
+
+  /**
+   * The player's step out of the gun's (the walk, or a jump in the air), with `move` (the input, or a still one): true
+   * when it was a step in the air, its landing's too. On your feet a press of Space (`move.jump`) leaves the ground or
+   * a top at the end of the step, upright, when the story lets you walk at all (its pace) and you are not sat on a top,
+   * on a wall's face, hidden or seated, and never in a scene. The story hears the take-off, each step in the air and the
+   * landing (StorySystem.flight): beats/climb logs it and lands it. A flight placed elsewhere since its last step is over.
+   */
+  private stepFlight(move: Readonly<MoveInput>, rules: Readonly<StoryRules>, boxes: BoxSource, hidden: boolean, dt: number, look: number): boolean {
+    const p = this.player, top = rules.top ?? null, perch = rules.perch ?? null;
+    if (this.flight && (p.x !== this.flightAt.x || p.z !== this.flightAt.z || hidden || perch !== null || this.truck.seated)) this.flight = null;
+    if (this.flight) {
+      lookOnly(p, move, look);
+      const air = flyStep(p, this.flight, top ? null : boxes, dt); // up on the tops no wall down there stops you
+      this.flightAt.x = p.x;
+      this.flightAt.z = p.z;
+      this.walking = false;
+      this.storySystem.flight(air.landed ? { kind: 'landed', x: p.x, z: p.z, y0: this.flightY0 } : { kind: 'flying' });
+      if (air.landed) {
+        this.flight = null;
+        this.topWalk.reset(); // whatever you came down on rides you from now, not the top you left
+        this.settleFrom = this.flightY0;
+      }
+      return true;
+    }
+    stepPlayer(p, move, hidden || top ? NO_BOXES : boxes, dt, look);
+    this.walking = move.forward !== 0 || move.strafe !== 0;
+    this.walkYaw = p.yaw + Math.atan2(move.strafe, move.forward);
+    const can = move.jump === true && !this.cutscene.filming() && rules.pace > 0 && top?.sit !== true && perch === null && !hidden && !this.truck.seated;
+    if (can) {
+      this.flight = startJump(p, move, p.noisy, top !== null);
+      this.flightY0 = liftOf(rules);
+      this.flightAt.x = p.x;
+      this.flightAt.z = p.z;
+      p.crouched = false;
+      this.storySystem.flight({ kind: 'jump' });
+    }
+    return false;
   }
 
   /** Where `id` is now, for a scene's anchors: someone the people leave out cannot anchor a scene, which then cannot be placed. */
@@ -1993,6 +2072,7 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
+    this.settleJump(dt);
     // Stage 9: seated in the truck, the frame is filmed from behind her (TruckSystem.camera), in either view; a scene's
     // shot wins.
     const truckCam = shot ? null : this.truck.camera();
@@ -2057,7 +2137,7 @@ export class Game {
       this.view.followShadow(p.x, p.z);
     } else {
       // On Kit's route (ending 14) the eye is the perch's height up the wall.
-      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z) + this.axe.kick(), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()));
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z) + this.axe.kick(), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()) + this.jumpH);
       this.view.followShadow(p.x, p.z);
     }
     this.beacons.place(this.view.camera.position, look.far, !shot && !inGrey && this.storySystem.rules().top != null); // beta 15c: from a top
@@ -2102,11 +2182,11 @@ export class Game {
       this.satFor = sat ? this.satFor + realDt : 0;
       const swung = third && chase && this.axe.swinging; // beta 15e: the axe's swing, shown as the pound's stroke
       const work = sat ? 'sit' : swung ? 'pound' : third && chase ? this.workShown : null;
-      this.you.update(p.x, liftOf(rules), p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime);
+      this.you.update(p.x, liftOf(rules) + this.jumpH, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime); // a jump lifts your body too
     }
     // Your touch-downs, while your body is shown: the soundscape hears them. At a run only sprinting, as first person's
     // steps (R33): your walk plays the jog clip. A scene's film of you is no sprint of yours.
-    this.you.feet(this.feet, !filming && p.noisy);
+    if (this.flight === null) this.you.feet(this.feet, !filming && p.noisy); // no touch-down in the air
     // Your stop, kicking up dust where you stand on dirt or soil, while your body is shown (not in a scene's film of you).
     if (!bodyShown || filming) this.stopWatch.reset();
     else if (this.stopWatch.step(realDt, this.you.groundSpeed)) this.footDust.stop(p.x, p.z);
@@ -2189,7 +2269,7 @@ export class Game {
     if (talk) return rig.talk(p, this.eye, talk.x, talk.z, boxes);
     // Inside a walk-in house (base detail part 6.7) the camera keeps under its ceiling, and the doorway's guard holds.
     const room = lift > 0 ? -1 : roomAt(p.x, p.z);
-    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, lift, room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling);
+    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, lift + this.jumpH, room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling);
   }
 
   /**

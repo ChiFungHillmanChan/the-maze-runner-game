@@ -119,8 +119,8 @@ export function crouchLabel(crouched: boolean): 'Crouch' | 'Stand' {
   return crouched ? 'Stand' : 'Crouch';
 }
 
-/** A frame's taps on the touch buttons: TouchFrame's once-per-tap fields. */
-export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause' | 'fire'>;
+/** A frame's taps on the touch buttons: TouchFrame's once-per-tap fields (Jump's may be left out, as no tap). */
+export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause' | 'fire' | 'jump'>;
 
 /**
  * A frame of the touch controls from the fingers (FingerTracker.take) and the taps since the last, as TouchSource.poll
@@ -132,7 +132,9 @@ export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'jo
  */
 export function touchFrame(move: Omit<MoveInput, 'crouch'>, taps: TouchTaps, crouched: boolean, useHeld = false, skipHeld = false): TouchFrame {
   const creeping = crouched !== taps.crouch;
-  return { ...move, ...taps, useHeld, skipHeld, sprint: move.sprint && !creeping };
+  const frame: TouchFrame = { ...move, ...taps, useHeld, skipHeld, sprint: move.sprint && !creeping };
+  if (!taps.jump) delete frame.jump; // only a tap's frame says jump, as the keys' does
+  return frame;
 }
 
 /** Whether the "turn your device sideways" card is up: touch mode is landscape only. A tall desktop window plays on. */

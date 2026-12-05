@@ -133,7 +133,15 @@ export type StoryInput =
   /** The script terminal wrote a character (beta stage 07): the name and the line, as story/terminal took them. */
   | { kind: 'typed'; name: string; line: string }
   /** The console's Take over pressed (beta stage 07). */
-  | { kind: 'takeOver' };
+  | { kind: 'takeOver' }
+  /**
+   * The jump (Space; game/jump), as Game flies it: `jump` the step it leaves the ground or a top, `flying` each step it
+   * is in the air after, and `landed` the step it comes down at (x, z), with `y0` the feet's height it left (beats/climb
+   * lands it on a top, or lets it fall).
+   */
+  | { kind: 'jump' }
+  | { kind: 'flying' }
+  | { kind: 'landed'; x: number; z: number; y0: number };
 
 /** Something the player can do here: where, from how far, what it says and which wins when two are in reach. */
 export interface StoryUse {

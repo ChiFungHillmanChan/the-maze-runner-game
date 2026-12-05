@@ -45,6 +45,11 @@ export interface MoveInput {
   lookDY: number;
   /** C or the Crouch button, once per press: crouch, or stand up again. */
   crouch: boolean;
+  /**
+   * Space or the touch Jump button, once per press (game/jump: Game flies it; stepPlayer leaves it be). Input.poll sets
+   * it only on a press, so a frame made by hand may leave it out, as none.
+   */
+  jump?: boolean;
 }
 
 /** Radians of turn per pixel of mouse travel at sensitivity 1. */

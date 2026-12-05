@@ -52,6 +52,25 @@ describe('appending', () => {
     expect(d.log.map((e) => [e.subject, e.n, e.tp])).toEqual([['rook', 2, 10], ['mara', 1, 30], ['rook', 1, 40], ['rook', 1, 400]]);
   });
 
+  test('jumps merge into one log entry a day: every jump of a day (and every gap crossed) is one entry, whatever came between', () => {
+    const d = newDev();
+    log(d, at(1, 'day', 10), 'jump');
+    log(d, at(1, 'day', 20), 'talk', 'rook');
+    log(d, at(1, 'day', 30), 'jump');
+    log(d, at(1, 'day', 31), 'jumpgap');
+    log(d, at(1, 'night', 40), 'jump'); // another part of the day: still the day's one entry
+    log(d, at(1, 'night', 41), 'jumpgap');
+    log(d, at(2, 'day', 5), 'jump'); // the next day: its own
+    expect(d.log.map((e) => [e.day, e.kind, e.n, e.tp])).toEqual([
+      [1, 'jump', 3, 10], [1, 'talk', 1, 20], [1, 'jumpgap', 2, 31], [2, 'jump', 1, 5],
+    ]);
+    d.pass = 1; // Back to Day 1: a new pass is a new entry, even on the same day
+    log(d, at(2, 'day', 6), 'jump');
+    expect(d.log).toHaveLength(5);
+    expect(LOG_KINDS.jump).toMatchObject({ group: 'lines', merge: true, daily: true });
+    expect(LOG_KINDS.jumpgap).toMatchObject({ group: 'lines', merge: true, daily: true });
+  });
+
   test('a kind that does not merge never does', () => {
     const d = newDev();
     log(d, at(1, 'day', 10), 'vault', '0');

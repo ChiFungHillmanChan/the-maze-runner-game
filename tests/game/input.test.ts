@@ -48,14 +48,16 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ forward: -1, strafe: -1, sprint: false });
   });
 
-  test('Space is no breath key: held, it is only the skip', () => {
+  test('Space is no breath key: its press is a jump (game/jump), and held, it is only the skip', () => {
     key('keydown', 'Space');
     const frame = input.poll();
     expect(frame).not.toHaveProperty('holdBreath');
     expect(frame).toEqual({
       forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
-      pen: false, skipHeld: true, fire: false,
+      pen: false, skipHeld: true, fire: false, jump: true,
     });
+    expect(input.poll()).toEqual({ ...frame, jump: undefined });
+    expect(input.poll()).not.toHaveProperty('jump');
   });
 
   test('Space held gives skipHeld; Esc held does; a touch Skip finger does', () => {

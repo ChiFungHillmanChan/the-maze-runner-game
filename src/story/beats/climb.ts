@@ -23,7 +23,7 @@ import { SUNSET, WEST, benchGiven, benchSpot, newWatch, spotOf, sunsetRun, watch
 import { stageLine } from '../devLines';
 import { stageNow } from '../messages';
 import { DUSK_REACTIONS } from '../script/s4';
-import { faceAhead, faceOff, sideOff, stepTop, topAt, topsNear, zoneName, type Pad, type Top, type TopWorld } from '../tops';
+import { faceAhead, faceOff, landingTop, overGap, sideOff, topAt, topsNear, zoneName, type Pad, type Top, type TopWorld } from '../tops';
 
 // The climb (beta stage 05, spec §9): every way up a wall and what is up there. Kit's chalk route by the north gate from
 // day 1, by the climb ladder's step (story/ladder: raised, spikes, the air wall, the chalk wiped); a column of holds
@@ -33,7 +33,13 @@ import { faceAhead, faceOff, sideOff, stepTop, topAt, topsNear, zoneName, type P
 // you look down over. A grip run out is a fall: under 10 m you land at the foot; over it the screen flashes OUT OF BOUNDS
 // and you wake in your room, and the log has `fell`. What the dev reads is logged here: `wall` at a start, `climb` for a
 // walk on a finished top or a way down its other side (P1), `texture` on a white top (P2), `sunset` (P19), `stack`
-// (P20), `crash` (P12). Up on a top is saved (StorySave.climb.up); a reload mid-face is the ground.
+// (P20), `crash` (P12). Up on a top is saved (StorySave.climb.up); a reload mid-face is the ground. On the tops you may
+// sprint, and jump (Space; game/jump): Game flies you, nothing holds or drops you in the air, and where you come down a
+// top within reach takes you at its height (story/tops landingTop), else it is a fall as above. Logged: `jump` for every
+// jump (one entry a day), `jumpgap` for a gap crossed.
+
+/** A jump's landing, as Game hands it to the story (game/jump). */
+type Landed = Extract<StoryInput, { kind: 'landed' }>;
 
 export const CLIMB = { prompt: "Climb Kit's route", verb: 'Climb' } as const;
 export const REACH_FOR = { prompt: 'Reach for the mark', verb: 'Reach' } as const;
@@ -104,6 +110,8 @@ interface Up {
   upN: { x: number; z: number } | null;
   /** Written to the save at least once: from then on the save is the truth (stepTopOf). */
   kept: boolean;
+  /** Where the jump in the air now left from, and at what height (for `jumpgap`); null with none. */
+  from: { x: number; z: number; y: number } | null;
 }
 
 const say = (c: StoryCtx, who: 'kit' | 'mara', text: string): StoryCue => ({ kind: 'say', who: isAlive(c.people, who) ? who : null, text });
@@ -158,8 +166,9 @@ export function climbBeat(): Beat {
     c.story.climb.up = null;
   };
   const onTop = (c: StoryCtx, y: number, sitting: boolean, step: number, upN: Up['upN'], logged: boolean): void => {
-    up = { rule: { y, sit: sitting, raised: isRaised(step), pads: padsOf(c.story.climb.stacks) }, walked: 0, lastX: c.player.x, lastZ: c.player.z, logged, upN, kept: false };
-    topRules = { pace: sitting ? 0 : TOP_PACE, sprint: false, sleep: false, top: up.rule };
+    up = { rule: { y, sit: sitting, raised: isRaised(step), pads: padsOf(c.story.climb.stacks) }, walked: 0, lastX: c.player.x, lastZ: c.player.z, logged, upN, kept: false, from: null };
+    // A sprint on the tops (the owner, 2026-12-05): a sprint's jump carries three cells to a walk's two.
+    topRules = { pace: sitting ? 0 : TOP_PACE, sprint: true, sleep: false, top: up.rule };
     climb = null;
     site = null;
     atRim = false;
@@ -320,6 +329,25 @@ export function climbBeat(): Beat {
     if (rule === 'over') over(c, out, s, step);
   };
 
+  /**
+   * A jump from a top come down (`i`): onto the top within reach of where it came down, in the height band (landingTop),
+   * whose height you are on from now; `jumpgap` when it went over a gap on the way. With none there, the fall. The top,
+   * or null after a fall.
+   */
+  const land = (c: StoryCtx, u: Up, w: TopWorld, i: Landed, out: StoryCue[]): Top | null => {
+    const from = u.from, t = landingTop(w, i.x, i.z, i.y0);
+    u.from = null;
+    if (!t) {
+      fall(c, out, i.y0, { x: i.x, z: i.z, yaw: c.player.yaw }, false);
+      return null;
+    }
+    if (from && overGap(w, from, i, from.y, t.y)) out.push(log({ log: 'jumpgap' }));
+    u.rule.y = t.y; // Game's walk on the tops (TopWalk) puts you on it at this height from the next step
+    u.lastX = i.x; // the flight is no walk (P1)
+    u.lastZ = i.z;
+    return t;
+  };
+
   const stepTopOf = (c: StoryCtx, u: Up, inputs: readonly StoryInput[], out: StoryCue[], step: number): void => {
     // The save is the truth: a top taken out of it from outside (a day put back, a dev's shot undone) lets go of you
     // where you stand; whoever took it places you.
@@ -327,11 +355,29 @@ export function climbBeat(): Beat {
     const w = topWorld(c, step);
     u.rule.raised = w.raised;
     u.rule.pads = w.pads;
-    const t = topAt(w, c.player.x, c.player.z, u.rule.y, 0.05);
-    if (!t) return fall(c, out, u.rule.y, { x: c.player.x, z: c.player.z, yaw: c.player.yaw }, false); // the top slid from under you
-    u.walked += Math.hypot(c.player.x - u.lastX, c.player.z - u.lastZ);
-    u.lastX = c.player.x;
-    u.lastZ = c.player.z;
+    let flying = false, landed: Landed | null = null;
+    for (const i of inputs) {
+      if (i.kind === 'jump') u.from = { x: c.player.x, z: c.player.z, y: u.rule.y };
+      else if (i.kind === 'flying') flying = true;
+      else if (i.kind === 'landed') landed = i;
+    }
+    // Where a jump came down: the top you are on now, and where on it (the nearest point, as the walk will put you).
+    const at = { x: c.player.x, z: c.player.z };
+    let t: Top | null;
+    if (landed) {
+      t = land(c, u, w, landed, out);
+      if (!t) return;
+      at.x = Math.min(t.x + t.hx, Math.max(t.x - t.hx, landed.x));
+      at.z = Math.min(t.z + t.hz, Math.max(t.z - t.hz, landed.z));
+    } else {
+      // In the air nothing holds you and nothing has slid from under you, and the save keeps the top you left.
+      if (flying) return;
+      t = topAt(w, c.player.x, c.player.z, u.rule.y, 0.05);
+      if (!t) return fall(c, out, u.rule.y, { x: c.player.x, z: c.player.z, yaw: c.player.yaw }, false); // the top slid from under you
+      u.walked += Math.hypot(c.player.x - u.lastX, c.player.z - u.lastZ);
+      u.lastX = c.player.x;
+      u.lastZ = c.player.z;
+    }
     if (t.finished && !u.logged && u.walked >= WALK_LOG) {
       u.logged = true;
       out.push(log({ log: 'climb', subject: t.id }));
@@ -357,8 +403,8 @@ export function climbBeat(): Beat {
     }
     sunset(c, out, true);
     const save = c.story.climb;
-    if (save.up) Object.assign(save.up, { x: c.player.x, z: c.player.z, y: u.rule.y, sit: u.rule.sit });
-    else save.up = { x: c.player.x, z: c.player.z, y: u.rule.y, sit: u.rule.sit };
+    if (save.up) Object.assign(save.up, { x: at.x, z: at.z, y: u.rule.y, sit: u.rule.sit });
+    else save.up = { x: at.x, z: at.z, y: u.rule.y, sit: u.rule.sit };
     u.kept = true;
   };
 
@@ -395,6 +441,8 @@ export function climbBeat(): Beat {
     id: 'deep.climb',
     step(c, inputs, out) {
       const step = stepOf(c), kept = c.story.climbKept;
+      // Every jump, on the ground or a top, is one the dev hears of (one entry a day: story/devlog).
+      if (climb === null && inputs.some((i) => i.kind === 'jump')) out.push(log({ log: 'jump' }));
       // Beta stage 11 (§12.1): the day after the fifth fix is flat all day (story/noWalls), opened by its morning's scene;
       // its dusk is No Walls, once a pass.
       if (c.dev && flatMorningDue(c.dev, c.tp, kept)) {

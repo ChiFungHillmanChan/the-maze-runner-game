@@ -8,10 +8,11 @@ import { RAISE } from './climbRoute';
 
 // The wall tops (beta spec §9.4): a second maze 30 m up. Every wall's top is a strip WALL_T (0.6 m) wide and as long as
 // its box (WALL_LENGTH: a run of walls, and a corner, overlap, so their tops join); you walk only where tops join, and
-// a junction with no wall leaves a 4 m gap nobody crosses. Finished walls (every wall short of the white-model ring, §3)
+// a junction with no wall leaves a 4 m gap no walk crosses. Finished walls (every wall short of the white-model ring, §3)
 // stand RAISE higher once the ladder's first fix is in, so their tops never join a white one's. A shift wall's top slides
 // with it in a build, and carries you (§9.4: "During a build your wall may slide; you slide with it"). A stack's top is
-// a pad of its own. Pure: the climb beat and Game step it, the renderer reads the heights.
+// a pad of its own. A jump (Space) carries you off a top over a gap onto another, or a little up or down (landingTop).
+// Pure: the climb beat and Game step it, the renderer reads the heights.
 
 /** The ring (cells from the centre) the white model starts at (§3): its walls are climbable anywhere and never raised. */
 export const WHITE_RING = 54;
@@ -180,6 +181,40 @@ export function stepTop(w: TopWorld, p: { x: number; z: number }, y: number): To
   p.x = bx;
   p.z = bz;
   return best;
+}
+
+/**
+ * Where a jump from a top `y0` m up comes down at (x, z) (game/jump): the nearest top within CONFIG.JUMP.landReach m of
+ * it, from landBelow m under `y0` to landAbove m over it (a pad's too), the higher of two as near. Null with none: a fall.
+ */
+export function landingTop(w: TopWorld, x: number, z: number, y0: number): Top | null {
+  const J = CONFIG.JUMP;
+  let best: Top | null = null, bestD = J.landReach * J.landReach + 1e-9;
+  for (const t of topsNear(w, x, z)) {
+    if (t.y < y0 - J.landBelow || t.y > y0 + J.landAbove) continue;
+    const d = nearestOn(t, x, z, P);
+    if (d < bestD - 1e-9 || (d <= bestD && best !== null && t.y > best.y)) {
+      best = t;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** A sample along a jump's way every this many metres, for a gap under it. */
+const GAP_STEP = 0.5;
+
+/**
+ * Whether a jump from `a` (a top `y0` m up) to `b` (one `y1` m up) went over a gap: somewhere on the way, sampled every
+ * GAP_STEP m, no top of either height is under you. A jump along one run of tops crossed none.
+ */
+export function overGap(w: TopWorld, a: { x: number; z: number }, b: { x: number; z: number }, y0: number, y1: number): boolean {
+  const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / GAP_STEP));
+  for (let i = 1; i < n; i++) {
+    const x = a.x + ((b.x - a.x) * i) / n, z = a.z + ((b.z - a.z) * i) / n;
+    if (topAt(w, x, z, y0) === null && topAt(w, x, z, y1) === null) return true;
+  }
+  return false;
 }
 
 /**
