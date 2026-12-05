@@ -56,7 +56,7 @@ test('a run woken past day 1, or one that never waits, runs at once', () => {
   expect(new TestStart(true).step(1, 1, false)).toBe('run');
 });
 
-test("main.ts: a New Game opens on `Test #{n} started.`, and every run's day 1 waits", () => {
+test("main.ts: a New Game opens on `Test #{n} started.`; day 1 waits in every run but a Continue (save, no reload)", () => {
   const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
-  expect(main).toContain("opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: true,");
+  expect(main).toContain("opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: save === null || reload !== null,");
 });

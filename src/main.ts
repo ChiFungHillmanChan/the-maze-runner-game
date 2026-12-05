@@ -553,8 +553,9 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
   book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   game = new Game({
     uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings, broken,
-    // A New Game opens on black: `Test #{n} started.` (S2 open.black); every run's day 1 waits for the first input.
-    opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: true, touch: touchOn(), graphics, characters, music, armMusic,
+    // A New Game opens on black: `Test #{n} started.` (S2 open.black). Day 1 waits for the first input (No Response) in
+    // every run but a Continue, which carries on as saved (the owner, 2026-12-05: "should be continue").
+    opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: save === null || reload !== null, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
