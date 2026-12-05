@@ -51,6 +51,10 @@ The Husks' roars, in `src/audio/sfx/`, were generated with ElevenLabs' sound-eff
 game: three takes kept of a dozen, trimmed, made mono, levelled to one loudness and encoded as AAC by
 `scripts/level-music.mjs --mono`. If they can't load, the game falls back to a scream made in code.
 
+The dev's spoken lines, in `public/voice/dev/` (a test on the `feat/dev-voice` branch), were generated with ElevenLabs'
+text-to-speech, voice "George" (AI-generated), by `scripts/dev-voice.mjs`: one clip for each piece of a line and one for
+each name or number a line fills in. Settings › Sound › Dev voice turns them down or off; the captions are typed either way.
+
 The footsteps, in `src/audio/sfx/steps/`, five takes for each ground a foot can stand on:
 
 - **Impact Sounds** by Kenney (www.kenney.nl), released under

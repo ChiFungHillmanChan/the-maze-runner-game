@@ -434,6 +434,8 @@ export const CONFIG = {
     /** The music (Settings › Sound): on or off, and its own volume, 0..1, under the master. */
     musicOn: true,
     music: 0.5,
+    /** The dev's spoken lines' own volume (Settings › Sound), 0..1 under the master: 0 is typed only. */
+    devVoice: 1,
     /** The view (Settings › Game): third person by default; 'first' is the first-person camera. */
     view: 'third' as 'first' | 'third',
     /** The dev's captions whole at once, untyped (Settings › Game, beta §17.1). */

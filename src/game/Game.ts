@@ -109,7 +109,7 @@ import { CLIMB_UI } from '../story/script/s18';
 import { ClimbLooks } from './climbLooks';
 import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
-import { DevVoice } from './devVoice';
+import { DevVoice, type SpeechPort } from './devVoice';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
@@ -269,6 +269,8 @@ export interface GameOptions {
   /** Shared by every run of the session. */
   renderer: WebGLRenderer;
   audio: AudioEngine;
+  /** The dev's spoken lines (audio/devSpeech, one for the page); none: the dev's lines are only typed. */
+  speech?: SpeechPort | null;
   seed: number;
   /**
    * Continue (or a reload after a death): start at its cycle's dawn with its pages, map, counts, core door and people.
@@ -806,7 +808,7 @@ export class Game {
       // The dev's voice (beta stage 03), after the cutscenes and before the story, whose dev lines it types.
       this.voice = new DevVoice({
         seed: this.seed, timePoint: () => this.clock.timePoint(), log: this.betaLog, caption: new DevCaption(this.ui.root), slip: new PatchSlip(this.ui.root),
-        audio: this.audio, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
+        audio: this.audio, speech: opts.speech ?? null, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
       }, { caught: opts.reload != null && opts.reload.ending == null });
       this.systems.push(this.voice);

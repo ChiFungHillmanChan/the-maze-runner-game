@@ -69,6 +69,10 @@ export interface AudioProbe {
 const MASTER = 0.8;
 /** Time constants (s) for param glides: the listener and master, grind voices fading in or following, fading out. */
 const GLIDE_FAST = 0.02;
+/** The dev's spoken lines at full Dev voice, under the master (the clips are made at about -16 LUFS). */
+const DEV_VOICE_LEVEL = 0.9;
+/** The breath between two clips of one spoken line (a name between words). */
+const SPEECH_JOIN = 0.04;
 const GLIDE_VOICE = 0.1;
 const GLIDE_RELEASE = 0.15;
 const GLIDE_WIND = 1.5;
@@ -394,6 +398,11 @@ export class AudioEngine {
   private grindDipped = false;
   /** The base piece playing, if any: the next one, baseStop() or silence() fades it out. */
   private base: BasePiece | null = null;
+  /** The Dev voice setting (setDevVoice) and the bus the dev's spoken lines play on, made with the first line said. */
+  private devVoiceLevel = 1;
+  private speechOut: { ctx: BaseAudioContext; node: GainNode } | null = null;
+  /** The clips of the line being said (speak). */
+  private readonly speaking: AudioBufferSourceNode[] = [];
   /** The pieces still fading out until their sources end, so a shorter fade (silence(), music off) can overtake theirs. */
   private readonly fading = new Set<BasePiece>();
   /** The urgency mazeMusic() last played at, for the probe. */
@@ -1493,6 +1502,62 @@ export class AudioEngine {
       pulse(env.gain, t + at, 0.09, 0.01, 0.3);
       bell.start(t + at);
       bell.stop(t + at + 1.8);
+    }
+  }
+
+  /** The Dev voice setting, 0..1 (Settings › Sound): the dev's spoken lines' own volume under the master. */
+  setDevVoice(volume: number): void {
+    this.devVoiceLevel = finite01(volume);
+    const out = this.speechOut;
+    if (out && out.ctx === this.g?.ctx) glide(out.node.gain, this.devVoiceLevel * DEV_VOICE_LEVEL, out.ctx.currentTime, GLIDE_FAST);
+  }
+
+  /**
+   * Says a dev line (audio/devSpeech): its clips one after another from now, each from its `from` to its `to` second
+   * (the silence either end trimmed), a gap's seconds of nothing, and SPEECH_JOIN s between two clips. A line still
+   * being said is stopped first. Returns how long it lasts (s); 0 with no running sound, when nothing is said.
+   */
+  speak(parts: readonly ({ buffer: AudioBuffer; from: number; to: number } | { gap: number })[]): number {
+    const g = this.live;
+    if (!g) return 0;
+    this.stopSpeech();
+    const { ctx } = g;
+    if (!this.speechOut || this.speechOut.ctx !== ctx) this.speechOut = { ctx, node: gain(ctx, this.devVoiceLevel * DEV_VOICE_LEVEL, g.master) };
+    const start = ctx.currentTime + 0.02;
+    let t = start, clips = 0;
+    for (const p of parts) {
+      if ('gap' in p) {
+        t += Math.max(0, p.gap);
+        continue;
+      }
+      const len = Math.max(0, p.to - p.from);
+      if (len <= 0) continue;
+      if (clips > 0) t += SPEECH_JOIN;
+      const src = ctx.createBufferSource();
+      src.buffer = p.buffer;
+      src.connect(this.speechOut.node);
+      src.start(t, p.from, len);
+      this.speaking.push(src);
+      src.onended = () => {
+        src.disconnect();
+        const i = this.speaking.indexOf(src);
+        if (i >= 0) this.speaking.splice(i, 1);
+      };
+      t += len;
+      clips++;
+    }
+    return clips > 0 ? t - ctx.currentTime : 0;
+  }
+
+  /** Stops the dev's line being said, if one is (a run's end, a new line). */
+  stopSpeech(): void {
+    for (const src of this.speaking.splice(0)) {
+      try {
+        src.stop();
+      } catch {
+        /* not started yet in a suspended context, or already stopped */
+      }
+      src.disconnect();
     }
   }
 

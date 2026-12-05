@@ -1241,6 +1241,9 @@ function steps(S, G) {
       await G.clock(past(12 * 60 + 10), 20, 60); // before 12:15's board hint, which then types out before lunch as in play
       const noon = await S.wait(caption(said.noon, 'lunch'), 60, `"${said.noon}" beside the bowl`);
       G.check(/^12:3\d$/.test(noon), `at ${noon} the dev's lunch caption types out "${said.noon}" beside the fork and bowl`);
+      // The dev voice (a test branch): George says it as it types; the clips come from public/voice/dev.
+      const spoke = await S.wait(`(window.__devVoice?.said ?? []).includes(${q(said.noon)}) || null`, 10, `"${said.noon}" said aloud`);
+      G.check(spoke === true, `and the dev says "${said.noon}" aloud (dev voice; said so far: ${JSON.stringify(await S.eval('window.__devVoice?.said ?? []'))})`);
       await G.both('caption-lunch');
       await G.clock(past(17 * 60 + 58), 40, 120);
       const dusk = await S.wait(caption(said.dusk, 'editor'), 60, `"${said.dusk}" beside the editor`);
