@@ -101,6 +101,7 @@ export class LiveNarrator implements RunSystem {
     const morning = prev !== null && ((tp.phase === 'dawn' && tp.day === prev.day && prev.phase !== 'dawn') || (tp.phase === 'day' && tp.day === prev.day + 1));
     if (f.jumped && prev && morning && ctOf(prev) >= ctOf(tpAt(prev.day, '21:00'))) {
       this.slept = prev.day;
+      this.picker.forget('night'); // what the night asked before the sleep is not for the morning after
       this.offer({ kind: 'night', id: 'goodnight' });
     }
     this.prev = tp;

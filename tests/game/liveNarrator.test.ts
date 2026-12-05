@@ -118,6 +118,7 @@ describe('the live narrator', () => {
     const r = rig(tpAt(1, '22:40'));
     r.step(tpAt(1, '22:40'));
     r.run(GAP + 0.1);
+    r.step(tpAt(1, '22:50')); // the not-asleep line asks, inside the gap: it waits...
     // Clock.wakeAtDawn(cycle): Sleep until dawn wakes to the dawn of the same day number (the day turns after the dawn).
     r.step({ day: 1, phase: 'dawn', t: 0 }, true);
     r.player.x += 1;
@@ -130,7 +131,10 @@ describe('the live narrator', () => {
     r.step(tpAt(1, '05:55'));
     r.player.x += 1;
     r.run(GAP + 0.1);
-    expect(r.said.map((l) => l.id).filter((id) => id.startsWith('nightlife.dawnUp.'))).toEqual([]);
+    r.run(3 * GAP);
+    // ...and nothing the night asked before the sleep is said the morning after: no "it's not asleep", no "stayed up".
+    const after = r.said.slice(r.said.findIndex((l) => l.id.startsWith('nightlife.goodnight.')) + 1).map((l) => l.id);
+    expect(after.filter((id) => /^nightlife\.(notAsleep|stillUp|dawnUp)\./.test(id))).toEqual([]);
   });
 
   test('the ignored TODO is logged at its give-up', () => {

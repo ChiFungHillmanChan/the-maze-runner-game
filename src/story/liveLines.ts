@@ -74,6 +74,11 @@ export class LivePicker {
     this.wants.push({ w, at: now });
   }
 
+  /** Lets go every ask of `kind` (the night's, once it was slept through). */
+  forget(kind: Want['kind']): void {
+    this.wants = this.wants.filter((x) => x.w.kind !== kind);
+  }
+
   /** Real seconds since the last live line. */
   quietFor(now: number): number {
     return now - this.last;
