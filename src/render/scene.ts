@@ -113,6 +113,13 @@ export interface SceneKit {
    * changes, so it is always in the scene and the light count never changes; a frame on the same mount makes nothing.
    */
   mountLantern(hand: Readonly<{ x: number; y: number; z: number }> | null): void;
+  /**
+   * The lantern's strength as a share of its own (1): less only while a wall close ahead could not be stepped back from
+   * (game/lanternClear holdBack). Kept until changed; setLantern lights it at this share.
+   */
+  scaleLantern(scale: number): void;
+  /** Where the lantern held on the camera (first person, LANTERN_AT) is in the world this frame, written to `out`. */
+  lanternEye(out: { x: number; y: number; z: number }): { x: number; y: number; z: number };
   /** Draws only as far as fog ending `fogFar` m out lets anything be seen: the camera's far plane goes to viewFar(fogFar). */
   fitFarToFog(fogFar: number): void;
   /** The camera's far plane to `far` m: a run sets skyView(sky).far, which comes in only once the background is fog. */
@@ -382,8 +389,15 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // Night's strength on screen at any exposure (Task 8 F1-1): the sky's exposure scales the lantern's light with
   // everything else, so it is divided out again, to the settled night's. One multiply on a uniform; no program changes.
   const nightExposure = skyAt(HELD_NIGHT).exposure;
+  let lanternOn = false, lanternScale = 1;
   const setLantern = (on: boolean): void => {
-    lantern.intensity = on ? (LANTERN_INTENSITY * nightExposure) / renderer.toneMappingExposure : 0;
+    lanternOn = on;
+    lantern.intensity = on ? (LANTERN_INTENSITY * lanternScale * nightExposure) / renderer.toneMappingExposure : 0;
+  };
+  const scaleLantern = (scale: number): void => {
+    if (scale === lanternScale) return;
+    lanternScale = scale;
+    setLantern(lanternOn);
   };
   const mountLantern = (hand: Readonly<{ x: number; y: number; z: number }> | null): void => {
     if (hand === null) {
@@ -393,6 +407,15 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     }
     if (lantern.parent !== scene) scene.add(lantern);
     lantern.position.set(hand.x, hand.y, hand.z);
+  };
+  const eyeAt = new THREE.Vector3();
+  const lanternEye = (out: { x: number; y: number; z: number }): { x: number; y: number; z: number } => {
+    camera.updateMatrixWorld();
+    eyeAt.set(LANTERN_AT[0], LANTERN_AT[1], LANTERN_AT[2]).applyMatrix4(camera.matrixWorld);
+    out.x = eyeAt.x;
+    out.y = eyeAt.y;
+    out.z = eyeAt.z;
+    return out;
   };
 
   const setFar = (far: number): void => {
@@ -618,7 +641,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   };
 
   return {
-    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern, mountLantern,
+    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern, scaleLantern, mountLantern, lanternEye,
     draw, placedFogColor, keepSkyFog, showSky, compile,
     fitFarToFog, setFar, placeEye, placeCamera, dimLights, dispose,
   };

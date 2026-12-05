@@ -747,6 +747,38 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.dispose();
   });
 
+  test("scaleLantern (fix/lantern-near-wall): a share of the lit lantern's strength, kept across setLantern; out is out at any share", () => {
+    const { kit } = rig('high');
+    const lantern = kit.camera.getObjectByName('lantern') as THREE.PointLight;
+    applySky(skyAt(HELD_NIGHT), kit.lights, kit.scene, skyView(skyAt(HELD_NIGHT)).background);
+    kit.setLantern(true);
+    const full = lantern.intensity;
+    expect(full).toBeCloseTo(44.7, 10);
+    kit.scaleLantern(0.25); // a wall close ahead and no room to step the light back from it
+    expect(lantern.intensity).toBeCloseTo(full * 0.25, 10);
+    kit.setLantern(true); // Game's next frame lights it again: the share holds
+    expect(lantern.intensity).toBeCloseTo(full * 0.25, 10);
+    kit.setLantern(false);
+    expect(lantern.intensity).toBe(0);
+    kit.scaleLantern(0.5); // put out, a new share lights nothing
+    expect(lantern.intensity).toBe(0);
+    kit.scaleLantern(1);
+    kit.setLantern(true);
+    expect(lantern.intensity).toBeCloseTo(full, 10);
+    kit.dispose();
+  });
+
+  test('lanternEye: the camera-held lantern (LANTERN_AT) in the world, as the camera stands', () => {
+    const { kit } = rig('high');
+    kit.camera.position.set(10, 1.6, -4);
+    kit.camera.rotation.set(0, Math.PI / 2, 0); // turned to face west (-x)
+    const p = kit.lanternEye({ x: 0, y: 0, z: 0 });
+    expect(p.x).toBeCloseTo(10 - 0.15, 9); // LANTERN_AT's 0.15 ahead is west (-x) now
+    expect(p.y).toBeCloseTo(1.6 - 0.35, 9);
+    expect(p.z).toBeCloseTo(-4 - 0.25, 9); // its 0.25 to the right is -z (north) facing west
+    kit.dispose();
+  });
+
   test('mountLantern hangs the lantern in the scene at the hand, null puts it back on the camera at LANTERN_AT, and the light count never changes', () => {
     const { kit } = rig('high');
     const lantern = kit.camera.getObjectByName('lantern') as THREE.PointLight;
