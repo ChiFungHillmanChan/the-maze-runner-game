@@ -1392,8 +1392,10 @@ export class Game {
     // exit's beat lets its night go in the step it cues the end, and the dawn after it must not come.
     const holdAt = rules.holdNight || this.storySystem.movies.pending !== null ? CONFIG.FINAL.holdAt : null;
     // The game seconds this step moves the clock: what a step that is no jump moves it by (clockJumped, below).
-    // Day 1's clock waits for the first input; two still minutes on it are No Response (game/testStart).
-    const start = this.testStart.step(this.clock.timePoint().day, dt, touched(input));
+    // Day 1's clock waits for the first input; two still minutes on it are No Response (game/testStart). A broken
+    // Continue's two minutes (game/loadWindow) are their own ending's: No Response does not count under them, or a day-1
+    // Continue left still would reach it in the same second and Disconnected or A Week Late never could.
+    const start = this.loadWindow.active ? 'wait' : this.testStart.step(this.clock.timePoint().day, dt, touched(input));
     if (start === 'idle') return this.reachEnding('idle');
     const passed = this.doors.escaping || start === 'wait' || this.loadWindow.active ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
