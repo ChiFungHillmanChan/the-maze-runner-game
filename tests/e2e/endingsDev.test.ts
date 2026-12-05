@@ -128,7 +128,7 @@ describe('Disconnected (`dc`, §12.5): the game closed during a build\'s 10 s; t
    * Day 1 played to `at` and the page closed there: no dispose (a closed tab runs none), so the build mark stays as the
    * build left it. Then the Continue main.ts makes: brokenStart reads the mark and the time played, and the run opens.
    */
-  function closeAndContinue(at: string): { r: Rig; marked: string | null; broken: ReturnType<typeof brokenStart> } {
+  function closeAndContinue(at: string, testStart = false): { r: Rig; marked: string | null; broken: ReturnType<typeof brokenStart> } {
     const kv = memoryKv();
     const a = rig({ kv });
     a.to(tpAt(1, at));
@@ -136,7 +136,7 @@ describe('Disconnected (`dc`, §12.5): the game closed during a build\'s 10 s; t
     const marked = kv.getItem(BUILDING_KEY);
     const save = loadSlot(kv, 3)!;
     const broken = brokenStart(kv, 3, save.seed, true, Date.now());
-    return { r: start({ kv, save, broken: broken ?? undefined }), marked, broken };
+    return { r: start({ kv, save, broken: broken ?? undefined, testStart }), marked, broken };
   }
 
   test('closed at 21:00:05, mid-build: the Continue opens broken, the clock held; two minutes on, Disconnected; a rollback', () => {
@@ -153,6 +153,18 @@ describe('Disconnected (`dc`, §12.5): the game closed during a build\'s 10 s; t
     expect(r.deaths).toHaveLength(1); // a rollback: the session reloads this morning's save
   });
 
+  test('as main.ts starts it (day 1\'s wait for the first input armed): two still minutes are Disconnected, not No Response', () => {
+    // The endings play-test (2026-12-05): a day-1 Continue opened broken arms both two-minute counts, the load window's
+    // and day 1's No Response; left untouched, No Response came first and Disconnected was never reached.
+    const { r, broken } = closeAndContinue('21:00', true);
+    expect(broken).toBe('dc');
+    r.run(1150);
+    expect(r.ids).toEqual([]);
+    r.run(80);
+    expect(r.ids).toEqual(['dc']);
+    expect(r.black()).toBe(endingTitle('dc'));
+  });
+
   test('negative: closed at 20:50, no build under way: the Continue is the run as saved, and no ending comes', () => {
     const { r, marked, broken } = closeAndContinue('20:50');
     expect([marked, broken]).toEqual([null, null]);
@@ -166,7 +178,7 @@ const DAY_MS = 86_400_000;
 
 describe('A Week Late (`late`, §12.8): the real date jumped 7+ days between two plays', () => {
   /** A run put away at `then` (the time played main.ts writes at pagehide), and its Continue `days` later. */
-  function comeBack(days: number): { r: Rig; broken: ReturnType<typeof brokenStart> } {
+  function comeBack(days: number, testStart = false): { r: Rig; broken: ReturnType<typeof brokenStart> } {
     const kv = memoryKv();
     const a = rig({ kv });
     a.to(tpAt(1, '15:00'));
@@ -174,8 +186,17 @@ describe('A Week Late (`late`, §12.8): the real date jumped 7+ days between two
     savePlayed(kv, then);
     const save = loadSlot(kv, 3)!;
     const broken = brokenStart(kv, 3, save.seed, true, then + days * DAY_MS);
-    return { r: start({ kv, save, broken: broken ?? undefined }), broken };
+    return { r: start({ kv, save, broken: broken ?? undefined, testStart }), broken };
   }
+
+  test('as main.ts starts it, a week on and the board never read: two still minutes are A Week Late, not No Response', () => {
+    const { r, broken } = comeBack(7, true);
+    expect(broken).toBe('late');
+    r.run(1150);
+    expect(r.ids).toEqual([]);
+    r.run(80);
+    expect(r.ids).toEqual(['late']);
+  });
 
   test('a week on: the board holds seven slips never seen; read and put away, it is A Week Late', () => {
     const { r, broken } = comeBack(7);
