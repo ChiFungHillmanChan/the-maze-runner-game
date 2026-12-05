@@ -5,6 +5,7 @@
 // and spends nothing.
 //
 //   node scripts/dev-voice.mjs --count
+//   node scripts/dev-voice.mjs --stale      # the clips no line says any more; --manifest rewrites manifest.json
 //   node scripts/dev-voice.mjs            # needs ELEVENLABS_API_KEY_2 (or ELEVENLABS_API_KEY) in the environment or .env
 //
 // The voice is "George" (JBFqnCBsd6RMkjVDRZzb), the trailer's narrator, with no treatment. The key is never printed.
@@ -63,6 +64,16 @@ function writeManifest() {
   return made.length;
 }
 
+if (process.argv.includes('--stale')) {
+  // The clips no line says any more (a line rewritten): their keys, one a line, to remove by hand.
+  const stale = readdirSync(OUT).filter((f) => f.endsWith('.mp3')).map((f) => f.slice(0, -4)).filter((k) => !clips.has(k));
+  console.log(stale.join('\n'));
+  process.exit(0);
+}
+if (process.argv.includes('--manifest')) {
+  console.log(`manifest: ${writeManifest()} clips`);
+  process.exit(0);
+}
 if (process.argv.includes('--count')) process.exit(0);
 
 function apiKey() {
