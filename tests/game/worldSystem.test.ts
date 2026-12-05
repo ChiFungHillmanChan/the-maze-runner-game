@@ -1,3 +1,4 @@
+import { isRingEdge, pieceSites } from '../../src/story/setPieces';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -91,6 +92,24 @@ describe('the world system (game/worldSystem)', () => {
     expect(r.run.edits).toBeUndefined();
     r.log.onBuild!(note, []);
     expect(r.builds).toHaveLength(3);
+  });
+
+  test("S20: P24's corridor fix seals the ring's edge as P3's seals go in, never one that would cut a cell off", () => {
+    const r = rig();
+    const seal = pieceSites(world).find((s) => s.id === 'corridor')!.seal!;
+    const note: PatchNote = { day: 2, build: 1, lines: [] };
+    r.log.onBuild!(note, ['piece:corridor']);
+    expect(r.story.world.sealed).toEqual([seal]);
+    const r2 = rig();
+    const ring = pieceSites(world).find((s) => s.id === 'corridor')!.edges.filter((e) => e !== seal);
+    r2.story.world.sealed = [ring[0]!]; // a seal already on the ring: the ring's own seal goes in only if it is still a shortcut
+    r2.log.onBuild!(note, ['piece:corridor']);
+    expect(r2.story.world.sealed).toEqual(isShortcut(world, [ring[0]!], seal) ? [ring[0], seal] : [ring[0]]);
+  });
+
+  test('S20: a corridor ring edge is no shortcut to log (P3 never seals the ring P24 owns)', () => {
+    const ring = pieceSites(world).find((s) => s.id === 'corridor')!.edges;
+    for (const e of ring) expect(isRingEdge(world, e)).toBe(true);
   });
 
   test('stepping out past the outer wall calls the grey zone once, naming the way', () => {

@@ -218,8 +218,9 @@ describe('set pieces: where they stand (story/setPieces)', () => {
       const w = worldOf(seed), doors = site(w, 'doors'), corridor = site(w, 'corridor');
       const whole = fixedEdits(w, newDev()), fixed = fixedEdits(w, devWith('P22', 'P24'));
       expect(whole).toEqual({ open: [...doors.edges], closed: [] });
-      expect(fixed).toEqual({ open: [doors.edges[0]], closed: [corridor.seal] });
-      for (const edits of [whole, fixed]) {
+      expect(fixed).toEqual({ open: [doors.edges[0]], closed: [] }); // P24's seal is the world save's (worldSystem build)
+      const sealed = { ...fixed, closed: [corridor.seal!] };
+      for (const edits of [whole, fixed, sealed]) {
         for (const state of [w.states[0], w.states[w.states.length - 1]]) {
           expect(allReachable(w, wallsForState(w, state, { ...opts, edits: { ...edits, sides: [] } })), `${seed}`).toBe(true);
         }

@@ -403,9 +403,15 @@ export function pieceOpen(tp: TimePoint, dev: Dev, kept: Pick<ClimbKept, 'nowall
  */
 export function fixedEdits(world: World, dev: Dev): { open: number[]; closed: number[] } {
   const sites = pieceSites(world);
-  const doors = sites[PIECE_IDS.indexOf('doors')], corridor = sites[PIECE_IDS.indexOf('corridor')];
+  const doors = sites[PIECE_IDS.indexOf('doors')]!;
   return {
     open: pieceFixed(dev, 'doors') ? [doors.edges[0]] : [...doors.edges],
-    closed: pieceFixed(dev, 'corridor') && corridor.seal !== undefined ? [corridor.seal] : [],
+    // The corridor's fix (P24) is a seal in the world save (game/worldSystem build), checked as P3's are.
+    closed: [],
   };
+}
+
+/** Whether `e` is one of the corridor ring's edges: the ring is the piece's, so its crossings are no P3 shortcut. */
+export function isRingEdge(world: World, e: number): boolean {
+  return pieceSites(world)[PIECE_IDS.indexOf('corridor')]!.edges.includes(e);
 }

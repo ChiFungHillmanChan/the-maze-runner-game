@@ -6,6 +6,7 @@ import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { SEAL_AFTER, newPieceRun, setPiecesBeat, type PieceRun } from '../../src/story/beats/setPieces';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { pieceSites, type PieceSite } from '../../src/story/setPieces';
+import { ON_WALL, ROOM } from '../../src/story/beats/climb';
 import type { PieceId } from '../../src/story/pieceIds';
 import { S20_NOTES } from '../../src/story/script/s20';
 
@@ -86,6 +87,19 @@ describe('the Two Doors', () => {
     r.wait(SEAL_AFTER + 0.2);
     expect(r.run.closed).toEqual([s.edges[1]]);
     expect(r.said.at(-1)).toMatch(/^piece\.doors\.seal\./);
+  });
+
+  test('walked past without choosing: the piece ends, and the live narrator gets the floor back', () => {
+    const s = site('doors'), r = rig();
+    r.at(s.x, s.z);
+    r.wait(0.5);
+    expect(r.run.active).toBe('doors');
+    r.at(s.x + 30, s.z);
+    r.wait(0.3);
+    expect(r.run.active).toBeNull();
+    r.at(s.x, s.z);
+    r.wait(0.5);
+    expect(r.run.active).toBeNull(); // once a day: not started again
   });
 
   test('once a day; a later day says again', () => {
@@ -182,10 +196,23 @@ describe('the Floating Wall and the Desk', () => {
     r.wait(0.3);
     expect(r.said.at(-1)).toMatch(/^piece\.desk\.landed\./);
     r.wait(0.3, [use('pieceDesk')]);
-    expect(r.logs).toEqual(['desk desk']);
+    expect(r.logs).toEqual(['desk landed', 'desk desk']); // landed: what its lastTime line remembers; desk: P26
     expect(r.said.at(-1)).toMatch(/^piece\.desk\.use\./);
     r.wait(3);
     expect(r.cues).toContainEqual({ kind: 'oob' });
+    expect(r.cues).toContainEqual({ kind: 'place', spot: { ...ROOM }, level: true }); // back to your room, as a fall off the tops
+  });
+
+  test("on a pad the piece's Use outranks the wall top's Sit and Climb down, anchored at your feet", () => {
+    for (const id of ['floatWall', 'desk'] as const) {
+      const p = site(id).pad!, r = rig();
+      r.st.up = { y: p.y };
+      r.at(p.x + 0.7, p.z);
+      const u = r.beat.uses!(r.ctx(0));
+      expect(u, id).toHaveLength(1);
+      expect(u[0]!.priority, id).toBeGreaterThan(ON_WALL.priority);
+      expect([u[0]!.x, u[0]!.z], id).toEqual([p.x + 0.7, p.z]);
+    }
   });
 });
 
@@ -231,6 +258,24 @@ describe('every piece', () => {
     const later = rig(dev);
     later.at(...toward(s, 1));
     later.wait(0.5);
-    expect(later.said.at(-1)).toMatch(/^piece\.button\.lastTime\./);
+    expect(later.said.at(-1)).toMatch(/^piece\.button\.near\./); // only heard about last time: nothing to remember
+    const pressed = newDev();
+    for (let i = 0; i < 3; i++) appendEntry(pressed, entryAt(pressed, day(2), 'setpiece', 'button', 'press'));
+    pressed.pass = 1;
+    const again = rig(pressed);
+    again.at(...toward(s, 1));
+    again.wait(0.5);
+    expect(again.said.at(-1)).toMatch(/^piece\.button\.lastTime\./);
+  });
+
+  test("last time names only what was done: the left door last pass is no 'you took the right door'", () => {
+    const s = site('doors'), dev = newDev();
+    appendEntry(dev, entryAt(dev, day(2), 'setpiece', 'doors', 'left'));
+    appendEntry(dev, entryAt(dev, day(2), 'said', 'piece.doors.left.0', 'b'));
+    dev.pass = 1;
+    const r = rig(dev);
+    r.at(s.x, s.z);
+    r.wait(0.5);
+    expect(r.said.at(-1)).toMatch(/^piece\.doors\.predict\./);
   });
 });

@@ -69,7 +69,7 @@ const ASK_REACH = 2.5, LOG_REACH = 2.5;
 /** Over a talk (0) and a keepsake's take beside it. */
 const PRIORITY = 2;
 /** On the wall or a top the climb's use is on your own place, over every other use there is. */
-const ON_WALL = { reach: 0.5, priority: 9 } as const;
+export const ON_WALL = { reach: 0.5, priority: 9 } as const;
 
 const NO_RULES: Partial<StoryRules> = Object.freeze({});
 const NO_HUD: Partial<StoryHud> = Object.freeze({});
@@ -80,7 +80,7 @@ const NO_PADS: readonly Pad[] = Object.freeze([]);
 /** Where the logs are taken from: the workshop's front. */
 const WORKSHOP = BASE_PROPS.find((p) => p.kind === 'workshop')!;
 /** Where a fall over 10 m wakes you: your bedroll, facing the shelter's front. */
-const ROOM: Spot = Object.freeze({ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, yaw: Math.atan2(SHELTER.x - BEDROLL_ANCHOR.x, -(SHELTER.z - BEDROLL_ANCHOR.z)) });
+export const ROOM: Spot = Object.freeze({ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, yaw: Math.atan2(SHELTER.x - BEDROLL_ANCHOR.x, -(SHELTER.z - BEDROLL_ANCHOR.z)) });
 
 /** What a climb on a face is up: its route and what the dev files it under. */
 interface Site {

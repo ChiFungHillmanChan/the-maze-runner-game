@@ -8,6 +8,7 @@ import type { DevSave, PatchNote } from '../story/devlog';
 import { flatEdits } from '../story/noWalls';
 import { defaultPinkZone, inThreeAm } from '../story/patches';
 import { isShortcut } from '../story/shortcuts';
+import { pieceSites } from '../story/setPieces';
 import type { StorySave } from '../story/state';
 import type { WorldLookState, WorldLooksView } from '../render/worldLooks';
 import { S18W } from '../story/script/s18w';
@@ -159,9 +160,10 @@ export class WorldSystem implements RunSystem {
     const w = this.d.story.world;
     w.doors = [];
     for (const id of changed) {
+      // S20: P24's corridor fix seals the ring's own edge (story/setPieces), through the same check as P3's.
       const m = /^shortcut:e(\d+)$/.exec(id);
-      if (!m) continue;
-      const e = Number(m[1]);
+      const e = m ? Number(m[1]) : id === 'piece:corridor' ? pieceSites(this.d.world).find((s) => s.id === 'corridor')?.seal ?? -1 : -1;
+      if (e < 0) continue;
       if (isShortcut(this.d.world, w.sealed, e)) w.sealed = [...w.sealed, e].slice(-MAX_SEALS);
     }
   }

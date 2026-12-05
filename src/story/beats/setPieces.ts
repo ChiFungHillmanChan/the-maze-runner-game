@@ -5,6 +5,7 @@ import { humanityOf } from '../humanity';
 import { pieceLine, type PieceId } from '../pieceIds';
 import { PROMPT_ORDER, S20_NOTES, S20_SCREEN, S20_UI, type PromptStepId } from '../script/s20';
 import { pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../setPieces';
+import { ON_WALL, ROOM } from './climb';
 import type { Pad } from '../tops';
 
 // The maze's set pieces in a run (S20; design docs/superpowers/specs/2026-12-05-maze-set-pieces-design.md): six places
@@ -32,6 +33,8 @@ export const SEAL_AFTER = 3;
 const HUSK_NEAR = 10;
 const BUTTON_REACH = 1.5, THANKS_R = 4, THANKS_AFTER = 20;
 const PAD_REACH = 2.5, PAD_LEVEL = 0.15;
+/** A pad's Use outranks the wall top's own (Sit, Stand, Climb down: the climb's ON_WALL), at your feet as theirs are. */
+const PAD_USE_PRIORITY = ON_WALL.priority + 1;
 /** Seconds from the desk's line to the trip back down. */
 const OOB_AFTER = 2;
 const MARK_R = 0.6, MARK_START = 5, NORTH_TOL = 0.35, STILL_FOR = 10, STILL_MOVE = 0.2, SPEAK_FOR = 6, NUDGE_AFTER = 30, OBEY_LEAVE = 8;
@@ -44,18 +47,31 @@ const through = (edge: number, from: number, to: number): boolean => {
   return (from === a && to === b) || (from === b && to === a);
 };
 
-/** Said lines of `id` this pass on an earlier day, or in an earlier pass. */
+/**
+ * What a piece's `lastTime` lines say was done in an earlier pass (S20: "You took the right door last time", "You
+ * pressed it … A lot", "Three times"): the acts logged then, so the dev never remembers what did not happen. The Prompt
+ * Mark's ("Some of them") needs only that its prompts were heard.
+ */
+const LAST_ACT: Readonly<Record<PieceId, { place: string; n: number } | null>> = {
+  doors: { place: 'right', n: 1 }, button: { place: 'press', n: 3 }, corridor: { place: 'lap3', n: 1 },
+  floatWall: { place: 'landed', n: 1 }, desk: { place: 'landed', n: 1 }, promptMark: null,
+};
+
+/** Lines of `id` said this pass on an earlier day; and whether a `lastTime` line is true (an earlier pass's act, none said this pass). */
 function history(dev: Pick<DevSave, 'log' | 'pass'>, id: PieceId, today: number): { before: boolean; lastPass: boolean } {
-  const head = `piece.${id}.`;
-  let before = false, lastPass = false, thisPass = false;
+  const head = `piece.${id}.`, act = LAST_ACT[id], acts = new Map<number, number>();
+  let before = false, heard = false, thisPass = false;
   for (const e of dev.log) {
+    if (e.p > dev.pass) continue;
+    if (act && e.p < dev.pass && e.kind === 'setpiece' && e.subject === id && e.place === act.place) acts.set(e.p, (acts.get(e.p) ?? 0) + 1);
     if (e.kind !== 'said' || !e.subject?.startsWith(head)) continue;
     if (e.p === dev.pass) {
       thisPass = true;
       if (e.day < today) before = true;
-    } else if (e.p < dev.pass) lastPass = true;
+    } else heard = true;
   }
-  return { before, lastPass: lastPass && !thisPass };
+  const done = act === null ? heard : [...acts.values()].some((n) => n >= act.n);
+  return { before, lastPass: done && !thisPass };
 }
 
 interface Day {
@@ -115,6 +131,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
         return;
       }
       open(c, out, 'doors', 'predict');
+    }
+    if (dist(c.player.x, c.player.z, s.x, s.z) > LEAVE) {
+      d.done.add('doors'); // walked on without choosing: today's doors are over
+      return;
     }
     run.active = 'doors';
     // Through a doorway: from one of its cells to the other, this step.
@@ -221,7 +241,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
   function desk(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
     if (d.oobAt >= 0 && now >= d.oobAt) {
       d.oobAt = -1;
-      out.push({ kind: 'oob' });
+      out.push({ kind: 'oob' }, { kind: 'place', spot: { ...ROOM }, level: true }); // back to your room, as a fall off the tops is
       return;
     }
     const p = padOf(c, 'desk');
@@ -232,7 +252,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
       if (moved) {
         d.started.add('desk');
         say(c, out, 'desk', 'fixed');
-      } else open(c, out, 'desk', 'landed');
+      } else {
+        open(c, out, 'desk', 'landed');
+        log(out, 'desk', 'landed');
+      }
     }
     if (!moved && !d.done.has('desk') && inputs.some((i) => i.kind === 'use' && i.use === 'pieceDesk')) {
       d.done.add('desk');
@@ -307,9 +330,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
       const b = site(c, 'button');
       if (dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt: S20_UI.pressVerb, verb: S20_UI.press });
       const w = padOf(c, 'floatWall');
-      if (w && onPad(c, w)) out.push({ use: 'pieceNote', x: w.x, z: w.z, reach: PAD_REACH, priority: 0, prompt: S20_UI.readVerb, verb: S20_UI.read });
+      const feet = { x: c.player.x, z: c.player.z, reach: PAD_REACH, priority: PAD_USE_PRIORITY };
+      if (w && onPad(c, w)) out.push({ use: 'pieceNote', ...feet, prompt: S20_UI.readVerb, verb: S20_UI.read });
       const k = padOf(c, 'desk');
-      if (k && onPad(c, k) && !fixed(c, 'desk') && !d.done.has('desk')) out.push({ use: 'pieceDesk', x: k.x, z: k.z, reach: PAD_REACH, priority: 0, prompt: S20_UI.deskVerb, verb: S20_UI.desk });
+      if (k && onPad(c, k) && !fixed(c, 'desk') && !d.done.has('desk')) out.push({ use: 'pieceDesk', ...feet, prompt: S20_UI.deskVerb, verb: S20_UI.desk });
       return out;
     },
     step(c, inputs, out) {
