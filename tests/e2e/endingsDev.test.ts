@@ -153,7 +153,7 @@ describe('Disconnected (`dc`, §12.5): the game closed during a build\'s 10 s; t
     expect(r.deaths).toHaveLength(1); // a rollback: the session reloads this morning's save
   });
 
-  test('as main.ts starts it (day 1\'s wait for the first input armed): two still minutes are Disconnected, not No Response', () => {
+  test('with day 1\'s wait for the first input armed as well: two still minutes are Disconnected, not No Response', () => {
     // The endings play-test (2026-12-05): a day-1 Continue opened broken arms both two-minute counts, the load window's
     // and day 1's No Response; left untouched, No Response came first and Disconnected was never reached.
     const { r, broken } = closeAndContinue('21:00', true);
@@ -189,7 +189,7 @@ describe('A Week Late (`late`, §12.8): the real date jumped 7+ days between two
     return { r: start({ kv, save, broken: broken ?? undefined, testStart }), broken };
   }
 
-  test('as main.ts starts it, a week on and the board never read: two still minutes are A Week Late, not No Response', () => {
+  test('with day 1\'s wait armed as well, a week on and the board never read: two still minutes are A Week Late, not No Response', () => {
     const { r, broken } = comeBack(7, true);
     expect(broken).toBe('late');
     r.run(1150);
