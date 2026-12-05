@@ -1,4 +1,5 @@
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryTarget, StoryUse } from '../beat';
+import { newPieceRun, setPiecesBeat, type PieceRun } from './setPieces';
 import { FREE_RULES } from '../beat';
 import { newDeep } from '../deep';
 import { makeAct1Beats } from './act1';
@@ -38,7 +39,7 @@ import { makeLoopBeats } from './loop';
  * first. The night-7 deadline (Release) is the default ending: a later stage's own night-7 ending goes ahead of it in
  * this list, and in one step the first ending cued wins (Game's mayBegin).
  */
-export function makeBeats(lift: LiftRun = newLiftRun()): Beat[] {
+export function makeBeats(lift: LiftRun = newLiftRun(), pieces: PieceRun = newPieceRun()): Beat[] {
   const deep = newDeep();
   return [
     openBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
@@ -53,6 +54,7 @@ export function makeBeats(lift: LiftRun = newLiftRun()): Beat[] {
     wallNotesBeat(), // beta 15e: the three wall-top name notes
     endingsABeat(), // beta stage 11: Not Responding's line at the next dusk, Bram's at the pile
     worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
+    setPiecesBeat(pieces), // S20: the maze's six set pieces (the spoken dev's test branch)
     ...makeLoopBeats(), // beta 15d: night 2's ten things waking, the north gate's wheel, the mementos
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), climbBeat(),

@@ -56,6 +56,9 @@ export interface WorldSystemDeps {
   written?: () => boolean;
   /** No Walls' flat day (beta stage 11, game/endingFx): every inner wall open while it says so. Never, by default. */
   flat?: () => boolean;
+  /** S20: the set pieces' edits at `tp` (story/setPieces fixedEdits from day 2), and their live ones (the PieceRun). */
+  pieces?: (tp: TimePoint) => { readonly open: readonly number[]; readonly closed: readonly number[] };
+  live?: () => { readonly open: readonly number[]; readonly closed: readonly number[] };
 }
 
 /** The heights a wall plate hangs at: a note at eye height, the `// TODO` sign above the door. */
@@ -99,7 +102,7 @@ export class WorldSystem implements RunSystem {
   /** The edits now (also what the render view draws). */
   edits(tp: TimePoint): WallEdits {
     const d = this.d;
-    const edits = worldEdits({ world: d.world, save: d.story.world, dev: d.dev(), tp, pinkZone: this.pinkZone() });
+    const edits = worldEdits({ world: d.world, save: d.story.world, dev: d.dev(), tp, pinkZone: this.pinkZone(), pieces: d.pieces?.(tp), live: d.live?.() });
     return d.flat?.() ? this.flatOf(edits) : edits;
   }
 

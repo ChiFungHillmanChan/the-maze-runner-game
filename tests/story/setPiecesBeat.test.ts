@@ -1,0 +1,236 @@
+import { describe, expect, test } from 'vitest';
+import type { TimePoint } from '../../src/core/clock';
+import { cellCenter, edgeCells, worldToCell } from '../../src/core/grid';
+import { createWorld } from '../../src/core/world';
+import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
+import { SEAL_AFTER, newPieceRun, setPiecesBeat, type PieceRun } from '../../src/story/beats/setPieces';
+import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
+import { pieceSites, type PieceSite } from '../../src/story/setPieces';
+import type { PieceId } from '../../src/story/pieceIds';
+import { S20_NOTES } from '../../src/story/script/s20';
+
+// S20: the six set pieces in a run (story/beats/setPieces), driven step by step.
+
+const W = createWorld(4);
+const site = (id: PieceId): PieceSite => pieceSites(W).find((s) => s.id === id)!;
+const day = (d: number, t = 3000): TimePoint => ({ day: d, phase: 'day', t });
+
+function rig(dev: DevSave = newDev(), d = 2) {
+  const run: PieceRun = newPieceRun();
+  const beat = setPiecesBeat(run);
+  const st = { x: 0, z: 0, yaw: Math.PI, up: null as null | { y: number }, husks: [] as { id: number; x: number; z: number; mode: string }[], tp: day(d) };
+  const said: string[] = [], logs: string[] = [], cues: StoryCue[] = [];
+  const ctx = (dt: number): StoryCtx => ({
+    seed: 7, world: W, tp: st.tp, dt, dev,
+    player: { x: st.x, z: st.z, yaw: st.yaw, cell: worldToCell(st.x, st.z) },
+    story: { climb: { up: st.up }, climbKept: { nowallPass: -1, flatPass: -1 } }, husks: st.husks,
+  }) as unknown as StoryCtx;
+  const step = (dt = 0.1, inputs: StoryInput[] = []): void => {
+    const out: StoryCue[] = [];
+    beat.step(ctx(dt), inputs, out);
+    for (const c of out) {
+      cues.push(c);
+      if (c.kind === 'say' && c.who === 'dev') {
+        said.push(c.id);
+        appendEntry(dev, entryAt(dev, st.tp, 'said', c.id, 'b'));
+      }
+      if (c.kind === 'log') {
+        logs.push(`${c.subject} ${c.place}`);
+        appendEntry(dev, entryAt(dev, st.tp, c.log, c.subject, c.place));
+      }
+    }
+  };
+  const wait = (s: number, inputs: StoryInput[] = []): void => {
+    for (let i = 0; i < Math.round(s * 10); i++) step(0.1, i === 0 ? inputs : []);
+  };
+  const at = (x: number, z: number, yaw = st.yaw): void => {
+    Object.assign(st, { x, z, yaw });
+  };
+  return { run, beat, st, said, logs, cues, ctx, step, wait, at, dev };
+}
+/** `m` metres out from a piece the way it faces (forward = (sin yaw, -cos yaw)). */
+const toward = (s: PieceSite, m: number): [number, number] => [s.x + Math.sin(s.yaw) * m, s.z - Math.cos(s.yaw) * m];
+/** An edge's two cells, the one on the piece's side first. */
+const sides = (s: PieceSite, e: number): [number, number] => {
+  const [a, b] = edgeCells(e), pa = cellCenter(a), pb = cellCenter(b);
+  return Math.hypot(pa.x - s.x, pa.z - s.z) <= Math.hypot(pb.x - s.x, pb.z - s.z) ? [a, b] : [b, a];
+};
+const use = (u: string): StoryInput => ({ kind: 'use', use: u }) as StoryInput;
+const centre = (cell: number): [number, number] => {
+  const p = cellCenter(cell);
+  return [p.x, p.z];
+};
+
+describe('the Two Doors', () => {
+  test('a prediction on the way in, from day 2 only', () => {
+    const s = site('doors'), d1 = rig(newDev(), 1);
+    d1.at(...centre(s.cell));
+    d1.wait(1);
+    expect(d1.said).toEqual([]);
+    const r = rig();
+    r.at(...centre(s.cell));
+    r.wait(1);
+    expect(r.said[0]).toMatch(/^piece\.doors\.predict\./);
+  });
+
+  test('the right door: logged, then sealed live behind you', () => {
+    const s = site('doors'), r = rig();
+    const [near, far] = sides(s, s.edges[1]!);
+    r.at(...centre(near));
+    r.wait(1);
+    r.at(...centre(far));
+    r.wait(0.2);
+    expect(r.logs).toEqual(['doors right']);
+    expect(r.said.at(-1)).toMatch(/^piece\.doors\.right\./);
+    expect(r.run.closed).toEqual([]);
+    r.wait(SEAL_AFTER + 0.2);
+    expect(r.run.closed).toEqual([s.edges[1]]);
+    expect(r.said.at(-1)).toMatch(/^piece\.doors\.seal\./);
+  });
+
+  test('once a day; a later day says again', () => {
+    const s = site('doors'), r = rig();
+    const [near, far] = sides(s, s.edges[0]!);
+    r.at(...centre(near));
+    r.wait(1);
+    r.at(...centre(far));
+    r.wait(0.5);
+    expect(r.logs).toEqual(['doors left']);
+    r.at(0, 0);
+    r.wait(0.5);
+    r.at(...centre(s.cell));
+    r.wait(1);
+    expect(r.said.filter((id) => id.startsWith('piece.doors.predict'))).toHaveLength(1);
+    r.st.tp = day(3);
+    r.at(0, 0);
+    r.wait(0.5);
+    r.at(...centre(s.cell));
+    r.wait(1);
+    expect(r.said.at(-1)).toMatch(/^piece\.doors\.again\./);
+  });
+});
+
+describe('the Button', () => {
+  test('presses climb, each logged', () => {
+    const s = site('button'), r = rig();
+    r.at(...toward(s, 1));
+    r.wait(0.5);
+    expect(r.beat.uses!(r.ctx(0))).toEqual([expect.objectContaining({ use: 'pieceButton' })]);
+    for (let i = 0; i < 3; i++) r.wait(0.5, [use('pieceButton')]);
+    expect(r.logs).toEqual(['button press', 'button press', 'button press']);
+    expect(r.said.filter((id) => /press\d/.test(id)).map((id) => id.split('.')[2])).toEqual(['press1', 'press2', 'press3']);
+  });
+
+  test('left alone near it for 20 s: thank you', () => {
+    const s = site('button'), r = rig();
+    r.at(...toward(s, 3));
+    r.wait(21);
+    expect(r.said.some((id) => id.startsWith('piece.button.thanks.'))).toBe(true);
+  });
+
+  test('removed after its fix: the bare post', () => {
+    const s = site('button'), dev = newDev();
+    dev.notes.push({ day: 2, build: 1, lines: [{ id: 'patch.piece.button', text: 'x', rule: 'P23' }] } as never);
+    const r = rig(dev, 3);
+    expect(r.beat.props!(r.ctx(0)).find((p) => p.id === 'button')?.state).toBe('removed');
+    r.at(...toward(s, 1));
+    r.wait(0.5, [use('pieceButton')]);
+    expect(r.said.at(-1)).toMatch(/^piece\.button\.removed\./);
+    expect(r.logs).toEqual([]);
+  });
+});
+
+describe('the Corridor', () => {
+  test('three laps: the lines, then lap3 logged', () => {
+    const s = site('corridor'), r = rig();
+    for (let lap = 0; lap < 3; lap++) for (const c of [...s.ring!, s.ring![0]!]) {
+      r.at(...centre(c));
+      r.wait(0.3);
+    }
+    const slots = r.said.filter((id) => id.startsWith('piece.corridor.')).map((id) => id.split('.')[2]);
+    expect(slots).toEqual(['enter', 'lap1', 'lap2', 'lap3']);
+    expect(r.logs).toEqual(['corridor lap3']);
+  });
+
+  test('walking off it ends it', () => {
+    const s = site('corridor'), r = rig();
+    r.at(...centre(s.ring![0]!));
+    r.wait(0.3);
+    r.at(0, 0);
+    r.wait(0.3);
+    expect(r.said.at(-1)).toMatch(/^piece\.corridor\.leave\./);
+  });
+});
+
+describe('the Floating Wall and the Desk', () => {
+  test('landing on the floating wall; its note', () => {
+    const p = site('floatWall').pad!, r = rig();
+    r.st.up = { y: p.y };
+    r.at(p.x, p.z);
+    r.wait(0.3);
+    expect(r.logs).toEqual(['floatWall landed']);
+    expect(r.said.at(-1)).toMatch(/^piece\.floatWall\.landed\./);
+    r.wait(0.3, [use('pieceNote')]);
+    expect(r.cues).toContainEqual({ kind: 'toast', text: S20_NOTES.todoArt });
+    expect(r.said.at(-1)).toMatch(/^piece\.floatWall\.note\./);
+  });
+
+  test("the desk: landed, then used: logged and put back down", () => {
+    const p = site('desk').pad!, r = rig();
+    r.st.up = { y: p.y };
+    r.at(p.x, p.z);
+    r.wait(0.3);
+    expect(r.said.at(-1)).toMatch(/^piece\.desk\.landed\./);
+    r.wait(0.3, [use('pieceDesk')]);
+    expect(r.logs).toEqual(['desk desk']);
+    expect(r.said.at(-1)).toMatch(/^piece\.desk\.use\./);
+    r.wait(3);
+    expect(r.cues).toContainEqual({ kind: 'oob' });
+  });
+});
+
+describe('the Prompt Mark', () => {
+  test('every prompt obeyed: perfect compliance', () => {
+    const s = site('promptMark'), r = rig();
+    r.at(...toward(s, 3));
+    r.wait(1);
+    expect(r.said.at(-1)).toMatch(/^piece\.promptMark\.mark\./);
+    r.at(s.x, s.z);
+    r.wait(1);
+    r.at(s.x, s.z, 0); // north
+    r.wait(1);
+    r.wait(1, [{ kind: 'jump' }]);
+    r.wait(11);
+    r.wait(7); // say something: no mic
+    r.at(...toward(s, 10));
+    r.wait(1);
+    const slots = r.said.filter((id) => id.startsWith('piece.promptMark.')).map((id) => id.split('.')[2]);
+    expect(slots).toEqual(['mark', 'good', 'north', 'good', 'jump', 'good', 'still', 'good', 'speak', 'noMic', 'leave', 'perfect']);
+  });
+
+  test('walking off mid-way: abandoned', () => {
+    const s = site('promptMark'), r = rig();
+    r.at(...toward(s, 3));
+    r.wait(1);
+    r.at(0, 0);
+    r.wait(1);
+    expect(r.said.at(-1)).toMatch(/^piece\.promptMark\.abandoned\./);
+  });
+});
+
+describe('every piece', () => {
+  test('quiet with a Husk near; a later pass says last time', () => {
+    const s = site('button'), r = rig();
+    r.st.husks = [{ id: 1, x: s.x + 3, z: s.z, mode: 'chase' }];
+    r.at(...toward(s, 1));
+    r.wait(2);
+    expect(r.said).toEqual([]);
+    const dev = newDev();
+    appendEntry(dev, entryAt(dev, day(2), 'said', 'piece.button.near.0', 'b'));
+    dev.pass = 1;
+    const later = rig(dev);
+    later.at(...toward(s, 1));
+    later.wait(0.5);
+    expect(later.said.at(-1)).toMatch(/^piece\.button\.lastTime\./);
+  });
+});

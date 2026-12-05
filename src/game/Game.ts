@@ -111,6 +111,11 @@ import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { DevVoice, type SpeechPort } from './devVoice';
 import { LiveNarrator } from './liveNarrator';
+import { newPieceRun, type PieceRun } from '../story/beats/setPieces';
+import { fixedEdits } from '../story/setPieces';
+
+/** S20: no set-piece edits (day 1). */
+const NO_PIECE_EDITS = Object.freeze({ open: [] as readonly number[], closed: [] as readonly number[] });
 import { dayTodos, extraTodos } from '../story/todos';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -390,6 +395,8 @@ export class Game {
   readonly husks: HuskSystem;
   /** The lift (beta stage 07, game/liftSystem): its run shared with the beats, the terminal and console, the car's door. */
   readonly lift: LiftSystem;
+  /** S20: the set pieces' run (beats/setPieces): the piece in play and its live wall edits. */
+  readonly pieceRun: PieceRun = newPieceRun();
   /** Beta 15e: the axe swung at a Husk (game/axeSwing). */
   readonly axe: AxeSwingSystem;
   /** Beta 15e: Remy (NPC_10) restored, standing in the base by day. */
@@ -844,6 +851,7 @@ export class Game {
           || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
         todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
         nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
+        pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
       }));
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
@@ -951,13 +959,15 @@ export class Game {
         },
         learn: (source) => void this.husks.learn(source), // beta stage 06: a Husk's name learned
         lift: this.lift, arrive: (id) => void this.cast.arrive(id), // beta stage 07: the terminal, the console, one restored
-      }, this.story, makeBeats(this.lift.run));
+      }, this.story, makeBeats(this.lift.run, this.pieceRun));
       // Beta stage 08: the world's edits (holes, doors, seals, the pink stretch) on the run before the story reads its walls.
       this.worldSys = new WorldSystem({
         world: this.world, seed: this.seed, run: this.run, story: this.story, dev: () => this.betaLog.dev, log: this.betaLog, player: this.player,
         setWalls: (tp) => this.night.setWalls(wallsAt(this.world, tp, this.run)), raid: () => this.husks.raid(),
         written: () => this.story.lift.door, // beta 07 → 08: Write Yourself's door in the `// TODO` cell
         flat: () => this.endFx?.flat === true, // beta stage 11: No Walls' flat day
+        pieces: (tp) => (tp.day >= 2 ? fixedEdits(this.world, this.betaLog.dev) : NO_PIECE_EDITS), // S20: the set pieces' doorways and fixes
+        live: () => this.pieceRun, // S20: the Two Doors' live seal
         enterGrey: (how, cell, dir) => this.grey.enterGrey(fromOpening(cell, dir, how)), // beta 08 → 09: out through the outer wall
         view: { looks: new WorldLooksView(this.maze, this.view.scene), timePoint: () => this.clock.timePoint(), seconds: () => this.viewSeconds },
       });

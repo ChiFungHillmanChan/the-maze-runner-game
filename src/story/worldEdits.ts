@@ -74,6 +74,10 @@ export interface WorldEditInput {
   tp: TimePoint;
   /** The pink stretch's zone (BetaLog.pinkZone, else story/patches defaultPinkZone). */
   pinkZone: string;
+  /** S20: the set pieces' edits (story/setPieces fixedEdits: the Two Doors' doorways, the fixes' seals), from day 2. */
+  pieces?: { readonly open: readonly number[]; readonly closed: readonly number[] };
+  /** S20: the set pieces' live edits (beats/setPieces PieceRun): a doorway the dev seals in front of you. */
+  live?: { readonly open: readonly number[]; readonly closed: readonly number[] };
 }
 
 const byNumber = (a: number, b: number): number => a - b;
@@ -93,9 +97,12 @@ export function worldEdits(i: WorldEditInput): WallEdits {
     else sides.add(sideKey(w.cell, w.side));
   }
   if (inThreeAm(i.tp)) for (const s of pinkStretch(i.world, i.pinkZone)) sides.add(sideKey(s.cell, s.side));
+  const liveShut = new Set(i.live?.closed ?? []);
+  for (const e of [...(i.pieces?.open ?? []), ...(i.live?.open ?? [])]) if (!liveShut.has(e)) open.add(e);
+  const shut = new Set([...i.save.sealed.filter((e) => !failing.has(e) && !open.has(e)), ...liveShut, ...(i.pieces?.closed ?? [])]);
   return {
     open: [...open].sort(byNumber),
-    closed: i.save.sealed.filter((e) => !failing.has(e) && !open.has(e)).sort(byNumber),
+    closed: [...shut].sort(byNumber),
     sides: [...sides].sort(byNumber),
   };
 }

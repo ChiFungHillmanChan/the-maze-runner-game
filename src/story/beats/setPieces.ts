@@ -1,0 +1,352 @@
+import { edgeCells, cellCenter } from '../../core/grid';
+import type { Beat, PropView, StoryCtx, StoryCue, StoryInput, StoryUse } from '../beat';
+import type { DevSave } from '../devlog';
+import { humanityOf } from '../humanity';
+import { pieceLine, type PieceId } from '../pieceIds';
+import { PROMPT_ORDER, S20_NOTES, S20_SCREEN, S20_UI, type PromptStepId } from '../script/s20';
+import { pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../setPieces';
+import type { Pad } from '../tops';
+
+// The maze's set pieces in a run (S20; design docs/superpowers/specs/2026-12-05-maze-set-pieces-design.md): six places
+// where the dev predicts, prompts and patches the bot. Each runs once a day from day 2 (story/setPieces pieceOpen): its
+// first line on the way in (the piece's own, or `again` on a later day this pass, or `lastTime` in a later pass, or its
+// `fixed` line once the build has patched it), then its act, logged as `setpiece` for P22–P26. The only live wall edit
+// is the Two Doors' seal of the doorway it opened, kept on the shared PieceRun until the day ends; the Desk sends you
+// back down with the `oob` cue. Nothing is said, and nothing moves on, with a Husk near. `run.active` names the piece
+// in play, so the live narrator holds its reactions (game/liveNarrator).
+
+/** What the beat shares with the run: the piece in play, and its live wall edits (worldSystem merges them). */
+export interface PieceRun {
+  active: PieceId | null;
+  open: number[];
+  closed: number[];
+}
+export const newPieceRun = (): PieceRun => ({ active: null, open: [], closed: [] });
+
+/** Metres from a piece that start it, and that end one in play. */
+export const APPROACH = 8;
+const LEAVE = 12;
+/** Seconds after the right door before the dev seals it. */
+export const SEAL_AFTER = 3;
+/** A Husk this near (m) holds every piece. */
+const HUSK_NEAR = 10;
+const BUTTON_REACH = 1.5, THANKS_R = 4, THANKS_AFTER = 20;
+const PAD_REACH = 2.5, PAD_LEVEL = 0.15;
+/** Seconds from the desk's line to the trip back down. */
+const OOB_AFTER = 2;
+const MARK_R = 0.6, MARK_START = 5, NORTH_TOL = 0.35, STILL_FOR = 10, STILL_MOVE = 0.2, SPEAK_FOR = 6, NUDGE_AFTER = 30, OBEY_LEAVE = 8;
+
+const dist = (ax: number, az: number, bx: number, bz: number): number => Math.hypot(ax - bx, az - bz);
+const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+/** Whether a step from `from` to `to` went through `edge`. */
+const through = (edge: number, from: number, to: number): boolean => {
+  const [a, b] = edgeCells(edge);
+  return (from === a && to === b) || (from === b && to === a);
+};
+
+/** Said lines of `id` this pass on an earlier day, or in an earlier pass. */
+function history(dev: Pick<DevSave, 'log' | 'pass'>, id: PieceId, today: number): { before: boolean; lastPass: boolean } {
+  const head = `piece.${id}.`;
+  let before = false, lastPass = false, thisPass = false;
+  for (const e of dev.log) {
+    if (e.kind !== 'said' || !e.subject?.startsWith(head)) continue;
+    if (e.p === dev.pass) {
+      thisPass = true;
+      if (e.day < today) before = true;
+    } else if (e.p < dev.pass) lastPass = true;
+  }
+  return { before, lastPass: lastPass && !thisPass };
+}
+
+interface Day {
+  started: Set<PieceId>;
+  done: Set<PieceId>;
+  sealAt: number;
+  oobAt: number;
+  nearFor: number;
+  thanked: boolean;
+  corridor: { far: boolean; laps: number };
+  prompt: { i: number; at: number; nudged: boolean; obeyed: number; anchor: { x: number; z: number; since: number } };
+}
+const newDay = (): Day => ({
+  started: new Set(), done: new Set(), sealAt: -1, oobAt: -1, nearFor: 0, thanked: false, corridor: { far: false, laps: 0 },
+  prompt: { i: -1, at: 0, nudged: false, obeyed: 0, anchor: { x: 0, z: 0, since: 0 } },
+});
+
+export function setPiecesBeat(run: PieceRun): Beat {
+  let day = -1, now = 0, prevCell = -1, d = newDay();
+
+  const site = (c: StoryCtx, id: PieceId): PieceSite => pieceSites(c.world).find((s) => s.id === id)!;
+  const padOf = (c: StoryCtx, id: PieceId): Pad | null => (c.dev ? piecePads(c.world, c.dev).find((p) => p.id === `piece.${id}`) ?? null : null);
+  const onPad = (c: StoryCtx, p: Pad | null): boolean => {
+    const up = c.story.climb.up;
+    return p !== null && up != null && Math.abs(up.y - p.y) < PAD_LEVEL && dist(c.player.x, c.player.z, p.x, p.z) <= p.half + 0.5;
+  };
+  const fixed = (c: StoryCtx, id: PieceId): boolean => c.dev !== undefined && pieceFixed(c.dev, id);
+  const shown = (c: StoryCtx): boolean => c.tp.day >= 2;
+
+  function say(c: StoryCtx, out: StoryCue[], id: PieceId, slot: string): void {
+    if (!c.dev) return;
+    const l = pieceLine(c.dev, c.seed, humanityOf(c.dev).stage, id, slot);
+    out.push({ kind: 'say', who: 'dev', id: l.id, text: l.text, fills: l.fills });
+  }
+  const log = (out: StoryCue[], id: PieceId, place: string): void => void out.push({ kind: 'log', log: 'setpiece', subject: id, place });
+  /** The first line of `id` today: fixed, again, last time, or `first`. */
+  function open(c: StoryCtx, out: StoryCue[], id: PieceId, first: string): void {
+    d.started.add(id);
+    const h = c.dev ? history(c.dev, id, c.tp.day) : { before: false, lastPass: false };
+    say(c, out, id, h.before ? 'again' : h.lastPass ? 'lastTime' : first);
+  }
+
+  function doors(c: StoryCtx, out: StoryCue[]): void {
+    const s = site(c, 'doors'), cell = c.player.cell;
+    if (d.sealAt >= 0 && now >= d.sealAt) {
+      d.sealAt = -1;
+      if (!run.closed.includes(s.edges[1]!)) run.closed.push(s.edges[1]!);
+      say(c, out, 'doors', 'seal');
+    }
+    if (d.done.has('doors')) return;
+    if (!d.started.has('doors')) {
+      if (dist(c.player.x, c.player.z, s.x, s.z) > APPROACH) return;
+      if (fixed(c, 'doors')) {
+        d.started.add('doors');
+        d.done.add('doors');
+        say(c, out, 'doors', 'fixed');
+        return;
+      }
+      open(c, out, 'doors', 'predict');
+    }
+    run.active = 'doors';
+    // Through a doorway: from one of its cells to the other, this step.
+    const k = s.edges.findIndex((e) => through(e, prevCell, cell));
+    if (k < 0) return;
+    const side = k === 0 ? 'left' : 'right';
+    d.done.add('doors');
+    log(out, 'doors', side);
+    say(c, out, 'doors', side);
+    if (side === 'right') d.sealAt = now + SEAL_AFTER;
+  }
+
+  function button(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
+    const s = site(c, 'button'), r = dist(c.player.x, c.player.z, s.x, s.z), gone = fixed(c, 'button');
+    if (r <= APPROACH) {
+      run.active = 'button';
+      if (!d.started.has('button')) {
+        if (gone) d.started.add('button');
+        else open(c, out, 'button', 'near');
+      }
+    }
+    if (inputs.some((i) => i.kind === 'use' && i.use === 'pieceButton')) {
+      if (gone) say(c, out, 'button', 'removed');
+      else {
+        const n = pressesToday(c) + 1;
+        log(out, 'button', 'press');
+        say(c, out, 'button', `press${Math.min(n, 5)}`);
+      }
+    }
+    if (!gone && !d.thanked && pressesToday(c) === 0 && r <= THANKS_R) {
+      d.nearFor += c.dt;
+      if (d.nearFor >= THANKS_AFTER) {
+        d.thanked = true;
+        say(c, out, 'button', 'thanks');
+      }
+    } else d.nearFor = 0;
+  }
+  const pressesToday = (c: StoryCtx): number =>
+    c.dev ? c.dev.log.filter((e) => e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press' && e.p === c.dev!.pass && e.day === c.tp.day).length : 0;
+
+  function corridor(c: StoryCtx, out: StoryCue[]): void {
+    const s = site(c, 'corridor'), ring = s.ring ?? [];
+    if (d.done.has('corridor') || ring.length === 0) return;
+    const i = ring.indexOf(c.player.cell);
+    if (!d.started.has('corridor')) {
+      if (i < 0) return;
+      if (fixed(c, 'corridor')) {
+        d.started.add('corridor');
+        d.done.add('corridor');
+        say(c, out, 'corridor', 'fixed');
+        return;
+      }
+      open(c, out, 'corridor', 'enter');
+      d.corridor = { far: false, laps: 0 };
+    }
+    if (i < 0) {
+      const near = ring.some((cell) => {
+        const p = cellCenter(cell);
+        return dist(c.player.x, c.player.z, p.x, p.z) <= 6;
+      });
+      if (!near) {
+        d.done.add('corridor');
+        say(c, out, 'corridor', 'leave');
+      }
+      return;
+    }
+    run.active = 'corridor';
+    const half = Math.floor(ring.length / 2), off = Math.min(i, ring.length - i);
+    if (off >= half) d.corridor.far = true;
+    if (i === 0 && d.corridor.far) {
+      d.corridor.far = false;
+      d.corridor.laps++;
+      say(c, out, 'corridor', `lap${d.corridor.laps}`);
+      if (d.corridor.laps >= 3) {
+        d.done.add('corridor');
+        log(out, 'corridor', 'lap3');
+      }
+    }
+  }
+
+  function floatWall(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
+    const p = padOf(c, 'floatWall');
+    if (p === null) {
+      // Fixed: nothing in the sky, which the dev says once a day to anyone looking up from under it.
+      const s = site(c, 'floatWall');
+      if (!d.started.has('floatWall') && fixed(c, 'floatWall') && s.pad && dist(c.player.x, c.player.z, s.pad.x, s.pad.z) <= APPROACH && !c.story.climb.up) {
+        d.started.add('floatWall');
+        say(c, out, 'floatWall', 'fixed');
+      }
+      return;
+    }
+    if (!onPad(c, p)) return;
+    run.active = 'floatWall';
+    if (!d.started.has('floatWall')) {
+      open(c, out, 'floatWall', 'landed');
+      log(out, 'floatWall', 'landed');
+    }
+    if (inputs.some((i) => i.kind === 'use' && i.use === 'pieceNote')) {
+      out.push({ kind: 'toast', text: S20_NOTES.todoArt });
+      say(c, out, 'floatWall', 'note');
+    }
+  }
+
+  function desk(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
+    if (d.oobAt >= 0 && now >= d.oobAt) {
+      d.oobAt = -1;
+      out.push({ kind: 'oob' });
+      return;
+    }
+    const p = padOf(c, 'desk');
+    if (!onPad(c, p)) return;
+    run.active = 'desk';
+    const moved = fixed(c, 'desk');
+    if (!d.started.has('desk')) {
+      if (moved) {
+        d.started.add('desk');
+        say(c, out, 'desk', 'fixed');
+      } else open(c, out, 'desk', 'landed');
+    }
+    if (!moved && !d.done.has('desk') && inputs.some((i) => i.kind === 'use' && i.use === 'pieceDesk')) {
+      d.done.add('desk');
+      log(out, 'desk', 'desk');
+      say(c, out, 'desk', 'use');
+      d.oobAt = now + OOB_AFTER;
+    }
+  }
+
+  function promptMark(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
+    if (d.done.has('promptMark')) return;
+    const s = site(c, 'promptMark'), r = dist(c.player.x, c.player.z, s.x, s.z), q = d.prompt;
+    const ask = (i: number): void => {
+      q.i = i;
+      q.at = now;
+      q.nudged = false;
+      q.anchor = { x: c.player.x, z: c.player.z, since: now };
+      const step = PROMPT_ORDER[i]!;
+      out.push({ kind: 'toast', text: S20_SCREEN[step] });
+      say(c, out, 'promptMark', step);
+    };
+    if (!d.started.has('promptMark')) {
+      if (r > MARK_START) return;
+      d.started.add('promptMark');
+      const h = c.dev ? history(c.dev, 'promptMark', c.tp.day) : { before: false, lastPass: false };
+      if (h.before || h.lastPass) say(c, out, 'promptMark', h.before ? 'again' : 'lastTime');
+      ask(0);
+      return;
+    }
+    run.active = 'promptMark';
+    const step: PromptStepId = PROMPT_ORDER[q.i]!;
+    if (step !== 'leave' && r > LEAVE) {
+      d.done.add('promptMark');
+      say(c, out, 'promptMark', 'abandoned');
+      return;
+    }
+    if (dist(c.player.x, c.player.z, q.anchor.x, q.anchor.z) > STILL_MOVE) q.anchor = { x: c.player.x, z: c.player.z, since: now };
+    const obeyed =
+      step === 'mark' ? r <= MARK_R
+        : step === 'north' ? Math.abs(wrap(c.player.yaw)) <= NORTH_TOL
+          : step === 'jump' ? inputs.some((i) => i.kind === 'jump')
+            : step === 'still' ? now - q.anchor.since >= STILL_FOR && now - q.at >= STILL_FOR
+              : step === 'leave' ? r >= OBEY_LEAVE
+                : false;
+    if (step === 'speak' && now - q.at >= SPEAK_FOR) {
+      say(c, out, 'promptMark', 'noMic');
+      ask(q.i + 1);
+      return;
+    }
+    if (obeyed) {
+      q.obeyed++;
+      if (step === 'leave') {
+        d.done.add('promptMark');
+        say(c, out, 'promptMark', q.obeyed >= PROMPT_ORDER.length - 1 ? 'perfect' : 'good');
+        return;
+      }
+      say(c, out, 'promptMark', 'good');
+      ask(q.i + 1);
+      return;
+    }
+    if (!q.nudged && now - q.at >= NUDGE_AFTER) {
+      q.nudged = true;
+      say(c, out, 'promptMark', 'nudge');
+    }
+  }
+
+  return {
+    id: 'setPieces',
+    uses(c): readonly StoryUse[] {
+      if (!c.dev || !pieceOpen(c.tp, c.dev, c.story.climbKept)) return [];
+      const out: StoryUse[] = [];
+      const b = site(c, 'button');
+      if (dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt: S20_UI.pressVerb, verb: S20_UI.press });
+      const w = padOf(c, 'floatWall');
+      if (w && onPad(c, w)) out.push({ use: 'pieceNote', x: w.x, z: w.z, reach: PAD_REACH, priority: 0, prompt: S20_UI.readVerb, verb: S20_UI.read });
+      const k = padOf(c, 'desk');
+      if (k && onPad(c, k) && !fixed(c, 'desk') && !d.done.has('desk')) out.push({ use: 'pieceDesk', x: k.x, z: k.z, reach: PAD_REACH, priority: 0, prompt: S20_UI.deskVerb, verb: S20_UI.desk });
+      return out;
+    },
+    step(c, inputs, out) {
+      now += c.dt;
+      if (c.tp.day !== day) {
+        day = c.tp.day;
+        d = newDay();
+        run.closed = [];
+        run.open = [];
+      }
+      run.active = null;
+      const cell = c.player.cell;
+      const go = c.dev !== undefined && pieceOpen(c.tp, c.dev, c.story.climbKept) && !c.husks.some((h) => dist(h.x, h.z, c.player.x, c.player.z) <= HUSK_NEAR);
+      if (go) {
+        doors(c, out);
+        button(c, inputs, out);
+        corridor(c, out);
+        floatWall(c, inputs, out);
+        desk(c, inputs, out);
+        promptMark(c, inputs, out);
+      }
+      prevCell = cell;
+    },
+    props(c): readonly PropView[] {
+      if (!shown(c)) return [];
+      const out: PropView[] = [];
+      for (const s of pieceSites(c.world)) {
+        if (s.id === 'button') out.push({ id: 'button', state: fixed(c, 'button') ? 'removed' : 'whole', x: s.x, z: s.z, yaw: s.yaw });
+        if (s.id === 'promptMark') {
+          out.push({ id: 'mark', state: '*', x: s.x, z: s.z, yaw: s.yaw });
+          out.push({ id: 'screen', state: '*', x: s.x - Math.sin(s.yaw) * 0.85, z: s.z + Math.cos(s.yaw) * 0.85, yaw: s.yaw }); // on the wall behind the mark
+        }
+        const p = s.id === 'floatWall' || s.id === 'desk' ? padOf(c, s.id) : null;
+        if (p && s.id === 'floatWall') out.push({ id: 'floatWall', state: '*', x: p.x, z: p.z, y: p.y, yaw: s.yaw });
+        if (p && s.id === 'desk') out.push({ id: 'desk', state: fixed(c, 'desk') ? 'moved' : 'whole', x: p.x, z: p.z, y: p.y, yaw: s.yaw });
+      }
+      return out;
+    },
+  };
+}

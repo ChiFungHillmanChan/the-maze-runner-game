@@ -1,4 +1,5 @@
 import { BASE_PROPS, BEDROLL_ANCHOR, SHELTER } from '../../core/baseLayout';
+import { piecePads } from '../setPieces';
 import { CONFIG } from '../../config';
 import { worldToCell } from '../../core/grid';
 import { shiftPoseAt } from '../../core/timeline';
@@ -147,15 +148,18 @@ export function climbBeat(): Beat {
   const place: StoryUse = { use: 'stackPlace', x: 0, z: 0, reach: 1, priority: 1, ...CLIMB_UI.place };
   const gloves: StoryUse = { use: 'askGloves', x: 0, z: 0, reach: ASK_REACH, priority: 1, ...CLIMB_UI.gloves };
 
-  const padsOf = (stacks: readonly Stack[]): readonly Pad[] => {
-    const key = stacks.map((s) => `${s.cell}:${s.n}`).join(',');
+  /** The pads you can stand on: the climbable stacks, and from day 2 the set pieces' floating slabs (S20, story/setPieces). */
+  const padsOf = (c: StoryCtx): readonly Pad[] => {
+    const stacks = c.story.climb.stacks;
+    const extra = c.dev !== undefined && c.tp.day >= 2 ? piecePads(c.world, c.dev) : [];
+    const key = stacks.map((s) => `${s.cell}:${s.n}`).join(',') + '|' + extra.map((p) => `${p.id}:${p.y}`).join(',');
     if (key !== padsKey) {
       padsKey = key;
-      pads = Object.freeze(stacks.filter((s) => s.n >= STACK.climbable).map(stackPad));
+      pads = Object.freeze([...stacks.filter((s) => s.n >= STACK.climbable).map(stackPad), ...extra]);
     }
     return pads;
   };
-  const topWorld = (c: StoryCtx, step: number): TopWorld => ({ layout: c.world, pose: shiftPoseAt(c.world, c.tp), raised: isRaised(step), pads: padsOf(c.story.climb.stacks) });
+  const topWorld = (c: StoryCtx, step: number): TopWorld => ({ layout: c.world, pose: shiftPoseAt(c.world, c.tp), raised: isRaised(step), pads: padsOf(c) });
 
   const onFace = (c: StoryCtx, cl: Climb, s: Site): void => {
     climb = cl;
@@ -166,7 +170,7 @@ export function climbBeat(): Beat {
     c.story.climb.up = null;
   };
   const onTop = (c: StoryCtx, y: number, sitting: boolean, step: number, upN: Up['upN'], logged: boolean): void => {
-    up = { rule: { y, sit: sitting, raised: isRaised(step), pads: padsOf(c.story.climb.stacks) }, walked: 0, lastX: c.player.x, lastZ: c.player.z, logged, upN, kept: false, from: null };
+    up = { rule: { y, sit: sitting, raised: isRaised(step), pads: padsOf(c) }, walked: 0, lastX: c.player.x, lastZ: c.player.z, logged, upN, kept: false, from: null };
     // A sprint on the tops (the owner, 2026-12-05): a sprint's jump carries three cells to a walk's two.
     topRules = { pace: sitting ? 0 : TOP_PACE, sprint: true, sleep: false, top: up.rule };
     climb = null;

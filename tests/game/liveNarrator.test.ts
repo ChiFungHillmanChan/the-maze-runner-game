@@ -10,7 +10,7 @@ import { GAP } from '../../src/story/liveLines';
 
 function rig(start = tpAt(1, '13:00')) {
   const dev = newDev();
-  const st = { tp: start, busy: false, pending: 0 };
+  const st = { tp: start, busy: false, pending: 0, piece: false };
   const heard: ((k: LogKind, s?: string, p?: string) => void)[] = [];
   const said: { id: string; text: string }[] = [];
   const player = { x: 0, z: 0 };
@@ -23,7 +23,7 @@ function rig(start = tpAt(1, '13:00')) {
     onEvent: (fn) => (heard.push(fn), () => heard.splice(heard.indexOf(fn), 1)),
   };
   const n = new LiveNarrator({
-    seed: 9, log, player, busy: () => st.busy, todos: () => [], nameOf: (s) => s.toUpperCase(),
+    seed: 9, log, player, busy: () => st.busy, pieceActive: () => st.piece, todos: () => [], nameOf: (s) => s.toUpperCase(),
     voice: {
       get pending() { return st.pending; },
       sayCue: (id, text) => {
@@ -73,6 +73,15 @@ describe('the live narrator', () => {
     r.st.pending = 0;
     r.run(0.1);
     expect(r.said).toHaveLength(1);
+  });
+
+  test('no reaction while a set piece is in play (S20): the piece has the floor', () => {
+    const r = rig();
+    r.st.piece = true;
+    r.step(tpAt(1, '13:00'));
+    r.log.logEvent('maze');
+    r.run(2);
+    expect(r.said).toEqual([]);
   });
 
   test('standing still is noticed, once', () => {

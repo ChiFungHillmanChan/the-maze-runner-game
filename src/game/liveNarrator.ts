@@ -37,6 +37,8 @@ export interface NarratorHost {
   readonly voice: { sayCue(id: string | undefined, text: string, fills?: Fills): void; readonly pending: number };
   /** A talk, a scene, the black, a card or a menu is up: no live line now. */
   busy(): boolean;
+  /** A set piece is in play (S20, beats/setPieces): its lines are the dev's, so no reaction is offered. */
+  pieceActive?(): boolean;
   /** Today's TODO lines (dayTodos and the extras). */
   todos(day: number): readonly TodoId[];
   /** How a person's id is said ({person}). */
@@ -141,6 +143,7 @@ export class LiveNarrator implements RunSystem {
   private heard(kind: LogKind, subject?: string, place?: string): void {
     if (kind === 'said') return;
     this.lastEvent = this.now;
+    if (this.host.pieceActive?.() === true) return;
     let trigger = TRIGGER_OF[kind];
     if (!trigger) return;
     if (kind === 'talk' && place === 'duty') trigger = 'duty';

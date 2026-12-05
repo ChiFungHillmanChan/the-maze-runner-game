@@ -45,7 +45,7 @@ describe('the S20 table', () => {
 });
 
 function ctxOf(dev: DevSave): PatchCtx {
-  return { day: 2, build: 1, span: dev.log, dev, notes: dev.notes, stage: 'b', nameOf: (s) => s, extra: {} } as unknown as PatchCtx;
+  return { day: 2, build: 1, span: dev.log, dev, notes: dev.notes, stage: 'b', nameOf: (s: string) => s, extra: {} } as unknown as PatchCtx;
 }
 const log = (dev: DevSave, subject: string, place: string): void => void appendEntry(dev, entryAt(dev, tpAt(2, '12:00'), 'setpiece', subject, place));
 

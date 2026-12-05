@@ -55,6 +55,13 @@ describe("the world's edits (story/worldEdits)", () => {
     expect(worldEdits({ world, save, dev, tp: night(three - 5), pinkZone: zone }).sides).toEqual([sideKey(8, 'W')]);
   });
 
+  test("S20: the set pieces' doorways open, a live seal over them shut, and their fixed edges shut", () => {
+    const save = newWorldSave(), dev = newDev(10), zone = SECTORS[1].name;
+    const e = worldEdits({ world, save, dev, tp: day(10), pinkZone: zone, pieces: { open: [70, 71], closed: [80] }, live: { open: [], closed: [71] } });
+    expect(e.open).toEqual([70]);
+    expect(e.closed).toEqual([71, 80]);
+  });
+
   test('a hole in the base north wall is found; one in a maze wall or the south wall is not', () => {
     const y = CONFIG.YARD_MIN, x = CONFIG.YARD_MIN + 3;
     const north = edgeBetween(cellIdx(x, y), cellIdx(x, y - 1));
