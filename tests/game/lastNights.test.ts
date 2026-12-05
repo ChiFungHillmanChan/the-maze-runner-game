@@ -12,6 +12,7 @@ import { ROSTER_START, UNNAMED_ACTORS, rosterOf } from '../../src/people/roster'
 import { rescuedFlag } from '../../src/people/husks';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { SceneSite } from '../../src/story/beat';
+import { BURROW_ORIGIN } from '../../src/story/burrow';
 import { strikeFlag } from '../../src/story/castLines';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { newEditor } from '../../src/story/editorNight';
@@ -111,6 +112,14 @@ describe('night 6', () => {
 });
 
 describe('night 7', () => {
+  test("Release's sky bar stays down below: in `_cut/` night 7's 21:00 is Recycle Bin's, and its ceiling bar the only one", () => {
+    const r = rig();
+    Object.assign(r.player, { x: BURROW_ORIGIN.x, z: BURROW_ORIGIN.z - 10 });
+    r.at(NIGHT_SEVEN, '21:00');
+    for (let i = 0; i < 20; i++) r.at(NIGHT_SEVEN, '21:00', 0.1);
+    expect(r.shown.has('cutbar')).toBe(false);
+  });
+
   test("Release: the S7.5 line, EMPTIED first, the sky's bar for its seconds, and Walk out at the // TODO cell is Release", () => {
     const r = rig();
     expect(r.sys.callFor(NIGHT_SEVEN)!.map((l) => l.text)).toEqual(['Last night. Build, then ship.']);
