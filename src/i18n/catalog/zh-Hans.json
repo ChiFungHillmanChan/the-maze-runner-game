@@ -3078,6 +3078,7 @@
  "KNOWN    Outer wall, {zone}: may pass at 03:00.": "KNOWN    {zone}外墙：03:00 可能穿得过去。",
  "REMOVED  9 characters.": "REMOVED  9 个角色。",
  "No changes.": "无变更。",
+ "FIXED    Bot ignores task prompts. Retrained.": "FIXED    机器人无视任务指令。已重新训练。",
  "Climbing": "攀爬",
  "Off the map": "地图之外",
  "In the base": "营地里",

@@ -110,6 +110,8 @@ import { ClimbLooks } from './climbLooks';
 import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { DevVoice, type SpeechPort } from './devVoice';
+import { LiveNarrator } from './liveNarrator';
+import { dayTodos, extraTodos } from '../story/todos';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
@@ -819,6 +821,14 @@ export class Game {
       this.systems.push(this.endFx);
       this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day), ...this.cast.duskExtra(day) }); // beta 05 → 03: the bench's dusk line; 04 → 03: tonight's cut and the warning
       this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
+      // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
+      this.systems.push(new LiveNarrator({
+        seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player,
+        busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
+          || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
+        todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
+        nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
+      }));
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
       // which takes the pointer back. Step away is Escape too, a press the browser

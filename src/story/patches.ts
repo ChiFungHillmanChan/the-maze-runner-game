@@ -19,7 +19,7 @@ import { S17, type S17Id } from './script/s17';
 
 export type RuleId =
   | 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7' | 'P8' | 'P9' | 'P10'
-  | 'P11' | 'P12' | 'P13' | 'P14' | 'P15' | 'P16' | 'P17' | 'P18' | 'P19' | 'P20';
+  | 'P11' | 'P12' | 'P13' | 'P14' | 'P15' | 'P16' | 'P17' | 'P18' | 'P19' | 'P20' | 'P21';
 
 export interface PatchRule {
   id: RuleId;
@@ -58,6 +58,7 @@ export const PATCH_RULES: readonly PatchRule[] = Object.freeze([
   rule('P18', ['delete'], 'patch.deleted', 'Deleted a name with the delete tool: name removed everywhere'),
   rule('P19', ['sunset'], null, 'Sat on a wall top at sunset, no walking: nothing; day 3 on, a bench appears there and that spot is never patched again'),
   rule('P20', ['stack'], null, 'Stacked items toward a wall top (10+ on a cell): nothing; dusk line only'),
+  rule('P21', ['ignored'], 'patch.retrain', 'S19.2: the dev gave up on a TODO the bot ignored: the bot is "retrained" (a note; nothing in the world changes)'),
 ]);
 
 /** The tags a patch line may open with (S1). */
@@ -164,6 +165,7 @@ export const DEFAULT_HANDLERS: Readonly<Partial<Record<RuleId, PatchHandler>>> =
   P9: onAny('vault', 'patch.vault', 'P9', () => ['vault']),
   P10: onAny('breakdoor', 'patch.doors', 'P10', () => ['doors']),
   P11: onAny('truck', 'patch.truck', 'P11', () => ['truck']),
+  P21: onAny('ignored', 'patch.retrain', 'P21', () => ['retrain']),
   // Not Responding ends the pass the crash is logged in (Back to day 1), so the fix prints at the next pass's first
   // build: a crash in the span, or in the pass just before this one (beta 15a). The cap itself is climbKept's.
   P12: (ctx) => ((ofKind(ctx, 'crash').length > 0 || ctx.dev.log.some((e) => e.kind === 'crash' && e.p === ctx.dev.pass - 1)) && firedBefore(ctx, 'P12') === 0

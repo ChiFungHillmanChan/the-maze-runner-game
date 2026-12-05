@@ -99,6 +99,8 @@ export class BetaLog implements RunSystem {
   private stepped = false;
   private presetWas: number | null = null;
   private readonly undo: (() => void)[] = [];
+  /** Who hears each event as it is written (the live narrator, game/liveNarrator). */
+  private readonly listeners: ((kind: LogKind, subject?: string, place?: string) => void)[] = [];
 
   constructor(private readonly host: BetaHost, o: BetaStart) {
     this.dev = o.dev ? copyDev(o.dev) : newDev();
@@ -128,6 +130,15 @@ export class BetaLog implements RunSystem {
 
   /** Whose Husk an id is: the ten's by default; the run's Husk system (beta stage 06) gives one that knows NPC_11+. */
   ownerOfHusk: (id: number) => HuskOwner | null = (id) => ownerOf(id);
+
+  /** Calls `fn` with every event written from now on (subject and place as logged); returns the way to stop. */
+  onEvent(fn: (kind: LogKind, subject?: string, place?: string) => void): () => void {
+    this.listeners.push(fn);
+    return () => {
+      const i = this.listeners.indexOf(fn);
+      if (i >= 0) this.listeners.splice(i, 1);
+    };
+  }
 
   /** Writes `kind` at the run's time now (later stages' events too). A subject or place is cut to a log label. */
   logEvent(kind: LogKind, subject?: string, place?: string, n = 1): void {
@@ -266,6 +277,7 @@ export class BetaLog implements RunSystem {
 
   private logAt(tp: TimePoint, kind: LogKind, subject?: string, place?: string, n = 1): void {
     appendEntry(this.dev, entryAt(this.dev, tp, kind, subject === undefined ? undefined : label(subject), place === undefined ? undefined : label(place), n));
+    for (const fn of [...this.listeners]) fn(kind, subject, place);
   }
 
   /** The contacts applyTrust queued: each is an interaction (`talk`, place `duty` for a duty). The TODOs log their own (game/todoWatch). */

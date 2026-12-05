@@ -38,6 +38,7 @@ export const S17 = Object.freeze({
   'patch.pink': 'KNOWN    Outer wall, {zone}: may pass at 03:00.',
   'patch.first_old': 'REMOVED  9 characters.',
   'patch.empty': 'No changes.',
+  'patch.retrain': 'FIXED    Bot ignores task prompts. Retrained.',
 } as const);
 
 export type S17Id = keyof typeof S17;
