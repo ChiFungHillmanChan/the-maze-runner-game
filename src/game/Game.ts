@@ -1605,6 +1605,9 @@ export class Game {
       this.flightAt.z = p.z;
       p.crouched = false;
       this.storySystem.flight({ kind: 'jump' });
+      // The take-off step is the flight's: the top's walk must not put you back on its line (a jump off it at an angle,
+      // to a pad beside the wall), or the flight, moved since its step, is over the next frame.
+      return true;
     }
     return false;
   }

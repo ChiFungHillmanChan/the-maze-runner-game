@@ -79,3 +79,15 @@ test('beta stage 05: the walk on the tops keeps you on the strip, and a sliding 
   walk.step(p, top, world, at(t0 + 4));
   expect(Math.hypot(p.x - to.x, p.z - to.z)).toBeCloseTo(CONFIG.WALL_T / 2, 6);
 });
+
+test("S20: on a set piece's pad its own Use is offered over the top's Sit (the floating wall's note, the desk)", () => {
+  // The browser (2026-12-05): on the floating wall the prompt was Sit, and the note could never be read: the story
+  // offered it above Sit, but the top's list did not hold it, and the list's first offer won whatever its priority.
+  for (const use of ['pieceNote', 'pieceDesk'] as const) {
+    const sit = story('topSit', 9), piece = story(use, 10);
+    expect(wallTarget([sit, piece])).toBe(piece.target);
+    expect(wallTarget([piece, sit])).toBe(piece.target);
+  }
+  const sit = story('topSit', 9);
+  expect(wallTarget([sit, story('openBox', 10)])).toBe(sit.target); // the ground's uses are still never offered up there
+});

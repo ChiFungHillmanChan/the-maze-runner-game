@@ -7061,6 +7061,28 @@ describe('the jump (Space; live dev narrator, Task 2)', () => {
   };
   const logged = (g: Game): string[] => g.betaLog.dev.log.filter((e) => ['jump', 'jumpgap', 'fell'].includes(e.kind)).map((e) => `${e.kind} ${e.n}`);
 
+  test("a walking jump at an angle off the wall's line flies on: the take-off step is the flight's, not the top's walk (a pad beside the wall)", () => {
+    const { r, g } = upRig((w, n) => {
+      const s = gapSite(w, n);
+      return { ...s, yaw: s.yaw + 0.5 }; // 29° off the wall: the take-off step walks off its line
+    });
+    for (let i = 0; i < 6; i++) { // walking first, as a player does: the top's walk rides you along its line
+      r.input.next = { forward: 1 };
+      r.tick();
+    }
+    // The browser (2026-12-05): on the take-off frame the top's walk put you back on its line (2 cm), and the flight,
+    // moved since its step, was over the next frame. Nothing puts you on the tops once you are in the air.
+    const ride = vi.spyOn(g.topWalk, 'step');
+    r.input.next = { forward: 1, jump: true };
+    r.tick();
+    expect(g.airborne).toBe(true);
+    expect(ride).not.toHaveBeenCalled();
+    r.tick();
+    expect(g.airborne).toBe(true);
+    for (let i = 0; i < 20; i++) r.tick();
+    expect(g.airborne).toBe(true); // a second in the air (CONFIG.JUMP.air) at 60 frames
+  });
+
   test('a sprint jump crosses a gap to the next top: Space with Shift held, 12 m through the air, the eye and your body up 1.2 m at its height, and you stand on the top across', () => {
     const { r, g, s, eyes, bodies } = upRig(gapSite);
     const y = CONFIG.WALL_H, eye = CONFIG.PLAYER.eye;
