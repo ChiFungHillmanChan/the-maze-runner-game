@@ -229,7 +229,7 @@ describe('set pieces: where they stand (story/setPieces)', () => {
     }
   }, 60_000);
 
-  test('floating wall and desk: pads over nothing in the finished maze, clear of every wall top', () => {
+  test('floating wall and desk: pads over nothing in the finished maze, 2.5 m or more off every wall top', () => {
     for (const seed of SEEDS) {
       const w = worldOf(seed);
       for (const id of ['floatWall', 'desk'] as const) {
@@ -242,19 +242,20 @@ describe('set pieces: where they stand (story/setPieces)', () => {
         expect([p.x, p.z]).toEqual([s.x, s.z]);
         // Every top a jump could start from near it is a finished one.
         expect(ringDist(p.cell)).toBeLessThanOrEqual(WHITE_RING - 4);
-        expect(padClearance(w, p.x, p.z, p.half), `${seed} ${id}`).toBeGreaterThanOrEqual(2);
+        expect(padClearance(w, p.x, p.z, p.half), `${seed} ${id}`).toBeGreaterThanOrEqual(2.5);
       }
     }
   }, 60_000);
 
-  test('piecePads: level with the finished tops as the ladder stands, a fixed piece gone', () => {
+  test("piecePads: level with the finished tops as the ladder stands, a fixed floating wall gone, a fixed desk's bare slab kept", () => {
     const w = worldOf(5);
     const pads = piecePads(w, newDev());
     expect(pads.map((p) => p.id)).toEqual(['piece.floatWall', 'piece.desk']);
     for (const p of pads) expect(p.y).toBe(CONFIG.WALL_H);
     for (const p of piecePads(w, devWith('P1'))) expect(p.y).toBe(CONFIG.WALL_H + RAISE);
     expect(piecePads(w, devWith('P25')).map((p) => p.id)).toEqual(['piece.desk']);
-    expect(piecePads(w, devWith('P25', 'P26'))).toEqual([]);
+    expect(piecePads(w, devWith('P26')).map((p) => p.id)).toEqual(['piece.floatWall', 'piece.desk']);
+    expect(piecePads(w, devWith('P25', 'P26')).map((p) => p.id)).toEqual(['piece.desk']); // P26 moves the desk; its slab stays
   });
 
   test('a fix lasts its pass: pieceFixed true this pass, false on Back to day 1', () => {

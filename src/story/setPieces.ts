@@ -54,14 +54,18 @@ export interface PieceSite {
 export const PIECE_PAD_HALF = 1;
 /**
  * The least a pad's edge stands off every wall top, metres. The maze's walls stand every 4 m, so no spot over it is
- * more than about 2.2 m off a top (2 m pads, a grid corner no wall touches); a long jump (8 m walking, 12 m sprinting)
- * reaches either pad from some top.
+ * more than 2.7 m off a top (a 2 m pad); the clearest spot of a zone is 2.7 m in every seed of 1..60. Only a jump
+ * reaches a pad, a walking or a sprinting one (8 m, 12 m) from some top.
  */
-export const PIECE_PAD_CLEAR = 2;
+export const PIECE_PAD_CLEAR = 2.5;
 /**
  * The rings a pad's cells may stand in, tried in order: well inside the white model, so the tops round it are finished
  * ones; then up to two rings short of it, for a zone with no clear spot further in (none of seeds 1..60 needs it).
  */
+/** Pads are looked for every CELL / PAD_GRID m (1 m). */
+const PAD_GRID = 4;
+/** Clearances past this count as equal (then the nearest a landmark wins): clearance reads tops within 2 cells. */
+const PAD_CLEAR_CAP = 4;
 export const PAD_RINGS: readonly number[] = [WHITE_RING - 4, WHITE_RING - 2];
 /** Cells within this many (each way) of a landmark are tried first, nearest first. */
 const NEAR = 10;
@@ -307,34 +311,33 @@ function clearance(tops: readonly Box[][], gx: number, gy: number, x: number, z:
 }
 
 /**
- * A pad over nothing (the floating wall, the desk): a spot of `zone` on the half-cell grid (a cell's centre, the middle
- * of a side, a corner) whose cells under the pad can all hold a piece, PIECE_PAD_CLEAR m or more off every wall top; in
- * PAD_RINGS' first band where there is one, then the next. Of those, the one nearest a landmark of the zone the seed
- * picks. With none clear enough in any band, the clearest spot of the last.
+ * A pad over nothing (the floating wall, the desk): the spot of `zone` (every metre) furthest from every wall top whose
+ * cells under the pad can all hold a piece; of spots as clear, the nearest a landmark of the zone the seed picks. In
+ * PAD_RINGS' first band if its clearest spot is PIECE_PAD_CLEAR m clear, else the next band's clearest.
  */
 function padSite(g: Ground, id: 'floatWall' | 'desk', rng: Rng): Omit<PieceSite, 'id' | 'zone'> {
   const zone = PIECE_ZONE[id], tops = (g.tops ??= topIndex(g.world));
-  const lm = rng.pick(g.world.landmarks.filter((l) => l.zone === zone)), [lx, ly] = cellXY(lm.cell);
-  const under: number[] = [];
-  let best: { x: number; z: number; key: number } | null = null;
+  const lm = rng.pick(g.world.landmarks.filter((l) => l.zone === zone)), at = cellCenter(lm.cell);
+  const under: number[] = [], Q = PAD_GRID;
+  let best: { x: number; z: number; clear: number; d2: number } | null = null;
   for (const ringMax of PAD_RINGS) {
     best = null;
-    // Spots (hx, hy) in half cells: cell (x, y)'s centre is (2x + 1, 2y + 1), its corners even, its sides' middles mixed.
-    for (let hy = 1; hy < 2 * N; hy++) {
-      for (let hx = 1; hx < 2 * N; hx++) {
-        const gx = Math.floor(hx / 2), gy = Math.floor(hy / 2);
+    // Spots every CELL / Q m: (qx, qy) in Q-ths of a cell from the grid's north-west corner.
+    for (let qy = 1; qy < Q * N; qy++) {
+      for (let qx = 1; qx < Q * N; qx++) {
+        const gx = Math.floor(qx / Q), gy = Math.floor(qy / Q);
         if (sectorOfCell(cellIdx(gx, gy)) !== zone) continue;
-        const x = (hx / 2 - 0.5 - MID) * CONFIG.CELL, z = (hy / 2 - 0.5 - MID) * CONFIG.CELL;
+        const x = (qx / Q - 0.5 - MID) * CONFIG.CELL, z = (qy / Q - 0.5 - MID) * CONFIG.CELL;
         under.length = 0;
         for (const ox of [-PIECE_PAD_HALF, PIECE_PAD_HALF]) for (const oz of [-PIECE_PAD_HALF, PIECE_PAD_HALF]) under.push(worldToCell(x + ox, z + oz));
         if (!under.every((c) => zoneCell(g, c, zone) && ringDist(c) <= ringMax)) continue;
-        const clear = clearance(tops, gx, gy, x, z, PIECE_PAD_HALF);
-        // Clear enough first, then nearest the landmark; below the bar, the clearest.
-        const key = clear >= PIECE_PAD_CLEAR ? (hx / 2 - 0.5 - lx) ** 2 + (hy / 2 - 0.5 - ly) ** 2 : 1e9 - clear;
-        if (!best || key < best.key) best = { x, z, key };
+        const clear = Math.min(PAD_CLEAR_CAP, clearance(tops, gx, gy, x, z, PIECE_PAD_HALF));
+        const d2 = (x - at.x) ** 2 + (z - at.z) ** 2;
+        // The clearest; of spots as clear, the nearest the landmark.
+        if (!best || clear > best.clear + 1e-9 || (Math.abs(clear - best.clear) <= 1e-9 && d2 < best.d2)) best = { x, z, clear, d2 };
       }
     }
-    if (best && best.key < 1e8) break;
+    if (best && best.clear >= PIECE_PAD_CLEAR) break;
   }
   if (!best) throw new Error(`zone ${zone} has no spot for the ${id}`);
   const cell = worldToCell(best.x, best.z);
@@ -382,10 +385,11 @@ export function pieceFixed(dev: Dev, id: PieceId): boolean {
   return rule !== undefined && dev.notes.some((n) => n.lines.some((l) => l.rule === rule));
 }
 
-/** The floating wall's and the desk's pads not fixed away, level with the finished tops as the ladder stands (raised or not). */
+/** The floating wall's and the desk's pads, level with the finished tops as the ladder stands (raised or not). */
 export function piecePads(world: World, dev: Dev): readonly Pad[] {
   const y = wallTopY(false, isRaised(ladderStep(dev)));
-  return pieceSites(world).flatMap((s) => (s.pad && !pieceFixed(dev, s.id) ? [{ ...s.pad, y }] : []));
+  // A fixed desk is moved, but its bare slab and note stay to land on (S20 P26); a fixed floating wall is gone (P25).
+  return pieceSites(world).flatMap((s) => (s.pad && (s.id === 'desk' || !pieceFixed(dev, s.id)) ? [{ ...s.pad, y }] : []));
 }
 
 /** The pieces are out: from day 2, by day, and not on No Walls' flat day. */
