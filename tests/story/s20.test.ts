@@ -7,7 +7,7 @@ import { PIECE_IDS, PIECE_RULE, pieceLine } from '../../src/story/pieceIds';
 import { S17 } from '../../src/story/script/s17';
 import { FIX_LINES } from '../../src/story/script/s19live';
 import { S20, S20_SCREEN } from '../../src/story/script/s20';
-import { CAPTION_ROWS, finalText, wrapCaption } from '../../src/story/typer';
+import { CAPTION_ROWS, captionPages, wrapCaption } from '../../src/story/typer';
 import { voicePieces } from '../../src/story/voicePlan';
 
 // S20, the set pieces' lines, their log and their patch rules (P22–P26).
@@ -18,8 +18,10 @@ const strings = (x: unknown): string[] =>
 describe('the S20 table', () => {
   test('every line fits two caption rows, only {p}/{p2}, and can be voiced', () => {
     for (const t of strings(S20)) {
-      expect(wrapCaption(finalText(t, {})).length, t).toBeLessThanOrEqual(CAPTION_ROWS);
-      expect(t.replace(/\{p2?\}/g, ''), t).not.toMatch(/[{}]/);
+      const pages = captionPages(t, {});
+      expect(pages.length, t).toBeLessThanOrEqual(3);
+      for (const page of pages) expect(wrapCaption(page).length, page).toBeLessThanOrEqual(CAPTION_ROWS);
+      expect(t.replace(/\{(?:p2?|next)\}/g, ''), t).not.toMatch(/[{}]/);
       expect(voicePieces(t), t).not.toBeNull();
     }
     expect(Object.keys(S20.promptMark)).toEqual(expect.arrayContaining(Object.keys(S20_SCREEN)));

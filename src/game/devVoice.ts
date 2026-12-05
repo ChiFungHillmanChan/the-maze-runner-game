@@ -292,7 +292,7 @@ export class DevVoice implements RunSystem {
     // The line in the language on now (its markup is the translation's own), and each word it fills in too (a zone's name).
     const fills = Object.fromEntries(Object.entries(line.fills ?? {}).map(([k, v]) => [k, typeof v === 'string' ? scrub(tr(v)) : v]));
     const plan = planLine(scrub(tr(line.text)), fills);
-    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, columns(plan.final) * HOLD_PER_CHAR));
+    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, columns(plan.last) * HOLD_PER_CHAR)); // the last page's reading time
     // The voice says the English line, with each fill's own value (a deleted name: a silence, audio/devSpeech).
     const speech = this.host.speech?.prepare(line.text, line.fills ?? {}) ?? null;
     this.queue.push({ line, plan, ms: 0, held: null, hold, speech, waited: 0, voiceLeft: 0 });

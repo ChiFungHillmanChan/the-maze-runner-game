@@ -199,6 +199,8 @@ describe('the Floating Wall and the Desk', () => {
     expect(r.logs).toEqual(['desk landed', 'desk desk']); // landed: what its lastTime line remembers; desk: P26
     expect(r.said.at(-1)).toMatch(/^piece\.desk\.use\./);
     r.wait(3);
+    expect(r.cues).not.toContainEqual({ kind: 'oob' }); // the "back you go" line is said first
+    r.wait(4);
     expect(r.cues).toContainEqual({ kind: 'oob' });
     expect(r.cues).toContainEqual({ kind: 'place', spot: { ...ROOM }, level: true }); // back to your room, as a fall off the tops
   });

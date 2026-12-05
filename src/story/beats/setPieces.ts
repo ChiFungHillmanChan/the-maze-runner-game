@@ -36,7 +36,7 @@ const PAD_REACH = 2.5, PAD_LEVEL = 0.15;
 /** A pad's Use outranks the wall top's own (Sit, Stand, Climb down: the climb's ON_WALL), at your feet as theirs are. */
 const PAD_USE_PRIORITY = ON_WALL.priority + 1;
 /** Seconds from the desk's line to the trip back down. */
-const OOB_AFTER = 2;
+const OOB_AFTER = 6; // the storybook "back you go" is two pages: the black comes after it, not over it
 const MARK_R = 0.6, MARK_START = 5, NORTH_TOL = 0.35, STILL_FOR = 10, STILL_MOVE = 0.2, SPEAK_FOR = 6, NUDGE_AFTER = 30, OBEY_LEAVE = 8;
 
 const dist = (ax: number, az: number, bx: number, bz: number): number => Math.hypot(ax - bx, az - bz);

@@ -9,7 +9,7 @@ import { fixLines, nightWant } from '../../src/story/nightLife';
 import { promptStep, rungsOf, windowOf } from '../../src/story/promptWatch';
 import { DOUBT, FIX_LINES, LIVE, LIVE_TRIGGERS, NIGHT_LIFE, PROMPTS } from '../../src/story/script/s19live';
 import { dayTodos, type TodoId } from '../../src/story/todos';
-import { CAPTION_ROWS, finalText, wrapCaption } from '../../src/story/typer';
+import { CAPTION_ROWS, captionPages, wrapCaption } from '../../src/story/typer';
 import { voicePieces } from '../../src/story/voicePlan';
 
 // S19, the live lines (the spoken dev's test branch): the table, the picker's pacing and tiers, the TODO prompts and
@@ -23,12 +23,24 @@ function strings(x: unknown): string[] {
 const ALL = [...strings(LIVE), ...strings(PROMPTS), ...strings(NIGHT_LIFE), ...strings(FIX_LINES), ...strings(DOUBT)];
 
 describe('the S19 table', () => {
-  test('every line fits two caption rows, filled with a long name', () => {
-    for (const t of ALL) expect(wrapCaption(finalText(t, { person: 'Tamsin' })).length, t).toBeLessThanOrEqual(CAPTION_ROWS);
-  });
-  test('only pauses and {person} as marks, and every line can be voiced', () => {
+  test('every caption page fits two rows, filled with a long name; three pages at most', () => {
     for (const t of ALL) {
-      expect(t.replace(/\{p2?\}|\{person\}/g, ''), t).not.toMatch(/[{}]/);
+      const pages = captionPages(t, { person: 'Wilhelmina' });
+      expect(pages.length, t).toBeGreaterThan(0);
+      expect(pages.length, t).toBeLessThanOrEqual(3);
+      for (const page of pages) expect(wrapCaption(page.trim()).length, page).toBeLessThanOrEqual(CAPTION_ROWS);
+    }
+  });
+  test('a fix line is one page; a tier-3 reaction one page, a tier-2 two at most', () => {
+    for (const t of strings(FIX_LINES)) expect(t, t).not.toContain('{next}');
+    for (const tr of LIVE_TRIGGERS) {
+      for (const t of strings(LIVE[tr][3])) expect(t, `${tr}.3`).not.toContain('{next}');
+      for (const t of strings(LIVE[tr][2])) expect(t.split('{next}').length, `${tr}.2`).toBeLessThanOrEqual(2);
+    }
+  });
+  test('only pages, pauses and {person} as marks, and every line can be voiced', () => {
+    for (const t of ALL) {
+      expect(t.replace(/\{p2?\}|\{person\}|\{next\}/g, ''), t).not.toMatch(/[{}]/);
       expect(voicePieces(t), t).not.toBeNull();
     }
   });
