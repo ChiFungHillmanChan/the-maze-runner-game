@@ -1241,6 +1241,9 @@ function steps(S, G) {
       await G.clock(past(12 * 60 + 10), 20, 60); // before 12:15's board hint, which then types out before lunch as in play
       const noon = await S.wait(caption(said.noon, 'lunch'), 60, `"${said.noon}" beside the bowl`);
       G.check(/^12:3\d$/.test(noon), `at ${noon} the dev's lunch caption types out "${said.noon}" beside the fork and bowl`);
+      // The dev voice (a test branch): George says it as it types; the clips come from public/voice/dev.
+      const spoke = await S.wait(`(window.__devVoice?.said ?? []).includes(${q(said.noon)}) || null`, 10, `"${said.noon}" said aloud`);
+      G.check(spoke === true, `and the dev says "${said.noon}" aloud (dev voice; said so far: ${JSON.stringify(await S.eval('window.__devVoice?.said ?? []'))})`);
       await G.both('caption-lunch');
       await G.clock(past(17 * 60 + 58), 40, 120);
       const dusk = await S.wait(caption(said.dusk, 'editor'), 60, `"${said.dusk}" beside the editor`);
@@ -1266,6 +1269,32 @@ function steps(S, G) {
     },
 
     /** 6. Step 1 of the ladder: Kit's chalked route climbed to the top, a walk on it, down again, and the 21:00 build's fix. */
+    pieces: async () => {
+      // S20 (the spoken dev's test branch): day 2, the Button in zone B: walked up to, pressed three times, each press
+      // logged and answered by the dev aloud.
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      await G.jump(2, '10:00');
+      await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'); const s = p.pieceSites(game.world).find((x) => x.id === 'button');
+        // 1.3 m out and 0.7 m aside, turned to it: the figure (third person) does not stand in front of the button.
+        const x = s.x + Math.sin(s.yaw) * 1.3 + Math.cos(s.yaw) * 0.7, z = s.z - Math.cos(s.yaw) * 1.3 + Math.sin(s.yaw) * 0.7;
+        Object.assign(game.player, { x, z, yaw: Math.atan2(s.x - x, -(s.z - z)), pitch: -0.35 }); })()`);
+      await S.wait(`game.ui.use && game.ui.use.use === 'pieceButton'`, 8, 'Press the button');
+      G.did('at the Button in zone B the use is Press');
+      await G.both('piece-button');
+      for (let i = 0; i < 3; i++) {
+        await S.key('KeyE');
+        await sleep(2500);
+      }
+      const presses = await S.eval(`game.betaLog.dev.log.filter((e) => e.kind === 'setpiece' && e.subject === 'button').length`);
+      // The dev's lines queue: the third press's answer begins once the lines before it are said.
+      const said = await S.wait(`(() => { const ids = game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^piece\\.button\\./.test(e.subject ?? '')).map((e) => e.subject); return ids.some((i) => /press3/.test(i)) ? ids.join(', ') : null; })()`, 60, "the dev's answer to the third press");
+      G.check(presses === 3 && /press1/.test(said) && /press3/.test(said), `three presses logged (${presses}), the dev answered: ${said}`);
+      const voiced = await S.wait(`(window.__devVoice?.said ?? []).some((t) => /button|Please|logged|Three/i.test(t)) || null`, 30, 'a button line said aloud');
+      G.check(voiced === true, 'a button line is said aloud');
+      await G.both('piece-pressed');
+    },
     climb: async () => {
       await S.load('', fresh());
       await G.start();
@@ -1296,6 +1325,14 @@ function steps(S, G) {
       await S.eval('game.player.yaw = Math.PI / 2');
       await G.walk(1500);
       G.check(await S.eval(`game.betaLog.dev.log.some((e) => e.kind === 'climb')`), "a walk on the top is in the dev's log (climb)");
+      // The live narrator (S19, test branch): the dev says something about the climb as it happens.
+      const live = await S.wait(`game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^live\\./.test(e.subject ?? '')).map((e) => e.subject).join(', ') || null`, 45, 'a live line on the climb');
+      G.check(/live\.(climbStart|climbTop|offscript)\./.test(live), `the dev reacts to the climb live: ${live}`);
+      // Space on the top jumps (in place, standing): up and down again on the same top, logged as a jump.
+      await S.key('Space');
+      const flew = await S.wait('game.airborne || null', 3, 'the jump');
+      await S.wait('!game.airborne || null', 3, 'the landing');
+      G.check(flew === true && await S.eval(`game.storySystem.rules().top !== undefined && game.betaLog.dev.log.some((e) => e.kind === 'jump')`), 'Space jumps on the top and lands on it again (jump logged)');
       // Down over the yard's side, a mark at a time, as the beat lays the column from where it puts you.
       const rim = await S.eval(`game.storySystem.rules().top.y`);
       await S.eval(`Object.assign(game.player, { yaw: Math.PI, pitch: -0.9 })`);

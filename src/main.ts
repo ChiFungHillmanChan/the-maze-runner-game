@@ -4,6 +4,8 @@ import { BASE_PIECES } from './audio/musicFiles';
 import { PieceLoader, armWhenReady } from './audio/musicLoader';
 import { ROAR_FILES } from './audio/sfxFiles';
 import { SampleLoader } from './audio/sampleLoader';
+import { DevSpeech } from './audio/devSpeech';
+import { scrub } from './ui/scrub';
 import { STEP_FILES } from './audio/stepFiles';
 import { musicPlays, titleSoundAct, type TitleEvent } from './audio/titleAudio';
 import { seedFromText } from './core/rng';
@@ -171,6 +173,10 @@ followTextureQuality(graphics, sessionSurfaces(), textureBank);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 audio.setMusic(settings.musicOn, settings.music);
+audio.setDevVoice(settings.devVoice);
+/** The dev's spoken lines (a test): one for the page, so a clip decoded in one run is kept for the next. */
+const devSpeech = new DevSpeech(audio, `${import.meta.env.BASE_URL}voice/dev/`, (v) => scrub(v) !== v);
+if (import.meta.env.DEV) (window as { __devVoice?: DevSpeech }).__devVoice = devSpeech; // the smoke's read: what was said
 /** The Husk's recorded roars: loaded once the sound is ready (armMusic), whatever the Music setting, as they are effects. */
 const roars = new SampleLoader(ROAR_FILES, (bytes) => audio.decode(bytes), (buffers) => audio.setRoars(buffers));
 /** The recorded footsteps, a loader for each ground: loaded as the roars are, each ground's takes handed over as they land. */
@@ -239,6 +245,7 @@ const settingsPanel = new SettingsPanel(
     viewWatch.saw(s.view, game?.betaLog ?? null);
     audio.setMaster(s.volume);
     audio.setMusic(s.musicOn, s.music);
+    audio.setDevVoice(s.devVoice);
     music.setEnabled(musicPlays(s));
   },
   graphics,
@@ -555,7 +562,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
     uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings, broken,
     // A New Game opens on black: `Test #{n} started.` (S2 open.black). Day 1 waits for the first input (No Response) in
     // every run but a Continue, which carries on as saved (the owner, 2026-12-05: "should be continue").
-    opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: save === null || reload !== null, touch: touchOn(), graphics, characters, music, armMusic,
+    opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: save === null || reload !== null, touch: touchOn(), graphics, characters, music, armMusic, speech: devSpeech,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),

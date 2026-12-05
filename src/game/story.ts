@@ -232,6 +232,11 @@ export class StorySystem implements RunSystem {
     this.queue({ kind: 'fire', yaw, pitch });
   }
 
+  /** A jump's take-off, each step in the air and its landing (game/jump, Game), for the next batch: beats/climb lands it. */
+  flight(i: Extract<StoryInput, { kind: 'jump' | 'flying' | 'landed' }>): void {
+    this.queue(i);
+  }
+
   /** The clock's own events, for the next batch. A dawn's work is onDawn's: a sleep, a wake or a jump brings no events. */
   onClock(e: ClockEvent): void {
     this.queue({ kind: 'clock', e });

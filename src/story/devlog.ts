@@ -35,7 +35,7 @@ const LABEL = /^[\x20-\x7e]{1,40}$/;
 const NOTE_ID = /^[a-z0-9_.:-]{1,60}$/;
 /** A tonight id: a NOTE_ID that may hold capitals too, as an outer wall's top id does (`wall:b123N`, story/tops). */
 const TONIGHT_ID = /^[a-zA-Z0-9_.:-]{1,60}$/;
-const RULE_ID = /^P(?:[1-9]|1\d|20)$/;
+const RULE_ID = /^P(?:[1-9]|1\d|2[0-6])$/;
 
 /** Which table a kind serves: the patch table (§4.2), Humanity (§6), the dev's lines (S3, S4.0), the meta reactions (S16), the dev's own. */
 export type LogGroup = 'patch' | 'humanity' | 'lines' | 'meta' | 'dev';
@@ -44,11 +44,17 @@ export interface KindDef {
   readonly group: LogGroup;
   /** Repeats in a row (same pass, day, part of day, subject and place) add to one entry's n instead of a new entry. */
   readonly merge?: true;
+  /**
+   * With `merge`: every one of the day (same pass and day, subject and place) adds to the day's one entry, whatever was
+   * logged between and at whatever part of the day (the jumps: never one by one).
+   */
+  readonly daily?: true;
   /** What the entry means, with what its subject, place and n hold. */
   readonly about: string;
 }
 
-const kind = (group: LogGroup, about: string, merge = false): KindDef => Object.freeze(merge ? { group, about, merge: true as const } : { group, about });
+const kind = (group: LogGroup, about: string, merge: boolean | 'daily' = false): KindDef =>
+  Object.freeze(merge === 'daily' ? { group, about, merge: true as const, daily: true as const } : merge ? { group, about, merge: true as const } : { group, about });
 
 /**
  * Every kind of entry. The patch table's rows (P1–P20), §6's Humanity rows, the S4.0 and S3.2 reactions and the S16
@@ -56,6 +62,8 @@ const kind = (group: LogGroup, about: string, merge = false): KindDef => Object.
  */
 export const LOG_KINDS = Object.freeze({
   // §4.2, the patch table
+  ignored: kind('patch', 'P21 (S19.2): the dev gave up on a TODO the bot ignored. subject: the TODO id.'),
+  setpiece: kind('patch', 'P22–P26 (S20): an act at a set piece. subject: the piece; place: the act (right, press, lap3, landed, desk, …).'),
   climb: kind('patch', 'P1: climbed a finished wall and walked on its top or crossed it. subject: the stretch; place: its zone.'),
   texture: kind('patch', 'P2: climbed a white-model stretch. subject: the stretch; place: its zone.'),
   shortcut: kind('patch', 'P3: took a shortcut (three of the same in a day seal it). subject: the shortcut; place: its zone.'),
@@ -94,6 +102,9 @@ export const LOG_KINDS = Object.freeze({
   gray: kind('lines', 'S4.0: came back from outside the outer wall.'),
   console: kind('lines', 'S4.0: stood at the console by day.'),
   inbase: kind('lines', "§12.5 Shelved: the day's share in the base, 06:00 to 21:00, logged at its 21:00 (beta stage 12). n: percent."),
+  // The live dev (2026-12-05): the jump, on the ground or the tops; one entry a day, n the count.
+  jump: kind('lines', 'Live: jumped (Space), on the ground or a top. n: the jumps that day.', 'daily'),
+  jumpgap: kind('lines', 'Live: a jump on the tops landed on another top. n: the gaps that day.', 'daily'),
   // S3.2, the dev's lunch reactions
   maze: kind('lines', 'S3.2: went out of the base into the maze.'),
   wall: kind('lines', 'S3.2: started climbing a wall (any surface). subject: the site.'),
@@ -280,15 +291,28 @@ function partOf(ct: number): number {
 
 /**
  * Appends `e` to the log: added to the last entry's n when its kind merges and that entry is the same pass, day, part
- * of the day, kind, subject and place; else a new entry, unless the log is full (MAX_LOG). False when nothing was kept.
- * A subject or place that is not 1 to 40 printable characters is a bug: it throws, as a bad flag name does.
+ * of the day, kind, subject and place (a `daily` kind's: any entry of its pass and day with that subject and place);
+ * else a new entry, unless the log is full (MAX_LOG). False when nothing was kept. A subject or place that is not 1 to
+ * 40 printable characters is a bug: it throws, as a bad flag name does.
  */
 export function appendEntry(d: DevSave, e: LogEntry): boolean {
   if (e.subject !== undefined && !LABEL.test(e.subject)) throw new RangeError(`not a log subject: ${JSON.stringify(e.subject)}`);
   if (e.place !== undefined && !LABEL.test(e.place)) throw new RangeError(`not a log place: ${JSON.stringify(e.place)}`);
   const n = Math.max(1, Math.min(MAX_N, Math.round(e.n)));
+  const def = LOG_KINDS[e.kind] as KindDef;
+  if (def.daily === true) {
+    // The day's one entry: back through this pass's day (the log is in time order) for one of the same subject and place.
+    for (let i = d.log.length - 1; i >= 0; i--) {
+      const x = d.log[i];
+      if (x.p !== e.p || x.day !== e.day) break;
+      if (x.kind === e.kind && x.subject === e.subject && x.place === e.place) {
+        x.n = Math.min(MAX_N, x.n + n);
+        return true;
+      }
+    }
+  }
   const last = d.log[d.log.length - 1];
-  const merges = (LOG_KINDS[e.kind] as KindDef).merge === true;
+  const merges = def.merge === true;
   if (
     merges && last && last.p === e.p && last.day === e.day && last.kind === e.kind && last.subject === e.subject && last.place === e.place &&
     partOf(last.tp) === partOf(e.tp)

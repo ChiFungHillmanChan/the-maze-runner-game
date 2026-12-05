@@ -5,7 +5,7 @@ import { BUILD_CALLS, DUSK_OPENERS, DUSK_REACTIONS, EDIT_REMARKS, NIGHT_LINES } 
 import { CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from '../../src/story/script/s6';
 import { META_LINES } from '../../src/story/script/s16';
 import {
-  CAPTION_COLS, CAPTION_ROWS, CHAR_MS, COMMA_MS, DEL_MS, ELLIPSIS_MS, P2_MS, P_MS, fillMarks, finalText, keysBetween, planLine, typedAt, wrapCaption,
+  CAPTION_COLS, CAPTION_ROWS, CHAR_MS, COMMA_MS, DEL_MS, ELLIPSIS_MS, P2_MS, PAGE_MIN_MS, P_MS, captionPages, fillMarks, finalText, keysBetween, planLine, typedAt, wrapCaption,
 } from '../../src/story/typer';
 
 // The dev's typing (§17.1, S1's markup): characters at about 28 a second, pauses, deletions, fills.
@@ -81,4 +81,24 @@ test('every dev line of S2, S3, S4, S6 and S16, filled with long names, reads in
     expect(text, line).not.toMatch(/\{(p2?|del:\d+)\}/);
     expect(wrapCaption(text, CAPTION_COLS).length, text).toBeLessThanOrEqual(CAPTION_ROWS);
   }
+});
+
+// Caption pages (owner 2026-12-05, the storybook rewrite): `{next}` ends a page; after its reading time the caption
+// clears and the next page types. The line reads, and is voiced, as all its pages in order.
+test('{next}: the first page types, is read, then clears; the second types from blank', () => {
+  const plan = planLine('Ab.{next}Cd.');
+  const cleared = plan.steps.findIndex((s) => s.text === '');
+  expect(cleared).toBeGreaterThan(0);
+  expect(plan.steps[cleared - 1]!.text).toBe('Ab.');
+  expect(plan.steps[cleared]!.at - plan.steps[cleared - 1]!.at).toBeGreaterThanOrEqual(PAGE_MIN_MS);
+  expect(plan.steps.at(-1)!.text).toBe('Cd.');
+  expect(plan.final).toBe('Ab. Cd.');
+  expect(plan.last).toBe('Cd.');
+});
+
+test('captionPages: each page as it reads, fills in; a line with no {next} is one page', () => {
+  expect(captionPages('Hi {person}.{p}{next}Bye.', { person: 'Mara' })).toEqual(['Hi Mara.', 'Bye.']);
+  expect(captionPages('One.')).toEqual(['One.']);
+  expect(fillMarks('A {person}.{next}B.')).toEqual(['person']);
+  expect(finalText('A.{next}B.')).toBe('A. B.');
 });

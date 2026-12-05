@@ -11,6 +11,7 @@ import { ENDING_LOOKS, ENDING_TRIS, SLEEPER_SQUARE, type EndingKind } from './en
 import { LIFT_LOOKS, LIFT_TRIS, type LiftKind } from './liftProps';
 import { LOOP_LOOKS, LOOP_TRIS, type LoopKind } from './loopProps';
 import { NOTE_LOOKS, NOTE_TRIS, type NoteKind } from './wallNoteLook';
+import { PIECE_LOOKS, PIECE_TRIS, type PieceKind } from './pieceLook';
 import { CAP_H, CAP_W } from './maze/shapes';
 import { part, type Part } from './props';
 import type { Glow, Look } from './storyProps';
@@ -30,7 +31,7 @@ import type { Glow, Look } from './storyProps';
 //    scene's yaw is turned over on its way into the prop frame (story/scene, propYawFromScene), which puts -z toward
 //    the door's axis. Its width (4 m) runs along x.
 
-type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench' | LiftKind | EndingKind | LoopKind | NoteKind;
+type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench' | LiftKind | EndingKind | LoopKind | NoteKind | PieceKind;
 type V3 = readonly [number, number, number];
 
 /** Each look's triangle cap (Review Focus 3). */
@@ -40,6 +41,7 @@ export const DEEP_TRIS = {
   ...ENDING_TRIS, // beta stage 11 (render/endingLooks)
   ...LOOP_TRIS, // beta 15d (render/loopProps)
   ...NOTE_TRIS, // beta 15e (render/wallNoteLook)
+  ...PIECE_TRIS, // S20 (render/pieceLook)
 } as const;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
@@ -517,6 +519,7 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   ...ENDING_LOOKS, // beta stage 11: Keep Them Company's second sitter (render/endingLooks)
   ...LOOP_LOOKS, // beta 15d: the north gate's wheel (render/loopProps)
   ...NOTE_LOOKS, // beta 15e: the wall-top name note (render/wallNoteLook)
+  ...PIECE_LOOKS, // S20: the set pieces (render/pieceLook)
 };
 
 // ---- beta stage 05: stacks and the bench ----

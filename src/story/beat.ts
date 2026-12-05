@@ -93,6 +93,8 @@ export type StoryUseKind =
   // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, the way down, and a Use with neither
   // offered (wallStray: never offered itself; Game sends it, and it is a fumble when the look is on a wrong mark).
   | 'wallReach' | 'wallStray' | 'wallDown'
+  // S20: the set pieces' button, the floating wall's note, the dev's desk (story/beats/setPieces).
+  | 'pieceButton' | 'pieceNote' | 'pieceDesk'
   // Beta stage 05: on a wall top, sit and stand; a log taken and put down on a stack; Mara asked for gloves.
   | 'topSit' | 'topStand' | 'stackTake' | 'stackPlace' | 'askGloves'
   // Beta stage 06: a place a Husk's name is learned, looked at closer (story/huskNames).
@@ -133,7 +135,15 @@ export type StoryInput =
   /** The script terminal wrote a character (beta stage 07): the name and the line, as story/terminal took them. */
   | { kind: 'typed'; name: string; line: string }
   /** The console's Take over pressed (beta stage 07). */
-  | { kind: 'takeOver' };
+  | { kind: 'takeOver' }
+  /**
+   * The jump (Space; game/jump), as Game flies it: `jump` the step it leaves the ground or a top, `flying` each step it
+   * is in the air after, and `landed` the step it comes down at (x, z), with `y0` the feet's height it left (beats/climb
+   * lands it on a top, or lets it fall).
+   */
+  | { kind: 'jump' }
+  | { kind: 'flying' }
+  | { kind: 'landed'; x: number; z: number; y0: number };
 
 /** Something the player can do here: where, from how far, what it says and which wins when two are in reach. */
 export interface StoryUse {

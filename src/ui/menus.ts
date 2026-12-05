@@ -886,6 +886,8 @@ export class SettingsPanel extends Layer {
       musicSync();
       onChange(settings);
     });
+    // The dev's spoken lines (a test): their own volume; 0 leaves the captions typed only.
+    slider(panes.sound, 'Dev voice', 0, 1, 0.05, () => settings.devVoice, (v) => (settings.devVoice = v), (v) => `${Math.round(v * 100)}%`);
     this.controls = panes.controls;
     this.graphicsTab = buildGraphicsTab(doc, graphics, chipInfo, onTest);
     panes.graphics.append(this.graphicsTab.root);

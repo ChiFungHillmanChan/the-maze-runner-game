@@ -323,6 +323,15 @@ export const CONFIG = {
   CROUCH: { walk: 1.8, eye: 1.0, ease: 0.2, huskProximity: 1.2, stepVolume: 0.35, stepInterval: 1.4 },
 
   /**
+   * The jump (Space, or the touch Jump button; game/jump). `air` s from take-off to landing. On the wall tops a jump is
+   * long: it carries `walkCells` cells from a walk and `sprintCells` from a sprint (the owner, 2026-12-05: "jump 2 block.
+   * if speed up and jump will be 3x"). On the ground (`groundHop`) it is a hop at the speed you had, so it never outruns
+   * a Husk. It lands on the nearest top within `landReach` m of where you come down, from `landBelow` m under to
+   * `landAbove` m over the height you jumped from; with none there you fall (beats/climb).
+   */
+  JUMP: { air: 1.0, walkCells: 2, sprintCells: 3, groundHop: true, landReach: 1, landBelow: 2.5, landAbove: 0.3 },
+
+  /**
    * The cage (spec §6.6): it comes up every `every` days with `supplies` for the stores (ruling C9; people/cage
    * cageArrive), and on an arrival's day with them instead. It starts up at `riseAt` s of the day phase, its hatch opens
    * over `hatch` s and the lift takes `liftSeconds` s, so an arrival stands on the rim from riseAt + hatch +
@@ -434,6 +443,8 @@ export const CONFIG = {
     /** The music (Settings › Sound): on or off, and its own volume, 0..1, under the master. */
     musicOn: true,
     music: 0.5,
+    /** The dev's spoken lines' own volume (Settings › Sound), 0..1 under the master: 0 is typed only. */
+    devVoice: 1,
     /** The view (Settings › Game): third person by default; 'first' is the first-person camera. */
     view: 'third' as 'first' | 'third',
     /** The dev's captions whole at once, untyped (Settings › Game, beta §17.1). */

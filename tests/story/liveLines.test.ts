@@ -1,0 +1,197 @@
+import { describe, expect, test } from 'vitest';
+import { tpAt } from '../../src/core/hours';
+import { lineTemplate, type VoiceCtx } from '../../src/story/devLines';
+import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
+import type { HumanityStage } from '../../src/story/humanity';
+import { liveTemplate } from '../../src/story/liveIds';
+import { GAP, LivePicker, REACT_GAP } from '../../src/story/liveLines';
+import { fixLines, nightWant } from '../../src/story/nightLife';
+import { promptStep, rungsOf, windowOf } from '../../src/story/promptWatch';
+import { DOUBT, FIX_LINES, LIVE, LIVE_TRIGGERS, NIGHT_LIFE, PROMPTS } from '../../src/story/script/s19live';
+import { dayTodos, type TodoId } from '../../src/story/todos';
+import { CAPTION_ROWS, captionPages, wrapCaption } from '../../src/story/typer';
+import { voicePieces } from '../../src/story/voicePlan';
+
+// S19, the live lines (the spoken dev's test branch): the table, the picker's pacing and tiers, the TODO prompts and
+// their ladder, and the dev's night and fixes.
+
+function strings(x: unknown): string[] {
+  if (typeof x === 'string') return [x];
+  if (x === null || typeof x !== 'object') return [];
+  return Object.values(x).flatMap(strings);
+}
+const ALL = [...strings(LIVE), ...strings(PROMPTS), ...strings(NIGHT_LIFE), ...strings(FIX_LINES), ...strings(DOUBT)];
+
+describe('the S19 table', () => {
+  test('every caption page fits two rows, filled with a long name; three pages at most', () => {
+    for (const t of ALL) {
+      const pages = captionPages(t, { person: 'Wilhelmina' });
+      expect(pages.length, t).toBeGreaterThan(0);
+      expect(pages.length, t).toBeLessThanOrEqual(3);
+      for (const page of pages) expect(wrapCaption(page.trim()).length, page).toBeLessThanOrEqual(CAPTION_ROWS);
+    }
+  });
+  test('a fix line is one page; a tier-3 reaction one page, a tier-2 two at most', () => {
+    for (const t of strings(FIX_LINES)) expect(t, t).not.toContain('{next}');
+    for (const tr of LIVE_TRIGGERS) {
+      for (const t of strings(LIVE[tr][3])) expect(t, `${tr}.3`).not.toContain('{next}');
+      for (const t of strings(LIVE[tr][2])) expect(t.split('{next}').length, `${tr}.2`).toBeLessThanOrEqual(2);
+    }
+  });
+  test('only pages, pauses and {person} as marks, and every line can be voiced', () => {
+    for (const t of ALL) {
+      expect(t.replace(/\{p2?\}|\{person\}|\{next\}/g, ''), t).not.toMatch(/[{}]/);
+      expect(voicePieces(t), t).not.toBeNull();
+    }
+  });
+  test('every trigger has three tiers; every day has a prompted TODO; every patch rule a fix line', () => {
+    for (const t of LIVE_TRIGGERS) for (const tier of [1, 2, 3] as const) expect(LIVE[t][tier].b.length, `${t}.${tier}`).toBeGreaterThan(0);
+    for (let d = 1; d <= 7; d++) expect(dayTodos(d).some((id) => PROMPTS[id] !== undefined), `day ${d}`).toBe(true);
+    for (let r = 1; r <= 21; r++) expect(FIX_LINES[`P${r}`], `P${r}`).toBeDefined();
+  });
+  test('lineTemplate reads every live id back', () => {
+    expect(lineTemplate('live.climbStart.2.0', 'b')).toBe(LIVE.climbStart[2].b[0]);
+    expect(lineTemplate('prompt.ask.1a.1', 'o')).toBe(PROMPTS['todo.1.a']!.ask.b[1]);
+    expect(lineTemplate('prompt.request.getup', 'k')).toBe(PROMPTS['todo.getup']!.request);
+    expect(lineTemplate('nightlife.rest.0', 'k')).toBe(NIGHT_LIFE.rest.k[0]);
+    expect(lineTemplate('fix.P21', 's')).toBe(FIX_LINES.P21!.s);
+    expect(liveTemplate('doubt.2', 'o')).toBe(DOUBT.o![2]);
+    expect(liveTemplate('live.nope.1.0', 'b')).toBeNull();
+  });
+});
+
+function ctx(dev: DevSave, stage: HumanityStage = 'b'): VoiceCtx {
+  return { dev, seed: 5, stage, nameOf: (s) => s };
+}
+/** Writes a `said` entry of `id` on day 1, as DevVoice does for a line it begins. */
+const said = (dev: DevSave, id: string, day = 1): void => void appendEntry(dev, entryAt(dev, tpAt(day, '12:00'), 'said', id, 'b'));
+
+describe('LivePicker', () => {
+  test('one line per GAP seconds', () => {
+    const dev = newDev(), p = new LivePicker(1);
+    p.offer({ kind: 'react', trigger: 'climbStart' }, 0);
+    const a = p.next(0, ctx(dev), 1, false);
+    expect(a?.id).toMatch(/^live\.climbStart\.1\.\d$/);
+    said(dev, a!.id);
+    p.offer({ kind: 'react', trigger: 'maze' }, 5);
+    expect(p.next(5, ctx(dev), 1, false)).toBeNull(); // within the gap
+    p.offer({ kind: 'prompt', todo: 'todo.1.a', rung: 'ask' }, GAP);
+    expect(p.next(GAP, ctx(dev), 1, false)?.id).toMatch(/^prompt\.ask\.1a\.\d$/);
+  });
+
+  test('a reaction needs only REACT_GAP after a line; a prompt the full GAP', () => {
+    const dev = newDev(), p = new LivePicker(1);
+    p.offer({ kind: 'prompt', todo: 'todo.1.a', rung: 'ask' }, 0);
+    said(dev, p.next(0, ctx(dev), 1, false)!.id);
+    p.offer({ kind: 'react', trigger: 'climbStart' }, REACT_GAP);
+    expect(p.next(REACT_GAP, ctx(dev), 1, false)?.id).toMatch(/^live\.climbStart\./);
+    p.offer({ kind: 'prompt', todo: 'todo.1.a', rung: 'again' }, REACT_GAP * 2);
+    expect(p.next(REACT_GAP * 2, ctx(dev), 1, false)).toBeNull();
+  });
+
+  test('the highest priority wins a burst, and nothing while busy', () => {
+    const p = new LivePicker(1), dev = newDev();
+    p.offer({ kind: 'prompt', todo: 'todo.1.a', rung: 'ask' }, 0);
+    p.offer({ kind: 'react', trigger: 'maze' }, 0);
+    expect(p.next(0, ctx(dev), 1, true)).toBeNull();
+    expect(p.next(1, ctx(dev), 1, false)?.id).toMatch(/^prompt\.ask/);
+  });
+
+  test('tiers climb with repeats this pass, and start again in a new pass', () => {
+    const dev = newDev(), p = new LivePicker(2);
+    for (let i = 0; i < 2; i++) said(dev, `live.climbStart.${i + 1}.0`);
+    let got: string | null = null;
+    for (let t = 0; t < 40 && got === null; t++) {
+      p.offer({ kind: 'react', trigger: 'climbStart' }, t * GAP);
+      got = p.next(t * GAP, ctx(dev), 1, false)?.id ?? null;
+    }
+    expect(got).toMatch(/^live\.climbStart\.3\./);
+    dev.pass = 1;
+    const fresh = new LivePicker(3);
+    let id: string | null = null;
+    for (let t = 0; t < 40 && id === null; t++) {
+      fresh.offer({ kind: 'react', trigger: 'climbStart' }, t * GAP);
+      id = fresh.next(t * GAP, ctx(dev), 1, false)?.id ?? null;
+    }
+    expect(id).toMatch(/^live\.(climbStart|lastTime)\.1\./);
+  });
+
+  test('a stale reaction is let go; a doubt only once a day', () => {
+    const dev = newDev(), p = new LivePicker(1);
+    p.offer({ kind: 'react', trigger: 'maze' }, 0);
+    expect(p.next(30, ctx(dev), 1, false)).toBeNull();
+    p.offer({ kind: 'doubt' }, 100);
+    const d = p.next(100, ctx(dev), 1, false);
+    expect(d?.id).toMatch(/^doubt\.\d$/);
+    said(dev, d!.id);
+    p.offer({ kind: 'doubt' }, 200);
+    expect(p.next(200, ctx(dev), 1, false)).toBeNull();
+  });
+});
+
+describe('promptStep', () => {
+  const todos: TodoId[] = ['todo.1.a', 'todo.1.b'];
+  test('prompted when doable, not before', () => {
+    const dev = newDev();
+    const at = (hhmm: string) => promptStep(tpAt(1, hhmm), dev, 'b', todos, 0).wants;
+    expect(at('12:10')).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'ask' }]);
+    said(dev, 'prompt.ask.1a.0');
+    expect(at('16:30')).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'again' }]); // 1.b's window not yet open
+    expect(at('17:05').map((w) => w.kind === 'prompt' && w.todo)).toContain('todo.1.b');
+  });
+
+  test('rungs spread over the window, give-up at its end, logged once', () => {
+    const { from, until } = windowOf('todo.2.a', 2);
+    const rungs = rungsOf('todo.2.a', from, until);
+    expect(rungs.map((r) => r.rung)).toEqual(['again', 'rephrase', 'lower', 'giveUp']);
+    expect(rungsOf('todo.1.b', ...Object.values(windowOf('todo.1.b', 1)) as [number, number]).map((r) => r.rung)).toEqual(['giveUp']);
+    const dev = newDev();
+    said(dev, 'prompt.ask.2a.0', 2);
+    const end = promptStep(tpAt(2, '20:00'), dev, 'b', ['todo.2.a'], 0);
+    expect(end.wants).toEqual([{ kind: 'prompt', todo: 'todo.2.a', rung: 'giveUp' }]);
+    expect(end.ignored).toEqual(['todo.2.a']);
+    appendEntry(dev, entryAt(dev, tpAt(2, '20:00'), 'ignored', 'todo.2.a'));
+    expect(promptStep(tpAt(2, '20:00'), dev, 'b', ['todo.2.a'], 0).ignored).toEqual([]);
+  });
+
+  test('done after a rung says late; done before any says done', () => {
+    const dev = newDev();
+    said(dev, 'prompt.ask.1a.0');
+    appendEntry(dev, entryAt(dev, tpAt(1, '13:00'), 'todo', 'todo.1.a'));
+    expect(promptStep(tpAt(1, '13:00'), dev, 'b', ['todo.1.a'], 0).wants).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'done' }]);
+    const dev2 = newDev();
+    said(dev2, 'prompt.ask.1a.0');
+    said(dev2, 'prompt.again.1a.0');
+    appendEntry(dev2, entryAt(dev2, tpAt(1, '17:00'), 'todo', 'todo.1.a'));
+    expect(promptStep(tpAt(1, '17:00'), dev2, 'b', ['todo.1.a'], 0).wants).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'late' }]);
+  });
+
+  test('stage k asks, never nags', () => {
+    const dev = newDev();
+    expect(promptStep(tpAt(2, '10:00'), dev, 'k', ['todo.2.a'], 0).wants).toEqual([{ kind: 'prompt', todo: 'todo.2.a', rung: 'request' }]);
+    said(dev, 'prompt.request.2a', 2);
+    const late = promptStep(tpAt(2, '20:00'), dev, 'k', ['todo.2.a'], 0);
+    expect(late).toEqual({ wants: [], ignored: [] });
+  });
+});
+
+describe('the night', () => {
+  test('rest after 21:00, then not asleep at 22:30, still up at 01:00, up at dawn', () => {
+    const dev = newDev();
+    expect(nightWant(tpAt(1, '20:00'), dev)).toBeNull();
+    expect(nightWant(tpAt(1, '21:01'), dev)).toEqual({ kind: 'night', id: 'rest' });
+    said(dev, 'nightlife.rest.0');
+    expect(nightWant(tpAt(1, '22:00'), dev)).toBeNull();
+    expect(nightWant(tpAt(1, '22:31'), dev)).toEqual({ kind: 'night', id: 'notAsleep' });
+    said(dev, 'nightlife.notAsleep.0');
+    expect(nightWant(tpAt(1, '01:10'), dev)).toEqual({ kind: 'night', id: 'stillUp' });
+    said(dev, 'nightlife.stillUp.1');
+    expect(nightWant(tpAt(1, '05:40'), dev)).toEqual({ kind: 'night', id: 'dawnUp' });
+  });
+
+  test("a build's fix lines: one per rule, the bot's own first, three at most", () => {
+    const line = (rule: string, mine: boolean) => ({ id: 'x', text: 'x', mine, rule });
+    const ls = fixLines({ day: 1, build: 1, lines: [line('P6', false), line('P3', true), line('P3', true), line('P10', false), line('P11', true)] } as never, 'b');
+    expect(ls.map((l) => l.id)).toEqual(['fix.P3', 'fix.P11', 'fix.P6']);
+  });
+});

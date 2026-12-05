@@ -14,6 +14,7 @@ import type { S2Id } from '../story/script/s2';
 import { tr } from '../core/i18n';
 import { CHAR_MS, columns, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
 import { CONFIG } from '../config';
+import type { Utterance } from '../audio/devSpeech';
 import type { RunSystem, StepFrame } from './system';
 import { scrub } from '../ui/scrub';
 
@@ -57,6 +58,11 @@ export interface VoiceHost {
   readonly slip: SlipView;
   /** The key clicks (AudioEngine.keyClick); none in a test's rig. */
   readonly audio?: { keyClick(kind: KeyKind, ahead?: number): void } | null;
+  /**
+   * The dev's spoken lines (audio/devSpeech; a test, owner 2026-12-05): a line is asked for as it is queued and said as
+   * it begins typing, and its caption stays up till it is said. None: every line is only typed.
+   */
+  readonly speech?: SpeechPort | null;
   /** Settings › Game's Instant text, read live. */
   instantText(): boolean;
   /** True while the black (Blackout) or an ending's card is up: dev captions wait. */
@@ -69,6 +75,13 @@ export interface VoiceHost {
   waited(): number | null;
   /** The Log tab's rows (Journal.setLog). */
   setLog?(rows: readonly LogRow[]): void;
+}
+
+/** The speech as the voice drives it (audio/devSpeech DevSpeech). */
+export interface SpeechPort {
+  prepare(template: string, fills: Fills): Utterance;
+  say(u: Utterance): number;
+  stop(): void;
 }
 
 export interface VoiceStart {
@@ -85,6 +98,10 @@ export const QUEUE_MAX = 8;
 export const HOLD_MIN = 2.5;
 export const HOLD_MAX = 6;
 const HOLD_PER_CHAR = 0.055;
+/** The longest a line waits for its clips still loading before it is typed silent (s). */
+export const SPEECH_WAIT = 1.5;
+/** A spoken line's caption stays this long after the voice ends (s). */
+const SPEECH_AFTER = 0.4;
 /** The pause between two lines. */
 export const LINE_GAP = 0.35;
 /** The most clicks one frame plays (a slow frame strikes several keys: the rest are let go). */
@@ -113,6 +130,10 @@ interface Saying {
   /** Real seconds it has been whole (null: still typing). */
   held: number | null;
   hold: number;
+  /** Its spoken line (null: typed only), how long it has waited for it, and the seconds of voice still to come. */
+  speech: Utterance | null;
+  waited: number;
+  voiceLeft: number;
 }
 
 export class DevVoice implements RunSystem {
@@ -128,7 +149,7 @@ export class DevVoice implements RunSystem {
   private readonly queue: Saying[] = [];
   private current: Saying | null = null;
   private gap = 0;
-  private system: { plan: TypePlan; ms: number; done?: boolean } | null = null;
+  private system: { plan: TypePlan; ms: number; done?: boolean; speech: Utterance | null } | null = null;
   private prev: number | null = null;
   private moved = false;
   private boardRead = false;
@@ -162,7 +183,7 @@ export class DevVoice implements RunSystem {
   /** The opening's `Test #{n} started.`, typed over the black while its caption time lasts (Game's opening black). */
   opening(): void {
     const l = openLine(this.ctx(), 'open.black', { n: testLabel(this.host.test()) });
-    this.system = { plan: planLine(tr(l.text), l.fills), ms: 0 };
+    this.system = { plan: planLine(tr(l.text), l.fills), ms: 0, speech: this.host.speech?.prepare(l.text, l.fills) ?? null };
     this.logSaid(l);
   }
 
@@ -212,6 +233,7 @@ export class DevVoice implements RunSystem {
 
   dispose(): void {
     this.host.log.onBuild = this.chained;
+    this.host.speech?.stop();
     this.host.caption.dispose();
     this.host.slip.dispose();
   }
@@ -270,8 +292,10 @@ export class DevVoice implements RunSystem {
     // The line in the language on now (its markup is the translation's own), and each word it fills in too (a zone's name).
     const fills = Object.fromEntries(Object.entries(line.fills ?? {}).map(([k, v]) => [k, typeof v === 'string' ? scrub(tr(v)) : v]));
     const plan = planLine(scrub(tr(line.text)), fills);
-    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, columns(plan.final) * HOLD_PER_CHAR));
-    this.queue.push({ line, plan, ms: 0, held: null, hold });
+    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, columns(plan.last) * HOLD_PER_CHAR)); // the last page's reading time
+    // The voice says the English line, with each fill's own value (a deleted name: a silence, audio/devSpeech).
+    const speech = this.host.speech?.prepare(line.text, line.fills ?? {}) ?? null;
+    this.queue.push({ line, plan, ms: 0, held: null, hold, speech, waited: 0, voiceLeft: 0 });
   }
 
   private logSaid(l: DevLine): void {
@@ -294,6 +318,10 @@ export class DevVoice implements RunSystem {
     }
     const instant = this.host.instantText();
     const from = s.ms;
+    if (from === 0 && s.speech && s.speech.state !== 'loading') {
+      this.host.speech?.say(s.speech);
+      s.speech = null;
+    }
     s.ms += realDt * 1000;
     if (!instant) this.click(s.plan, from, s.ms);
     const t = instant ? { text: s.plan.final, done: true } : typedAt(s.plan, s.ms);
@@ -307,15 +335,23 @@ export class DevVoice implements RunSystem {
         this.gap = Math.max(0, this.gap - realDt);
         return;
       }
-      const next = this.queue.shift();
+      const next = this.queue[0];
       if (!next) return;
+      // Its clips still loading: wait a moment for them, then type it anyway.
+      if (next.speech?.state === 'loading' && next.waited < SPEECH_WAIT) {
+        next.waited += realDt;
+        return;
+      }
+      this.queue.shift();
       this.current = next;
+      if (next.speech) next.voiceLeft = this.host.speech?.say(next.speech) ?? 0;
       this.logSaid(next.line);
       realDt = 0; // its first key shows this frame
       next.ms = -1e-6;
     }
     const s = this.current;
     const instant = this.host.instantText();
+    s.voiceLeft -= realDt;
     if (s.held === null) {
       const from = s.ms;
       s.ms = from < 0 ? 0 : from + realDt * 1000;
@@ -327,7 +363,7 @@ export class DevVoice implements RunSystem {
       return;
     }
     s.held += realDt;
-    if (s.held >= s.hold) {
+    if (s.held >= s.hold && s.voiceLeft <= -SPEECH_AFTER) {
       this.current = null;
       this.gap = LINE_GAP;
       this.host.caption.hide();

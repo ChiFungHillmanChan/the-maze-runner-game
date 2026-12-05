@@ -19,7 +19,8 @@ import { S17, type S17Id } from './script/s17';
 
 export type RuleId =
   | 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7' | 'P8' | 'P9' | 'P10'
-  | 'P11' | 'P12' | 'P13' | 'P14' | 'P15' | 'P16' | 'P17' | 'P18' | 'P19' | 'P20';
+  | 'P11' | 'P12' | 'P13' | 'P14' | 'P15' | 'P16' | 'P17' | 'P18' | 'P19' | 'P20' | 'P21'
+  | 'P22' | 'P23' | 'P24' | 'P25' | 'P26';
 
 export interface PatchRule {
   id: RuleId;
@@ -58,6 +59,13 @@ export const PATCH_RULES: readonly PatchRule[] = Object.freeze([
   rule('P18', ['delete'], 'patch.deleted', 'Deleted a name with the delete tool: name removed everywhere'),
   rule('P19', ['sunset'], null, 'Sat on a wall top at sunset, no walking: nothing; day 3 on, a bench appears there and that spot is never patched again'),
   rule('P20', ['stack'], null, 'Stacked items toward a wall top (10+ on a cell): nothing; dusk line only'),
+  rule('P21', ['ignored'], 'patch.retrain', 'S19.2: the dev gave up on a TODO the bot ignored: the bot is "retrained" (a note; nothing in the world changes)'),
+  // S20, the set pieces (story/setPieces): each piece's fix, once a pass.
+  rule('P22', ['setpiece'], 'patch.piece.doors', 'S20: took the right door: the second door goes'),
+  rule('P23', ['setpiece'], 'patch.piece.button', 'S20: pressed the button 3+ times in a day: the button goes'),
+  rule('P24', ['setpiece'], 'patch.piece.corridor', 'S20: walked the corridor loop three times: one ring edge sealed'),
+  rule('P25', ['setpiece'], 'patch.piece.floatWall', 'S20: landed on the unfinished wall: it goes'),
+  rule('P26', ['setpiece'], 'patch.piece.desk', "S20: reached the dev's desk and used it: the desk moves"),
 ]);
 
 /** The tags a patch line may open with (S1). */
@@ -120,6 +128,14 @@ const onAny = (k: LogKind, id: S17Id, rule: RuleId, changed: (e: LogEntry[]) => 
   return es.length > 0 ? [patchLine(id, {}, { rule, changed: changed(es) })] : [];
 };
 
+/** S20: the presses in a day that get the button removed. */
+export const BUTTON_PRESSES = 3;
+/** A set piece's fix (S20): once a pass, when `fires` holds for the piece's `setpiece` entries in the window. */
+const onPiece = (piece: string, fires: (es: LogEntry[]) => boolean, id: S17Id, rule: RuleId): PatchHandler => (ctx) => {
+  const es = ofKind(ctx, 'setpiece').filter((e) => e.subject === piece);
+  return firedBefore(ctx, rule) === 0 && es.length > 0 && fires(es) ? [patchLine(id, {}, { rule, changed: [`piece:${piece}`] })] : [];
+};
+
 /** The steps of the climb ladder (§9.3): five fixes, one a day at most. */
 export const LADDER_STEPS = 5;
 /** Husks get 10% faster per P6, to +30%: three fixes at most. */
@@ -164,6 +180,12 @@ export const DEFAULT_HANDLERS: Readonly<Partial<Record<RuleId, PatchHandler>>> =
   P9: onAny('vault', 'patch.vault', 'P9', () => ['vault']),
   P10: onAny('breakdoor', 'patch.doors', 'P10', () => ['doors']),
   P11: onAny('truck', 'patch.truck', 'P11', () => ['truck']),
+  P21: onAny('ignored', 'patch.retrain', 'P21', () => ['retrain']),
+  P22: onPiece('doors', (es) => es.some((e) => e.place === 'right'), 'patch.piece.doors', 'P22'),
+  P23: onPiece('button', (es) => es.filter((e) => e.place === 'press').length >= BUTTON_PRESSES, 'patch.piece.button', 'P23'),
+  P24: onPiece('corridor', (es) => es.some((e) => e.place === 'lap3'), 'patch.piece.corridor', 'P24'),
+  P25: onPiece('floatWall', (es) => es.some((e) => e.place === 'landed'), 'patch.piece.floatWall', 'P25'),
+  P26: onPiece('desk', (es) => es.some((e) => e.place === 'desk'), 'patch.piece.desk', 'P26'),
   // Not Responding ends the pass the crash is logged in (Back to day 1), so the fix prints at the next pass's first
   // build: a crash in the span, or in the pass just before this one (beta 15a). The cap itself is climbKept's.
   P12: (ctx) => ((ofKind(ctx, 'crash').length > 0 || ctx.dev.log.some((e) => e.kind === 'crash' && e.p === ctx.dev.pass - 1)) && firedBefore(ctx, 'P12') === 0

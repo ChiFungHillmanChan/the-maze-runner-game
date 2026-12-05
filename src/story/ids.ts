@@ -84,6 +84,8 @@ export const STORY_PROPS = [
   'wheel',
   // Beta 15e: a name note on a wall top (Ivo's, Cass's, Oren's).
   'wallNote',
+  // S20: the set pieces' button, floating wall, desk, screen and chalk mark (story/setPieces).
+  'button', 'floatWall', 'desk', 'screen', 'mark',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 

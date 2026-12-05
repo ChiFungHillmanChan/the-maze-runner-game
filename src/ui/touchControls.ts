@@ -2,9 +2,9 @@ import { CONFIG } from '../config';
 import { FingerTracker, crouchLabel, touchFrame, zoneAt, type ControlsShown, type TouchFrame, type TouchInput, type TouchTaps } from '../game/touch';
 
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
-// Use, Crouch, Lantern, Journal and Pause buttons; Use also counts while held (a duty's hold step). While a scene plays
-// only the Skip button is up, held to skip, under the scene's own skip hint and ring. While the gun is up (the 'aim'
-// set) Fire stands where Crouch was, the stick, Crouch and Lantern go, and a drag anywhere off a button looks. While the
+// Use, Crouch, Jump, Lantern, Journal and Pause buttons; Use also counts while held (a duty's hold step). While a scene
+// plays only the Skip button is up, held to skip, under the scene's own skip hint and ring. While the gun is up (the
+// 'aim' set) Fire stands where Crouch was, the stick, Crouch, Jump and Lantern go, and a drag anywhere off a button looks. While the
 // mission board is read (the 'board' set) only Pause is up, over the board. The rules live in game/touch.ts; this is
 // their DOM.
 
@@ -28,12 +28,14 @@ export class TouchSource implements TouchInput {
   private readonly use: HTMLButtonElement;
   private readonly crouch: HTMLButtonElement;
   private readonly lantern: HTMLButtonElement;
+  /** Jump (game/jump), by the stick's sprint side: between Crouch and Lantern. */
+  private readonly jump: HTMLButtonElement;
   /** Fire: up only in the 'aim' set. */
   private readonly fire: HTMLButtonElement;
   private readonly fingers = new FingerTracker();
   /** Which controls are up (show). */
   private shown: ControlsShown = 'none';
-  private readonly taps: Record<Tap, boolean> = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
+  private readonly taps: Record<Tap, boolean> = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false, jump: false };
   /** The Use button's verb; null dims it, and a tap on it does nothing. */
   private useLabel: string | null = null;
   /** Whether the Crouch button says Stand (setCrouched). */
@@ -73,6 +75,7 @@ export class TouchSource implements TouchInput {
     this.use = button('touch-use dim', 'Use', 'interact');
     this.crouch = button('touch-crouch', crouchLabel(false), 'crouch');
     this.lantern = button('touch-lantern', 'Lantern', 'lantern');
+    this.jump = button('touch-jump', 'Jump', 'jump');
     button('touch-journal', 'Journal', 'journal');
     button('touch-pause', 'Pause', 'pause');
     this.fire = button('touch-fire', 'Fire', 'fire');
@@ -97,7 +100,7 @@ export class TouchSource implements TouchInput {
     // Crouched, the stick creeps (P2-R20); the Use finger still down holds Use, and the Skip finger holds the skip.
     const frame = touchFrame(this.fingers.take(), this.taps, this.crouched, this.fingers.useHeld, this.fingers.skipHeld);
     this.ring.classList.toggle('sprint', frame.sprint); // the ring lights while the stick sprints
-    this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = this.taps.fire = false;
+    this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = this.taps.fire = this.taps.jump = false;
     return frame;
   }
 
@@ -124,12 +127,12 @@ export class TouchSource implements TouchInput {
   }
 
   /**
-   * While seated in the truck: Crouch is put away and the rest stay. The stick drives, the look drag turns the view
-   * and Use says Get out. Crouch goes by an inline display of its own, not by `hidden`: `hidden` hides a touch button
-   * too (00-hidden.css), but show() sets it for the gun's set, and each switch must leave the other's alone.
+   * While seated in the truck: Crouch and Jump are put away and the rest stay. The stick drives, the look drag turns
+   * the view and Use says Get out. They go by an inline display of their own, not by `hidden`: `hidden` hides a touch
+   * button too (00-hidden.css), but show() sets it for the gun's set, and each switch must leave the other's alone.
    */
   setDriving(on: boolean): void {
-    this.crouch.style.display = on ? 'none' : '';
+    this.crouch.style.display = this.jump.style.display = on ? 'none' : '';
   }
 
   /**
@@ -147,7 +150,7 @@ export class TouchSource implements TouchInput {
     const aim = which === 'aim';
     this.root.classList.toggle('touch-aim', aim);
     this.fire.hidden = !aim;
-    this.crouch.hidden = this.lantern.hidden = aim;
+    this.crouch.hidden = this.lantern.hidden = this.jump.hidden = aim;
     this.release();
   }
 

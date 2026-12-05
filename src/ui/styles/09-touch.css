@@ -109,6 +109,14 @@
   height: var(--touch-mid);
 }
 
+/* Jump (game/jump), diagonally up and left of Use: over Lantern, beside Crouch, under the right thumb. */
+.touch-jump {
+  right: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-bottom));
+  width: var(--touch-mid);
+  height: var(--touch-mid);
+}
+
 /* Journal and Pause: top right, on the HUD's top line, one gap apart. The pages chip beside them, the mini map under
    them and the fps counter under that are placed from the same tokens (--hud-top, --hud-edge, --touch-small, --gap),
    so the corner never overlaps. --hud-edge is the HUD lane's (tokens-hud.css), hence the fallback. In compact they

@@ -8,6 +8,7 @@ import { RIGHT_ROOT, rootWalls } from '../rootWalls';
 import { S18W } from '../script/s18w';
 import { S9 } from '../script/s9';
 import { crossed, isShortcut } from '../shortcuts';
+import { isRingEdge } from '../setPieces';
 import { faceAhead, zoneName, type Face } from '../tops';
 import { MAX_DOORS, type WallId } from '../worldSave';
 import { worldSpots, type WallNote } from '../worldSpots';
@@ -88,7 +89,7 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
     memo.cell = cell;
     if (was < 0 || cell < 0 || cell === was) return;
     const e = crossed(was, cell);
-    if (e < 0 || !isShortcut(c.world, c.story.world.sealed, e)) return;
+    if (e < 0 || !isShortcut(c.world, c.story.world.sealed, e) || isRingEdge(c.world, e)) return; // S20: the corridor's ring is P24's
     const last = memo.crossedAt.get(e);
     if (last !== undefined && memo.clock - last < SHORTCUT_GAP) return;
     memo.crossedAt.set(e, memo.clock);

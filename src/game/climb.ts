@@ -15,7 +15,8 @@ import type { PlayerState } from './player';
 export type Perch = NonNullable<StoryRules['perch']>;
 
 /** The route's own uses, offered on the wall: a reach for the next mark, and the way down. */
-const ON_WALL: ReadonlySet<StoryUseKind> = new Set<StoryUseKind>(['wallReach', 'wallDown', 'topSit', 'topStand']);
+// S20: a set piece's pad up at the tops has its own Use (the floating wall's note, the desk), weighed by priority.
+const ON_WALL: ReadonlySet<StoryUseKind> = new Set<StoryUseKind>(['wallReach', 'wallDown', 'topSit', 'topStand', 'pieceNote', 'pieceDesk']);
 
 /**
  * A Use pressed on the wall with nothing offered (NG-1): what Game hands the story then. It is never shown, so it has
@@ -35,8 +36,9 @@ export function holdOnWall(p: PlayerState, perch: Perch): void {
  * Nothing else is in reach from a wall: not a word with Kit at its foot, and not the ground's own uses.
  */
 export function wallTarget(anchors: readonly UseAnchor[]): Interaction | null {
-  for (const a of anchors) if (a.target.kind === 'story' && ON_WALL.has(a.target.use)) return a.target;
-  return null;
+  let best: UseAnchor | null = null;
+  for (const a of anchors) if (a.target.kind === 'story' && ON_WALL.has(a.target.use) && (!best || a.priority > best.priority)) best = a;
+  return best?.target ?? null;
 }
 
 /** `anchors` without the route's start: nobody starts up the wall from the truck's seat, or with the gun up. */

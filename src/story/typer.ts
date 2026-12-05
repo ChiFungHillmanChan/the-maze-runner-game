@@ -22,6 +22,12 @@ export const P_MS = 600;
 export const P2_MS = 1200;
 /** One backspace of `{del:N}`. */
 export const DEL_MS = 40;
+/**
+ * `{next}`: a page of the caption ends. It stays up its reading time (PAGE_PER_CHAR ms a column, PAGE_MIN_MS at least),
+ * then the caption clears and the next page types (owner 2026-12-05: the storybook lines, each page two rows at most).
+ */
+export const PAGE_MIN_MS = 1200;
+export const PAGE_PER_CHAR = 40;
 
 /** The longest line a caption holds (§17.1: 56 characters, two lines at most). */
 export const CAPTION_COLS = 56;
@@ -41,13 +47,15 @@ export interface TypePlan {
   steps: readonly TypeStep[];
   /** When the last step comes (ms): the line is typed from then on. */
   length: number;
-  /** The line as it reads typed. */
+  /** The line as it reads typed: its pages in order, a space between. */
   final: string;
+  /** The last page as it reads typed: what stays up once the line is done. */
+  last: string;
 }
 
 export type Fills = Readonly<Record<string, string | number>>;
 
-const MARK = /\{(p2?|del:(\d+)|[a-z]+)\}/g;
+const MARK = /\{(p2?|next|del:(\d+)|[a-z]+)\}/g;
 
 /**
  * `text` (script markup) as the steps that type it, with `fills` filled in. The first character shows at 0 ms; each
@@ -57,6 +65,7 @@ const MARK = /\{(p2?|del:(\d+)|[a-z]+)\}/g;
 export function planLine(text: string, fills: Fills = {}): TypePlan {
   const steps: TypeStep[] = [];
   let shown = '', t = 0, last = 0;
+  const pages: string[] = [];
   const type = (s: string): void => {
     for (const c of s) {
       shown += c;
@@ -70,7 +79,15 @@ export function planLine(text: string, fills: Fills = {}): TypePlan {
     type(text.slice(at, m.index));
     at = m.index + m[0].length;
     const mark = m[1]!;
-    if (mark === 'p') t += P_MS;
+    if (mark === 'next') {
+      if (shown === '') continue;
+      pages.push(shown);
+      t = last + Math.max(PAGE_MIN_MS, columns(shown) * PAGE_PER_CHAR);
+      shown = '';
+      steps.push({ at: t, text: '', key: 'space' });
+      last = t;
+      t += CHAR_MS;
+    } else if (mark === 'p') t += P_MS;
     else if (mark === 'p2') t += P2_MS;
     else if (m[2] !== undefined) {
       const chars = [...shown];
@@ -84,7 +101,8 @@ export function planLine(text: string, fills: Fills = {}): TypePlan {
     } else type(Object.hasOwn(fills, mark) ? String(fills[mark]) : m[0]);
   }
   type(text.slice(at));
-  return { steps, length: last, final: shown };
+  if (shown !== '' || pages.length === 0) pages.push(shown);
+  return { steps, length: last, final: pages.join(' '), last: pages.at(-1)! };
 }
 
 /** The text on show `ms` into the plan, and whether the line is fully typed. */
@@ -110,6 +128,11 @@ export function keysBetween(plan: TypePlan, from: number, to: number): KeyKind[]
 /** `text` as it reads once typed: pauses gone, deletions made, fills in. What instant text and the Log tab show. */
 export function finalText(text: string, fills: Fills = {}): string {
   return planLine(text, fills).final;
+}
+
+/** `text`'s caption pages (`{next}` ends one), each as it reads typed with `fills` in: what must fit CAPTION_ROWS. */
+export function captionPages(text: string, fills: Fills = {}): string[] {
+  return text.split('{next}').map((page) => planLine(page, fills).final).filter((page) => page !== '');
 }
 
 /** Punctuation that never starts a line, and that never ends one (Chinese line-breaking rules). */
@@ -147,7 +170,7 @@ export function wrapCaption(text: string, cols = CAPTION_COLS): string[] {
 /** The fill marks a line holds, each once, in the order they first come: what the Log keeps of a line (story/devLines). */
 export function fillMarks(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(MARK)) if (m[2] === undefined && m[1] !== 'p' && m[1] !== 'p2' && !out.includes(m[1]!)) out.push(m[1]!);
+  for (const m of text.matchAll(MARK)) if (m[2] === undefined && m[1] !== 'p' && m[1] !== 'p2' && m[1] !== 'next' && !out.includes(m[1]!)) out.push(m[1]!);
   return out;
 }
 
