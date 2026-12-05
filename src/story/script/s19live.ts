@@ -462,7 +462,7 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
         "Task: the north gate. Open, close. Five times. It's for science. Mostly for me.",
       ],
     },
-    rephrase: { b: ['North gate. The lever. Up, down. Five times. Like a lift button nobody trusts.'] },
+    rephrase: { b: ['North gate. The wheel. Open, shut. Five times. Like a lift button nobody trusts.'] },
     lower: { b: ["OK. Once. Open it once. I'll take once. Once is a start."] },
     request: "Could you check the north gate? It sticks. I've been meaning to fix it since May.",
   },
