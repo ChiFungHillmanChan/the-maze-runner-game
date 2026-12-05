@@ -109,3 +109,22 @@ same place), reachable from the Yard without a lock, never in the sealed zone or
 
 Exact cells and how pockets are cut; prop geometry; whether the desk monitor is a live view or a still; the corridor's
 lap length (aim ~40 m a lap); timings for each line; the patch note wording beyond the examples above.
+
+## Calls after the builder check (mine)
+
+1. **D and F are level with the tops, not above them.** A jump lands at most 0.3 m above its take-off, and a general
+   reach-up would let white tops jump onto finished ones past the climb fixes. So the "floating" wall and the desk are
+   pads at the height of the zone's finished tops (raised or not, as the ladder stands), standing on nothing: only the
+   gap is the challenge (D 5–8 m from the nearest top, F 8.5–12 m). Late in a pass, when finished walls can't be
+   climbed, they may be out of reach; they are optional, so that stands.
+2. **Rollback keeps the fixes.** A rollback stays in the same pass and keeps the dev log, so a piece's fix lasts as every
+   patch rule's does; choices made on a rolled-back day still count at that night's build. Pieces come back whole only on
+   Back to day 1 (a new pass), with the lastTime line.
+3. **The Corridor is a real loop the maze already has.** It is a shortcut's ring in zone C (a shortcut plus its way round,
+   8–14 cells): no live wall edits at all. The dev narrates the laps (passing the ring's start cell the same way round);
+   leaving ends it. At the build P24 seals one edge of the ring (the ring itself is the way round, so nothing is cut
+   off): the next day it is a dead end, "Fixed."
+4. **The only live wall edit is the Two Doors' seal**, and it only shuts a doorway the piece itself opened, so it can
+   never cut anything off. The Desk's "back you go" is a `place` cue.
+5. **Each piece runs once a day.** A later day in the same pass uses the piece's `again` lines. The Prompt Mark has no rule
+   and prints no note (P22–P26 are the five others).
