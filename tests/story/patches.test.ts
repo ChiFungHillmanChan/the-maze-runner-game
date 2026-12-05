@@ -44,7 +44,7 @@ describe('S17 as data', () => {
     expect(S17['patch.button.again']).toBe(rows.get('patch.button')![1]);
     expect(S17['patch.restored.reserve']).toBe(rows.get('patch.restored')![1]);
     // S19's patch.retrain (P21, the live narrator's give-up) is not the beta script's.
-    expect(Object.keys(S17).filter((k) => k !== 'patch.retrain').sort()).toEqual([...rows.keys(), 'patch.button.again', 'patch.restored.reserve'].sort());
+    expect(Object.keys(S17).filter((k) => k !== 'patch.retrain' && !k.startsWith('patch.piece.')).sort()).toEqual([...rows.keys(), 'patch.button.again', 'patch.restored.reserve'].sort());
   });
 
   test('every tagged line pads its tag to nine columns, the text starting in the tenth', () => {
@@ -65,7 +65,7 @@ describe('the rules\' table', () => {
     const section = SPEC.slice(SPEC.indexOf('### §4.2'), SPEC.indexOf('## §5'));
     const spec = [...section.matchAll(/^\| (P\d+) \|.*\| ([^|]+) \|$/gm)].map((m) => [m[1], /`([^`]+)`/.exec(m[2])?.[1] ?? null]);
     expect(spec).toHaveLength(20);
-    expect(PATCH_RULES.filter((r) => r.id !== 'P21').map((r) => [r.id, r.note === 'patch.climb.1' ? 'patch.climb.N' : r.note])).toEqual(spec); // P21: S19's
+    expect(PATCH_RULES.filter((r) => !['P21', 'P22', 'P23', 'P24', 'P25', 'P26'].includes(r.id)).map((r) => [r.id, r.note === 'patch.climb.1' ? 'patch.climb.N' : r.note])).toEqual(spec); // P21: S19's
     for (const r of PATCH_RULES) if (r.note) expect(S17[r.note]).toBeDefined();
   });
 

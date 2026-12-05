@@ -300,6 +300,12 @@ export const FIX_LINES: Readonly<Record<string, LiveLine>> = {
   P19: { b: 'Not fixing the sunset spot.{p} Leaving it.' },
   P20: { b: "Not fixing the pile. Watching it." },
   P21: { b: 'Retraining: the bot ignores prompts.', s: 'Retraining. Or maybe I just write worse prompts.' },
+  // S20, the set pieces.
+  P22: { b: 'Removing the second door. Choice was a mistake.', k: 'Taking a door away. I know. I know.' },
+  P23: { b: 'Deleting the button. It was asking for it.' },
+  P24: { b: 'Closing the corridor loop. It was never a loop.' },
+  P25: { b: 'Deleting the unfinished wall. Nobody saw it.' },
+  P26: { b: 'Moving my desk. Somewhere it can\'t jump to.', k: 'Moving my desk. I liked the company, a bit.' },
 };
 
 /** S19.5: the dev questioning itself. */

@@ -35,7 +35,7 @@ const LABEL = /^[\x20-\x7e]{1,40}$/;
 const NOTE_ID = /^[a-z0-9_.:-]{1,60}$/;
 /** A tonight id: a NOTE_ID that may hold capitals too, as an outer wall's top id does (`wall:b123N`, story/tops). */
 const TONIGHT_ID = /^[a-zA-Z0-9_.:-]{1,60}$/;
-const RULE_ID = /^P(?:[1-9]|1\d|2[01])$/;
+const RULE_ID = /^P(?:[1-9]|1\d|2[0-6])$/;
 
 /** Which table a kind serves: the patch table (§4.2), Humanity (§6), the dev's lines (S3, S4.0), the meta reactions (S16), the dev's own. */
 export type LogGroup = 'patch' | 'humanity' | 'lines' | 'meta' | 'dev';
@@ -63,6 +63,7 @@ const kind = (group: LogGroup, about: string, merge: boolean | 'daily' = false):
 export const LOG_KINDS = Object.freeze({
   // §4.2, the patch table
   ignored: kind('patch', 'P21 (S19.2): the dev gave up on a TODO the bot ignored. subject: the TODO id.'),
+  setpiece: kind('patch', 'P22–P26 (S20): an act at a set piece. subject: the piece; place: the act (right, press, lap3, landed, desk, …).'),
   climb: kind('patch', 'P1: climbed a finished wall and walked on its top or crossed it. subject: the stretch; place: its zone.'),
   texture: kind('patch', 'P2: climbed a white-model stretch. subject: the stretch; place: its zone.'),
   shortcut: kind('patch', 'P3: took a shortcut (three of the same in a day seal it). subject: the shortcut; place: its zone.'),

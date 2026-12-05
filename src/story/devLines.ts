@@ -1,4 +1,5 @@
 import { tr } from '../core/i18n';
+import { pieceTemplate } from './pieceIds';
 import type { Phase, TimePoint } from '../core/clock';
 import { clockLabel } from '../core/hours';
 import { rngFor } from '../core/rng';
@@ -260,7 +261,7 @@ export function lineTemplate(id: string, stage: HumanityStage): string | null {
   if (end && Object.hasOwn(S5, end[1]!)) return S5[end[1] as BookId].lines[Number(end[2])]?.text ?? null;
   const pool = /^([a-z.]+)\.(\d+)$/.exec(id);
   if (pool && Object.hasOwn(POOLS, pool[1]!)) return poolOf(pool[1]!, stage)[Number(pool[2])] ?? null;
-  return lastNightTemplate(id) ?? liveTemplate(id, stage); // S19: the live lines
+  return lastNightTemplate(id) ?? liveTemplate(id, stage) ?? pieceTemplate(id, stage); // S19: the live lines; S20: the set pieces
 }
 
 /** Beta stage 12's lines: an ending scene's (S5), S7.3 after the pick, S7.4's talk, S7.5 and S5.1 (game/lastNights). */

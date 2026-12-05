@@ -39,6 +39,12 @@ export const S17 = Object.freeze({
   'patch.first_old': 'REMOVED  9 characters.',
   'patch.empty': 'No changes.',
   'patch.retrain': 'FIXED    Bot ignores task prompts. Retrained.',
+  // S20: the set pieces (P22–P26).
+  'patch.piece.doors': 'REMOVED  Second door.',
+  'patch.piece.button': 'REMOVED  Button.',
+  'patch.piece.corridor': 'FIXED    Corridor looped.',
+  'patch.piece.floatWall': 'REMOVED  Unfinished wall.',
+  'patch.piece.desk': 'FIXED    Bot reached dev area. Desk moved.',
 } as const);
 
 export type S17Id = keyof typeof S17;
