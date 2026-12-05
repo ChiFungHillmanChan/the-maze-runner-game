@@ -1299,6 +1299,14 @@ function steps(S, G) {
       await S.eval('game.player.yaw = Math.PI / 2');
       await G.walk(1500);
       G.check(await S.eval(`game.betaLog.dev.log.some((e) => e.kind === 'climb')`), "a walk on the top is in the dev's log (climb)");
+      // The live narrator (S19, test branch): the dev says something about the climb as it happens.
+      const live = await S.wait(`game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^live\\./.test(e.subject ?? '')).map((e) => e.subject).join(', ') || null`, 45, 'a live line on the climb');
+      G.check(/live\.(climbStart|climbTop|offscript)\./.test(live), `the dev reacts to the climb live: ${live}`);
+      // Space on the top jumps (in place, standing): up and down again on the same top, logged as a jump.
+      await S.key('Space');
+      const flew = await S.wait('game.airborne || null', 3, 'the jump');
+      await S.wait('!game.airborne || null', 3, 'the landing');
+      G.check(flew === true && await S.eval(`game.storySystem.rules().top !== undefined && game.betaLog.dev.log.some((e) => e.kind === 'jump')`), 'Space jumps on the top and lands on it again (jump logged)');
       // Down over the yard's side, a mark at a time, as the beat lays the column from where it puts you.
       const rim = await S.eval(`game.storySystem.rules().top.y`);
       await S.eval(`Object.assign(game.player, { yaw: Math.PI, pitch: -0.9 })`);
