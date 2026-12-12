@@ -80,8 +80,9 @@ test('the deadline: night 7 is held, and at the hold Release is reached, once', 
   const b = deadlineBeat(), story = newStory();
   expect(b.rules!(ctx(6, story, undefined, 'night', 100))).toEqual({});
   expect(b.rules!(ctx(7, story, undefined, 'dusk', 10))).toEqual({});
-  expect(b.rules!(ctx(7, story, undefined, 'night', 0))).toEqual({ holdNight: true });
+  expect(b.rules!(ctx(7, story, undefined, 'night', 0))).toEqual({ holdNight: true, sleep: false });
   expect(deadlineNight(ctx(8, story, undefined, 'night', 0))).toBe(true);
+  expect(b.rules!(ctx(15, story, undefined, 'night', 32))).toEqual({ holdNight: true });
   const out: StoryCue[] = [];
   b.step(ctx(7, story, undefined, 'night', CONFIG.FINAL.holdAt - 1), [], out);
   b.step(ctx(6, story, undefined, 'night', CONFIG.FINAL.holdAt), [], out);

@@ -131,7 +131,7 @@ export class DutyBoardPanel {
     this.root.className = view.question ? 'mission-board duty-board asking' : 'mission-board duty-board';
     if (view.question) {
       this.tabsEl.hidden = true;
-      this.body.replaceChildren(this.question(doc, view.question));
+      this.body.replaceChildren(this.question(doc, view.question, view.roster.waiting));
       return;
     }
     this.tabsEl.hidden = false;
@@ -157,6 +157,8 @@ export class DutyBoardPanel {
       el.append(div(doc, 'duty-todo-head', card.head), ...card.lines.map((l) => {
         const line = div(doc, `duty-todo-line${l.done ? ' done' : ''}${l.ticked ? ' ticked' : ''}`);
         line.append(div(doc, 'duty-tick', l.ticked ? TICK : ''), div(doc, 'duty-todo-text', scrub(tr(l.text))));
+        const progress = l.done && !l.ticked ? tr('Done') : l.expired ? tr('Too late.') : l.progress;
+        if (progress) line.append(div(doc, 'duty-progress', progress));
         return line;
       }));
       parts.push(el);
@@ -164,6 +166,7 @@ export class DutyBoardPanel {
     for (const [line, cls] of [[view.today, 'today'], [view.tonight, 'tonight']] as const) {
       if (line === null) continue;
       const row = div(doc, `mission-board-line duty-board-line mission-board-${cls}`);
+      if (cls === 'today') row.append(div(doc, 'duty-optional', tr('Free time')));
       row.append(div(doc, 'mission-board-text', line));
       parts.push(row);
     }
@@ -260,9 +263,17 @@ export class DutyBoardPanel {
     return [list, ...pinned];
   }
 
-  private question(doc: Document, q: NightSixView): HTMLElement {
+  private question(doc: Document, q: NightSixView, waiting: string | null): HTMLElement {
     const card = div(doc, 'duty-question');
     card.append(div(doc, 'duty-q-intro', plainLine(q.intro)), div(doc, 'duty-q-ask', q.ask));
+    if (waiting !== null) {
+      const full = div(doc, 'duty-roster-full');
+      full.append(
+        div(doc, 'duty-roster-full-text', scrub(waiting)),
+        button(doc, 'duty-button duty-wait', tr('Add to reserves'), () => this.onWait()),
+      );
+      card.append(full);
+    }
     for (const c of q.choices) {
       const row = div(doc, `duty-q-row${c.greyed !== null ? ' greyed' : ''}`);
       const b = button(doc, `duty-button duty-q-choice${this.choice === c.id ? ' on' : ''}`, c.text, () => {

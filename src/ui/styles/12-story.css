@@ -80,6 +80,10 @@
 }
 
 .hud-guide-step-count {
+  align-self: center;
+  padding-inline: 5px;
+  background: rgb(0 0 0 / 22%);
+  border-radius: 3px;
   flex: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -277,6 +281,34 @@
   opacity: 0.75;
 }
 
+.journal-checklist {
+  padding-left: 10px;
+  border-left: 3px solid var(--c-dev-pen);
+}
+
+.journal-test {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-block: 5px;
+}
+
+.journal-test + .journal-test {
+  border-top: 1px dotted var(--c-cork-edge);
+}
+
+.journal-test strong {
+  flex-shrink: 0;
+  color: var(--c-dev-pen);
+  font-variant-numeric: tabular-nums;
+}
+
+.journal-test.complete span {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
 .journal-mission.done {
   font-size: calc(14px * var(--fit, 1));
   opacity: 0.55;
@@ -421,6 +453,24 @@
      both up beside a story objective, the stack still fits over the prompt at 640x360. */
   .hud-guide-step.done,
   .hud-guide-step.todo {
+    display: none;
+  }
+
+  /* Both counters matter before the bell. Give them the title and optional duty's space on short screens. */
+  .hud-objective.checklist :is(.hud-objective-label, .hud-objective-text),
+  .hud-objective.checklist:not([hidden]) ~ .hud-duty {
+    display: none;
+  }
+
+  .hud-objective.checklist:not(.minimized) .hud-guide-step.todo {
+    display: flex;
+  }
+
+  .hud-objective.checklist .hud-guide-step {
+    gap: 4px;
+  }
+
+  .hud-objective.checklist .hud-guide-step::before {
     display: none;
   }
 

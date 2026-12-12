@@ -131,6 +131,23 @@ describe('LivePicker', () => {
 
 describe('promptStep', () => {
   const todos: TodoId[] = ['todo.1.a', 'todo.1.b'];
+  test('the build cannot call the centre test ignored while the eight-second hold is still in progress', () => {
+    const dev = newDev();
+    said(dev, 'prompt.ask.2b.0', 2);
+    const at = (t: number) => promptStep({ day: 2, phase: 'night', t }, dev, 'b', ['todo.2.b'], 0);
+    expect(at(0).ignored).toEqual([]);
+    expect(at(7.99).ignored).toEqual([]);
+    expect(at(8.1).ignored).toEqual(['todo.2.b']);
+  });
+
+  test('a chase on night three can still return until the gates reopen', () => {
+    const dev = newDev();
+    said(dev, 'prompt.ask.3a.0', 3);
+    const at = (hhmm: string) => promptStep(tpAt(3, hhmm), dev, 'b', ['todo.3.a'], 0).ignored;
+    expect(at('04:59')).toEqual([]);
+    expect(at('05:00')).toEqual(['todo.3.a']);
+  });
+
   test('prompted when doable, not before', () => {
     const dev = newDev();
     const at = (hhmm: string) => promptStep(tpAt(1, hhmm), dev, 'b', todos, 0).wants;

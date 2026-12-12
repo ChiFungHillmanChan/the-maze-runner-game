@@ -851,15 +851,6 @@ export class Game {
       this.systems.push(this.endFx);
       this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day), ...this.cast.duskExtra(day) }); // beta 05 → 03: the bench's dusk line; 04 → 03: tonight's cut and the warning
       this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
-      // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
-      this.systems.push(new LiveNarrator({
-        seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player,
-        busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
-          || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
-        todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
-        nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
-        pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
-      }));
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
       // which takes the pointer back. Step away is Escape too, a press the browser
@@ -884,6 +875,7 @@ export class Game {
       });
       this.systems.push(this.grey);
       this.ui.beta = { // beta 15b: the HUD's beta part (the Today card's TODO, the grey zone, page 7)
+        checklist: (tp) => this.cast.todos.checklist(tp),
         todo: (day) => betaTodo(this.betaLog.dev, day, this.story.idles), inGrey: () => this.grey.inside, pageSeven: () => this.story.lift.door && this.story.name !== null,
       };
       // Beta stage 13: your room (its shelves' keepsakes, their close-up, the logs put down), before the story.
@@ -982,6 +974,7 @@ export class Game {
       // Beta stage 04: the roster, after the story, whose absent hook it wraps.
       this.cast = new CastSystem({
         people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
+        testCount: () => this.ui.storyView.hud?.testCount,
         log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
         faceless: (ids) => this.peopleSystem.setFaceless(ids),
         nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
@@ -1007,6 +1000,16 @@ export class Game {
         pin: (slips) => void (this.cast.pinned = slips),
       });
       this.systems.push(this.loadWindow);
+      // Resolve the cast’s TODOs before the narrator judges missed deadlines on this same frame.
+      // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
+      this.systems.push(new LiveNarrator({
+        seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player,
+        busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
+          || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
+        todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
+        nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
+        pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
+      }));
       // Beta stage 12: the last nights and the Stay and Dev endings. It steps before the duties and the story, whose
       // board and `story` uses it may take first (night 7's talk, the walks out, the editor's desk).
       const relock = (): void => {

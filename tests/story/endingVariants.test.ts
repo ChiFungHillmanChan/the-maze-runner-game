@@ -23,10 +23,16 @@ const log = (d: DevSave, day: number, kind: LogKind, subject?: string, n = 1): v
   appendEntry(d, { day, tp: 100, kind, subject, n, p: d.pass });
 };
 
-test('the facts of a run: TODOs days 1 to 6, the board cut on day 6, the book, Humanity reached', () => {
+test('the facts of a run: all lines of all seven days, the board cut on day 6, the book, Humanity reached', () => {
   const d = newDev(), r = newRoster();
   for (let day = 1; day < TODO_DAYS; day++) log(d, day, 'todo', `todo.${day}.a`);
   r.cuts.push({ id: 'pell', day: 6, how: 'board' });
+  expect(variantFacts(d, r, {}, false).todosAll).toBe(false);
+  log(d, 7, 'todo', 'todo.7.a');
+  expect(variantFacts(d, r, {}, false).todosAll).toBe(false);
+  log(d, 1, 'todo', 'todo.1.b');
+  expect(variantFacts(d, r, {}, false).todosAll).toBe(false);
+  log(d, 2, 'todo', 'todo.2.b');
   expect(variantFacts(d, r, {}, false)).toEqual(F);
   expect(variantFacts(d, r, { first: { count: 1, firstTest: 1, lastTest: 1 } } as never, true)).toMatchObject({ firstSeen: true, letGo: true });
   expect(variantFacts(d, { cuts: [{ id: 'pell', day: 5, how: 'rule' }] }, null, false).cutObeyed).toBe(false);

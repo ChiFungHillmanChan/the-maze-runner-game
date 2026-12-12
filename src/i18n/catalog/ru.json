@@ -4708,5 +4708,16 @@
  "At dusk the gates close, and the Husks come out to hunt.": "В сумерках ворота закрываются, и Оболочки выходят на охоту.",
  "Paused": "Пауза",
  "Scenes from the game": "Сцены из игры",
- "Hold to skip": "Удерживай, чтобы пропустить"
+ "Hold to skip": "Удерживай, чтобы пропустить",
+ "Your room": "Твоя комната",
+ "Base centre": "Центр базы",
+ "Be in your room when the bell rings at 18:00.": "Будь в своей комнате, когда в 18:00 прозвенит колокол.",
+ "Stand still in the base centre from 21:00 for 8 seconds.": "В 21:00 замри на 8 секунд в центре базы.",
+ "Plan a way back over the wall. The gates stay shut until dawn.": "Ворота закрыты до рассвета. Продумай, как вернуться через стену.",
+ "Get back inside before dawn. Look for a climb or a gap.": "Вернись до рассвета. Ищи пролом или место, где можно перелезть.",
+ "Add to reserves": "Добавить в резерв",
+ "Take page 7 to the // TODO door in the sealed zone.": "Отнеси страницу 7 к двери с надписью // TODO в закрытой зоне.",
+ "Use the underground terminal to write your name and print page 7.": "Введи своё имя на подземном терминале и распечатай страницу 7.",
+ "Collect all six script pages. Look in the vault and the sealed zone.": "Собери все шесть страниц сценария. Поищи в хранилище и закрытой зоне.",
+ "Script pages": "Страницы сценария"
 }

@@ -291,6 +291,8 @@ export interface StoryTarget {
 
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */
 export interface StoryHud {
+  /** The wheel and mementos own their counts. Other tests are watched by the cast. */
+  testCount?: { id: 'todo.2.a' | 'todo.4.a'; current: number; total: number };
   objective: string | null;
   meter: { label: string; value: number } | null;
   items: string | null;

@@ -4708,5 +4708,16 @@
  "At dusk the gates close, and the Husks come out to hunt.": "เมื่อพลบค่ำ ประตูจะปิด และร่างกลวงจะออกมาล่า",
  "Paused": "หยุดชั่วคราว",
  "Scenes from the game": "ฉากจากเกม",
- "Hold to skip": "กดค้างเพื่อข้าม"
+ "Hold to skip": "กดค้างเพื่อข้าม",
+ "Your room": "ห้องของคุณ",
+ "Base centre": "กลางค่าย",
+ "Be in your room when the bell rings at 18:00.": "อยู่ในห้องของคุณตอนระฆังดังเวลา 18:00",
+ "Stand still in the base centre from 21:00 for 8 seconds.": "ยืนนิ่งกลางค่าย 8 วินาที เริ่มเวลา 21:00",
+ "Plan a way back over the wall. The gates stay shut until dawn.": "หาทางปีนกำแพงกลับไว้ก่อน ประตูจะปิดจนถึงรุ่งสาง",
+ "Get back inside before dawn. Look for a climb or a gap.": "กลับเข้าค่ายก่อนรุ่งสาง มองหาช่องว่างหรือกำแพงที่ปีนได้",
+ "Add to reserves": "เพิ่มในรายชื่อสำรอง",
+ "Take page 7 to the // TODO door in the sealed zone.": "นำหน้าที่ 7 ไปที่ประตูที่เขียนว่า // TODO ในเขตปิดผนึก",
+ "Use the underground terminal to write your name and print page 7.": "พิมพ์ชื่อของคุณที่เทอร์มินัลใต้ดินแล้วพิมพ์หน้าที่ 7 ออกมา",
+ "Collect all six script pages. Look in the vault and the sealed zone.": "รวบรวมบทให้ครบทั้งหกหน้า ลองหาในห้องนิรภัยและเขตปิดผนึก",
+ "Script pages": "หน้าบท"
 }

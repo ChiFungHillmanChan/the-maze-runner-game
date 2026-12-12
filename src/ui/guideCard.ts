@@ -92,6 +92,8 @@ export class GuideCard {
     const minimized = compact && guide?.label === 'Today' && guide.source !== 'task';
     if (minimized !== shown.minimized) this.root.classList.toggle('minimized', (shown.minimized = minimized));
     if (guide !== this.guide) {
+      const split = (g: Guide | null): boolean => g?.source === 'todo' && g.steps.some((s) => s.state === 'todo' && s.count !== undefined);
+      if (split(guide) !== split(this.guide)) this.root.classList.toggle('checklist', split(guide));
       this.guide = guide;
       this.draw(guide);
     }

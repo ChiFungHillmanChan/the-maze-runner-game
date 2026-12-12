@@ -52,6 +52,9 @@ export function northGateBeat(): Beat {
         out.push({ kind: 'log', log: 'todo', subject: 'todo.2.a' });
       }
     },
+    hud(c) {
+      return c.tp.day === 2 ? { testCount: { id: 'todo.2.a', current: gate.pairs, total: GATE_PAIRS } } : {};
+    },
     props(c): readonly PropView[] {
       const s = wheelSpot(c.world);
       return [{ id: 'wheel', state: '*', x: s.x, z: s.z, yaw: s.yaw }];

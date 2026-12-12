@@ -4708,5 +4708,16 @@
  "Paused": "已暂停",
  "Scenes from the game": "游戏场景",
  "Jump": "跳",
- "Hold to skip": "按住跳过"
+ "Hold to skip": "按住跳过",
+ "Your room": "你的房间",
+ "Base centre": "营地中央",
+ "Be in your room when the bell rings at 18:00.": "18:00 钟响时要留在房里。",
+ "Stand still in the base centre from 21:00 for 8 seconds.": "21:00 前站在营地中央，钟响后再站定 8 秒。",
+ "Plan a way back over the wall. The gates stay shut until dawn.": "闸门到天亮才开。先找好翻墙回营的路。",
+ "Get back inside before dawn. Look for a climb or a gap.": "天亮前赶回营地。找能爬的墙或缺口。",
+ "Add to reserves": "加入后备名单",
+ "Take page 7 to the // TODO door in the sealed zone.": "带第 7 页到封闭区，从标着 // TODO 的门离开。",
+ "Use the underground terminal to write your name and print page 7.": "到地下终端机写下你的名字，印出第 7 页。",
+ "Collect all six script pages. Look in the vault and the sealed zone.": "集齐六页剧本。去密室和封闭区找找。",
+ "Script pages": "剧本书页"
 }

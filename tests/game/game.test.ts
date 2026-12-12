@@ -6534,12 +6534,26 @@ describe('beta 15d: the patches that change the world', () => {
       r.tick();
       for (let k = 0; k < 30; k++) r.tick(100);
       expect(wallsAt(g.world, g.clock.timePoint(), g.run)[n], `turn ${i + 1}`).toBe(i % 2 === 0 ? 1 : 0);
+      if (i === 1) expect(g.cast.todos.checklist(g.clock.timePoint())?.lines[0].progress).toBe('1 / 5');
     }
     expect(doneOn(g.betaLog.dev, 'todo.2.a', 2)).toBe(true);
     expect(g.betaLog.dev.log.filter((e) => e.kind === 'todo' && e.subject === 'todo.2.a')).toHaveLength(1);
   });
 
-  test('TODO 4 by hand, and the clean Release proved: days 1 to 6 each with a TODO done through the run, Humanity never past 4, the day-6 cut', () => {
+  test('the narrator sees a return home on the very frame the bell rings', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.input.next = { lookDX: 1 };
+    r.tick();
+    g.clock.jumpTo({ day: 1, phase: 'day', t: PHASE_START.dusk - 1 });
+    Object.assign(g.player, { x: ROOM_WAKE.x, z: ROOM_WAKE.z });
+    g.betaLog.logEvent('said', 'prompt.ask.1b.0');
+    for (let i = 0; i < 25; i++) r.tick(100);
+    const marks = g.betaLog.dev.log.filter((e) => e.subject === 'todo.1.b');
+    expect(marks.map((m) => m.kind)).toEqual(['todo']);
+  });
+
+  test('TODO 4 by hand: one line each day through day 6 avoids a zero day but does not earn the clean Release', () => {
     fakes.story.make = () => makeLoopBeats(); // the wheel and the mementos; the rest of the story has no TODO
     const r = rig(), g = r.game, dev = g.betaLog.dev;
     r.tick(0);
@@ -6589,6 +6603,7 @@ describe('beta 15d: the patches that change the world', () => {
       press();
       expect(r.ui.use, `put ${i}`).toMatchObject({ kind: 'story', use: 'mementoPut' });
       press();
+      if (i === 3) expect(g.cast.todos.checklist(g.clock.timePoint())?.lines[0].progress).toBe('4 / 5');
     }
     // Day 5: the outer vault's door and back.
     g.clock.jumpTo({ day: 5, phase: 'day', t: 50 });
@@ -6611,7 +6626,7 @@ describe('beta 15d: the patches that change the world', () => {
     expect(zeroTodoDays(dev, 7)).toEqual([]);
     const facts = variantFacts(dev, rosterOf(g.people), null, false);
     expect(humanityOf(dev).reached.o).toBe(0);
-    expect(releaseClean(facts)).toBe(true);
+    expect(releaseClean(facts)).toBe(false);
   });
 
   test('§6 lead: a chasing Husk on a person, kept chasing you till it is far from them, is a lead and +2 Humanity', () => {
@@ -6761,6 +6776,19 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     if (choice) setFlag(save.people, n6Flag(choice), NIGHT_SIX);
     return save;
   };
+
+  test('the last night cannot be slept through into a day-eight save', () => {
+    fakes.story.make = fakes.story.real;
+    const c = endRig({ save: lastNight() });
+    c.g.clock.jumpTo(night(NIGHT_SEVEN, 20));
+    until(c, 3);
+    const shelter = BASE_PROPS.find((p) => p.kind === 'shelter')!;
+    expect(useAt(c, BEDROLL_ANCHOR, toWorld(shelter, 0, 0))).not.toMatchObject({ kind: 'bedroll' });
+    c.g.clock.jumpTo(night(NIGHT_SEVEN, CONFIG.FINAL.holdAt - 0.1));
+    until(c, 4);
+    expect(c.r.endings.map((e) => e.id)).toEqual(['ship']);
+    expect(c.g.clock.day).toBe(NIGHT_SEVEN);
+  });
 
   test("Release: night 7's 21:00 has the _cut/ bar across the sky and EMPTIED on the notes; Walk out at the // TODO cell", () => {
     const c = endRig({ save: lastNight() }), g = c.g;

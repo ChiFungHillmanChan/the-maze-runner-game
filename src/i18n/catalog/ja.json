@@ -4708,5 +4708,16 @@
  "At dusk the gates close, and the Husks come out to hunt.": "夕暮れに門が閉まり、ハスクが狩りに出てくる。",
  "Paused": "一時停止中",
  "Scenes from the game": "ゲームの場面",
- "Hold to skip": "長押しでスキップ"
+ "Hold to skip": "長押しでスキップ",
+ "Your room": "自分の部屋",
+ "Base centre": "拠点の中央",
+ "Be in your room when the bell rings at 18:00.": "18:00 の鐘が鳴るときに自分の部屋にいること。",
+ "Stand still in the base centre from 21:00 for 8 seconds.": "21:00 から 8 秒間、拠点の中央で動かずに立つ。",
+ "Plan a way back over the wall. The gates stay shut until dawn.": "夜明けまで門は開かない。壁を越えて戻る道を探しておこう。",
+ "Get back inside before dawn. Look for a climb or a gap.": "夜明けまでに戻ろう。登れる壁か隙間を探そう。",
+ "Add to reserves": "控えに加える",
+ "Take page 7 to the // TODO door in the sealed zone.": "7 ページ目を持って封鎖区域の「// TODO」と書かれた扉へ。",
+ "Use the underground terminal to write your name and print page 7.": "地下の端末に自分の名前を入力し、7 ページ目を印刷しよう。",
+ "Collect all six script pages. Look in the vault and the sealed zone.": "台本を全 6 ページ集めよう。金庫室と封鎖区域を探そう。",
+ "Script pages": "台本のページ"
 }

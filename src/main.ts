@@ -558,11 +558,12 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
 function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody, broken: Broken | null = null): void {
   book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
+  const test = save?.story?.test || loadTest(kv).n; // Continue can resume an earlier test, even after a new run.
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings, broken,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test, kv, settings, broken,
     // A New Game opens on black: `Test #{n} started.` (S2 open.black). Day 1 waits for the first input (No Response) in
     // every run but a Continue, which carries on as saved (the owner, 2026-12-05: "should be continue").
-    opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: save === null || reload !== null, touch: touchOn(), graphics, characters, music, armMusic, speech: devSpeech,
+    opening: save === null && reload === null ? spoken(S2['open.black'], test) : null, testStart: save === null || reload !== null, touch: touchOn(), graphics, characters, music, armMusic, speech: devSpeech,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -595,7 +596,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       // In the book with the test it was first seen in; the test record's last ending, and a first one's keepsake on the
       // room's shelf (core/keep noteEnding).
       onEnding: (id, day) => {
-        const first = book.record(id, day, loadTest(kv).n);
+        const first = book.record(id, day, test);
         noteEnding(kv, id, first);
         return first;
       },

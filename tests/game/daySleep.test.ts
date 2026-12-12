@@ -35,6 +35,17 @@ function rig() {
 }
 
 describe('lying down by day', () => {
+  test('the held key or finger that lay down is not a new press to get up', () => {
+    const r = rig();
+    r.lie(day(100));
+    r.sys.step(r.frame(day(100), keys({ interact: true, useHeld: true })));
+    for (let i = 1; i <= 60; i++) r.sys.step(r.frame(day(100 + i / 6), keys({ useHeld: true })));
+    r.sys.step(r.frame(day(111)));
+    expect(r.sys.sleeping).toBe(true);
+    r.sys.step(r.frame(day(112), keys({ interact: true, useHeld: true })));
+    expect(r.sys.sleeping).toBe(false);
+  });
+
   test('offered by day and at dusk in your room; not at night (the night bedroll is Game\'s), not out of it, not where a beat forbids sleep', () => {
     const r = rig();
     expect(r.sys.anchors(day(100))).toEqual([expect.objectContaining({ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, target: { kind: 'story', use: 'daySleep', prompt: 'Lie down', verb: 'Lie down' } })]);

@@ -1,4 +1,5 @@
 import { BASE_PROPS, SHELTER, footprint } from '../core/baseLayout';
+import type { TimePoint } from '../core/clock';
 import type { HuskMode } from '../core/husk';
 import { cellCenter, worldToCell } from '../core/grid';
 import { inSealed } from '../core/sealed';
@@ -6,8 +7,10 @@ import { isYard } from '../core/sectors';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import { rosterPeople, type RosterSave } from '../people/roster';
+import type { StoryHud } from '../story/beat';
+import { mss } from '../ui/clockText';
 import { PHASE_START, absOf, buildTime, ctOf, interactionsByPerson, type DevSave, type LogKind } from '../story/devlog';
-import { doneOn, extraTodos, type TodoId } from '../story/todos';
+import { CENTRE_HOLD_SECONDS, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
 import type { RunSystem, StepFrame } from './system';
 
 // The TODOs' detectors (beta spec §5.1): each watches the run for its day's line and logs a `todo` with its id
@@ -19,7 +22,7 @@ import type { RunSystem, StepFrame } from './system';
 /** Metres from the base centre that count as standing in it (day 2's 21:00 line). */
 export const CENTRE_R = 6;
 /** Game seconds still from the 21:00 build on that count as standing through it. */
-export const STILL_SECS = 8;
+export const STILL_SECS = CENTRE_HOLD_SECONDS;
 /** Under this speed (m/s) the player is standing still. */
 export const STILL_SPEED = 0.3;
 /** Seconds standing still that count as stopping on a trip (no `todo_fast`). */
@@ -43,6 +46,7 @@ export interface TodoHost {
   husks(): readonly { mode: HuskMode }[];
   /** No Response's restarts so far (story state `idles`): the third puts "Get up." up. */
   idles(): number;
+  testCount?(): StoryHud['testCount'];
 }
 
 /** Whether (x, z) is inside your room. */
@@ -71,6 +75,48 @@ export class TodoWatch implements RunSystem {
   private talkSeen = -1;
 
   constructor(private readonly host: TodoHost) {}
+
+  /** The HUD and journal use the very same detectors as the board. No second set of objective flags. */
+  checklist(tp: TimePoint): TodoCard | null {
+    const dev = this.host.log.dev;
+    if (devNote(dev, tp.day) !== null) return null;
+    const card = todoCard(dev, tp.day, absOf(tp.day, ctOf(tp)), this.host.idles());
+    this.addProgress(card, tp);
+    return card.lines.length ? card : null;
+  }
+
+  addProgress(card: TodoCard, tp: TimePoint): void {
+    if (card.day !== tp.day) return;
+    const ct = ctOf(tp), count = this.host.testCount?.();
+    for (const l of card.lines) {
+      if (l.done) continue;
+      if (l.id === count?.id) l.progress = `${count.current} / ${count.total}`;
+      if (l.id === 'todo.1.a') {
+        const { met, total } = this.contacts(tp.day, ct);
+        l.progress = `${met} / ${total}`;
+      } else if (l.id === 'todo.1.b') {
+        if (ct >= PHASE_START.dusk) l.expired = true;
+        else {
+          l.progress = mss(Math.ceil(PHASE_START.dusk - ct));
+          l.hint = 'Be in your room when the bell rings at 18:00.';
+        }
+      } else if (l.id === 'todo.2.a' && tp.phase !== 'day') l.expired = true;
+      else if (l.id === 'todo.2.b') {
+        l.hint = 'Stand still in the base centre from 21:00 for 8 seconds.';
+        const build = buildTime(2, 1), elapsed = absOf(tp.day, ct) - build;
+        if (elapsed >= 0 && (this.centreSince === null || this.centreSince > build)) l.expired = true;
+        else if (elapsed >= 0) l.progress = `${Math.floor(elapsed)} / ${STILL_SECS}`;
+      } else if (l.id === 'todo.3.a' && tp.phase === 'dusk') {
+        l.hint = 'Plan a way back over the wall. The gates stay shut until dawn.';
+      } else if (l.id === 'todo.3.a' && tp.phase === 'night') {
+        if (this.night3.seen) l.hint = 'Get back inside before dawn. Look for a climb or a gap.';
+        l.progress = `${this.night3.seen ? 2 : this.night3.out ? 1 : 0} / 3`;
+      } else if (l.id === 'todo.5.a') {
+        if (this.trip?.reached) l.hint = 'Get back inside';
+        l.progress = `${this.trip?.reached ? 1 : 0} / 2`;
+      } else if (l.id === 'todo.check') l.progress = `${Math.floor(this.atBoardFor)} / ${CHECK_SECS}`;
+    }
+  }
 
   /** Logs `id` done today, once (a later stage's line: the north gate's, the mementos'). */
   done(id: TodoId, day: number = this.day): void {
@@ -145,9 +191,14 @@ export class TodoWatch implements RunSystem {
     const dev = this.host.log.dev;
     if (dev.log.length === this.talkSeen) return; // nothing new logged since the last look
     this.talkSeen = dev.log.length;
-    const met = interactionsByPerson(dev, day);
+    const { met, total } = this.contacts(day, ct);
+    if (total > 0 && met === total) this.done('todo.1.a');
+  }
+
+  private contacts(day: number, ct: number): { met: number; total: number } {
+    const interactions = interactionsByPerson(this.host.log.dev, day);
     const here = rosterPeople(this.host.roster()).filter((id) => !this.host.absent(id, day, ct));
-    if (here.length > 0 && here.every((id) => (met[id] ?? 0) > 0)) this.done('todo.1.a');
+    return { met: here.filter((id) => (interactions[id] ?? 0) > 0).length, total: here.length };
   }
 
   /** Day 5: out to the outer vault's door and back into the base; `todo_fast` too with no stop on the way. */

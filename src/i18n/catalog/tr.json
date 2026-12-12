@@ -4708,5 +4708,16 @@
  "At dusk the gates close, and the Husks come out to hunt.": "Alacakaranlıkta kapılar kapanır ve Kabuklar avlanmaya çıkar.",
  "Paused": "Duraklatıldı",
  "Scenes from the game": "Oyundan sahneler",
- "Hold to skip": "Geçmek için basılı tut"
+ "Hold to skip": "Geçmek için basılı tut",
+ "Your room": "Odan",
+ "Base centre": "Üs merkezi",
+ "Be in your room when the bell rings at 18:00.": "Saat 18:00’de çan çaldığında odanda ol.",
+ "Stand still in the base centre from 21:00 for 8 seconds.": "Saat 21:00’den itibaren üssün merkezinde 8 saniye hareketsiz dur.",
+ "Plan a way back over the wall. The gates stay shut until dawn.": "Kapılar şafağa kadar kapalı. Duvardan nasıl geri döneceğini planla.",
+ "Get back inside before dawn. Look for a climb or a gap.": "Şafaktan önce dön. Bir gedik ya da tırmanacak bir yer ara.",
+ "Add to reserves": "Yedeklere ekle",
+ "Take page 7 to the // TODO door in the sealed zone.": "7. sayfayı mühürlü bölgedeki // TODO yazılı kapıya götür.",
+ "Use the underground terminal to write your name and print page 7.": "Yer altındaki terminale adını yaz ve 7. sayfayı yazdır.",
+ "Collect all six script pages. Look in the vault and the sealed zone.": "Senaryonun altı sayfasını da topla. Kasa dairesine ve mühürlü bölgeye bak.",
+ "Script pages": "Senaryo sayfaları"
 }

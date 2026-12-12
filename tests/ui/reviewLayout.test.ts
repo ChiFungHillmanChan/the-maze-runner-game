@@ -30,6 +30,8 @@ test("the phone's top band: the caption, the bed's plate and the call ring each 
   // Touch: the mini map stands left of Journal and Pause, so the middle is bounded by the buttons, and the map steps aside.
   expect(rule('.game-ui.touch-mode > .dev-caption', COMPACT)['max-width']).toBe(BESIDE_BUTTONS);
   expect(rule('.game-ui.touch-mode > .cut-plate', COMPACT)['max-width']).toBe(BESIDE_BUTTONS);
+  const reading = rule('.game-ui.touch-mode:has(> .journal:not([hidden])) > .dev-caption', COMPACT);
+  expect(reading).toMatchObject({ left: 'auto', transform: 'none', 'max-width': '176px' });
   // No touch: the plate keeps between the mini maps, as the caption does.
   expect(rule('.cut-plate', COMPACT)['max-width']).toBe('calc(100% - 2 * (var(--mini-size) + var(--hud-edge) + var(--gap)))');
   const aside = rule('.game-ui:has(> :is(.dev-caption, .cut-plate):not([hidden]), .call-ring-names:not([hidden])) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud)', COMPACT);

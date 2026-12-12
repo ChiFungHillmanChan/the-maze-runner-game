@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { tr } from '../core/i18n';
 import { PHASE_LENGTH, type TimePoint } from '../core/clock';
 import { CELL_COUNT, worldToCell, type Walls } from '../core/grid';
 import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
@@ -36,7 +37,7 @@ import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
 import type { DevSave } from '../story/devlog';
-import { devNote, nextTodo } from '../story/todos';
+import { devNote, nextTodo, type TodoCard } from '../story/todos';
 import { isBelow } from '../story/burrow';
 import { NO_CARD, arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
 import { NameTags } from '../ui/nameTags';
@@ -190,6 +191,7 @@ export interface HudPin {
 export interface BetaHud {
   /** Today's first TODO line not done (story/todos nextTodo), or null with none: the Today card's free time and night. */
   todo(day: number): string | null;
+  checklist?(tp: TimePoint): TodoCard | null;
   /** You are out in the grey zone: the Today card, its trail and the line under it are put away (nothing there is the base's). */
   inGrey(): boolean;
   /** Page 7 is printed (the terminal, StorySave.lift.door): the pages chip counts it, out of seven. */
@@ -508,7 +510,10 @@ export class GameUi {
     // A vault is marked from the player's own sight alone (P3-X33): what markSeen writes, or the whole map under the reveal.
     const own = this.mapReveal ? seen : memory;
     this.journal.setGlow(this.glow);
-    if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, this.storyView);
+    if (this.journal.isOpen) {
+      const view = this.beta ? { ...this.storyView, checklist: this.beta.checklist?.(tp) ?? null } : this.storyView;
+      this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, view);
+    }
     const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.missionBoard.isOpen || this.mapHeld);
     this.miniMap.show(mini);
     if (mini) {
@@ -536,6 +541,7 @@ export class GameUi {
     const guide = grey ? NO_CARD : this.stepGuide(tp, dt);
     const task = guide.source === 'task';
     this.taskHud.absorb(task);
+    const duty = this.runLine ?? this.duty;
     const lineInCard = guide.source === 'run' || ((task || guide.source === 'duty') && this.runLine === null);
     const where = this.whereLine(guide, this.stepTrail(guide, dt));
     // Brief breaks in a sprint should not make the card spring open at every turn.
@@ -557,7 +563,7 @@ export class GameUi {
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
-      duty: lineInCard || grey || this.storyHolds() ? null : this.runLine ?? this.duty,
+      duty: lineInCard || grey || this.storyHolds() ? null : guide.source === 'todo' && duty ? [tr('Free time'), tr(duty)].join(' · ') : duty,
       story: this.storyView.hud,
       clockHeld: this.clockHeld,
       clock: hudClock(tp, this.clockHeld),
@@ -601,7 +607,8 @@ export class GameUi {
     k.held = held;
     return (this.guide = guideFor({
       tp, player, story, held, duties: this.r.duties?.guideView(tp, player) ?? null,
-      runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin, beta: this.beta ? { todo: this.beta.todo(tp.day) } : null,
+      runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
+      beta: this.beta ? { todo: this.beta.todo(tp.day), checklist: this.beta.checklist?.(tp) } : null,
     }));
   }
 

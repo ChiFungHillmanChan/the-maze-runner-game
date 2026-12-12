@@ -4708,5 +4708,16 @@
  "At dusk the gates close, and the Husks come out to hunt.": "Al anochecer se cierran los portones, y los Cascarones salen a cazar.",
  "Paused": "En pausa",
  "Scenes from the game": "Escenas del juego",
- "Hold to skip": "Mantén para omitir"
+ "Hold to skip": "Mantén para omitir",
+ "Your room": "Tu habitación",
+ "Base centre": "Centro de la base",
+ "Be in your room when the bell rings at 18:00.": "Quédate en tu habitación cuando suene la campana de las 18:00.",
+ "Stand still in the base centre from 21:00 for 8 seconds.": "A las 21:00, quédate 8 segundos sin moverte en el centro de la base.",
+ "Plan a way back over the wall. The gates stay shut until dawn.": "Planea cómo volver por el muro. Las puertas no abrirán hasta el amanecer.",
+ "Get back inside before dawn. Look for a climb or a gap.": "Vuelve antes del amanecer. Busca una brecha o un sitio por donde trepar.",
+ "Add to reserves": "Añadir a la reserva",
+ "Take page 7 to the // TODO door in the sealed zone.": "Lleva la página 7 a la puerta que pone // TODO en la zona sellada.",
+ "Use the underground terminal to write your name and print page 7.": "Usa la terminal subterránea para escribir tu nombre e imprimir la página 7.",
+ "Collect all six script pages. Look in the vault and the sealed zone.": "Reúne las seis páginas del guion. Busca en la cámara y en la zona sellada.",
+ "Script pages": "Páginas del guion"
 }

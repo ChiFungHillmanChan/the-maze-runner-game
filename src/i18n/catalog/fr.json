@@ -4708,5 +4708,16 @@
  "At dusk the gates close, and the Husks come out to hunt.": "Au crépuscule, les portails se ferment, et les Carcasses sortent chasser.",
  "Paused": "En pause",
  "Scenes from the game": "Images du jeu",
- "Hold to skip": "Maintenir pour passer"
+ "Hold to skip": "Maintenir pour passer",
+ "Your room": "Ta chambre",
+ "Base centre": "Centre du camp",
+ "Be in your room when the bell rings at 18:00.": "Sois dans ta chambre quand la cloche de 18 h sonne.",
+ "Stand still in the base centre from 21:00 for 8 seconds.": "À 21 h, reste immobile au centre du camp pendant 8 secondes.",
+ "Plan a way back over the wall. The gates stay shut until dawn.": "Prévois comment franchir le mur au retour. Les portes restent fermées jusqu’à l’aube.",
+ "Get back inside before dawn. Look for a climb or a gap.": "Rentre avant l’aube. Cherche une brèche ou un mur à escalader.",
+ "Add to reserves": "Ajouter à la réserve",
+ "Take page 7 to the // TODO door in the sealed zone.": "Apporte la page 7 à la porte marquée // TODO dans la zone scellée.",
+ "Use the underground terminal to write your name and print page 7.": "Écris ton nom au terminal souterrain et imprime la page 7.",
+ "Collect all six script pages. Look in the vault and the sealed zone.": "Rassemble les six pages du scénario. Fouille la chambre forte et la zone scellée.",
+ "Script pages": "Pages du scénario"
 }

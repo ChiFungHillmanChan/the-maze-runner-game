@@ -434,6 +434,32 @@ describe('a beta run (15b): the missions graph is gone, and the night is for sta
   const TODO = 'At night: leave the base, get seen by a Husk, run back.';
   const beta = (todo: string | null, over: Partial<GuideInput> = {}) => guideFor(input({ beta: { todo }, ...over }));
 
+  test('the HUD names the room and keeps both tests visible as the bell nears', () => {
+    const g = guideFor(input({ tp: { day: 1, phase: 'day', t: CONFIG.DAY - 15 }, beta: {
+      todo: 'Meet everyone', checklist: { day: 1, lines: [
+        { id: 'todo.1.a', text: 'Meet everyone', done: false, ticked: false, progress: '3 / 9' },
+        { id: 'todo.1.b', text: 'Be home', done: false, ticked: false, progress: '0:15' },
+      ] },
+    } }));
+    expect(g.steps.map((s) => s.count)).toEqual(['3 / 9', '0:15']);
+    expect(g.steps[1].state).toBe('now');
+    expect(g.target?.label).toBe('Your room');
+  });
+
+  test('after reading the board the dev test precedes a duty that has not started', () => {
+    const d = duties({ known: true, start: { ...BOARD, station: 'bed1', prompt: 'Dig' } });
+    expect(beta(TODO, { tp: day3, duties: d }).source).toBe('todo');
+    d.task = task('farm.till', 0);
+    expect(beta(TODO, { tp: day3, duties: d }).source).toBe('task');
+  });
+
+  test('outside on night three the test must not advise waiting until dawn', () => {
+    const g = beta(TODO, { tp: night, player: MAZE });
+    expect(g.source).toBe('todo');
+    expect(g.steps[0].text).not.toContain('until dawn');
+    expect(beta(null, { tp: night, player: MAZE }).source).toBe('home');
+  });
+
   test("the night's card is today's first TODO not done, under the board's head; never sleep", () => {
     const g = beta(TODO, { tp: night });
     expect([g.source, g.label, g.title, g.steps, g.target, g.mission]).toEqual(['todo', 'Today', 'TODO · day 3', [{ text: TODO, state: 'now' }], null, null]);

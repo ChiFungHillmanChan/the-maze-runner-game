@@ -11,6 +11,9 @@ import { TODO_EXTRA, TODO_LINES } from './script/s18';
 /** The days with TODOs: the test's seven. */
 export const TODO_DAYS = 7;
 
+/** How long the centre test runs from the 21:00 build, in clock seconds. */
+export const CENTRE_HOLD_SECONDS = 8;
+
 export type TodoDay = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 /** A day's line: `todo.<day>.a` (and `.b` for a day with two), or one of the two extras. */
 export type TodoId = `todo.${TodoDay}.${'a' | 'b'}` | 'todo.getup' | 'todo.check';
@@ -24,6 +27,10 @@ export interface TodoLine {
   done: boolean;
   /** Done, and the dev has ticked it: from the next day's lunch. */
   ticked: boolean;
+  /** Live progress is independent of the developer’s next-lunch pen mark. */
+  progress?: string;
+  hint?: string;
+  expired?: boolean;
 }
 
 export interface TodoCard {
@@ -86,15 +93,21 @@ export function tickedAt(day: number, now: number): boolean {
   return now >= absOf(day + 1, LUNCH_START);
 }
 
+/** A single day's card, before the live counters are added. */
+export function todoCard(d: DevSave, day: number, now: number, idles = 0): TodoCard {
+  const lines = todosOn(d, day, idles).map((id): TodoLine => {
+    const done = doneOn(d, id, day);
+    return { id, text: todoText(id), done, ticked: done && tickedAt(day, now) };
+  });
+  return { day, lines };
+}
+
 /** The cards the Today tab pins up at `now` on `today`: today's on top, then up to two days before it. */
 export function todayCards(d: DevSave, today: number, now: number, idles = 0): TodoCard[] {
   const cards: TodoCard[] = [];
   for (let day = today; day >= Math.max(1, today - 2); day--) {
-    const lines = todosOn(d, day, day === today ? idles : 0).map((id): TodoLine => {
-      const done = doneOn(d, id, day);
-      return { id, text: todoText(id), done, ticked: done && tickedAt(day, now) };
-    });
-    if (lines.length > 0) cards.push({ day, lines });
+    const card = todoCard(d, day, now, day === today ? idles : 0);
+    if (card.lines.length > 0) cards.push(card);
   }
   return cards;
 }
