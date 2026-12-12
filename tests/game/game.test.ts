@@ -2505,6 +2505,28 @@ describe('the final run in play (Task 35)', () => {
     expect(shown()).toEqual([false, true]);
   });
 
+  test("a movie that bypasses the code panel opens the full exit, even over Write Yourself's smaller pink door", () => {
+    const s = ruler();
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.story.lift.door = true;
+    settle(r);
+    const exit = asRun(g).exitProp;
+    const frame = () => g.view.scene.getObjectByName('worldDoorFrames');
+    expect(exit.door.visible).toBe(true);
+    expect(frame()).toBeDefined();
+    s.props.now = [{ id: 'beyond', state: 'on', x: 0, z: 0, yaw: 0 }];
+    settle(r);
+    expect(exit.door.visible).toBe(false);
+    expect(g.maze.exitDoorway.visible).toBe(true);
+    expect(frame()).toBeUndefined();
+    const { mesh, index } = g.maze.exitWall;
+    const wall = new THREE.Matrix4();
+    mesh.getMatrixAt(index, wall);
+    expect(wall.determinant()).toBe(0); // no old wall restored behind the doorway
+    expect(g.story.lift.door).toBe(true); // only the drawing changed
+  });
+
   test("from the frame the slope beyond the door shows, the run is drawn in a morning's light though the clock holds the night (Task 36)", () => {
     const s = ruler();
     const r = rig(), g = r.game;

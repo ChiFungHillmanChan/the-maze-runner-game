@@ -7,6 +7,7 @@ import { CONTENT_NEAR, GreyView } from '../../src/render/grey/greyView';
 import { GLOW, worldGeometry } from '../../src/render/grey/greyWorlds';
 import { Shape } from '../../src/render/grey/shape';
 import { GREY_ENTRY, GREY_ORIGIN, GREY_WORLDS, greyWorld, type GreyShape } from '../../src/story/grey';
+import { sceneFor } from '../../src/story/scenes';
 import { drawCost } from './drawCost';
 
 // Beta stage 09's look: the grey's light, the floor, the wall from outside, the six worlds and their names.
@@ -172,6 +173,39 @@ describe('the view', () => {
     v.update(ENTRY, OPEN, 0);
     v.dispose();
     expect(scene.children.includes(v.group)).toBe(false);
+  });
+
+  test('Off the Map reveals the globe only between its two cuts, then restores the wall and floor even on a skip', () => {
+    const [pull, down] = sceneFor('end.out').camera.filter((k) => k.cut);
+    let t: number | null = pull.t - 0.01;
+    const v = new GreyView(new THREE.Scene(), null, () => t);
+    const frame = () => v.update(ENTRY, { ...OPEN, shut: true }, 0);
+    frame();
+    const floor = v.group.getObjectByName('grey.floor')!, wall = v.group.getObjectByName('grey.wall')!;
+    expect(v.group.getObjectByName('grey.glassMaze')).toBeUndefined();
+    t = pull.t;
+    frame();
+    const globe = v.group.getObjectByName('grey.glassMaze')!;
+    const miniature = globe.getObjectByName('grey.miniature') as THREE.Mesh;
+    const angle = miniature.rotation.y;
+    expect(shown(globe, v.group)).toBe(true);
+    expect(shown(wall, v.group) || shown(floor, v.group)).toBe(false);
+    expect(drawCost(globe).draws).toBe(4);
+    expect(drawCost(globe).triangles).toBeLessThan(30000);
+    for (const end of [down.t, null]) {
+      t = down.t - 0.1;
+      frame();
+      expect(miniature.rotation.y).not.toBe(angle);
+      expect(shown(globe, v.group)).toBe(true);
+      t = end;
+      frame();
+      expect(shown(globe, v.group)).toBe(false);
+      expect(shown(wall, v.group) && shown(floor, v.group)).toBe(true);
+    }
+    let disposed = 0;
+    miniature.geometry.addEventListener('dispose', () => disposed++);
+    v.dispose();
+    expect(disposed).toBe(1);
   });
 });
 

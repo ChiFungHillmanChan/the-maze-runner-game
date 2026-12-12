@@ -11,7 +11,7 @@ import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
 import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
 import { hideRecessMaterial, SHADE_KEY } from '../../src/render/gfx/hideRecess';
-import { buildBurrows, buildExit, buildHideSpots, buildPage, partsMaterial } from '../../src/render/props';
+import { EXIT_DOOR, buildBurrows, buildExit, buildHideSpots, buildPage, partsMaterial } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
 const W = createWorld(7);
@@ -255,6 +255,28 @@ describe('props', () => {
     expect(box(e.door).max.y).toBeLessThanOrEqual(0.01);
     e.setOpen(0);
     expect(box(e.door).max.y).toBeGreaterThan(6);
+  });
+
+  test('the outer lock appears for the ending, stops at maze corners and leaves the opening clear', () => {
+    const edge = CONFIG.GRID * CONFIG.CELL / 2;
+    for (const side of ['N', 'W'] as const) {
+      const e = buildExit({ ...W.exit, cell: cellIdx(0, 0), side });
+      const facade = e.getObjectByName('exitFacade') as THREE.Mesh;
+      expect(facade.visible).toBe(false);
+      e.setOpen(1);
+      e.showBeyond(true);
+      expect(facade.visible).toBe(true);
+      const b = box(e);
+      expect(b.min[side === 'N' ? 'x' : 'z']).toBeGreaterThanOrEqual(-edge - 1e-5);
+      const gate = new THREE.Raycaster();
+      e.updateMatrixWorld(true);
+      for (const x of [0, EXIT_DOOR.w / 2 - 0.01, -EXIT_DOOR.w / 2 + 0.01]) {
+        for (const y of [0.1, 1.6, EXIT_DOOR.h - 0.01]) {
+          gate.set(e.localToWorld(new THREE.Vector3(x, y, 1)), new THREE.Vector3(0, 0, -1).transformDirection(e.matrixWorld));
+          expect(gate.intersectObjects([facade, e.getObjectByName('exitFrame')!, e.getObjectByName('exitLamps')!])).toHaveLength(0);
+        }
+      }
+    }
   });
 
   test("exit: the door's light plane makes way for the world beyond it in the ending, and the wash of light stays (Task 18)", () => {

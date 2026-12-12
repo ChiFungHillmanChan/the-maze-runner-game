@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { hashKey, mulberry32 } from '../core/rng';
-import { WALL_LENGTH } from '../core/wallBoxes';
-import { BURROW_WALL_H, burrowCells, burrowWalls } from '../story/burrow';
+import { SLEEPER_ASLEEP, SLEEPER_STIRRING } from './burrow/cutHusk';
+import { burrowParts } from './burrow/shell';
+import { BURROW_WALL_H } from '../story/burrow';
 import { kitRoute, perchOf, topOf } from '../story/climbRoute';
 import { STACK } from '../story/stacks';
 import { climbSite } from '../story/deepSites';
@@ -14,12 +15,13 @@ import { NOTE_LOOKS, NOTE_TRIS, type NoteKind } from './wallNoteLook';
 import { PIECE_LOOKS, PIECE_TRIS, type PieceKind } from './pieceLook';
 import { CAP_H, CAP_W } from './maze/shapes';
 import { part, type Part } from './props';
+import { tube } from './propTube';
 import type { Glow, Look } from './storyProps';
 
-// The deep props (stage 10, spec 5.7 and 10.3): the burrow's cave, a sleeping Husk, the heart of the roots, the maker's
+// The deep props (stage 10, spec 5.7 and 10.3): the burrow's shell, a sleeping Husk, the heart of the roots, the maker's
 // house, the garden seen from the wall's top, and the sap root. Each is a look as storyProps' own are: a few parts
-// merged into one draw, in its own colours on the plain material (a program the props shown from the start already
-// built, so none compiles mid-run), with a glow at most and never a light, a fire or a texture. Each keeps to its
+// merged into one draw, in its own colours, with at most a glow. The lab adds its metal finish, observation bays
+// and glass through StoryPropsView. Each keeps to its
 // triangle cap (DEEP_TRIS), so the deep never burns a weak machine; the burrow and the garden cast no shadow.
 //
 // A prop's frame is storyProps': its origin on the floor at the view's (x, z), turned by its yaw.
@@ -36,7 +38,7 @@ type V3 = readonly [number, number, number];
 
 /** Each look's triangle cap (Review Focus 3). */
 export const DEEP_TRIS = {
-  burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
+  burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 1200, sap: 300, route: 400, stack: 600, bench: 120,
   ...LIFT_TRIS, // beta stage 07 (render/liftProps)
   ...ENDING_TRIS, // beta stage 11 (render/endingLooks)
   ...LOOP_TRIS, // beta 15d (render/loopProps)
@@ -49,46 +51,6 @@ const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE
 const ball = (r: number): THREE.BufferGeometry => new THREE.SphereGeometry(r, 6, 4);
 /** A faceted lump: 20 triangles, or 80 at detail 1. */
 const lump = (r: number, detail = 0): THREE.BufferGeometry => new THREE.IcosahedronGeometry(r, detail);
-
-/**
- * A tapered tube through `pts`, `sides` round, from radius `r0` at its first point to `r1` at its last: two triangles a
- * side a segment, no caps (its ends go into the ground or another part). Its normals point out from its line, so three
- * sides read as a round root, and every triangle is wound to face the way they point.
- */
-function tube(pts: readonly V3[], r0: number, r1: number, sides = 3): THREE.BufferGeometry {
-  const n = pts.length;
-  const p = pts.map((q) => new THREE.Vector3(q[0], q[1], q[2]));
-  const pos: number[] = [], nrm: number[] = [], idx: number[] = [];
-  const t = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), d = new THREE.Vector3();
-  for (let i = 0; i < n; i++) {
-    t.subVectors(p[Math.min(n - 1, i + 1)], p[Math.max(0, i - 1)]).normalize();
-    // The ring's own axes: the first from the world axis the tube runs least along, each next carried on from the last.
-    if (i === 0) {
-      const ax = Math.abs(t.x), ay = Math.abs(t.y), az = Math.abs(t.z);
-      u.set(ax <= ay && ax <= az ? 1 : 0, ay < ax && ay <= az ? 1 : 0, az < ax && az < ay ? 1 : 0);
-    }
-    u.addScaledVector(t, -u.dot(t)).normalize();
-    v.crossVectors(t, u);
-    const r = r0 + ((r1 - r0) * i) / (n - 1);
-    for (let k = 0; k < sides; k++) {
-      const a = (k / sides) * Math.PI * 2;
-      d.copy(u).multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a));
-      pos.push(p[i].x + d.x * r, p[i].y + d.y * r, p[i].z + d.z * r);
-      nrm.push(d.x, d.y, d.z);
-    }
-  }
-  for (let i = 0; i + 1 < n; i++) {
-    for (let k = 0; k < sides; k++) {
-      const a = i * sides + k, b = i * sides + ((k + 1) % sides);
-      idx.push(a, b, a + sides, b, b + sides, a + sides);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  g.setIndex(idx);
-  return g;
-}
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 /** A box `w` by `h` in section, running from `a` to `b`. */
@@ -107,100 +69,6 @@ function triangle(a: V3, b: V3, c: V3): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c], 3));
   g.computeVertexNormals();
   return g;
-}
-
-// ---- the burrow ----
-
-const BURROW_WALL = 0x3b2d21;
-const BURROW_FLOOR = 0x2e231a;
-const BURROW_ROOF = 0x261d15;
-const BURROW_ROOTS = [0x6b5238, 0x5a4530, 0x7a6044, 0x4d3a28] as const;
-/** A wall's roots: two a wall, each a three-sided tube in three segments (18 triangles) from under the floor into the roof. */
-const WALL_ROOTS = 2;
-const WALL_ROOT_SEGMENTS = 3;
-/** The roots keep this near the wall's middle along it, so none stands in a corner's other wall. */
-const WALL_ROOT_SPAN = 1.5;
-const SLAB = 0.2;
-
-/**
- * The cave: a wall box on every closed cell side (story/burrow's walls, so it stands on burrowBoxes), a floor and a roof
- * over its bounds, and two roots up each wall's inner face. The walls are one colour all through: where two meet end to
- * end their faces lie in one plane, and two colours there would flicker.
- */
-function burrowParts(): Part[] {
-  const cells = new Set(burrowCells().map((c) => `${c.cx},${c.cy}`));
-  const half = CONFIG.CELL / 2, face = CONFIG.WALL_T / 2;
-  const walls: Part[] = [], roots: Part[] = [];
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  burrowWalls().forEach((w, i) => {
-    const alongX = w.line === 'x';
-    const sx = alongX ? WALL_LENGTH : CONFIG.WALL_T, sz = alongX ? CONFIG.WALL_T : WALL_LENGTH;
-    walls.push(part(box(sx, BURROW_WALL_H, sz), BURROW_WALL, [w.x, BURROW_WALL_H / 2, w.z]));
-    minX = Math.min(minX, w.x - sx / 2);
-    maxX = Math.max(maxX, w.x + sx / 2);
-    minZ = Math.min(minZ, w.z - sz / 2);
-    maxZ = Math.max(maxZ, w.z + sz / 2);
-    // The sides of this wall a cell stands on: its roots grow there, where they are seen.
-    const nx = alongX ? 0 : 1, nz = alongX ? 1 : 0;
-    const inner = [1, -1].filter((s) => cells.has(`${Math.round((w.x + s * nx * half) / CONFIG.CELL)},${Math.round((w.z + s * nz * half) / CONFIG.CELL)}`));
-    const rnd = mulberry32(hashKey('burrow', i));
-    for (let k = 0; k < WALL_ROOTS; k++) {
-      const s = inner.length === 0 ? (k ? -1 : 1) : inner[k % inner.length];
-      const r = 0.07 + 0.05 * rnd();
-      // Along the wall: the first root in its one half, the second in its other, leaning as it climbs.
-      const a0 = (k ? 0.2 : -WALL_ROOT_SPAN) + rnd() * (WALL_ROOT_SPAN - 0.2);
-      const a1 = Math.min(WALL_ROOT_SPAN, Math.max(-WALL_ROOT_SPAN, a0 + (rnd() - 0.5) * 1.6));
-      const bow = 0.04 + 0.1 * rnd(), phase = rnd() * Math.PI * 2;
-      const pts: V3[] = [];
-      for (let j = 0; j <= WALL_ROOT_SEGMENTS; j++) {
-        const t = j / WALL_ROOT_SEGMENTS;
-        const along = a0 + (a1 - a0) * t + 0.18 * Math.sin(phase + t * Math.PI * 2) * Math.sin(Math.PI * t);
-        const off = s * (face + r * 0.5 + bow * Math.sin(Math.PI * t));
-        pts.push([w.x + (alongX ? along : off), -0.05 + (BURROW_WALL_H + 0.1) * t, w.z + (alongX ? off : along)]);
-      }
-      roots.push({ geo: tube(pts, r, r * 0.45), color: BURROW_ROOTS[(i + k) % BURROW_ROOTS.length] });
-    }
-  });
-  const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
-  return [
-    ...walls, ...roots,
-    part(box(maxX - minX, SLAB, maxZ - minZ), BURROW_FLOOR, [cx, -SLAB / 2, cz]),
-    part(box(maxX - minX, SLAB, maxZ - minZ), BURROW_ROOF, [cx, BURROW_WALL_H + SLAB / 2, cz]),
-  ];
-}
-
-// ---- a sleeper ----
-
-const HUSK_GREYS = [0xa8a49b, 0x9c988e, 0xbab6ac] as const;
-const HUSK_ROOT = 0x8a8375;
-
-/**
- * A Husk asleep: curled on its side with its back to +z, knees drawn up and its arms folded in by its head, rooted to the
- * floor. Stirring, its head is up off the floor on its neck.
- */
-function sleeperParts(stirring: boolean): Part[] {
-  const [body, limb, pale] = HUSK_GREYS;
-  const head: V3 = stirring ? [-0.38, 0.4, -0.02] : [-0.41, 0.14, -0.04];
-  const parts: Part[] = [
-    part(ball(1), body, [-0.04, 0.17, 0.18], [0, 0.25, 0], [0.33, 0.16, 0.2]), // the back and chest
-    part(ball(1), body, [0.26, 0.15, 0.1], [0, -0.3, 0], [0.2, 0.15, 0.18]), // the hips
-    part(ball(1), pale, head, [0, 0.2, 0], [0.13, 0.13, 0.15]), // the head, faceless
-    // The legs, one over the other: thigh to knee by the chest, shin back to the foot.
-    beam([0.3, 0.1, 0.02], [-0.02, 0.1, -0.3], 0.13, 0.13, limb),
-    beam([-0.02, 0.1, -0.3], [0.42, 0.08, -0.4], 0.11, 0.11, limb),
-    beam([0.28, 0.25, 0.0], [0.02, 0.24, -0.26], 0.12, 0.12, body),
-    beam([0.02, 0.24, -0.26], [0.4, 0.2, -0.32], 0.1, 0.1, body),
-    // The upper arm, and the forearm in under the head.
-    beam([-0.2, 0.27, 0.1], [-0.08, 0.2, -0.2], 0.1, 0.1, limb),
-    beam([-0.08, 0.2, -0.2], [-0.36, 0.08, -0.3], 0.09, 0.09, limb),
-    // Where it is grown to the ground.
-    { geo: tube([[0.1, 0.2, 0.3], [0.2, 0.08, 0.42], [0.34, -0.03, 0.5]], 0.05, 0.02), color: HUSK_ROOT },
-    { geo: tube([[-0.2, 0.2, 0.3], [-0.34, 0.08, 0.4], [-0.5, -0.03, 0.44]], 0.05, 0.02), color: HUSK_ROOT },
-    { geo: tube([[0.4, 0.14, 0.1], [0.48, 0.06, 0.2], [0.54, -0.03, 0.34]], 0.04, 0.02), color: HUSK_ROOT },
-    { geo: tube([[0.1, 0.1, -0.34], [0.18, 0.04, -0.44], [0.3, -0.03, -0.5]], 0.035, 0.015), color: HUSK_ROOT },
-  ];
-  if (stirring) parts.push(beam([-0.26, 0.24, 0.1], [-0.36, 0.36, 0.0], 0.1, 0.1, body)); // the neck
-  return parts;
 }
 
 // ---- the heart ----
@@ -490,7 +358,7 @@ function routeParts(lit: number, raised = false): Part[] {
 /** The deep props' looks, by state. None has a light; the burrow, the garden and the route cast no shadow. */
 export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   burrow: { '*': { parts: burrowParts, shadow: false } },
-  sleeper: { asleep: { parts: () => sleeperParts(false) }, stirring: { parts: () => sleeperParts(true) }, square: SLEEPER_SQUARE }, // square: beta stage 11's bin
+  sleeper: { asleep: SLEEPER_ASLEEP, stirring: SLEEPER_STIRRING, square: SLEEPER_SQUARE },
   heart: {
     alive: { parts: () => heartParts('alive'), glow: HEART_GLOW },
     given: { parts: () => heartParts('given'), glow: HEART_GLOW_DIM },

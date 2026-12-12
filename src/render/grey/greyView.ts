@@ -7,6 +7,7 @@ import type { MakeCanvas } from '../floatNotes';
 import { GREY_FOG } from './greySky';
 import { GLOW, worldGeometry } from './greyWorlds';
 import { Shape, greyBasic, noShadows } from './shape';
+import { glassMaze } from './glassMaze';
 
 // The grey zone, drawn (beta stage 09, spec §10.1): the endless grid floor, the outer wall seen from outside with its
 // opening (pink-edged while it is open, the maze's dark through it; patched once it shuts), and the six small worlds,
@@ -138,8 +139,10 @@ export class GreyView {
   private readonly frameMat = greyBasic({ vertexColors: true, color: PINK, fog: false });
   private readonly wallMat = greyBasic({ vertexColors: true });
   private readonly contentMat = greyBasic({ vertexColors: true });
+  private globe?: ReturnType<typeof glassMaze>;
 
-  constructor(private readonly parent: THREE.Object3D, private readonly makeCanvas: MakeCanvas | null = domCanvas) {
+  constructor(private readonly parent: THREE.Object3D, private readonly makeCanvas: MakeCanvas | null = domCanvas,
+    private readonly outTime?: () => number | null) {
     this.group.name = 'grey';
     this.group.visible = false;
     parent.add(this.group);
@@ -164,10 +167,23 @@ export class GreyView {
     this.group.visible = on;
     if (!on) return;
     if (!this.built) this.build();
+    // Only the pullback between the two cuts in Off the Map. The usual floor and wall
+    // come straight back on the downward cut or a skip, including after a seek.
+    const t = this.outTime?.();
+    const pulling = t != null && t >= 3.5 && t < 14;
+    if (pulling) {
+      if (!this.globe) {
+        this.globe = glassMaze();
+        this.group.add(this.globe.group);
+      }
+      this.globe.pose(t);
+    }
+    if (this.globe) this.globe.group.visible = pulling;
+    this.floor!.visible = !pulling;
     this.floor!.position.set(snap(eye.x), 0, snap(eye.z));
     if (!this.walls.has(shape.way)) this.addWall(shape.way);
     for (const [way, set] of this.walls) {
-      set.root.visible = way === shape.way;
+      set.root.visible = !pulling && way === shape.way;
       set.frame.visible = set.through.visible = !shape.shut;
       set.plug.visible = shape.shut;
     }
@@ -202,6 +218,7 @@ export class GreyView {
     this.walls.clear();
     this.worlds.clear();
     this.labels = null;
+    this.globe = undefined;
   }
 
   private build(): void {

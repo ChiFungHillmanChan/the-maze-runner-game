@@ -6,6 +6,8 @@ import { STAND } from '../story/exitStand';
 import { DISPLAY_GAIN } from './gfx/unlit';
 import { glowMaterial } from './props';
 import { slopeMaterial } from './cutscene/slopeLook';
+import { dawnLandscape } from './cutscene/dawnLandscape';
+import { fbm, smooth } from './gfx/paint/noise';
 
 // What lies beyond the exit door (spec §7 beat 15): a flat landing of grass (the stand's, story/exitStand), then a long
 // slope falling away from it under an open dawn sky. It is drawn nowhere until the ending turns `group.visible` on.
@@ -40,10 +42,10 @@ const ROLL_Z = 11;
 const ROLL_X = 20;
 const ROLL_RAMP = 10;
 
-const GRASS_LIGHT = 0x7fa24e;
-const GRASS_DARK = 0x4f7a3a;
+const GRASS_LIGHT = 0xa8af50;
+const GRASS_DARK = 0x436636;
 const HAZE = 0xf2d6b8;
-const SKY_HIGH = 0x7fa8dc;
+const SKY_HIGH = 0x426eaa;
 const SUN_COLOR = 0xffe2a8;
 
 /**
@@ -155,15 +157,25 @@ function slopeGeometry(exit: ExitPlacement): THREE.BufferGeometry {
   return geo;
 }
 
-/** The whole dome round the door, blue overhead and pale gold at and below the horizon. */
+/** Light fades from the sun's apricot halo to blue. The high cirrus wraps around on the sphere's longitude. */
 function skyGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(SKY_RADIUS, 64, 16, 0, Math.PI * 2, 0, Math.PI / 2 + SKY_BELOW);
+  const geo = new THREE.SphereGeometry(SKY_RADIUS, 160, 60, 0, Math.PI * 2, 0, Math.PI / 2 + SKY_BELOW);
   const p = geo.getAttribute('position');
   const col = new Float32Array(p.count * 3);
-  const high = new THREE.Color(SKY_HIGH);
+  const high = new THREE.Color(SKY_HIGH), blush = new THREE.Color(0xffaa8c);
+  const cloud = new THREE.Color(0xffecd0), gold = new THREE.Color(0xffcf85);
   const c = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
-    c.copy(hazeColor).lerp(high, Math.min(1, Math.max(0, p.getY(i) / SKY_RADIUS)) ** 0.6);
+    const y = p.getY(i) / SKY_RADIUS;
+    c.copy(hazeColor);
+    if (y > 0) {
+      const a = Math.atan2(p.getX(i), p.getZ(i));
+      const sun = Math.cos(a - Math.atan2(SUN_AT[0], SUN_AT[2]));
+      c.lerp(blush, smooth(0, 0.16, y) * 0.76).lerp(high, smooth(0.08, 0.62, y) ** 0.6);
+      c.lerp(gold, Math.max(0, sun) ** 6 * smooth(0, 0.09, y) * (1 - smooth(0.11, 0.44, y)));
+      const wisps = fbm(a / (Math.PI * 2), y + 0.04 * Math.sin(a * 3), 13, 14, 3, 17);
+      c.lerp(cloud, smooth(0.49, 0.75, wisps) * 0.72 * smooth(0.11, 0.23, y) * (1 - smooth(0.46, 0.83, y)));
+    }
     c.toArray(col, i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -193,7 +205,9 @@ export function createBeyond(exit: ExitPlacement): { group: THREE.Group; dispose
 
   const group = new THREE.Group();
   group.name = 'beyond';
-  group.add(sky, slope, sun);
+  const landscape = dawnLandscape(slopeHeight, Math.atan2(SUN_AT[0], SUN_AT[2]));
+  landscape.position.z = CONFIG.CELL / 2;
+  group.add(sky, slope, sun, landscape);
   const c = cellCenter(exit.cell);
   const [nx, nz] = SIDE_UNIT[exit.side];
   group.position.set(c.x, 0, c.z);
@@ -203,7 +217,7 @@ export function createBeyond(exit: ExitPlacement): { group: THREE.Group; dispose
   return {
     group,
     dispose: () => {
-      for (const m of [slope, sky, sun]) {
+      for (const m of [slope, sky, sun, landscape]) {
         m.geometry.dispose();
         (m.material as THREE.Material).dispose();
       }

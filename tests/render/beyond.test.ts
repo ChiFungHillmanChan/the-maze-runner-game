@@ -9,6 +9,7 @@ import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/f
 import { PROJECT_UV_KEY } from '../../src/render/gfx/projectUv';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { DISPLAY_GAIN, DISPLAY_HOLD_KEY, holdDisplay, holdDisplaySets, isHeld } from '../../src/render/gfx/unlit';
+import { WIND } from '../../src/render/gfx/wind';
 import { createShaft } from '../../src/render/shaft';
 import { STAND } from '../../src/story/exitStand';
 import { WebGLPrograms } from 'three/src/renderers/webgl/WebGLPrograms.js';
@@ -132,11 +133,39 @@ describe('the world beyond the exit', () => {
     expect(slope.receiveShadow).toBe(true);
     let meshes = 0;
     b.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes++; }); // every mesh, hidden or not: compile links each, MainWarm draws each (desktop-3a final read, F1)
-    expect(meshes).toBe(3); // no new draw
+    expect(meshes).toBe(4); // sky, slope, sun, and the landscape in one batch
     const scene = new THREE.Scene();
     scene.add(b.group);
     expect(holdDisplaySets(scene)).toBe(2); // the sky and the sun, as before (the slope is lit, never held)
     b.dispose();
+  });
+
+  test('the dawn landscape stays outside, leaves the landing clear, and shares the session wind', () => {
+    const b = createBeyond(W.exit);
+    const land = b.group.getObjectByName('dawnLandscape') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const g = land.geometry, p = g.getAttribute('position'), motion = g.getAttribute('aMotion');
+    expect(land.material.uniforms.uTime).toBe(WIND.uTime);
+    expect(g.groups).toHaveLength(0);
+    expect(g.index!.count / 3).toBeLessThan(34000);
+    expect(motion.count).toBe(p.count);
+    let blades = 0, birds = 0, peaks = 0, nearest = Infinity, tallest = 0;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i) + land.position.z - CONFIG.CELL / 2;
+      nearest = Math.min(nearest, z);
+      if (z <= STAND.landing && Math.abs(x) <= STAND.side) tallest = Math.max(tallest, y);
+      if (motion.getY(i) > 0) birds++;
+      else if (motion.getX(i) > 0 && z < STAND.landing) blades++;
+      else if (y > 12 && z > 60) peaks++;
+    }
+    expect(nearest).toBeGreaterThan(0);
+    expect(tallest).toBeLessThan(0.9);
+    expect(blades).toBeGreaterThan(1000);
+    expect(birds).toBeGreaterThan(0);
+    expect(peaks).toBeGreaterThan(0);
+    let disposed = 0;
+    for (const resource of [g, land.material]) resource.addEventListener('dispose', () => disposed++);
+    b.dispose();
+    expect(disposed).toBe(2);
   });
 });
 
