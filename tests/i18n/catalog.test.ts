@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 // @ts-expect-error: a plain .mjs script, no types
 import { extra, extract, marks, notText } from '../../scripts/i18n-extract.mjs';
+import { LANGS } from '../../src/core/i18n';
 import { planLine } from '../../src/story/typer';
 
-// The catalogs hold every player-facing string of src (scripts/i18n-extract.mjs's inventory) in 繁體中文 and 简体中文,
+// The catalogs hold every player-facing string of src (scripts/i18n-extract.mjs's inventory) in every language,
 // and nothing else: a string added to the game without a translation fails here, and so does a translation left behind
 // when its English changed. Each translation keeps its English's slots, and a dev line's backspacing never takes back
 // more than was typed.
@@ -28,7 +29,7 @@ test('the inventory is the game\'s text: thousands of strings, the dialogue and 
   for (const k of notText() as Set<string>) expect(keys, k).not.toContain(k);
 });
 
-for (const lang of ['zh-Hant', 'zh-Hans']) {
+for (const lang of LANGS.filter((l) => l !== 'en')) {
   test(`${lang}: every string has a translation, and none is left over`, () => {
     const cat = catalog(lang);
     const missing = inventory.filter((e) => !Object.hasOwn(cat, e.key)).map(where);

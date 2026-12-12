@@ -6,7 +6,7 @@ import { GALLERY_BACKGROUNDS, GALLERY_SCREENS, isTouch, type GalleryScreen } fro
 // The UI gallery (dev only, uigallery.html): one screen of the game drawn from fixtures over a still, with no WebGL.
 //   uigallery.html?screen=<id>&touch=0|1   one screen; touch=1 is touch mode, as main.ts sets it on <html>
 //   uigallery.html?screen=index            links to every screen, in both modes where it has both
-//   …&lang=zh-Hant|zh-Hans                  the screen in that language (the fixtures are English: the page translator
+//   …&lang=<code> (zh-Hant, ja, de…)        the screen in that language (the fixtures are English: the page translator
 //                                          and the screens' own tr turn them, as in the game)
 // Once the screen is up, the fonts are in, two frames have passed and every fade has been run to its end, it logs
 // `UISHOT ready <id>` (an unknown id or a throw logs `UISHOT failed <id> <why>`), and scripts/ui-shots.mjs takes the

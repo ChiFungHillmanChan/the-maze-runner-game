@@ -7,30 +7,87 @@
 // shown as it is. Pure: no DOM, so the story's modules may use it; it lives in src/core so the story and render chunks
 // import nothing of index.
 
-export type Lang = 'en' | 'zh-Hant' | 'zh-Hans';
+export type Lang = 'en' | 'zh-Hant' | 'zh-Hans' | 'ja' | 'ko' | 'es' | 'pt-BR' | 'fr' | 'de' | 'ru' | 'th' | 'tr' | 'pl';
 
-export const LANGS: readonly Lang[] = ['en', 'zh-Hant', 'zh-Hans'];
+export const LANGS: readonly Lang[] = ['en', 'zh-Hant', 'zh-Hans', 'ja', 'ko', 'es', 'pt-BR', 'fr', 'de', 'ru', 'th', 'tr', 'pl'];
 
 /** Each language in its own words: the Settings choice shows them so, whatever language is on. */
-export const LANG_NAMES: Readonly<Record<Lang, string>> = { en: 'English', 'zh-Hant': '繁體中文', 'zh-Hans': '简体中文' };
+export const LANG_NAMES: Readonly<Record<Lang, string>> = {
+  en: 'English', 'zh-Hant': '繁體中文', 'zh-Hans': '简体中文',
+  ja: '日本語', ko: '한국어', es: 'Español', 'pt-BR': 'Português (Brasil)',
+  fr: 'Français', de: 'Deutsch', ru: 'Русский', th: 'ไทย', tr: 'Türkçe', pl: 'Polski',
+};
 
 export const isLang = (x: unknown): x is Lang => typeof x === 'string' && (LANGS as readonly string[]).includes(x);
+
+interface Writing {
+  /** Written closed up, no spaces between words, full-width punctuation (Chinese, Japanese). */
+  closed: boolean;
+  /** A quotation's marks. */
+  quotes: readonly [string, string];
+  /** The full stop put back after a key that had none. */
+  stop: string;
+  /** A list's separator, and the word before its last item. */
+  sep: string;
+  and: string;
+  /** Clauses joined by code: a comma, a semicolon, a colon. */
+  comma: string;
+  semi: string;
+  colon: string;
+  /** System faces for the script, after the Latin ones, on a canvas. */
+  faces: string;
+}
+
+const HANT_FACES = '"PingFang TC", "Hiragino Sans TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC"';
+const SPACED = { closed: false, stop: '.', sep: ', ', comma: ', ', semi: '; ', colon: ': ', faces: HANT_FACES } as const;
+const WIDE = { closed: true, stop: '。', sep: '、', comma: '，', semi: '；', colon: '：' } as const;
+const latin = (quotes: readonly [string, string], and: string): Writing => ({ ...SPACED, quotes, and: ` ${and} ` });
+
+/** How each language writes what code glues together. */
+const WRITING: Readonly<Record<Lang, Writing>> = {
+  en: latin(['“', '”'], 'and'),
+  'zh-Hant': { ...WIDE, quotes: ['「', '」'], and: '和', faces: HANT_FACES },
+  'zh-Hans': { ...WIDE, quotes: ['“', '”'], and: '和', faces: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC"' },
+  ja: { ...WIDE, comma: '、', semi: '、', quotes: ['「', '」'], and: 'と', faces: '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP"' },
+  ko: { ...SPACED, quotes: ['“', '”'], and: ', ', faces: '"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR"' },
+  th: { ...SPACED, quotes: ['“', '”'], stop: '', sep: ' ', and: ' และ ', comma: ' ', semi: ' ', faces: '"Thonburi", "Leelawadee UI", "Noto Sans Thai"' },
+  es: latin(['«', '»'], 'y'),
+  'pt-BR': latin(['“', '”'], 'e'),
+  fr: { ...latin(['« ', ' »'], 'et'), semi: ' ; ', colon: ' : ' },
+  de: latin(['„', '“'], 'und'),
+  ru: latin(['«', '»'], 'и'),
+  tr: latin(['“', '”'], 've'),
+  pl: latin(['„', '”'], 'i'),
+};
+
+/** The language on's joins for text code puts together: between sentences, a list, a comma, a semicolon, a colon. */
+export function punct(): { space: string; sep: string; comma: string; semi: string; colon: string } {
+  const w = WRITING[current];
+  return { space: w.closed ? '' : ' ', sep: w.sep, comma: w.comma, semi: w.semi, colon: w.colon };
+}
+
+/** Each language's own browser tag, first part: a browser naming it picks it. */
+const BY_PREFIX: ReadonlyArray<readonly [RegExp, Lang]> = [
+  [/^en\b/, 'en'], [/^ja\b/, 'ja'], [/^ko\b/, 'ko'], [/^es\b/, 'es'], [/^pt\b/, 'pt-BR'], [/^fr\b/, 'fr'],
+  [/^de\b/, 'de'], [/^ru\b/, 'ru'], [/^th\b/, 'th'], [/^tr\b/, 'tr'], [/^pl\b/, 'pl'],
+];
 
 /**
  * The language a first start picks from the browser's list (navigator.languages), first match wins: Chinese written
  * in traditional characters (zh-Hant, zh-TW, zh-HK, zh-MO) → 繁; simplified (zh-Hans, zh-CN, zh-SG, plain zh) → 简;
- * English or anything else → English.
+ * any Portuguese → Português (Brasil); each other language we have by its own tag (ja, ko, es, fr, de, ru, th, tr, pl,
+ * any region); a language we don't have is skipped; nothing matched → English.
  */
 export function detectLang(languages: readonly string[]): Lang {
   for (const raw of languages) {
     const l = raw.toLowerCase();
-    if (!/^zh\b/.test(l) && !l.startsWith('zh-') && l !== 'zh') {
-      if (/^en\b/.test(l)) return 'en';
-      continue;
+    if (/^zh\b/.test(l)) {
+      if (/-hans\b/.test(l)) return 'zh-Hans'; // the script, where named, decides
+      if (/-hant\b|-tw\b|-hk\b|-mo\b/.test(l)) return 'zh-Hant';
+      return 'zh-Hans';
     }
-    if (/-hans\b/.test(l)) return 'zh-Hans'; // the script, where named, decides
-    if (/-hant\b|-tw\b|-hk\b|-mo\b/.test(l)) return 'zh-Hant';
-    return 'zh-Hans';
+    const hit = BY_PREFIX.find(([re]) => re.test(l));
+    if (hit) return hit[1];
   }
   return 'en';
 }
@@ -219,12 +276,13 @@ function unwrap(c: Loaded, core: string, depth: number): string | null {
   const quoted = /^["“]([\s\S]+)["”]$/.exec(core);
   if (quoted) {
     const t = translate(c, quoted[1]!, depth - 1);
-    return t === quoted[1] ? null : current === 'zh-Hant' ? `「${t}」` : `“${t}”`;
+    const [open, close] = WRITING[current].quotes;
+    return t === quoted[1] ? null : `${open}${t}${close}`;
   }
   const counted = /^([\s\S]*\S) \((\d+\s*\/\s*\d+)\)$/.exec(core);
   if (counted) {
     const t = translate(c, counted[1]!, depth - 1);
-    return t === counted[1] ? null : `${t}（${counted[2]}）`;
+    return t === counted[1] ? null : WRITING[current].closed ? `${t}（${counted[2]}）` : `${t} (${counted[2]})`;
   }
   return null;
 }
@@ -239,7 +297,7 @@ function sentences(c: Loaded, run: string, depth: number): string | null {
   if (!run.endsWith('.')) return null;
   const bare = run.slice(0, -1);
   const u = translate(c, bare, depth);
-  return u !== bare ? `${u}。` : null;
+  return u !== bare ? `${u}${WRITING[current].stop}` : null;
 }
 
 /**
@@ -256,24 +314,24 @@ function slotValue(c: Loaded, v: string, depth: number): string {
 
 /** Where code glues one sentence to the next: after a full stop, `!` or `?` (and a closing quote), before the next. */
 const SENTENCE = /(?<=[.!?…]["'”’)]?)\s+(?=\S)/;
-const WIDE_RUN = '\\p{Script=Han}\\u3000-\\u303f\\uff00-\\uffef';
+const WIDE_RUN = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff00-\\uffef';
 const BETWEEN_WIDE = new RegExp(`([${WIDE_RUN}])[ \\t]+(?=[${WIDE_RUN}])`, 'gu');
 const AFTER_STOP = /([。！？，、：；」』）》])[ \t]+/g;
 
 /**
- * Chinese text glued from pieces by code written for English: the spaces English puts between words and sentences
- * dropped where they would sit between two Chinese characters or after Chinese punctuation. A space beside a Latin
- * word or a number stays (「按 E 交談」).
+ * Chinese or Japanese text glued from pieces by code written for English: the spaces English puts between words and
+ * sentences dropped where they would sit between two wide characters or after full-width punctuation. A space beside
+ * a Latin word or a number stays (「按 E 交談」). Every other language keeps its spaces (Korean and Thai use them too).
  */
 export function tidy(text: string): string {
-  return current === 'en' ? text : text.replace(BETWEEN_WIDE, '$1').replace(AFTER_STOP, '$1');
+  return WRITING[current].closed ? text.replace(BETWEEN_WIDE, '$1').replace(AFTER_STOP, '$1') : text;
 }
 
-/** `a`, `a and b`, `a, b and c` in English; 「a、b和c」 in Chinese. */
+/** `a`, `a and b`, `a, b and c` in English; 「a、b和c」 in Chinese; each language's own list. */
 export function listOf(items: readonly string[]): string {
   if (items.length < 2) return items.join('');
-  const zh = current !== 'en';
-  return `${items.slice(0, -1).join(zh ? '、' : ', ')}${zh ? '和' : ' and '}${items[items.length - 1]}`;
+  const { sep, and } = WRITING[current];
+  return `${items.slice(0, -1).join(sep)}${and}${items[items.length - 1]}`;
 }
 
 /**
@@ -311,6 +369,14 @@ export function fill(text: string, fills: Readonly<Record<string, string | numbe
 /** `en` translated, then its `{slot}`s filled. */
 export function trf(en: string, fills: Readonly<Record<string, string | number>>): string {
   return fill(tr(en), fills);
+}
+
+/**
+ * The system faces for the language on, after the game's Latin ones (which hold none of its script), for text painted
+ * on a canvas; the page's CSS picks the same by <html lang> (tokens.css). Latin and Cyrillic need none.
+ */
+export function cjkFaces(): string {
+  return WRITING[current].faces;
 }
 
 /** Whether a character is CJK (Han, kana, Hangul, CJK punctuation and full-width forms): two columns wide. */

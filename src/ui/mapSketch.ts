@@ -1,4 +1,4 @@
-import { lang, tr } from '../core/i18n';
+import { cjkFaces, tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { MID, N, cellIdx, edgeCells, edgeIsVertical, toGrid, type Dir } from '../core/grid';
@@ -404,7 +404,7 @@ function sketchWall(g: CanvasRenderingContext2D, x: number, y: number, s: number
 }
 
 function label(g: CanvasRenderingContext2D, text: string, x: number, y: number, px: number, color: string): void {
-  g.font = `italic ${px}px Georgia, 'Times New Roman', ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, serif`;
+  g.font = `italic ${px}px Georgia, 'Times New Roman', ${cjkFaces()}, serif`;
   text = tr(text);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
@@ -426,7 +426,7 @@ const MARK_REACH = 4;
  * where it was, cut with it.
  */
 function markLabel(g: CanvasRenderingContext2D, text: string, x: number, y: number, dy: number, px: number, color: string, size: number): void {
-  g.font = `italic ${px}px Georgia, 'Times New Roman', ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, serif`;
+  g.font = `italic ${px}px Georgia, 'Times New Roman', ${cjkFaces()}, serif`;
   text = tr(text);
   const lo = PAD + LABEL_CLEAR, hi = size - PAD - LABEL_CLEAR;
   const from = PAD - MARK_REACH, to = size - PAD + MARK_REACH;

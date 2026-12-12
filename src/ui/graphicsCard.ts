@@ -1,4 +1,4 @@
-import { lang, tr, trf } from '../core/i18n';
+import { punct, tr, trf } from '../core/i18n';
 import { PRESET_LABEL } from '../render/gfx/copy';
 import type { Preset } from '../render/gfx/settings';
 import { Layer, button, el } from './menus';
@@ -49,7 +49,7 @@ export interface CardFacts {
 export function cardLine(f: CardFacts): string {
   if (f.testing) return TESTING_LINE;
   const now = f.inForce ? trf('Right now it runs at {preset}.', { preset: tr(PRESET_LABEL[f.inForce]) }) : '';
-  return [choiceLine(f), now].filter(Boolean).join(lang() === 'en' ? ' ' : '');
+  return [choiceLine(f), now].filter(Boolean).join(punct().space);
 }
 
 /** The sentence on who chose what, before any "Right now" (cardLine). Whole sentences, so each language words its own. */
@@ -66,7 +66,7 @@ function choiceLine(f: CardFacts): string {
     ? tr("We couldn't test this computer yet.")
     : f.stopped ? trf('We tested this computer so far: {chip}.', { chip }) : trf('We tested this computer: {chip}.', { chip });
   const chose = f.source === 'kept' ? trf('We kept your earlier choice: {name}.', { name }) : trf('You chose {name}.', { name });
-  return tested + (lang() === 'en' ? ' ' : '') + chose;
+  return tested + punct().space + chose;
 }
 
 /**

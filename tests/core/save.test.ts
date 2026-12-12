@@ -771,8 +771,9 @@ test('the language round-trips; with none stored a first start takes the browser
   expect(loadSettings(kv).language).toBe('en');
   expect(loadSettings(kv, ['zh-TW', 'en']).language).toBe('zh-Hant');
   expect(loadSettings(kv, ['zh-CN']).language).toBe('zh-Hans');
-  expect(loadSettings(kv, ['fr-FR', 'de']).language).toBe('en');
-  for (const language of ['en', 'zh-Hant', 'zh-Hans'] as const) {
+  expect(loadSettings(kv, ['fr-FR', 'de']).language).toBe('fr');
+  expect(loadSettings(kv, ['it-IT', 'nl']).language).toBe('en');
+  for (const language of ['en', 'zh-Hant', 'zh-Hans', 'ja', 'pt-BR', 'th'] as const) {
     expect(saveSettings(kv, { ...DEFAULTS, language })).toBe(true);
     expect(JSON.parse(kv.getItem(SETTINGS_KEY)!).language).toBe(language);
     expect(loadSettings(kv, ['zh-HK']).language).toBe(language); // a stored choice beats the browser
@@ -780,7 +781,7 @@ test('the language round-trips; with none stored a first start takes the browser
   const { language: _, ...before } = DEFAULTS; // settings saved before languages
   kv.setItem(SETTINGS_KEY, JSON.stringify(before));
   expect(loadSettings(kv, ['zh-Hans-CN']).language).toBe('zh-Hans');
-  for (const language of ['zh', 'fr', 1, null]) {
+  for (const language of ['zh', 'it', 'pt', 1, null]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, language }));
     expect(loadSettings(kv).language).toBe('en');
   }

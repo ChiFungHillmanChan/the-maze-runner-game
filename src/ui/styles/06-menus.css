@@ -709,14 +709,34 @@ html.gfx-testing .menu-settings {
   margin-top: 6px;
 }
 
-/* Settings › Game: the language, three buttons each in its own script; the row's buttons span the slider and value. */
+/* Settings › Game: the language, a button each in its own script, wrapped in a grid; the buttons span the slider and
+   value. */
 .menu-setting-lang .menu-lang {
   grid-column: 2 / 4;
-  justify-self: start;
+  justify-self: stretch;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 4px;
+  overflow: visible;
+  box-shadow: none;
+}
+.menu-setting-lang .menu-lang button,
+.menu-setting-lang .menu-lang button + button {
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
 }
 .menu-lang button:lang(zh-Hant) {
   font-family: 'Figtree', system-ui, 'PingFang TC', 'Hiragino Sans TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Noto Sans TC', sans-serif;
 }
 .menu-lang button:lang(zh-Hans) {
   font-family: 'Figtree', system-ui, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif;
+}
+.menu-lang button:lang(ja) {
+  font-family: 'Figtree', system-ui, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Meiryo', 'Yu Gothic', sans-serif;
+}
+.menu-lang button:lang(ko) {
+  font-family: 'Figtree', system-ui, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+}
+.menu-lang button:lang(th) {
+  font-family: 'Figtree', system-ui, 'Thonburi', 'Leelawadee UI', 'Noto Sans Thai', sans-serif;
 }

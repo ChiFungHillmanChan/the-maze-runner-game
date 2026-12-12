@@ -267,7 +267,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     }
     console.log(`${inv.length} strings, ${inv.reduce((a, e) => a + e.key.length, 0)} characters`);
     for (const [d, n] of Object.entries(byDir).sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(5)}  ${d}`);
-    for (const lang of ['zh-Hant', 'zh-Hans']) {
+    const langs = readdirSync(join(ROOT, 'src', 'i18n', 'catalog')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
+    for (const lang of langs) {
       const f = join(ROOT, 'src', 'i18n', 'catalog', `${lang}.json`);
       const cat = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {};
       const missing = inv.filter((e) => !(e.key in cat));

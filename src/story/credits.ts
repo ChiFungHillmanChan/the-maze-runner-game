@@ -1,4 +1,4 @@
-import { lang, tr } from '../core/i18n';
+import { punct, tr } from '../core/i18n';
 import { CAST, npcDef, type NpcId } from '../people/cast';
 import { ROSTER_START, onRoster, type RosterSave } from '../people/roster';
 import { countKind, interactionsTotal, type DevSave, type LogKind } from './devlog';
@@ -88,7 +88,7 @@ export function credits(i: CreditsInput): CreditsView {
     if (id === 'mara' && i.pageOneRead && (i.maraTrust ?? 0) >= V01_TRUST) {
       return { kind: 'person', id, text: fill(tr(S15['cr.row']), { person: npcDef(id).name, relation: tr(S15['cr.v01']), n }) };
     }
-    return { kind: 'person', id, text: n === 0 ? `${npcDef(id).name}${lang() === 'en' ? ': ' : '：'}${tr(S15['cr.zero'])}` : relationOf(id as CreditPerson, n, id === best) };
+    return { kind: 'person', id, text: n === 0 ? `${npcDef(id).name}${punct().colon}${tr(S15['cr.zero'])}` : relationOf(id as CreditPerson, n, id === best) };
   });
   const rescued = pass.filter((e) => e.kind === 'rescue' && e.subject !== undefined).map((e) =>
     fill(tr(S15['cr.rescued']), { husk: CAST.find((c) => c.id === e.subject)?.name ?? e.subject!, day: e.day }));

@@ -75,16 +75,17 @@ step made in code.
 [SIL Open Font License 1.1](https://openfontlicense.org/). Sources: https://github.com/octaviopardo/EBGaramond12 and
 https://github.com/erikdkennedy/figtree
 
-EB Garamond sets the headings, names and the journal; Figtree sets the rest of the UI. Each is the Latin subset of the
-variable font (weights 400 to 700), as Google Fonts serves it, in `src/ui/fonts/`, unmodified, with the licence and
-copyright notices beside them in `src/ui/fonts/OFL.txt`.
+EB Garamond sets the headings, names and the journal; Figtree sets the rest of the UI. Each is the Latin and Latin
+Extended subsets of the variable font (weights 400 to 700), and for EB Garamond the Cyrillic subset too, as Google
+Fonts serves them, in `src/ui/fonts/`, unmodified, with the licence and copyright notices beside them in
+`src/ui/fonts/OFL.txt`.
 
 **JetBrains Mono** by The JetBrains Mono Project Authors, released under the
 [SIL Open Font License 1.1](https://openfontlicense.org/). Source: https://github.com/JetBrains/JetBrainsMono
 
 JetBrains Mono sets the developer's captions, the patch slips and the clock. It is the Latin subset of the variable
-font (weights 100 to 800), as Fontsource packages it, in `src/ui/fonts/`, unmodified; its notice is in the same
-`src/ui/fonts/OFL.txt`.
+font (weights 100 to 800), as Fontsource packages it, with its Latin Extended and Cyrillic subsets as Google Fonts
+serves them, in `src/ui/fonts/`, unmodified; its notice is in the same `src/ui/fonts/OFL.txt`.
 
 ## Code
 
