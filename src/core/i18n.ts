@@ -229,7 +229,7 @@ function translate(c: Loaded, s: string, depth: number): string {
       const fills: Record<string, string> = {};
       p.slots.forEach((name, i) => {
         const v = got[i + 1]!;
-        fills[name] = depth > 0 ? slotValue(c, v, depth - 1) : v;
+        fills[name] = depth > 0 ? slotValue(c, v, depth - 1, name) : v;
       });
       out = m[1] + tidy(fill(p.value, fills)) + m[3];
       break;
@@ -301,10 +301,13 @@ function sentences(c: Loaded, run: string, depth: number): string | null {
 }
 
 /**
- * A slot's value translated: as it is, or else with its first letter's case turned (code capitalises a phrase it puts
- * at a sentence's start: "The pen fence is mended." from "the pen fence").
+ * A slot's value translated: first as the word for that slot ("second [nth]": a word code fills in takes the form its
+ * sentence needs, "jede zweite Nacht" but "cada dos noches"), then as it is, or else with its first letter's case turned
+ * (code capitalises a phrase it puts at a sentence's start: "The pen fence is mended." from "the pen fence").
  */
-function slotValue(c: Loaded, v: string, depth: number): string {
+function slotValue(c: Loaded, v: string, depth: number, slot: string): string {
+  const own = c.map.get(`${v} [${slot}]`);
+  if (own !== undefined) return own;
   const t = translate(c, v, depth);
   if (t !== v) return t;
   const first = v.charAt(0);
