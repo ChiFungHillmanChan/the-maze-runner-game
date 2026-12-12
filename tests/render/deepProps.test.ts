@@ -8,7 +8,8 @@ import { DEEP_LOOKS, DEEP_TRIS } from '../../src/render/deepProps';
 import { mergeParts } from '../../src/render/props';
 import type { Look } from '../../src/render/storyProps';
 import { CAP_H, CAP_W } from '../../src/render/maze/shapes';
-import { BURROW_WALL_H, burrowWalls } from '../../src/story/burrow';
+import { BURROW_WALL_H, burrowStart, burrowWalls } from '../../src/story/burrow';
+import { BED_OFF, SIGN_SPOT } from '../../src/story/cutBeds';
 import { ROUTE, perchOf, routeMarks } from '../../src/story/climbRoute';
 import { climbSite } from '../../src/story/deepSites';
 import { exitSites, standLayout } from '../../src/story/exitStand';
@@ -57,8 +58,8 @@ describe('the deep props', () => {
       'button whole', 'button removed', 'floatWall *', 'desk whole', 'desk moved', 'screen *', 'mark *',
     ]);
     expect(DEEP_TRIS).toEqual({
-      burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
-      axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160, sitter: 200, wheel: 240,
+      burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 1200, sap: 300, route: 400, stack: 600, bench: 120,
+      axe: 200, fireCase: 200, chain: 600, bed: 600, sign: 100, terminal: 480, console: 480, follower: 1200, sitter: 200, wheel: 240,
       wallNote: 24, // beta 15e
       button: 120, floatWall: 120, desk: 400, screen: 60, mark: 24, // S20
     });
@@ -145,9 +146,36 @@ describe('the deep props', () => {
     }
     expect(asleep.max.y).toBeLessThan(0.45);
     expect(stirring.max.y).toBeGreaterThan(asleep.max.y + 0.1);
-    // Root greys: every colour is nearly grey.
+    // The stone stays grey, with a green core in the chest that flares when disturbed.
     const col = geometry(DEEP_LOOKS.sleeper.asleep).getAttribute('color');
-    for (let i = 0; i < col.count; i++) expect(Math.abs(col.getX(i) - col.getZ(i))).toBeLessThan(0.1);
+    let green = 0;
+    for (let i = 0; i < col.count; i++) {
+      expect(Math.abs(col.getX(i) - col.getZ(i))).toBeLessThan(0.1);
+      if (col.getY(i) > 0.7 && col.getX(i) < 0.5) green++;
+    }
+    expect(green).toBeGreaterThan(0);
+    expect(green).toBeLessThan(col.count / 4);
+    const { asleep: sleep, stirring: stir, square } = DEEP_LOOKS.sleeper;
+    expect(stir.glow!.opacity).toBeGreaterThan(sleep.glow!.opacity);
+    expect(square.glow).toBeUndefined();
+  });
+
+  test('the bed keeps the aisle clear, the shirt lies on top and the lift sign sits out from its wall', () => {
+    const wall = (CONFIG.CELL - CONFIG.WALL_T) / 2;
+    for (const bed of [DEEP_LOOKS.bed.made, DEEP_LOOKS.bed.shirt]) {
+      const b = bounds(bed);
+      expect(b.max.z + BED_OFF).toBeLessThan(wall);
+      expect(b.min.z + BED_OFF).toBeGreaterThan(0.5);
+      expect(b.min.y).toBeCloseTo(0, 2);
+    }
+    const made = geometry(DEEP_LOOKS.bed.made).getAttribute('position');
+    const shirt = geometry(DEEP_LOOKS.bed.shirt).getAttribute('position');
+    expect(shirt.count).toBeGreaterThan(made.count);
+    for (let i = made.count; i < shirt.count; i++) expect(shirt.getY(i)).toBeGreaterThan(0.12);
+    const sign = bounds(DEEP_LOOKS.sign['*']);
+    const face = burrowStart().x + wall - SIGN_SPOT.x;
+    expect(sign.min.z).toBeLessThan(face);
+    expect(sign.max.z).toBeGreaterThan(face);
   });
 
   test('the heart: a pale core and a pale gold glow alive, no core and a dim glow given, grey with no glow dead', () => {

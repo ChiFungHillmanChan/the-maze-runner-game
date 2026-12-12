@@ -122,15 +122,16 @@ function write(): Scene {
   const fire = (over: Omit<At, 'ref'> = {}): At => at('campfire', over);
   const breakfastShot = (t: number): CamKey => cam(t, fire({ fwd: -7, up: 2.2 }), fire({ fwd: 2.2, up: 0.8 }), { cut: true, fov: 58 });
   const end = card + CARD_FOR + FADE;
+  // The wall opposite the exit can be just 3.7 m away. Hold the chase camera inside that last cell until you move.
   const steps: YouKey[] = [
-    { t: 0, at: door({ fwd: -2.5 }) }, { t: walk, at: door({ fwd: -2.5 }) }, { t: out, at: grass({ fwd: -1 }) },
+    { t: 0, at: door({ fwd: -1.8 }) }, { t: walk, at: door({ fwd: -1.8 }) }, { t: out, at: grass({ fwd: -1 }) },
     { t: back, at: grass({ fwd: -1, turn: Math.PI }) }, { t: end, at: grass({ fwd: -1, turn: Math.PI }) },
   ];
   return ending('write', card, [
-    cam(0, door({ fwd: -4, up: EYE }), grass({ up: 1.2 }), { fov: 64 }),
+    cam(0, door({ fwd: -3.4, up: EYE }), grass({ up: 1.2 }), { fov: 64 }),
     cam(walk, door({ fwd: -2.5, up: EYE }), grass({ up: 1.4 })),
     cam(out, grass({ fwd: -1, up: EYE }), grass({ fwd: 30, up: 3 })),
-    cam(back, grass({ fwd: -1, up: EYE }), door({ fwd: -8, up: 1.4 }), { cut: true }),
+    cam(back, grass({ fwd: -1, up: EYE }), door({ up: 3.55 }), { cut: true, fov: 79 }),
     breakfastShot(breakfast),
     cam(end, fire({ fwd: -6, up: 2 }), fire({ fwd: 2.2, up: 0.8 }), { fov: 56 }),
   ], [
@@ -140,9 +141,10 @@ function write(): Scene {
     third: {
       you: steps,
       camera: [
-        cam(0, door({ fwd: -6.5, up: 2.4 }), door({ fwd: 2, up: 1.3 }), { fov: 62 }),
+        cam(0, door({ fwd: -3.45, right: 0.72, up: 2.05 }), door({ fwd: 2, up: 1.3 }), { fov: 62 }),
+        cam(walk, door({ fwd: -3.3, right: 0.65, up: 1.9 }), door({ fwd: 3, up: 1.45 }), { fov: 62 }),
         cam(out, grass({ fwd: -5, up: 2.4 }), grass({ fwd: 6, up: 1.4 })),
-        cam(back, grass({ fwd: 2.2, up: 1.9 }), door({ fwd: -2, up: 1.2 }), { cut: true }),
+        cam(back, grass({ fwd: 4.2, right: 2.5, up: 1.9 }), door({ up: 3.1 }), { cut: true, fov: 65 }),
         breakfastShot(breakfast),
         cam(end, fire({ fwd: -6, up: 2 }), fire({ fwd: 2.2, up: 0.8 }), { fov: 56 }),
       ],

@@ -171,6 +171,14 @@ export class WorldSystem implements RunSystem {
   /** P2's textured stretches, kept until the log or the notes change. */
   private textured: { key: string; ids: string[] } = { key: '', ids: [] };
 
+  /** The ending takes over this wall. Restore the old instance before the full-height doorway takes its place. */
+  private releasedSide: number | null = null;
+  releaseExit(): void {
+    const { cell, side } = this.d.world.exit;
+    this.releasedSide = sideKey(cell, side);
+    this.draw();
+  }
+
   /** What the world shows at `tp` (render/worldLooks). */
   lookState(tp: TimePoint): WorldLookState {
     const d = this.d, dev = d.dev(), w = d.story.world, world = d.world, edits = d.run.edits ?? NO_EDITS;
@@ -180,7 +188,7 @@ export class WorldSystem implements RunSystem {
     if (tKey !== this.textured.key) this.textured = { key: tKey, ids: texturedWalls(dev) };
     const spots = worldSpots(world), doors = split(w.doors);
     if (d.written?.()) doors.sides.push(sideKey(spots.todo.cell, spots.todo.side));
-    return {
+    const state: WorldLookState = {
       holes: { edges: holes.edges.filter((e) => world.fixed[e] === 1), sides: three ? [...holes.sides, ...pink] : holes.sides },
       doors,
       seals: edits.closed,
@@ -192,6 +200,13 @@ export class WorldSystem implements RunSystem {
         { text: S18W['exit.todo'], ...spots.todo.wall, y: SIGN_Y, pink: true },
       ],
     };
+    // Keep the other edits, including the // TODO sign, but no second wall or smaller door across the exit.
+    if (this.releasedSide !== null) {
+      for (const layer of [state.doors, state.holes, state.pink, state.textured]) {
+        layer.sides = layer.sides.filter((side) => side !== this.releasedSide);
+      }
+    }
+    return state;
   }
 
   draw(): void {

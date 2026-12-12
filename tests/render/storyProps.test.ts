@@ -12,6 +12,9 @@ import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { partsMaterial } from '../../src/render/props';
 import { BOX_LID_OPEN, ROOT_STUB, StoryPropsView } from '../../src/render/storyProps';
 import { DEEP_TRIS } from '../../src/render/deepProps';
+import { binDress } from '../../src/story/endingFx';
+import { bays } from '../../src/render/burrow/shell';
+import { burrowCells, burrowWalls } from '../../src/story/burrow';
 
 const at = cellCenter(cellIdx(MID, MID - 12));
 
@@ -756,21 +759,26 @@ describe('StoryPropsView', () => {
     return out;
   };
 
-  test('stage 10: the burrow in whatever state the story names is one mesh that casts no shadow; the heart alive adds a glow and no light', () => {
+  test('the lab and glazing follow the burrow without casting shadows, the heart adds its glow and no light', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
     v.apply([deep('burrow', 'on')]);
     const shown = meshes(scene);
-    expect(shown).toHaveLength(1);
-    expect(shown[0].name).toBe('story-burrow');
-    expect(shown[0].castShadow).toBe(false);
-    expect(drawCost(scene)).toMatchObject({ draws: 1, casting: 0 });
-    expect(drawCost(scene).triangles).toBeLessThanOrEqual(DEEP_TRIS.burrow);
+    expect(shown.map((m) => m.name).sort()).toEqual(['labFixtures', 'labGlazing', 'story-burrow']);
+    expect(drawCost(scene)).toMatchObject({ draws: 3, casting: 0 });
+    expect(drawCost(scene).triangles).toBeLessThanOrEqual(90_000);
+    const glass = scene.getObjectByName('labGlazing') as THREE.Mesh;
+    expect(glass.material).toMatchObject({ depthWrite: false, blending: THREE.AdditiveBlending });
+    const geometry = glass.geometry;
+    const fixtures = scene.getObjectByName('labFixtures') as THREE.Mesh;
+    expect(fixtures.parent).toBe(glass.parent);
+    expect(fixtures.parent?.name).toBe('storyProp-burrow');
     v.apply([deep('burrow', 'on'), deep('heart', 'alive', undefined, 8)]);
     scene.updateMatrixWorld(true);
     const heart = scene.getObjectByName('storyProp-heart')!;
     const glow = heart.getObjectByName('storyGlow') as THREE.Mesh;
-    expect(meshes(scene).map((m) => m.name).sort()).toEqual(['story-burrow', 'story-heart', 'storyGlow']);
+    expect(meshes(scene).map((m) => m.name).sort()).toEqual(['labFixtures', 'labGlazing', 'story-burrow', 'story-heart', 'storyGlow']);
+    expect(glass.geometry).toBe(geometry);
     expect(glow.visible).toBe(true);
     expect(glow.scale.x).toBe(2.2);
     expect((glow.material as THREE.MeshBasicMaterial).blending).toBe(THREE.AdditiveBlending);
@@ -792,7 +800,36 @@ describe('StoryPropsView', () => {
     expect(scene.children).toHaveLength(0);
   });
 
-  test('stage 10 (Low stays light): all of below at once, the burrow, five sleepers and the heart, is 8 draws under 6,600 triangles, one shadow caster a sleeper and the heart', () => {
+  test('observation bays replace only solid boundaries with rock behind them', () => {
+    const faces = new Set<string>();
+    for (const { x, z, yaw } of bays) {
+      const wall = burrowWalls().find((w) => Math.hypot(x - w.x, z - w.z) < CONFIG.WALL_T)!;
+      expect(wall).toBeDefined();
+      faces.add(`${wall.x},${wall.z}`);
+      const cell = (offset: number) => burrowCells().some(({ cx, cy }) =>
+        Math.hypot(cx * CONFIG.CELL - x - Math.sin(yaw) * offset, cy * CONFIG.CELL - z - Math.cos(yaw) * offset) < 0.001);
+      expect(cell(WALL_FACE)).toBe(true);
+      expect(cell(WALL_FACE - CONFIG.CELL)).toBe(false);
+    }
+    expect(faces.size).toBe(18);
+  });
+
+  test('a plate names both the cradle and its sleeper, including when Recycle Bin turns both to squares', () => {
+    const scene = new THREE.Scene(), v = new StoryPropsView(scene);
+    const bed = deep('bed', 'made', 'NPC_01'), sleeper = deep('sleeper', 'asleep', 'NPC_01');
+    const names = () => meshes(scene).map((m) => m.name).sort();
+    v.apply([bed, sleeper]);
+    expect(names()).toEqual(['story-bed', 'story-sleeper', 'storyGlow']);
+    v.apply([bed]);
+    expect(names()).toEqual(['story-bed']);
+    v.apply(binDress([bed, sleeper], 0, at));
+    expect(names()).toEqual(['story-bed', 'story-sleeper']);
+    v.apply(binDress([bed, sleeper], 1, at));
+    expect(names()).toEqual([]);
+    v.dispose();
+  });
+
+  test('lab batches, five sleepers and the heart share geometry and stay within 15 draws including glow', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
     const below: PropView[] = [
@@ -801,10 +838,9 @@ describe('StoryPropsView', () => {
     ];
     v.apply(below);
     const cost = drawCost(scene);
-    expect(cost.draws).toBe(8); // the cave, five sleepers, the heart and its glow
+    expect(cost.draws).toBe(15); // lab, five sleepers and the heart, six halos
     expect(cost.casting).toBe(6);
-    expect(cost.triangles).toBeLessThanOrEqual(DEEP_TRIS.burrow + 5 * DEEP_TRIS.sleeper + DEEP_TRIS.heart);
-    expect(cost.triangles).toBeLessThan(6600);
+    expect(cost.triangles).toBeLessThanOrEqual(90_000 + 5 * DEEP_TRIS.sleeper + DEEP_TRIS.heart + 6 * 4);
     // The five sleepers share two geometries, asleep and stirring.
     const sleepers = meshes(scene).filter((m) => m.name === 'story-sleeper');
     expect(sleepers).toHaveLength(5);
@@ -813,7 +849,7 @@ describe('StoryPropsView', () => {
     const before = everyMesh(scene);
     v.apply(below.map((p) => (p.key === 's0' ? { ...p, state: 'stirring' } : p)));
     expect(everyMesh(scene)).toEqual(before);
-    expect(drawCost(scene).draws).toBe(8);
+    expect(drawCost(scene).draws).toBe(15);
     v.dispose();
   });
 
@@ -884,12 +920,14 @@ describe('StoryPropsView', () => {
     v.dispose();
   });
 
-  test('stage 10, no mid-run compile: every deep prop wears the plain material, a program the props shown from the start built, and each glow\'s twin was in the scene from construction', () => {
+  test('stage 10, no mid-run compile: the plain and lab materials are ready before the descent, and each glow\'s twin was in the scene from construction', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
     const warm = scene.getObjectByName('storyGlowWarm')!;
     const twins = new Set((warm.children as THREE.Mesh[]).map((t) => t.material)); // before any prop is shown
     const inside = v as unknown as { plain: THREE.MeshStandardMaterial };
+    const metal = (scene.getObjectByName('labFixtures') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    expect(metal.map).toBeInstanceOf(THREE.Texture);
     const parts = partsMaterial();
     const states: readonly (readonly [PropView['id'], string])[] = [
       ['burrow', 'on'], ['sleeper', 'asleep'], ['sleeper', 'stirring'], ['heart', 'alive'], ['heart', 'given'], ['heart', 'dead'],
@@ -900,10 +938,11 @@ describe('StoryPropsView', () => {
       v.apply([deep(id, state)]);
       const group = scene.getObjectByName(`storyProp-${id}`)!;
       const body = group.getObjectByName(`story-${id}`) as THREE.Mesh;
-      expect(body.material, `${id} ${state}`).toBe(inside.plain);
+      const lab = id === 'burrow' || id === 'sleeper';
+      expect(body.material, `${id} ${state}`).toBe(lab ? metal : inside.plain);
       const mat = body.material as THREE.MeshStandardMaterial;
       for (const k of ['vertexColors', 'flatShading', 'side', 'transparent', 'alphaTest', 'fog', 'map', 'normalMap', 'roughnessMap', 'emissiveMap', 'metalnessMap', 'alphaMap', 'aoMap'] as const) {
-        expect(mat[k], `${id} ${state} ${k}`).toBe(parts[k]);
+        expect(mat[k], `${id} ${state} ${k}`).toBe(lab && k === 'map' ? metal.map : parts[k]);
       }
       const glow = group.getObjectByName('storyGlow') as THREE.Mesh | undefined;
       if (glow?.visible) expect(twins.has(glow.material as THREE.Material), `${id} ${state} glow`).toBe(true);

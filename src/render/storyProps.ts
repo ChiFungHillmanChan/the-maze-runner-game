@@ -6,6 +6,8 @@ import { hashKey, mulberry32 } from '../core/rng';
 import type { PropView } from '../story/beat';
 import { buildFireFx, setFireLit } from './base/fire';
 import { PLINTH_FACE } from './base/houses';
+import { labGeometry } from './burrow/lab';
+import { labGlass, labMetal } from './burrow/materials';
 import { propLooks } from './cutscene/propLooks';
 import { DEEP_LOOKS } from './deepProps';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
@@ -581,6 +583,7 @@ const isLookKind = (id: string): id is LookKind => Object.hasOwn(LOOKS, id);
  * is shown, in its own colours on the plain material, with a glow at most and never a light.
  */
 type DeepKind = keyof typeof DEEP_LOOKS;
+const LAB_PROPS = new Set<DeepKind>(['burrow', 'bed', 'sleeper', 'terminal', 'console', 'sign', 'follower']);
 const isDeepKind = (id: string): id is DeepKind => Object.hasOwn(DEEP_LOOKS, id);
 
 /** Two light planes crossed at right angles, so a glow reads from any side without turning to the camera. */
@@ -623,6 +626,9 @@ export class StoryPropsView {
    */
   private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
+  // Tiny hidden meshes warm both materials at startup. Only the first descent builds the lab.
+  private readonly fixtures = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(new THREE.BoxGeometry(), labMetal());
+  private readonly glazing = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(new THREE.PlaneGeometry(), labGlass());
   /**
    * Look C's materials for the props' bodies (graphics' cutscene/propLooks: the maze's dressed stone, the base's
    * timber, the yard's bark), and their hidden twins, in the scene from construction so the run's compile and both
@@ -670,6 +676,10 @@ export class StoryPropsView {
   private readonly boxLid = mergeParts(boxLidParts());
 
   constructor(private readonly scene: THREE.Scene) {
+    this.fixtures.name = 'labFixtures';
+    this.glazing.name = 'labGlazing';
+    this.fixtures.visible = this.glazing.visible = false;
+    scene.add(this.fixtures, this.glazing);
     for (const key of ROOT_KEYS) this.rootGeometry(key, 'grown');
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
@@ -792,24 +802,32 @@ export class StoryPropsView {
   }
 
   /**
-   * Stage 10's deep props: a look as `show` shows one, in its own colours on the plain material (a program the props
-   * shown from the start already built), casting no shadow where its look says so. A state with no look shows nothing.
+   * Deep props keep their colours. The observation bays share the shell's metal and move
+   * with it for both gameplay and the ending cameras. A state with no look shows nothing.
    */
   private showDeep(p: PropView): void {
     const kind = p.id as DeepKind;
     const looks = DEEP_LOOKS[kind];
     const look = Object.hasOwn(looks, p.state) ? looks[p.state] : looks['*'];
     if (!look) return;
-    const key = p.key ?? p.id;
+    // A bed and its occupant carry the same plate for Recycle Bin, but draw independently.
+    const key = kind === 'sleeper' && p.key ? `sleeper:${p.key}` : p.key ?? p.id;
     this.shown.add(key);
     const e = this.entry(key, kind);
     let geo = this.geometries.get(look);
     if (!geo) {
       geo = mergeParts(look.parts());
       this.geometries.set(look, geo);
+      if (kind === 'burrow') {
+        this.fixtures.geometry.dispose();
+        this.glazing.geometry.dispose();
+        [this.fixtures.geometry, this.glazing.geometry] = labGeometry();
+        this.fixtures.visible = this.glazing.visible = true;
+        e.group.add(this.fixtures, this.glazing);
+      }
     }
     e.body.geometry = geo;
-    e.body.material = this.plain;
+    e.body.material = LAB_PROPS.has(kind) && p.state !== 'square' ? this.fixtures.material : this.plain;
     e.body.castShadow = look.shadow !== false;
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
     e.group.position.set(p.x, p.y ?? 0, p.z); // the bench is up on a wall top (beta stage 05)
@@ -879,6 +897,11 @@ export class StoryPropsView {
       (m.material as THREE.Material).dispose();
     }
     this.plain.dispose();
+    for (const mesh of [this.fixtures, this.glazing]) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
     this.coreMaterial.dispose();
     this.glowPlanes.dispose();
     for (const m of this.glowMaterials.values()) m.dispose();

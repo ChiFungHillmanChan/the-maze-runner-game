@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { BASE_SOLIDS } from '../../src/core/baseLayout';
 import { createWorld } from '../../src/core/world';
 import { HOLD_MAX, HOLD_MIN, LINE_GAP } from '../../src/game/devVoice';
@@ -233,5 +234,17 @@ describe('where they are filmed', () => {
     const door = a.site.exit!, grass = a.site.beyond!;
     expect(Math.hypot(start.x - door.x, start.z - door.z)).toBeLessThan(3);
     expect(Math.hypot(out.x - grass.x, out.z - grass.z)).toBeLessThan(1.5);
+  });
+
+  test("Write Yourself's cameras start clear of a closed rear wall and stay behind the walker until the reverse shot", () => {
+    const s = byId('end.write'), a = anchors(s), door = a.site.exit!;
+    const forward = (p: { x: number; z: number }) =>
+      (p.x - door.x) * Math.sin(door.yaw) - (p.z - door.z) * Math.cos(door.yaw);
+    const cut = s.camera.find((key) => key.cut)!.t;
+    for (let t = 0; t < cut; t += 0.1) {
+      const { cam, third, you } = sceneFrame(s, t, a);
+      for (const eye of [cam, third!]) expect(forward(eye)).toBeGreaterThan(-CONFIG.CELL + CONFIG.WALL_T / 2 + 0.1);
+      expect(forward(third!)).toBeLessThan(forward(you!) - 1);
+    }
   });
 });

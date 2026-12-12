@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FOLLOWER } from './burrow/cutHusk';
 import { part, type Part } from './props';
 import { BED_SQUARE } from './endingLooks';
 import type { Glow, Look } from './storyProps';
@@ -13,15 +14,14 @@ import type { Glow, Look } from './storyProps';
 export type LiftKind = 'axe' | 'fireCase' | 'chain' | 'bed' | 'sign' | 'terminal' | 'console' | 'follower';
 
 /** Each look's triangle cap. */
-export const LIFT_TRIS = { axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160 } as const;
+export const LIFT_TRIS = { axe: 200, fireCase: 200, chain: 600, bed: 600, sign: 100, terminal: 480, console: 480, follower: 1200 } as const;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
 const PINK = 0xff5cb4, BLACK = 0x111114;
 const BARK = 0x5b4430, ENDGRAIN = 0xb08a5a, HANDLE = 0x7a5530;
 const RED = 0xa8231c, GLASS = 0x9fb8c0, STEEL = 0x8a8d90, IRON = 0x3a3c3e;
-const LINEN = 0xcfc6b2, FRAME = 0x6e6a64, SHIRT = 0x4b5f7a, PLATE = 0x2e2e30;
-const DESK = 0x2b2b2e, CRT = 0x3a3a3e, SCREEN = 0x1b2a22;
-const HUSK = [0xa8a49b, 0x9c988e, 0xbab6ac] as const;
+const LINEN = 0x485957, FRAME = 0x576768, SHIRT = 0x4b5f7a;
+const CRT = 0x88918b, SCREEN = 0x0d191b, PHOSPHOR = 0x69ebab, ORANGE = 0xf57732;
 
 /** An axe head of `w` × `h` (thin along z), a 2 × 2 checker of pink and black, its blade toward +x, centred at `at`. */
 function checkerHead(at: readonly [number, number, number], w: number, h: number): Part[] {
@@ -73,63 +73,140 @@ function chainParts(thick: boolean): Part[] {
   return parts;
 }
 
-/** A bed in `_cut/`: a mattress on the floor under where its sleeper lies, a pillow, a plate on a post at its foot, NPC_10's shirt. */
+type Point = readonly [number, number, number];
+/** The instruments' small painted or luminous details. The plain prop material shows both sides. */
+function line(color: number, x: number, y: number, z: number, w: number, h: number, tilt = 0): Part {
+  return part(new THREE.PlaneGeometry(w, h), color, [x, y, z], [0, 0, tilt]);
+}
+
+function cable(color: number, r: number, ...points: Point[]): Part {
+  const curve = new THREE.CatmullRomCurve3(points.map((v) => new THREE.Vector3(...v)));
+  return { geo: new THREE.TubeGeometry(curve, 8, r, 4, false), color };
+}
+
+/**
+ * A restraint cradle in _cut/. The plate and light strips face -z into the aisle. The back stays within the
+ * half metre between the bed position and the wall. Keep the pad low so the same sleeper pose fits the bare floor.
+ */
 function bedParts(shirt: boolean): Part[] {
   const parts: Part[] = [
-    part(box(1.5, 0.08, 1.2), FRAME, [0, 0.04, 0]),
-    part(box(1.4, 0.06, 1.1), LINEN, [0, 0.11, 0]),
-    part(box(0.34, 0.08, 0.5), LINEN, [-0.52, 0.18, 0]),
-    part(box(0.05, 0.6, 0.05), FRAME, [0.82, 0.3, 0.45]),
-    part(box(0.26, 0.14, 0.02), PLATE, [0.82, 0.62, 0.48]),
+    part(box(1.57, 0.055, 0.92), IRON, [0, 0.028, -0.015]),
+    part(box(1.69, 0.055, 1.02), FRAME, [0, 0.076, -0.025]),
+    part(box(1.43, 0.023, 0.96), LINEN, [0, 0.114, -0.028]),
+    part(box(0.34, 0.052, 0.48), 0x627471, [-0.495, 0.148, -0.014]),
+    part(box(1.45, 0.067, 0.045), IRON, [0, 0.125, -0.51]),
+    line(PHOSPHOR, 0, 0.127, -0.535, 1.38, 0.012),
+    // An ID plate at the foot, bar code and signal lamps. The HUD decodes the specific bed.
+    part(box(0.085, 0.6, 0.076), STEEL, [0.717, 0.34, 0.346]),
+    part(box(0.476, 0.288, 0.092), FRAME, [0.644, 0.65, 0.282]),
+    part(box(0.415, 0.222, 0.034), SCREEN, [0.644, 0.65, 0.225]),
+    line(PHOSPHOR, 0.65, 0.589, 0.205, 0.33, 0.011),
+    line(PINK, 0.479, 0.582, 0.205, 0.022, 0.025),
+    // Two umbilicals feed into the bed's couplings behind the head and feet.
+    cable(0x863f2c, 0.021, [-0.72, 0.245, 0.22], [-0.672, 0.46, 0.19], [-0.55, 0.448, 0.159], [-0.485, 0.14, 0.198]),
+    cable(IRON, 0.025, [0.615, 0.55, 0.248], [0.41, 0.464, 0.254], [0.303, 0.322, 0.202], [0.217, 0.114, 0.305]),
   ];
-  if (shirt) parts.push(part(box(0.4, 0.04, 0.32), SHIRT, [0.1, 0.16, 0.1], [0, 0.3, 0]));
+  for (let i = 0; i < 13; i++) {
+    parts.push(line(i % 4 === 0 ? PHOSPHOR : STEEL, 0.49 + i * 0.025, 0.678, 0.205, i % 3 ? 0.007 : 0.017, 0.097));
+  }
+  // Raised ribs, edge catches, and paired fluid columns.
+  for (const side of [-1, 1]) {
+    const x = side * 0.747;
+    parts.push(
+      part(box(0.091, 0.16, 0.942), IRON, [x, 0.156, -0.015]),
+      part(box(0.048, 0.025, 0.909), STEEL, [x, 0.237, -0.015]),
+      part(box(0.156, 0.23, 0.145), FRAME, [x, 0.2, 0.285]),
+      part(box(0.105, 0.141, 0.109), 0x404d4b, [x, 0.158, -0.426]),
+      part(box(0.095, 0.144, 0.084), STEEL, [side * 0.554, 0.136, -0.514]),
+      part(box(0.037, 0.074, 0.01), ORANGE, [side * 0.554, 0.15, -0.559]),
+      part(box(0.075, 0.023, 0.159), IRON, [side * 0.552, 0.135, -0.417]),
+      part(box(0.081, 0.014, 0.029), STEEL, [side * 0.552, 0.153, -0.406]),
+      part(new THREE.CylinderGeometry(0.035, 0.035, 0.125, 6), PHOSPHOR, [x, 0.292, -0.375]),
+      part(box(0.085, 0.032, 0.084), IRON, [x, 0.369, -0.375]),
+    );
+    for (let i = 0; i < 5; i++) parts.push(line(ORANGE, side * (0.218 + i * 0.053), 0.074, -0.537, 0.023, 0.051, 0.48));
+  }
+  if (shirt) parts.push(
+    part(box(0.43, 0.046, 0.31), SHIRT, [0.03, 0.147, -0.05], [0, 0.22, 0]),
+    part(box(0.125, 0.023, 0.33), 0x34465e, [0.157, 0.182, -0.083], [0, 0.22, 0]),
+    part(box(0.084, 0.016, 0.065), 0xc0baa6, [-0.111, 0.172, -0.02], [0, 0.22, 0]),
+  );
   return parts;
 }
 
-/** The sign the lift stops at (`/assets/characters/_cut/`): a grey board on two posts, a pink rule along its top. */
+/**
+ * The lift sign. Its anchor is in the east wall, so pull the plate and both brackets out over the wall face.
+ * "_cut/" in luminous strokes (read from -z, with x increasing to the left).
+ */
 function signParts(): Part[] {
-  return [
-    part(box(0.06, 1.6, 0.06), FRAME, [-0.55, 0.8, 0]), part(box(0.06, 1.6, 0.06), FRAME, [0.55, 0.8, 0]),
-    part(box(1.3, 0.4, 0.04), PLATE, [0, 1.45, 0.04]),
-    part(box(1.3, 0.04, 0.045), PINK, [0, 1.63, 0.045]),
+  const parts: Part[] = [
+    part(box(1.42, 0.5, 0.08), FRAME, [0, 1.46, -0.295]),
+    part(box(1.34, 0.414, 0.012), SCREEN, [0, 1.46, -0.34]),
+    line(PINK, 0, 1.65, -0.351, 1.334, 0.03),
+    line(PHOSPHOR, 0.461, 1.342, -0.35, 0.19, 0.033),
+    line(PHOSPHOR, -0.234, 1.451, -0.35, 0.034, 0.265),
+    line(PHOSPHOR, -0.234, 1.489, -0.351, 0.166, 0.032),
+    line(PHOSPHOR, -0.46, 1.463, -0.35, 0.039, 0.302, 0.39),
   ];
+  for (const side of [-1, 1]) {
+    parts.push(
+      part(box(0.065, 0.665, 0.21), STEEL, [side * 0.603, 1.465, -0.164]),
+      line(ORANGE, side * 0.603, 1.448, -0.35, 0.028, 0.214),
+      line(PHOSPHOR, 0.245, 1.436 + side * 0.077, -0.35, 0.157, 0.032), // C
+      line(PHOSPHOR, 0.005 + side * 0.068, 1.436, -0.35, 0.033, 0.186), // U
+    );
+  }
+  parts.push(line(PHOSPHOR, 0.311, 1.439, -0.351, 0.032, 0.177), line(PHOSPHOR, 0.005, 1.359, -0.351, 0.145, 0.032));
+  return parts;
 }
 
-/** A desk and a box on it: the terminal's old screen (and its keyboard), or the console's flat panel and its keys. */
+/** Two industrial consoles in the heart room. The CRT carries a cursor, the wide screen a bank of channels. */
 function deskParts(kind: 'terminal' | 'console'): Part[] {
-  const parts: Part[] = [part(box(1.1, 0.06, 0.6), DESK, [0, 0.75, 0])];
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push(part(box(0.05, 0.75, 0.05), DESK, [sx * 0.5, 0.375, sz * 0.25]));
-  if (kind === 'terminal') {
+  const crt = kind === 'terminal', w = crt ? 0.68 : 1.02, d = crt ? 0.392 : 0.156;
+  const parts: Part[] = [
+    part(box(1.17, 0.078, 0.76), FRAME, [0, 0.765, 0]),
+    part(box(1.1, 0.115, 0.62), IRON, [0, 0.676, 0]),
+    part(box(0.4, 0.126, 0.244), IRON, [0, 0.851, -0.16]),
+    part(box(w, 0.506, d), crt ? CRT : FRAME, [0, 1.135, 0.032 - d / 2]),
+    part(box(w - 0.068, 0.418, 0.038), IRON, [0, 1.135, 0.042]),
+    part(box(w - 0.118, 0.357, 0.014), SCREEN, [0, 1.142, 0.062]),
+    part(box(0.938, 0.06, 0.24), IRON, [0, 0.834, 0.205]),
+    cable(IRON, 0.026, [-0.17, 1.076, 0.08 - d], [-0.288, 0.934, -0.475], [-0.254, 0.369, -0.365], [-0.429, 0.246, -0.185]),
+    cable(0x964629, 0.017, [0.12, 1.076, 0.08 - d], [0.047, 0.834, -0.519], [0.145, 0.629, -0.452], [0.417, 0.53, -0.16]),
+  ];
+  for (const side of [-1, 1]) {
+    const x = side * 0.459;
     parts.push(
-      part(box(0.5, 0.42, 0.42), CRT, [0, 1.0, -0.06]),
-      part(box(0.4, 0.3, 0.01), SCREEN, [0, 1.02, 0.155]),
-      part(box(0.5, 0.03, 0.18), CRT, [0, 0.795, 0.18]),
+      part(box(0.182, 0.632, 0.57), FRAME, [x, 0.318, 0]),
+      part(box(0.205, 0.089, 0.618), IRON, [x, 0.048, 0]),
+      part(box(0.119, 0.309, 0.017), IRON, [x, 0.34, 0.289]),
+      part(box(0.073, 0.023, 0.014), side > 0 ? PHOSPHOR : ORANGE, [x, 0.56, 0.287]),
+      line(PHOSPHOR, side * (w / 2 - 0.058), 1.074, 0.029 - d, 0.021, 0.239),
     );
+    for (let i = 0; i < 5; i++) parts.push(line(STEEL, x, 0.235 + i * 0.053, 0.299, 0.098, 0.01));
+  }
+  for (let i = 0; i < 6; i++) parts.push(line(IRON, 0, 1.06 + 0.032 * i, 0.029 - d, w * 0.48, 0.011));
+  for (let i = 0; i < 3; i++) {
+    parts.push(part(box(0.586, 0.016, 0.048), i % 2 ? 0x7a8385 : STEEL, [-0.104, 0.872, 0.142 + 0.066 * i]));
+  }
+  if (crt) {
+    for (let i = 0; i < 6; i++) {
+      const len = [0.24, 0.12, 0.32, 0.195, 0.26, 0.08][i];
+      parts.push(line(i === 3 ? STEEL : PHOSPHOR, -0.179 + len / 2, 1.276 - i * 0.044, 0.071, len, 0.011));
+    }
+    parts.push(line(PHOSPHOR, -0.067, 1.056, 0.071, 0.025, 0.031));
   } else {
-    parts.push(
-      part(box(0.8, 0.45, 0.05), CRT, [0, 1.05, -0.2]),
-      part(box(0.72, 0.37, 0.01), SCREEN, [0, 1.05, -0.17]),
-      part(box(0.9, 0.04, 0.28), CRT, [0, 0.8, 0.1]),
-      part(box(0.14, 0.03, 0.08), PINK, [0.3, 0.83, 0.1]),
-    );
+    for (let i = 0; i < 20; i++) {
+      const h = 0.055 + Math.abs(Math.cos(i * 0.75)) * 0.215;
+      parts.push(line(i % 4 ? PHOSPHOR : PINK, -0.38 + i * 0.04, 0.996 + h / 2, 0.071, 0.021, h));
+    }
+    parts.push(part(box(0.143, 0.042, 0.106), PINK, [0.33, 0.873, 0.209]));
   }
   return parts;
 }
 
-/** A Husk on its feet, following you out of `_cut/`: grey, faceless, a head and a body on two legs. */
-function followerParts(): Part[] {
-  const [body, limb, pale] = HUSK;
-  const ball = (r: number) => new THREE.SphereGeometry(r, 6, 4);
-  return [
-    part(ball(1), body, [0, 1.15, 0], [0, 0, 0], [0.22, 0.34, 0.16]),
-    part(ball(1), pale, [0, 1.62, 0.02], [0, 0, 0], [0.12, 0.14, 0.13]),
-    part(box(0.12, 0.8, 0.12), limb, [-0.1, 0.4, 0]), part(box(0.12, 0.8, 0.12), limb, [0.1, 0.4, 0]),
-    part(box(0.09, 0.62, 0.09), limb, [-0.27, 1.05, 0.04]), part(box(0.09, 0.62, 0.09), limb, [0.27, 1.05, 0.04]),
-  ];
-}
-
-const TERMINAL_GLOW: Glow = { size: 0.7, y: 1.02, z: 0.2, color: 0xf1e7cf, opacity: 0.35 };
-const CONSOLE_GLOW: Glow = { size: 0.9, y: 1.05, z: -0.12, color: 0xff5cb4, opacity: 0.22 };
+const TERMINAL_GLOW: Glow = { size: 0.7, y: 1.14, z: 0.1, color: PHOSPHOR, opacity: 0.27 };
+const CONSOLE_GLOW: Glow = { size: 0.94, y: 1.14, z: 0.1, color: PINK, opacity: 0.17 };
 
 /** The lift's looks, by state. */
 export const LIFT_LOOKS: Record<LiftKind, Record<string, Look>> = {
@@ -145,5 +222,5 @@ export const LIFT_LOOKS: Record<LiftKind, Record<string, Look>> = {
   sign: { '*': { parts: signParts } },
   terminal: { '*': { parts: () => deskParts('terminal'), glow: TERMINAL_GLOW } },
   console: { '*': { parts: () => deskParts('console'), glow: CONSOLE_GLOW } },
-  follower: { '*': { parts: followerParts } },
+  follower: { '*': FOLLOWER },
 };
