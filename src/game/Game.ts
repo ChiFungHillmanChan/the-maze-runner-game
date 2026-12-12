@@ -2173,9 +2173,8 @@ export class Game {
       const cam = this.talkFramed ? this.widened(this.rig.cam) : this.rig.cam;
       if (!this.talkFramed) {
         cam.fov += this.lens.widen;
-        // Lift only the aim when the camera is squeezed against the wall. Its clearance stays intact.
-        const close = Math.max(0, Math.min(1, (1.4 - this.rig.arm) / 0.7));
-        cam.lookY += this.lens.lift + (fixed ? 0 : 0.1 * close * close);
+        // The body fades at a short arm. Keep the crosshair aligned with the return from a talk.
+        cam.lookY += this.lens.lift;
         cam.y += this.lens.lift;
       }
       this.view.placeCamera(cam);
