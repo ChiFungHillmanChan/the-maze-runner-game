@@ -37,7 +37,7 @@
 // reached'. The name is a pattern, and this process's own command line holds it: written as '[g]ame' it matches the
 // program 'game' and not this command line, for a session that looks for the game in full command lines.
 //
-// --lang <en|zh-Hant|zh-Hans>: every page load starts with that language in the settings, so the steps play and their
+// --lang <code> (en, zh-Hant, ja, de…: src/core/i18n.ts LANGS): every page load starts with that language in the settings, so the steps play and their
 // pictures show the game in it (the English checks of words may then fail: the pictures are the point). It writes
 // <dir>/i18n-misses.json too: the text a dev build met in English with no translation (src/core/i18n misses).
 //
@@ -107,7 +107,7 @@ function parseArgs(argv) {
     }
   }
   if (!o.out) usage('--out <dir> is needed');
-  if (o.lang !== null && !['en', 'zh-Hant', 'zh-Hans'].includes(o.lang)) usage('--lang is en, zh-Hant or zh-Hans');
+  if (o.lang !== null && !['en', 'zh-Hant', 'zh-Hans', 'ja', 'ko', 'es', 'pt-BR', 'fr', 'de', 'ru', 'th', 'tr', 'pl'].includes(o.lang)) usage('--lang is a code of src/core/i18n.ts LANGS');
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) usage('--port must be a port number');
   if (NOT_OURS.includes(o.port)) usage(`port ${o.port} belongs to another session`);
   if (!existsSync(o.chrome)) usage(`no Chrome at ${o.chrome} (set --chrome or CHROME)`);

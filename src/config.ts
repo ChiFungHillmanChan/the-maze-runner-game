@@ -452,6 +452,6 @@ export const CONFIG = {
     /** The dev's captions whole at once, untyped (Settings › Game, beta §17.1). */
     instantText: false,
     /** The language (Settings › Game) when nothing is stored and the browser names none we have: a first start picks by the browser's languages. */
-    language: 'en' as 'en' | 'zh-Hant' | 'zh-Hans',
+    language: 'en' as 'en' | 'zh-Hant' | 'zh-Hans' | 'ja' | 'ko' | 'es' | 'pt-BR' | 'fr' | 'de' | 'ru' | 'th' | 'tr' | 'pl',
   },
 } as const;

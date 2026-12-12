@@ -1,4 +1,4 @@
-import { lang, tr } from '../core/i18n';
+import { cjkFaces, tr } from '../core/i18n';
 import * as THREE from 'three';
 import type { FloatNote } from '../story/floatNotes';
 
@@ -49,7 +49,7 @@ export class FloatNotesView {
     this.key = key;
     const canvas = this.makeCanvas!(ATLAS_W, Math.max(1, notes.length) * ROW_H);
     const g = canvas.getContext('2d')!;
-    g.font = `${FONT_PX}px ui-monospace, Menlo, Consolas, ${lang() === 'zh-Hans' ? '"PingFang SC", "Microsoft YaHei"' : '"PingFang TC", "Microsoft JhengHei"'}, monospace`;
+    g.font = `${FONT_PX}px ui-monospace, Menlo, Consolas, ${cjkFaces()}, monospace`;
     g.textBaseline = 'middle';
     const pos: number[] = [], uv: number[] = [], H = canvas.height;
     notes.forEach((n, row) => {

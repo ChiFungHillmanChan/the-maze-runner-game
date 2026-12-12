@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The UI gallery's pictures (dev only). Usage:
 //   node scripts/ui-shots.mjs --out <dir> [--port 5330] [--only <id,id>] [--sizes 1440x900,1180x820t,844x390t] [--dpr 1]
-//                             [--chrome <path>] [--lang zh-Hant|zh-Hans]
+//                             [--chrome <path>] [--lang <code>]
 //
 // Starts its own dev server on the port (it refuses one that is taken, and 5391, another session's), opens headless
 // Chrome on a fresh temporary profile (removed after), reads the screens off uigallery.html?screen=index, and for each
@@ -24,7 +24,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** Another session's port: never used. */
 const NOT_OURS = 5391;
-const USAGE = 'usage: node scripts/ui-shots.mjs --out <dir> [--port 5330] [--only <id,id>] [--sizes 1440x900,1180x820t,844x390t] [--dpr 1] [--chrome <path>] [--lang zh-Hant|zh-Hans]';
+// The game's languages (src/core/i18n.ts LANGS).
+const LANGS = ['en', 'zh-Hant', 'zh-Hans', 'ja', 'ko', 'es', 'pt-BR', 'fr', 'de', 'ru', 'th', 'tr', 'pl'];
+const USAGE = 'usage: node scripts/ui-shots.mjs --out <dir> [--port 5330] [--only <id,id>] [--sizes 1440x900,1180x820t,844x390t] [--dpr 1] [--chrome <path>] [--lang <code>]';
 /** Seconds a screen may take from its navigation to its ready line; the index, the first page, compiles the modules too. */
 const SCREEN_S = 20;
 const INDEX_S = 60;
@@ -64,7 +66,7 @@ function parseArgs(argv) {
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) usage('--port must be a port number');
   if (o.port === NOT_OURS) usage(`port ${NOT_OURS} belongs to another session`);
   if (!Number.isFinite(o.dpr) || o.dpr < 0.25 || o.dpr > 4) usage('--dpr must be a number from 0.25 to 4');
-  if (o.lang !== null && !['en', 'zh-Hant', 'zh-Hans'].includes(o.lang)) usage('--lang is en, zh-Hant or zh-Hans');
+  if (o.lang !== null && !LANGS.includes(o.lang)) usage(`--lang is one of ${LANGS.join(', ')}`);
   if (o.only && o.only.length === 0) usage('--only names no screen');
   o.sizes = o.sizes.split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
     const m = /^(\d+)x(\d+)(t?)$/.exec(s);

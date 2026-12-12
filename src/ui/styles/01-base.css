@@ -107,11 +107,20 @@ input {
 }
 
 
-/* Chinese has no spaces: lines break between characters, never before closing punctuation (strict), and a word that
-   runs long still wraps rather than spills. */
+/* Chinese, Japanese and Thai have no spaces between words: lines break between characters (Thai: between words, by
+   the browser's dictionary), never before closing punctuation (strict), and a word that runs long still wraps rather
+   than spills. */
 :root:lang(zh-Hant),
-:root:lang(zh-Hans) {
+:root:lang(zh-Hans),
+:root:lang(ja),
+:root:lang(th) {
   line-break: strict;
   word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Korean spaces its words: a line breaks between them, never inside one. */
+:root:lang(ko) {
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }

@@ -1,4 +1,4 @@
-import { isWide, lang, onLangChange, tr } from '../../core/i18n';
+import { cjkFaces, isWide, onLangChange, tr } from '../../core/i18n';
 import * as THREE from 'three';
 import { SET_ANISOTROPY } from './surfaces';
 
@@ -280,14 +280,9 @@ export class WordPainter {
   }
 }
 
-/** The system's Chinese faces, after the Latin ones (which hold none), Traditional or Simplified by the language on. */
-const CJK_FACES = {
-  hant: '"PingFang TC", "Hiragino Sans TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC"',
-  hans: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC"',
-};
 
 function fontOf(em: number, hand?: boolean, bold?: boolean): string {
-  return `${hand ? 'italic ' : ''}${bold ? '700 ' : ''}${em}px "EB Garamond", Georgia, ${lang() === 'zh-Hans' ? CJK_FACES.hans : CJK_FACES.hant}, serif`;
+  return `${hand ? 'italic ' : ''}${bold ? '700 ' : ''}${em}px "EB Garamond", Georgia, ${cjkFaces()}, serif`;
 }
 
 /** A small deterministic random run for a sheet's tearing and grain, seeded from two numbers (never `Math.random`). */

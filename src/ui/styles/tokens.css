@@ -87,3 +87,15 @@
 :root:lang(zh-Hans) {
   --font-cjk: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC';
 }
+/* 日本語 */
+:root:lang(ja) {
+  --font-cjk: 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Meiryo', 'Yu Gothic', 'Noto Sans CJK JP', 'Noto Sans JP';
+}
+/* 한국어 */
+:root:lang(ko) {
+  --font-cjk: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Noto Sans KR';
+}
+/* ไทย */
+:root:lang(th) {
+  --font-cjk: 'Thonburi', 'Leelawadee UI', 'Noto Sans Thai';
+}

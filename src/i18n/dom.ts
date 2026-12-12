@@ -123,8 +123,8 @@ export function englishText(el: Element): string {
   return out;
 }
 
-/** The `lang` attribute for `l`: the CSS picks the Chinese fonts by it. */
-export const htmlLang = (l: Lang): string => (l === 'en' ? 'en' : l);
+/** The `lang` attribute for `l`: the CSS picks the right fonts by it. */
+export const htmlLang = (l: Lang): string => l;
 
 /**
  * Starts translating `doc`'s page: what is there now, everything written from now on, and all of it again at each

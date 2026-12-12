@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { LANG_NAMES, LANGS, detectLang, fill, hasWide, isWide, lang, listOf, misses, onLangChange, setCatalog, setLang, tidy, tr, trf, useLang } from '../../src/core/i18n';
+import { LANG_NAMES, LANGS, detectLang, fill, hasWide, isWide, lang, listOf, misses, onLangChange, punct, setCatalog, setLang, tidy, tr, trf, useLang, type Lang } from '../../src/core/i18n';
 import { CHAR_MS, WIDE_CHAR_MS, columns, finalText, planLine, wrapCaption } from '../../src/story/typer';
 import { withName } from '../../src/story/names';
 
@@ -25,16 +25,21 @@ const CAT = {
   'Hello, {name}.': '你好，{name}。',
 };
 
-test('the three languages, each named in its own words', () => {
-  expect(LANGS).toEqual(['en', 'zh-Hant', 'zh-Hans']);
-  expect(LANG_NAMES).toEqual({ en: 'English', 'zh-Hant': '繁體中文', 'zh-Hans': '简体中文' });
+test('the languages, each named in its own words', () => {
+  expect(LANGS).toEqual(['en', 'zh-Hant', 'zh-Hans', 'ja', 'ko', 'es', 'pt-BR', 'fr', 'de', 'ru', 'th', 'tr', 'pl']);
+  expect(LANG_NAMES).toMatchObject({ en: 'English', 'zh-Hant': '繁體中文', 'zh-Hans': '简体中文', ja: '日本語', de: 'Deutsch' });
+  for (const l of LANGS) expect(LANG_NAMES[l], l).toBeTruthy();
 });
 
 test("a first start's language comes from the browser's list, first match wins", () => {
   const cases: [string[], string][] = [
     [['zh-TW'], 'zh-Hant'], [['zh-HK'], 'zh-Hant'], [['zh-MO'], 'zh-Hant'], [['zh-Hant'], 'zh-Hant'], [['zh-Hant-TW'], 'zh-Hant'],
     [['zh-CN'], 'zh-Hans'], [['zh-SG'], 'zh-Hans'], [['zh-Hans'], 'zh-Hans'], [['zh-Hans-HK'], 'zh-Hans'], [['zh'], 'zh-Hans'],
-    [['en-GB', 'zh-TW'], 'en'], [['fr', 'zh-TW'], 'zh-Hant'], [['ja', 'de'], 'en'], [[], 'en'], [['ZH-tw'], 'zh-Hant'],
+    [['en-GB', 'zh-TW'], 'en'], [['fr', 'zh-TW'], 'fr'], [['ja', 'de'], 'ja'], [[], 'en'], [['ZH-tw'], 'zh-Hant'],
+    [['pt-BR'], 'pt-BR'], [['pt-PT'], 'pt-BR'], [['pt'], 'pt-BR'], [['es-MX'], 'es'], [['de-AT'], 'de'], [['ko-KR'], 'ko'],
+    [['ru-RU'], 'ru'], [['th-TH'], 'th'], [['tr-TR'], 'tr'], [['pl-PL'], 'pl'], [['fr-CA'], 'fr'],
+    // A language we don't have is skipped, not taken for English.
+    [['it-IT', 'de'], 'de'], [['nl', 'sv'], 'en'], [['trk'], 'en'],
   ];
   for (const [list, want] of cases) expect(detectLang(list), list.join(',')).toBe(want);
 });
@@ -175,4 +180,24 @@ test('a key in quotes or with a count after it is translated, the quotes and bra
   expect(tr('"This map\'s wrong…"')).toBe('「這地圖不對……」');
   expect(tr('Cut the chain (2/5)')).toBe('砍斷鐵鏈（2/5）');
   expect(tr('Nothing here (2/5)')).toBe('Nothing here (2/5)');
+});
+
+test('each language glues pieces its own way: lists, quotes, counts, full stops, spaces', () => {
+  const cat = { "This map's wrong…": 'X', 'Cut the chain': 'Y', 'Get out': 'Z' };
+  const seen = (l: Lang) => {
+    setCatalog(l, cat);
+    useLang(l);
+    return [listOf(['A', 'B', 'C']), tr('"This map\'s wrong…"'), tr('Cut the chain (2/5)'), tr('Bram. Get out.'), punct().colon];
+  };
+  expect(seen('de')).toEqual(['A, B und C', '„X“', 'Y (2/5)', 'Bram. Z.', ': ']);
+  expect(seen('fr')).toEqual(['A, B et C', '« X »', 'Y (2/5)', 'Bram. Z.', ' : ']);
+  expect(seen('ja')).toEqual(['A、BとC', '「X」', 'Y（2/5）', 'Bram. Z。', '：']);
+  expect(seen('ko')).toEqual(['A, B, C', '“X”', 'Y (2/5)', 'Bram. Z.', ': ']);
+  // Korean and Thai keep the spaces between their words; Japanese, like Chinese, loses them.
+  useLang('ko');
+  expect(tidy('수리 완료. 좋아')).toBe('수리 완료. 좋아');
+  useLang('th');
+  expect(tidy('ซ่อม แล้ว')).toBe('ซ่อม แล้ว');
+  useLang('ja');
+  expect(tidy('直った。 よし')).toBe('直った。よし');
 });

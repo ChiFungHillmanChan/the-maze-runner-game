@@ -1,4 +1,4 @@
-import { lang, listOf, tidy, trf } from '../core/i18n';
+import { listOf, punct, tidy, trf } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import type { Layout } from '../core/layout';
 import { lockLabels, type NightView } from '../core/schedule';
@@ -22,8 +22,8 @@ const zonesNamed = (zones: readonly number[]): string =>
   trf(zones.length === 1 ? 'zone {letters}' : 'zones {letters}', { letters: listed(zones.map(zoneLetter)) });
 
 /** The separators the board's lists use, in the language on: `; ` and `, ` in English. */
-const semi = (): string => (lang() === 'en' ? '; ' : '；');
-const comma = (): string => (lang() === 'en' ? ', ' : '，');
+const semi = (): string => punct().semi;
+const comma = (): string => punct().comma;
 
 /** What a night's moves read as: `zones B, D and F move`, `zone B moves`, or `no zone moves` (a night of fallbacks). */
 function moves(zones: readonly number[]): string {
