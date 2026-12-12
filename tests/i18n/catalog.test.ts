@@ -66,6 +66,20 @@ for (const lang of LANGS.filter((l) => l !== 'en')) {
   });
 }
 
+/**
+ * In a language not written in Latin letters, a phrase of English words left as its own translation is English a
+ * player would see. Only these stay as written: an old game's screen text shown as it is, and its titles in Russian.
+ */
+const KEPT_ENGLISH = new Set(['`MAZE!!` · `Made by mzkid99` · `Thanks for playing!` · `(c) 2009`', 'Jump Bun', 'Night Rally', 'Pocket Pal', 'Last Signal']);
+for (const lang of ['zh-Hant', 'zh-Hans', 'ja', 'ko', 'th', 'ru'] as const) {
+  test(`${lang}: no English phrase is left as its own translation`, () => {
+    const cat = catalog(lang);
+    const words = (s: string): number => (s.replace(/\{[^}]*\}/g, '').match(/[A-Za-z]{2,}/g) ?? []).length;
+    const copied = inventory.filter((e) => cat[e.key] === e.key && words(e.key) >= 2 && !KEPT_ENGLISH.has(e.key)).map(where);
+    expect(copied.slice(0, 40), `${copied.length} left in English`).toEqual([]);
+  });
+}
+
 test('the not-text list names strings the extractor would otherwise take, each once', () => {
   const list = JSON.parse(readFileSync(join('src', 'i18n', 'not-text.json'), 'utf8')) as string[];
   expect(Array.isArray(list)).toBe(true);
