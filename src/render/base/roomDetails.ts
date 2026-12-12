@@ -192,6 +192,22 @@ function tower(s: Solid, items: readonly RoomItem[], top: number): void {
   band(s, rope.x, FLOOR_Y + .004, rope.z + .54, .47, .333, .55, 0x937147);
 }
 
+/** The atlas cot includes rumpled straw, but no blanket. Made beds remain made when the kit arrives. */
+function bedspread(s: Solid, bed: RoomItem): void {
+  const [w, d, h] = bed.size, start = -w / 2 + (bed.variant ? .97 : .51);
+  const cols = [start, start + .046, start + .16, start + .189, w / 2 - .163, w / 2 - .108, w / 2 - .034];
+  const across = [-1, -.975, -.77, 0, .77, .975, 1];
+  const at = (i: number, j: number) => {
+    const side = across[j], outer = Math.abs(side);
+    const y = outer === 1 ? .37 : h + .012 + (i === 1 ? .019 : 0) + .009 * (1 - outer) + .006 * Math.cos(i + j);
+    return point(cols[i] + .009 * Math.cos(j + i), y, side * (d / 2 - .003));
+  };
+  for (let i = 0; i < cols.length - 1; i++) for (let j = 0; j < across.length - 1; j++) {
+    const color = i === 1 || i === 4 ? LINEN : bed.tint;
+    s.quad('plaster', [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)], { color });
+  }
+}
+
 /** The named chests already carry BELONGINGS. Only add details that go with those objects. */
 function home(s: Solid, id: string, items: readonly RoomItem[]): void {
   const people = HUT_SLEEPERS[id], gone = id === GONE_HUT;
@@ -241,6 +257,8 @@ function home(s: Solid, id: string, items: readonly RoomItem[]): void {
 }
 
 export function dressRoom(s: Solid, room: RoomForm, items: readonly RoomItem[], frame: typeof itemFrame): void {
+  for (const i of items) if (i.kind === 'bed') bedspread(s.at(frame(room, i)), i);
+  s.at(room.frame);
   switch (room.prop.kind) {
     case 'cookhouse': return kitchen(s, items);
     case 'workshop': return workshop(s, items);

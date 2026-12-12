@@ -519,9 +519,13 @@ function healerFront(s: Solid): void {
 /** The workshop's front: the board over its double door. */
 function workshopFront(s: Solid): void {
   const u = 3.49;
-  for (let i = 0; i < 8; i++) s.box('wood', u - .1 * Math.cos(7 * i), .56 + i * .162, .106,
-    3.02 + .25 * Math.sin(7 * i), .14, .18, { color: [0xe5bf86, 0xc99461, 0xffdfac][i % 3] });
-  for (const side of [-1, 1]) s.box('wood', u + side * 1.28, .43, .16, .139, 2.08, .096, { color: DARK_OAK });
+  for (let i = 0; i < 8; i++) {
+    const x = u - .1 * Math.cos(7 * i), y = .56 + i * .162, width = 3.02 + .25 * Math.sin(7 * i);
+    s.box('wood', x, y, .106, width, .14, .18, { color: 0xffdfa6 });
+    // Pale freshly planed sapwood stands out against the weathered wall even in afternoon shade.
+    s.box('plaster', x, y + .048, .197, width - .012, .085, .009, { color: [0xe5bf86, 0xc99461, 0xffdfac][i % 3] });
+  }
+  for (const side of [-1, 1]) s.box('wood', u + side * 1.28, .43, .169, .139, 2.08, .096, { color: DARK_OAK });
   s.box('wood', u, .41, .11, 3.32, .15, .2, { color: OAK });
   s.box('tile', u, 2.44, .19, 3.69, .087, .63, { color: 0xbca696, rot: [.25, 0, 0] });
   span(s, 'wood', -1.1, 1.1, 2.95, 3.35, -0.02, 0.08, { color: 0xe8d8c0 });

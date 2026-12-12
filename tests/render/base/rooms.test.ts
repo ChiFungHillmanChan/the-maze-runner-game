@@ -205,6 +205,20 @@ describe('the doors (part 6.3)', () => {
 });
 
 describe('the furniture (part 6.5)', () => {
+  test('all three made beds in the empty home keep their own unlit, striped cover over the fitted cot', () => {
+    const f = buildFurniture(new Map([['cot', new THREE.BoxGeometry()]])), g = f.placeholders!;
+    const home = ROOM_FORMS.find(r => r.prop.id === GONE_HUT)!;
+    const [start, count] = f.spans.placeholders[home.index];
+    for (const bed of roomItems(GONE_HUT, 'hut').filter(i => i.kind === 'bed')) {
+      const inv = itemFrame(home, bed).invert();
+      const linen = [...new Set(g.index!.array.slice(start, start + count))].filter(i => {
+        const p = new THREE.Vector3().fromBufferAttribute(g.getAttribute('position'), i).applyMatrix4(inv);
+        return p.y > bed.size[2] && p.y <= bed.size[2] + .055 && Math.abs(p.z) < .45 && Math.abs(p.x) < .975;
+      });
+      expect(linen.length).toBeGreaterThan(12);
+      expect(linen.every(i => g.getAttribute('aGlow').getX(i) === 0)).toBe(true);
+    }
+  });
   test('the indoor chart inherits the public sectors in its own rotated frame, on the sheet', () => {
     const r = ROOM_FORMS.find(q => q.prop.kind === 'chartHouse')!;
     const paper = roomItems(r.prop.id, r.prop.kind).find(i => i.kind === 'chart')!;
