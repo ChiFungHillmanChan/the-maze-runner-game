@@ -9,6 +9,13 @@ const css = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
 const { depth } = cssDepth(css);
 const COMPACT = '@media (max-height: 500px)';
 
+test('a remembered name cannot cover the journal’s timed mission or contact count', () => {
+  const selector = '.game-ui:has(> .journal:not([hidden]) .journal-missions:not([hidden])) > .toast';
+  expect(rule(selector, '@media (min-height: 501px) and (max-height: 849px)').visibility).toBe('hidden');
+  const at = rule(selector, '@media (min-height: 850px)');
+  expect([at.top, at.bottom, at.transform]).toEqual(['auto', 'calc(8px + var(--safe-bottom))', 'translateX(-50%)']);
+});
+
 /** The declarations of every rule with exactly `selector` in the block `media` (null: the top level), merged in order. */
 function rule(selector: string, media: string | null = null): Record<string, string> {
   const out: Record<string, string> = {};
