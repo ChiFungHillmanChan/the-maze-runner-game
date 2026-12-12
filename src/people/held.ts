@@ -1,7 +1,7 @@
 import type { NpcPose } from './routine';
 import type { Carry } from './state';
 import { TASKS, type TaskId } from './tasks';
-import type { StrokeTask } from './work';
+import type { StrokeTask, Task, WorkAction } from './work';
 
 // What a hand holds (spec part 4, lines 244-260): a hand holds the tool of the job while working, and is empty otherwise.
 // People by the task their hands are at and the place they are at it (people/work's jobs), the player by the step of the
@@ -13,6 +13,35 @@ import type { StrokeTask } from './work';
 export type HeldId = 'hoe' | 'axe' | 'hammer' | 'ladle' | 'mortar' | 'bucket' | 'seedBag' | 'wateringCan' | 'sickle' | 'knife' | 'bowl';
 /** A thing you carry: one of the props file's ids too. */
 export type CarriedId = 'bowl' | 'seedBag' | 'basket' | 'bucket' | 'wateringCan' | 'log' | 'resinPot';
+
+/** Base clip for the stance under the hand animation, the one thing in the hand, and the existing beat sound.
+ * The station's task (or workMotion for a hoe) remains its clock, even when the stance differs. */
+interface WorkLook {
+  stance: Task;
+  tool: HeldId | null;
+  sound: 'till' | 'stir' | null;
+}
+
+export const WORK_LOOK: Readonly<Record<WorkAction, Readonly<WorkLook>>> = Object.freeze({
+  fetch: { stance: 'bench', tool: null, sound: null },
+  prep: { stance: 'bench', tool: 'knife', sound: null },
+  stir: { stance: 'bench', tool: 'ladle', sound: 'stir' },
+  serve: { stance: 'bench', tool: 'bowl', sound: null },
+  fit: { stance: 'bench', tool: null, sound: null },
+  saw: { stance: 'bench', tool: null, sound: null },
+  wheel: { stance: 'bench', tool: null, sound: null },
+  mix: { stance: 'bench', tool: null, sound: 'stir' },
+  reachHerbs: { stance: 'bench', tool: null, sound: null },
+  checkCot: { stance: 'bench', tool: null, sound: null },
+  draft: { stance: 'bench', tool: null, sound: null },
+  trace: { stance: 'bench', tool: null, sound: null },
+  pullRope: { stance: 'ring', tool: null, sound: null },
+  listen: { stance: 'rest', tool: null, sound: null },
+  inspect: { stance: 'bench', tool: null, sound: null },
+  observe: { stance: 'scan', tool: null, sound: null },
+  copy: { stance: 'rest', tool: null, sound: null },
+  soil: { stance: 'pound', tool: 'hoe', sound: 'till' },
+});
 
 /** The bench's tool by place: the workshop's fitting, the cookhouse's pot, the healer's herbs, the pen's feed. */
 const BENCH: Readonly<Partial<Record<NpcPose['place'], HeldId>>> = Object.freeze({
@@ -46,10 +75,11 @@ const PLAYER: Readonly<Record<TaskId, readonly (HeldId | null)[]>> = Object.free
  * nothing walking, at rest, or at anything but their work (asleep, away, eating, at the bell). It makes nothing: it is
  * read for every figure, every frame. Eating, standing still, they hold a bowl.
  */
-export function heldByPerson(pose: Pick<NpcPose, 'task' | 'place' | 'activity' | 'gait'>): HeldId | null {
+export function heldByPerson(pose: Pick<NpcPose, 'task' | 'action' | 'place' | 'activity' | 'gait'>): HeldId | null {
   // Eating, standing where they eat (the cookhouse's arc, the fire's seats), a bowl in hand (part 6b).
   if (pose.activity === 'eat' && pose.gait === 'still') return 'bowl';
   if (pose.gait !== 'still' || pose.activity !== 'work') return null;
+  if (pose.action) return WORK_LOOK[pose.action].tool;
   switch (pose.task) {
     case 'tend':
       return pose.place === 'fields' ? 'hoe' : pose.place === 'forestEdge' ? 'axe' : null;

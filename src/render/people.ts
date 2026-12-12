@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 import { CAST, paletteFor, type NpcId } from '../people/cast';
 import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces';
 import type { NpcPose } from '../people/routine';
+import { WORK_LOOK } from '../people/held';
 import { workMotion, type Task } from '../people/work';
 import {
   FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit, type Motion, type ProportionBones,
@@ -135,6 +136,7 @@ const TASK_MOTION: Readonly<Record<Task, Motion>> = {
 export function motionFor(pose: NpcPose): Motion {
   if (pose.gait === 'walk') return 'walk';
   if (pose.gait === 'jog') return 'jog';
+  if (pose.action) return TASK_MOTION[WORK_LOOK[pose.action].stance];
   if (pose.task !== undefined) return TASK_MOTION[workMotion(pose.task, pose.place)];
   switch (pose.activity) {
     case 'fire':
@@ -171,7 +173,7 @@ export interface PersonHand {
   /** Their right Fist bone (the same bone every frame), while their figure is drawn and fully animated this frame; else null. */
   fist: THREE.Object3D | null;
   /** The pose that drew it, while its motion is its own work's (not a talk, not a scene's motion); else null. */
-  pose: Pick<NpcPose, 'task' | 'place' | 'activity' | 'gait'> | null;
+  pose: Pick<NpcPose, 'task' | 'action' | 'place' | 'activity' | 'gait'> | null;
 }
 
 /** One person's figure: its root (placed and turned), its one skinned draw and the mixer that moves it. */

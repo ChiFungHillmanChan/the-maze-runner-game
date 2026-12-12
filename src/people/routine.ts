@@ -6,7 +6,7 @@ import { FLYING_END, FLYING_START, RUN_FROM, ownPace, paceFor, strideAt, topPace
 import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from './mealTimes';
 import { MEETING_PLACES, bedOf, lieSpot, sharedSpot, type PlaceId } from './places';
 import { routeBetween } from './walkGraph';
-import { jobFor, layOut, momentAt, type Job, type Moment, type Task, type Timeline } from './work';
+import { jobFor, layOut, momentAt, type Job, type Moment, type Task, type Timeline, type WorkAction } from './work';
 import { wreckDay } from './wrecks';
 
 // Everyone's day (spec §6.3): a list of stops, each a time, a place's slot and what they do there, and where anyone is
@@ -63,6 +63,7 @@ export interface NpcPose {
   lift?: number;
   /** What their hands are at, standing at a step of their job (people/work); not there on the way or at no job. */
   task?: Task;
+  action?: WorkAction;
   /**
    * With a task of their job: the seconds they have been at it at this step. One go of a task is one loop of its
    * motion (work TASK_SECONDS), so this is where the figure's motion is in its loop, and when what it does is heard.
@@ -352,6 +353,7 @@ function atJob(def: NpcDef, at: At, job: Job, arrive: number, end: number, since
   };
   if (m.task !== null) {
     pose.task = m.task;
+    if (m.action) pose.action = m.action;
     pose.since = m.since;
   }
   return pose;
