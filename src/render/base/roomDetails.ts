@@ -1,6 +1,7 @@
-import { BOARDS, HEARTH_TOP, HEARTHS, POT, type RoomItem } from '../../core/houseRooms';
+import { BOARDS, GONE_HUT, HEARTH_TOP, HEARTHS, HUT_SLEEPERS, POT, type RoomItem } from '../../core/houseRooms';
 import { FLOOR_Y } from '../../core/houseForm';
-import type { RoomForm } from './rooms';
+import type { RoomForm, itemFrame } from './rooms';
+import { MAP_LINES } from './houses';
 import type { Solid } from './solid';
 
 // Dressing lives in the room's own frame, in the same furniture span on both sides of atlas loading.
@@ -85,6 +86,170 @@ function kitchen(s: Solid, items: readonly RoomItem[]): void {
   }
 }
 
-export function dressRoom(s: Solid, room: RoomForm, items: readonly RoomItem[]): void {
-  if (room.prop.kind === 'cookhouse') kitchen(s, items);
+/** A tied roll lying on its side, including its cut end. */
+function roll(s: Solid, x: number, y: number, z: number, length: number, r: number, color: number): void {
+  const across = Math.PI / 2, h = y + r;
+  s.cyl('plaster', x, h - length / 2, z, r, length, 12, { color, rot: [across, 0, 0] });
+  for (const dz of [-length / 2, length / 2, 0]) {
+    s.cyl('plaster', x, h - .011, z + dz, dz ? r * .62 : r + .004, .022, 12,
+      { color: dz ? 0x836343 : CLAY, rot: [across, 0, 0] });
+  }
+  s.box('plaster', x + r * .56, h + .5 * r, z, r * 1.45, .012, .029, { color: CLAY, rot: [0, .6, -.41] });
+}
+
+/** In the chart's tilted frame, over its existing paper. No interior paths from the generated maze. */
+function sectors(s: Solid, paper: RoomItem): void {
+  const [w, d, h] = paper.size;
+  for (const [x0, y0, x1, y1] of MAP_LINES) {
+    const dx = x1 - x0, dz = (y0 - y1) * .86;
+    s.box('plaster', (x0 + x1) / 2, h + .005, -(y0 + y1) * .43, Math.hypot(dx, dz), .002, .021,
+      { color: 0x583623, turnY: -Math.atan2(dz, dx) });
+  }
+  for (const x of [-.32, .32]) for (const side of [-1, 1])
+    s.box('plaster', x + side * .008, h + .002, 0, .016, .001, d - .02, { color: side > 0 ? 0xb79367 : 0xffedc8 });
+  for (const side of [-1, 1]) {
+    const x = side * (w / 2 - .083), z = side * (d / 2 - .084);
+    s.cyl('plaster', x, h + .002, z, .081, .009, 10, { color: 0x957249 });
+    s.cyl('plaster', x, h + .011, z, .068, .045, 8, { color: IRON, top: .046 });
+    s.cyl('plaster', x, h + .056, z, .035, .014, 8, { color: 0xc79b51 });
+  }
+  roll(s, -w / 2 - .114, 0, .055, .76, .066, LINEN);
+}
+
+function workshop(s: Solid, items: readonly RoomItem[]): void {
+  const bench = items.find(i => i.spot === 'workbench')!, rack = items.find(i => i.kind === 'toolWall')!;
+  const y = bench.y + bench.size[2], x = bench.x - .54, z = bench.z + .21;
+  s.box('wood', x, y, z, .99, .069, .197, { color: 0xffd69b, turnY: .026 });
+  for (const side of [-1, 1]) {
+    const cx = x + side * .36;
+    s.box('plaster', cx, y - .125, z + .194, .047, .29, .042, { color: IRON });
+    s.box('plaster', cx, y + .101, z + .105, .061, .048, .207, { color: IRON });
+    s.cyl('plaster', cx, y + .07, z + .038, .023, .17, 8, { color: 0xc69765 });
+  }
+  s.box('wood', rack.x, rack.y + rack.size[2], rack.z + .029, 2.43, .067, .204, { color: 0xf3c986 });
+  for (let j = 0; j < 8; j++) {
+    const px = rack.x - .86 + j * .245, py = rack.y + .87;
+    s.box('plaster', px + .03, py - .123, rack.z + .059, .048, .14, .009, { color: 0x463525, rot: [0, 0, .44] });
+    s.cyl('wood', px, py - .071, rack.z + .11, .024, .16, 7, { rot: [1.38, 0, 0], color: 0xffd699 });
+  }
+  const horse = items.find(i => i.kind === 'sawhorse')!, wheel = items.find(i => i.kind === 'grindstone')!;
+  // Fine broken strokes follow the boards between the three standing positions.
+  const path = [[bench.x + .8, bench.z + 1], [horse.x + .15, horse.z + .8], [wheel.x - .9, wheel.z]];
+  for (let i = 1; i < path.length; i++) for (let j = 0; j < 29; j++) {
+    const u = j / 29, [ax, az] = path[i - 1], [bx, bz] = path[i];
+    const px = ax + u * (bx - ax) + .19 * Math.sin(7 * j), pz = az + u * (bz - az) + .23 * Math.cos(j * 4);
+    s.box('wood', px, FLOOR_Y + .002, pz, .021 + .009 * (j % 3), .001, .18 + (j % 4) * .053,
+      { color: j % 2 ? 0xc39969 : 0xb38862, turnY: .1 * Math.cos(j * 2) });
+  }
+  for (const heap of items.filter(i => i.kind === 'shavings')) {
+    for (let j = 0; j < 9; j++) {
+      const px = heap.x + .35 * Math.cos(j * 4), pz = heap.z + .27 * Math.sin(j * 7);
+      const curl = (n: number, edge: number) => point(px + .028 * Math.sin(n * .8),
+        FLOOR_Y + .032 - .028 * Math.cos(n * .8), pz + .008 * n + edge);
+      for (let k = 0; k < 9; k++) s.quad('plaster',
+        [curl(k, 0), curl(k, .026), curl(k + 1, .026), curl(k + 1, 0)], { color: j % 2 ? 0xd3974f : 0xe8c486 });
+    }
+  }
+}
+
+function healer(s: Solid, items: readonly RoomItem[]): void {
+  const chest = items.find(i => i.kind === 'chest')!, top = chest.y + chest.size[2];
+  const x = chest.x, z = chest.z;
+  for (let j = 0; j < 3; j++) s.box('plaster', x, top + j * .044, z, .47, .044, .31, { color: j === 1 ? 0xb3cebb : LINEN, turnY: .05 * j });
+  towel(s, x, top + .135, z + .19, .34, .35, TEAL);
+  band(s, x, top + .267, z, .181, .181, .71, 0xf1e4cb, -.126);
+  band(s, x, top + .269, z, .183, .183, .89, TEAL);
+  s.cyl('plaster', x, top + .15, z, .126, .083, 16, { color: 0x83aaa3, top: .153 });
+  const rack = items.find(i => i.kind === 'herbRack')!;
+  s.box('wood', rack.x, 2.33, rack.z, .063, .058, 1.76);
+  for (const side of [-1, 1]) s.box('wood', rack.x + .16, 2.29, rack.z + side * .74, .32, .084, .064);
+  for (let j = 0; j < 5; j++) {
+    const pz = rack.z + j * .31 - .62, h = 2.1 + .045 * Math.sin(j * 3.9);
+    s.cyl('plaster', rack.x, h, pz, .015, 2.37 - h, 5, { color: 0xcda56c });
+    for (let k = 0; k < 5; k++) {
+      const a = k * Math.PI * .4;
+      s.cyl('plaster', rack.x + .045 * Math.sin(a), h - .248, pz + .045 * Math.cos(a), .038, .29, 5,
+        { color: [0x73853f, 0xa1a454, 0x677a49, 0x978787, 0x94a260][k], top: .009, rot: [-.33, 0, 0], turnY: a });
+    }
+    s.cyl('plaster', rack.x, h - .01, pz, .044, .029, 7, { color: 0xd5b283 });
+  }
+  const bowl = items.find(i => i.kind === 'mortar')!;
+  for (let i = 0; i < 18; i++) s.box('plaster', bowl.x + .164 * Math.sin(i * 2), bowl.y + .004, bowl.z + .15 * Math.cos(3 * i),
+    .021, .005, .031 + .01 * (i % 3), { turnY: i * .84, color: i % 2 ? 0x53692d : 0x8c9947 });
+}
+
+function tower(s: Solid, items: readonly RoomItem[], top: number): void {
+  const rung = items.find(i => i.kind === 'ladder')!, rope = items.find(i => i.spot === 'rope')!;
+  const { x, z } = rung;
+  for (let y = .28; y < rung.size[2] - .1; y += .3)
+    s.cyl('wood', x, y - .085, z, .021, .17, 7, { color: 0xffda94, rot: [0, 0, -Math.PI / 2] });
+  for (const dx of [-.36, .36]) {
+    s.box('plaster', x + dx, top - .092, z + .4, .068, .066, .8, { color: IRON });
+    for (const dz of [.11, .65]) s.cyl('plaster', x + dx, top - .111, z + dz, .026, .023, 7, { color: 0xc59a65 });
+  }
+  for (const [r, offset, color] of [[.23, .031, IRON], [.153, .061, 0x94623f], [.105, .073, 0x1e1916]])
+    s.cyl('plaster', rope.x, top - offset, rope.z, r, .031, 14, { color });
+  band(s, rope.x, FLOOR_Y + .004, rope.z + .54, .47, .333, .55, 0x937147);
+}
+
+/** The named chests already carry BELONGINGS. Only add details that go with those objects. */
+function home(s: Solid, id: string, items: readonly RoomItem[]): void {
+  const people = HUT_SLEEPERS[id], gone = id === GONE_HUT;
+  const chests = items.filter(i => i.kind === 'chest');
+  // A patch pinned over the draft beside the back post, its stitching catching the lamp.
+  const px = gone ? .38 : [-1.48, .76, .38, -.71, 1.24, -1.05][Number(id.slice(-1)) - 1];
+  const thread = gone ? 0xbfa97f : [TEAL, 0xa47649, LINEN, CLAY, 0x889860, 0x916441][Number(id.slice(-1)) - 1];
+  s.box('plaster', px, 1.034, -1.927, .52, .35, .028, { color: gone ? 0xd3c0a0 : 0xbba281, rot: [0, 0, .052] });
+  for (const dx of [-.21, .21]) for (const dy of [0, .071, .142, .213])
+    s.box('plaster', px + dx, 1.087 + dy + dx * .05, -1.908, .061, .012, .012, { color: thread, rot: [0, 0, -.27] });
+  if (gone) return;
+  const table = items.find(i => i.spot === 'table')!, y = table.y + table.size[2];
+  const lid = chests[0].size[2];
+  if (people.includes('pell') || people.includes('dace')) {
+    const book = items.find(i => i.kind === 'book')!, h = book.y + book.size[2];
+    // A leaf curling back toward the spine. The runner's second volume holds a folded slip.
+    for (const side of [-1, 1]) for (let j = 0; j < 5; j++) {
+      const t = j / 5, angle = side * (.42 - t * .86);
+      s.box('plaster', book.x + side * (.015 + .027 * j), h + .012 + .017 * Math.sin(t * Math.PI),
+        book.z, .03, .005, .162, { color: LINEN, rot: [0, 0, angle] });
+    }
+    if (people.includes('pell')) {
+      const b = items.filter(i => i.kind === 'book')[1];
+      s.box('plaster', b.x, lid + .028, b.z + .048, .14, .011, .172, { color: 0xe1c689, turnY: .14 });
+      for (let j = 0; j < 4; j++) band(s, table.x + .22 + .011 * j, y + .007 + .004 * j, table.z - .125, .124, .083, .86, 0xaa7845);
+    } else {
+      const chest = chests[2];
+      roll(s, chest.x, lid, chest.z, .54, .099, 0x779b98);
+      s.box('plaster', chest.x - .091, lid + .04, chest.z, .026, .104, .064, { color: LINEN, rot: [0, 0, -.27] });
+      band(s, chest.x - .33, FLOOR_Y + .003, chest.z, .135, .22, .22, 0x593e2c);
+    }
+  } else if (people.includes('mara')) {
+    const bowl = items.find(i => i.kind === 'mortar')!, bundle = items.find(i => i.kind === 'towels')!;
+    band(s, bowl.x, lid + .005, bowl.z, .139, .117, .76, 0x70503a);
+    towel(s, bundle.x, lid + .113, bundle.z + .145, .226, .236, TEAL);
+  } else if (people.includes('tamsin')) {
+    const bowl = items.find(i => i.kind === 'bowl')!;
+    band(s, bowl.x, bowl.y + .084, bowl.z, .098, .094, .82, TEAL);
+    for (let j = 0; j < 3; j++) band(s, table.x + .236, y + .004 + .003 * j, table.z - .122, .132 - j * .034, .132 - j * .034, .78, 0x653522);
+    towel(s, table.x + .01, y + .006, table.z + .3, .265, .31, CLAY);
+  } else if (people.includes('sol')) {
+    const sack = items.find(i => i.kind === 'seedBag')!;
+    band(s, sack.x, sack.y + .245, sack.z, .083, .075, .72, 0x916941, .022);
+    for (let j = 0; j < 23; j++) s.box('plaster', Math.sin(j * 7) * .36, FLOOR_Y + .002, 1.76 - j * .03,
+      .038, .007, .026 + (j % 3) * .019, { color: j % 2 ? 0x563c29 : 0x997452, turnY: j * .73 });
+  }
+}
+
+export function dressRoom(s: Solid, room: RoomForm, items: readonly RoomItem[], frame: typeof itemFrame): void {
+  switch (room.prop.kind) {
+    case 'cookhouse': return kitchen(s, items);
+    case 'workshop': return workshop(s, items);
+    case 'healer': return healer(s, items);
+    case 'bellTower': return tower(s, items, room.top);
+    case 'chartHouse': {
+      const paper = items.find(i => i.kind === 'chart')!;
+      return sectors(s.at(frame(room, paper)), paper);
+    }
+    case 'hut': return home(s, room.prop.id, items);
+  }
 }

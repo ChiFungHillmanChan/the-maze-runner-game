@@ -14,7 +14,8 @@ import { HURT_LIFE, LIFE, LIFE_BEDS, SLEEP_LIFE, buildLife, lifeOfBeds, lifeOfKi
 import { STEAM, STEAM_PUFFS } from '../../../src/render/base/steam';
 import { BREAKFAST_FROM, SUPPER_FROM } from '../../../src/people/mealTimes';
 import { LIFE_SLOTS } from '../../../src/render/base/interior';
-import { LANTERN_GLASS, ROOM_FORMS, buildFurniture, buildShells } from '../../../src/render/base/rooms';
+import { LANTERN_GLASS, ROOM_FORMS, buildFurniture, buildShells, itemFrame } from '../../../src/render/base/rooms';
+import { MAP_LINES } from '../../../src/render/base/houses';
 import { CAST } from '../../../src/people/cast';
 import { bedOf } from '../../../src/people/places';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
@@ -204,6 +205,28 @@ describe('the doors (part 6.3)', () => {
 });
 
 describe('the furniture (part 6.5)', () => {
+  test('the indoor chart inherits the public sectors in its own rotated frame, on the sheet', () => {
+    const r = ROOM_FORMS.find(q => q.prop.kind === 'chartHouse')!;
+    const paper = roomItems(r.prop.id, r.prop.kind).find(i => i.kind === 'chart')!;
+    const inv = itemFrame(r, paper).invert(), f = buildFurniture(null), g = f.placeholders!;
+    const [start, count] = f.spans.placeholders[r.index];
+    const points = [...new Set(g.index!.array.slice(start, start + count))].map(i =>
+      new THREE.Vector3().fromBufferAttribute(g.getAttribute('position'), i).applyMatrix4(inv));
+    const ink = points.filter(p => p.y > paper.size[2] + .001 && p.y < paper.size[2] + .009);
+    for (const [x0, y0, x1, y1] of MAP_LINES) {
+      for (const [x, y] of [[x0, y0], [x1, y1]]) expect(ink.some(p => Math.hypot(x - p.x, y * .86 + p.z) < .025)).toBe(true);
+    }
+  });
+  test('a resting blanket has a curved profile and a lower hanging hem on every occupied bed', () => {
+    const g = buildLife(), life = g.getAttribute('aLife'), pos = g.getAttribute('position');
+    const levels = LIFE_BEDS.map(() => new Set<number>());
+    for (let i = 0; i < life.count; i++) levels[life.getX(i) - 1]?.add(Math.round(pos.getY(i) * 100));
+    for (const h of levels) {
+      expect(h.size).toBeGreaterThan(12);
+      expect(Math.min(...h)).toBeLessThan(40);
+      expect(Math.max(...h)).toBeGreaterThanOrEqual(82);
+    }
+  });
   test('scorch and cutting wear sit on their real surfaces in the kitchen span with or without the fitted models', () => {
     const r = ROOM_FORMS.find(q => q.prop.kind === 'cookhouse')!;
     const table = roomItems(r.prop.id, r.prop.kind).find(i => i.spot === 'choppingTable')!;

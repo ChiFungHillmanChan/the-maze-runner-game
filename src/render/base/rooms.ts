@@ -451,7 +451,7 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
     }
     const details = new Solid().at(r.frame);
     details.tag = r.index;
-    dressRoom(details, r, items);
+    dressRoom(details, r, items, itemFrame);
     ph.absorb(details.geometry('wood'), 1, 0);
     ph.absorb(details.geometry('plaster'), 0, 0);
     ph.absorb(details.geometry('glass'), 0, .115);

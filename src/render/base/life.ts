@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOARDS, POT, roomItems, type RoomItem } from '../../core/houseRooms';
+import { BOARDS, MATTRESS_TOP, POT, roomItems, type RoomItem } from '../../core/houseRooms';
 import { CAST, type NpcId } from '../../people/cast';
 import { bedOf, type PlaceId } from '../../people/places';
 import { buildItem } from './furniture';
@@ -57,12 +57,33 @@ const PIECES = [0xd88a3a, 0x7a9a4a, 0xe8dcb0, 0xb04a3a];
 /** A blanket pulled up over whoever lies in bed `b` (its own frame: head at −x, render/base/furniture bed), the sheet turned down at their shoulders. */
 function blanket(s: Solid, b: RoomItem): void {
   const [w, d] = b.size, tint = b.tint ?? 0x8a6a4a;
-  const x0 = -w / 2 + 0.52, x1 = w / 2 - 0.02, len = x1 - x0, cx = (x0 + x1) / 2;
-  // Draped over the body (the lie's pose is no flat thing: its elbows and knees stand up to about 0.3 m over the
-  // mattress) and down the bed's sides, then the round of the body under it, and the sheet turned down at the shoulders.
-  s.box('plaster', cx, 0.3, 0, len, 0.42, d - 0.02, { color: tint });
-  s.box('plaster', cx + 0.06, 0.72, 0, len - 0.3, 0.1, d - 0.2, { color: tint });
-  s.box('plaster', x0 + 0.08, 0.31, 0, 0.2, 0.46, d - 0.01, { color: LINEN });
+  // The top clears both arms and the knees. Continue the same surface round the edges, following
+  // the hanging fold with the stripe, and tuck the short ends back in under the covering.
+  const x0 = -w / 2 + .5, len = w - .52;
+  const rows = [0, 0, .024, .089, .114, .132, .31, .46, .58, .71, .86, 1, 1];
+  const widths = [-1, -.98, -.94, -.8, -.47, 0, .47, .8, .94, .98, 1];
+  const at = (i: number, j: number) => {
+    const t = rows[i], u = widths[j], side = Math.abs(u), drop = side === 1;
+    const tuck = i === 0 || i === rows.length - 1;
+    const crease = Math.sin(29 * t + 3 * u), turned = i >= 2 && i <= 4;
+    const x = x0 + len * t + (1 - t) * (.024 * u + .014 * Math.cos(6 * u));
+    const z = u * (d / 2 - .012 + (drop ? .009 * crease : 0));
+    const rise = .332 + .048 * Math.cos((t - .13) * 11) - .156 * Math.max(0, t * 4 - 3);
+    const drape = side <= .8 ? .052 * side : side < .96 ? .132 : .227;
+    const y = drop ? .316 + .056 * t + .025 * crease : tuck ? .478 :
+      MATTRESS_TOP + Math.max(.134, rise - drape) + .012 * crease + (turned ? .03 : 0);
+    return { x, y, z };
+  };
+  for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < widths.length - 1; j++) {
+    const color = i === 1 || i === 2 || i === 4 || j === 1 || j === widths.length - 3 ? LINEN : tint;
+    s.quad('plaster', [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)], { color });
+  }
+  const pillow = (i: number, j: number) => {
+    const u = (i - 2) / 2, v = (j - 3) / 3, edge = Math.max(Math.abs(u), Math.abs(v));
+    return { x: -w / 2 + .24 + .224 * u, y: .55 + .118 * edge * (1 - edge ** 5), z: v * .36 };
+  };
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 6; j++)
+    s.quad('plaster', [pillow(i, j), pillow(i, j + 1), pillow(i + 1, j + 1), pillow(i + 1, j)], { color: LINEN });
 }
 
 /** Chopped vegetables on a board at (x, z) of the cookhouse's frame, on the table's top (0.86 m) and the board (0.04 m). */
