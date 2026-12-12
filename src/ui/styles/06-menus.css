@@ -740,3 +740,49 @@ html.gfx-testing .menu-settings {
 .menu-lang button:lang(th) {
   font-family: 'Figtree', system-ui, 'Thonburi', 'Leelawadee UI', 'Noto Sans Thai', sans-serif;
 }
+
+/* The language on a phone: the system's own picker in place of the thirteen buttons (menus.ts). */
+.menu-setting-lang .menu-lang-pick {
+  display: none;
+  grid-column: 2 / 4;
+  justify-self: start;
+  min-width: 180px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--c-panel-2);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  color: var(--c-text);
+  font: 15px system-ui, var(--font-cjk), sans-serif;
+}
+.menu-setting-lang .menu-lang-pick:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+@media (max-width: 600px), (max-height: 500px) {
+  .menu-setting-lang .menu-lang {
+    display: none;
+  }
+  .menu-setting-lang .menu-lang-pick {
+    display: block;
+  }
+}
+
+/* A phone held upright: the label column gives way and wraps, so no row runs off the panel's edges. */
+@media (max-width: 480px) {
+  .menu-setting {
+    grid-template-columns: minmax(0, 1fr) 130px 3.2em;
+    gap: 10px;
+    width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  .menu-setting .menu-slider {
+    width: 130px;
+  }
+  .menu-setting-lang .menu-lang-pick {
+    min-width: 0;
+    max-width: 100%;
+  }
+}

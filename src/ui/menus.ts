@@ -863,6 +863,7 @@ export class SettingsPanel extends Layer {
       const b = button(doc, LANG_NAMES[l], () => {
         settings.language = l;
         for (const o of langButtons) o.b.setAttribute('aria-pressed', String(o.l === l));
+        langPick.value = l;
         onChange(settings);
       }, '');
       b.setAttribute('translate', 'no');
@@ -870,11 +871,24 @@ export class SettingsPanel extends Layer {
       langs.append(b);
       return { l, b };
     });
+    // On a phone the thirteen buttons would fill the pane: the same choice as the system's own picker (the CSS shows
+    // one or the other).
+    const langPick = Object.assign(el(doc, 'select', 'menu-lang-pick'), { translate: false });
+    langPick.setAttribute('aria-label', 'Language');
+    for (const l of LANGS) langPick.append(Object.assign(el(doc, 'option', '', LANG_NAMES[l]), { value: l, lang: l }));
+    langPick.addEventListener('change', () => {
+      const l = LANGS.find((x) => x === langPick.value);
+      if (!l) return;
+      settings.language = l;
+      for (const o of langButtons) o.b.setAttribute('aria-pressed', String(o.l === l));
+      onChange(settings);
+    });
     this.sync.push(() => {
       for (const o of langButtons) o.b.setAttribute('aria-pressed', String(o.l === settings.language));
+      langPick.value = settings.language;
     });
     const langRow = el(doc, 'div', 'menu-setting menu-setting-lang');
-    langRow.append(el(doc, 'span', '', 'Language'), langs);
+    langRow.append(el(doc, 'span', '', 'Language'), langs, langPick);
     panes.game.prepend(langRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
