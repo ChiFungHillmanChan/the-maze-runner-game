@@ -61,6 +61,9 @@ function blanket(s: Solid, b: RoomItem): void {
   // the hanging fold with the stripe, and tuck the short ends back in under the covering.
   const x0 = -w / 2 + .5, len = w - .52;
   const rows = [0, 0, .024, .089, .114, .132, .31, .46, .58, .71, .86, 1, 1];
+  // Rise above the mattress in metres, sampled along the settled lie clip on all 16 bodies.
+  // The shoulders and the bent knee stand proud even when the arms are tucked in.
+  const heights = [0, .522, .514, .479, .456, .458, .401, .423, .47, .458, .224, .189, 0];
   const widths = [-1, -.98, -.94, -.8, -.47, 0, .47, .8, .94, .98, 1];
   const at = (i: number, j: number) => {
     const t = rows[i], u = widths[j], side = Math.abs(u), drop = side === 1;
@@ -68,10 +71,9 @@ function blanket(s: Solid, b: RoomItem): void {
     const crease = Math.sin(29 * t + 3 * u), turned = i >= 2 && i <= 4;
     const x = x0 + len * t + (1 - t) * (.024 * u + .014 * Math.cos(6 * u));
     const z = u * (d / 2 - .012 + (drop ? .009 * crease : 0));
-    const rise = .332 + .048 * Math.cos((t - .13) * 11) - .156 * Math.max(0, t * 4 - 3);
-    const drape = side <= .8 ? .052 * side : side < .96 ? .132 : .227;
+    const drape = side <= .8 ? .153 * side * side : side < .96 ? .175 : .256;
     const y = drop ? .316 + .056 * t + .025 * crease : tuck ? .478 :
-      MATTRESS_TOP + Math.max(.134, rise - drape) + .012 * crease + (turned ? .03 : 0);
+      MATTRESS_TOP + Math.max(.147, heights[i] - drape) + .01 * crease + (turned ? .025 : 0);
     return { x, y, z };
   };
   for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < widths.length - 1; j++) {

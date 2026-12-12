@@ -241,6 +241,21 @@ describe('the furniture (part 6.5)', () => {
       expect(Math.max(...h)).toBeGreaterThanOrEqual(82);
     }
   });
+  test('the cover clears the measured shoulders, hips and raised knee of the largest sleeping models', () => {
+    const g = buildLife(), life = g.getAttribute('aLife'), pos = g.getAttribute('position');
+    const first = LIFE_BEDS[0], r = ROOM_FORMS.find(h => h.prop.id === first.house)!;
+    const bed = roomItems(r.prop.id, r.prop.kind).find(b => b.spot === first.spot)!;
+    const inv = itemFrame(r, bed).invert(), minimumY = [.92, .79, .85];
+    const samples = [0, 0, 0];
+    for (let i = 0; i < pos.count; i++) {
+      if (life.getX(i) !== 1) continue;
+      const p = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(inv);
+      if (Math.abs(p.z) > .02 || p.y < .55) continue;
+      const at = [-.44, .18, .35].findIndex(x => Math.abs(x - p.x) < .025);
+      if (at >= 0) { samples[at]++; expect(p.y).toBeGreaterThan(minimumY[at]); }
+    }
+    expect(samples.every(n => n > 0)).toBe(true);
+  });
   test('scorch and cutting wear sit on their real surfaces in the kitchen span with or without the fitted models', () => {
     const r = ROOM_FORMS.find(q => q.prop.kind === 'cookhouse')!;
     const table = roomItems(r.prop.id, r.prop.kind).find(i => i.spot === 'choppingTable')!;
