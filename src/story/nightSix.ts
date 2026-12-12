@@ -61,7 +61,7 @@ export function cutStillHas(r: RosterSave, remyBack = false): number {
   const cut = new Set(r.cuts.map((c) => c.id));
   const pool = UNNAMED_ACTORS.filter((id) => !back(id) && !r.deleted.includes(id)).length;
   const run = [...cut].filter((id) => !back(id) && !UNNAMED_ACTORS.includes(id) && !r.deleted.includes(id)).length;
-  return pool + run + (remyBack ? 0 : 1);
+  return pool + run + (remyBack && r.waiting !== 'remy' ? 0 : 1);
 }
 
 /** The dev's reason "Everyone, together." is greyed, the first that applies (S7.2); null when it is met. */

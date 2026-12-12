@@ -1,16 +1,32 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { BELOW_LIGHT, lanternShown, lightPoint, stepBoxes } from '../../src/game/below';
+import { BELOW_LIGHT, lanternShown, liftDeckY, lightPoint, stepBoxes } from '../../src/game/below';
 import type { BoxSource } from '../../src/game/collision';
 import { skyView } from '../../src/render/scene';
 import { skyAt } from '../../src/render/sky';
 import { burrowBoxes, burrowStart, heartSpot, upSpot } from '../../src/story/burrow';
 import { GARDEN_SPOT } from '../../src/story/deep';
+import { LIFT, LIFT_SPOT } from '../../src/story/lift';
 
 // Stage 10 Task 9: what the run changes while the player, or the eye, is below the roots (Review Focus 3 and 4).
 
 const NOON: TimePoint = { day: 4, phase: 'day', t: 300 };
+
+test('the visual step follows all four sides of the square curb, then meets the timber with no sudden change', () => {
+  const { x, z } = LIFT_SPOT, edge = LIFT.hatch;
+  for (const s of [-1, 1]) {
+    expect(liftDeckY(x, z + s * edge)).toBe(0.45);
+    expect(liftDeckY(x + s * edge, z)).toBe(0.45);
+    expect(liftDeckY(x + s * edge, z + s * edge)).toBe(0.45);
+  }
+  expect(liftDeckY(x, z + edge + CONFIG.PLAYER.radius)).toBe(0);
+  expect(liftDeckY(x, z + LIFT.car)).toBe(0.42);
+  for (let offset = LIFT.car; offset < edge + CONFIG.PLAYER.radius; offset += 0.01) {
+    expect(Math.abs(liftDeckY(x, z + offset) - liftDeckY(x, z + offset + 0.01))).toBeLessThan(0.02);
+  }
+  expect(liftDeckY(burrowStart().x, burrowStart().z)).toBe(0);
+});
 
 test("the light below is the held night's, whatever the hour above; anywhere else it is the hour's own", () => {
   expect(BELOW_LIGHT).toEqual({ day: 1, phase: 'night', t: CONFIG.FINAL.holdAt });

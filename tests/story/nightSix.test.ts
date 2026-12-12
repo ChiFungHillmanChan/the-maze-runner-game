@@ -75,4 +75,14 @@ describe('the card', () => {
     expect(pickedChoice({})).toBeNull();
     expect(pickedChoice({ 'n6.white': 6 })).toBe('white');
   });
+
+  test('Remy waiting for a full roster follows the same reserve rule as Arlo', () => {
+    const r = newRoster();
+    r.reserves.push(...UNNAMED_ACTORS);
+    r.waiting = 'remy';
+    expect(everyoneMet(r, true)).toBe(false);
+    r.reserves.push(r.waiting);
+    r.waiting = null;
+    expect(everyoneMet(r, true)).toBe(true);
+  });
 });

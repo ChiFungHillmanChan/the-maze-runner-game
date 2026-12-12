@@ -5,6 +5,7 @@ import { FURNITURE_MODEL, HEARTHS, HEARTH_TOP, roomItems, roomLights, type Furni
 import { fitModel, type FitMode } from '../propsFit';
 import { buildItem } from './furniture';
 import { OAK } from './materials';
+import { dressRoom } from './roomDetails';
 import { Solid, frameOf, type Slot } from './solid';
 
 // The walk-in houses' rooms (base detail parts 6.2 and 6.5), built once at load: every house's inside shell (its floor of
@@ -305,7 +306,7 @@ function hearth(r: RoomForm, stone: Planes, s: Solid): void {
   // Logs on the embers.
   const fx = (back0 + back1) / 2 + dir * (kind === 'cookhouse' ? 0.55 : 0.35), fw = (h.z1 - h.z0) / 2 - cheek - 0.08;
   for (let k = 0; k < 3; k++) s.cyl('wood', fx + dir * (k - 1) * 0.1, top + 0.08, -fw * 0.8, 0.06, fw * 1.6, 6, { color: 0x4a3423, rot: [Math.PI / 2, 0.3 * (k - 1), 0] });
-  stone.grid(new THREE.Vector3(fx, top + 0.006, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), breaks(-0.3, 0.3), breaks(-fw, fw), EMBER, undefined, [0, 0], 1);
+  stone.grid(new THREE.Vector3(fx, top + 0.006, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), breaks(-0.3, 0.3), breaks(-fw, fw), EMBER, undefined, [0, 0], 0.28);
 }
 
 /** The room's shells, by slot: plaster, timber and stone, each one geometry for every house. */
@@ -412,7 +413,8 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
   const spans = { placeholders: [] as [number, number][], models: [] as [number, number][] };
   for (const r of ROOM_FORMS) {
     const at = [ph.idx.length, md.idx.length];
-    for (const i of roomItems(r.prop.id, r.prop.kind)) {
+    const items = roomItems(r.prop.id, r.prop.kind);
+    for (const i of items) {
       // The bell rope hangs with the rooms' life (render/base/life): hidden while someone pulls it.
       if (i.kind === 'bellRope') continue;
       const id = FURNITURE_MODEL[i.kind], model = id ? models?.get(id) : undefined;
@@ -447,6 +449,12 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
       ph.absorb(s.geometry('glass'), 0, -1, pull);
       counts.placeholders++;
     }
+    const details = new Solid().at(r.frame);
+    details.tag = r.index;
+    dressRoom(details, r, items, itemFrame);
+    ph.absorb(details.geometry('wood'), 1, 0);
+    ph.absorb(details.geometry('plaster'), 0, 0);
+    ph.absorb(details.geometry('glass'), 0, .115);
     spans.placeholders.push([at[0], ph.idx.length - at[0]]);
     spans.models.push([at[1], md.idx.length - at[1]]);
   }
@@ -457,7 +465,7 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
 }
 
 /** The openings of each house, in its own frame: centre, the way into the room, and area (the door counts half: mostly shut). */
-interface Opening { readonly c: THREE.Vector3; readonly n: THREE.Vector3; readonly area: number }
+interface Opening { readonly c: THREE.Vector3; readonly n: THREE.Vector3; readonly area: number; readonly window: boolean }
 const OPENINGS: readonly (readonly Opening[])[] = ROOM_FORMS.map((r) => {
   const f = HOUSE_FORMS[r.prop.kind], out: Opening[] = [];
   for (const side of SIDES) {
@@ -467,14 +475,17 @@ const OPENINGS: readonly (readonly Opening[])[] = ROOM_FORMS.map((r) => {
       out.push({
         c: new THREE.Vector3(sf.ox + sf.ux * u, (h.y0 + h.y1) / 2, sf.oz + sf.uz * u),
         n: new THREE.Vector3(-sf.nx, 0, -sf.nz),
-        area: (h.u1 - h.u0) * (h.y1 - h.y0) * (door ? 0.5 : 1),
+        area: (h.u1 - h.u0) * (h.y1 - h.y0) * (door ? 0.5 : 1), window: !door,
       });
     }
   }
-  if (out.length === 0) out.push({ c: new THREE.Vector3(0, f.door.head / 2, r.iz), n: new THREE.Vector3(0, 0, -1), area: 1 });
+  if (out.length === 0) out.push({ c: new THREE.Vector3(0, f.door.head / 2, r.iz), n: new THREE.Vector3(0, 0, -1), area: 1, window: false });
   return out;
 });
 const INV: readonly THREE.Matrix4[] = ROOM_FORMS.map((r) => r.frame.clone().invert());
+const CONTACTS = ROOM_FORMS.map(r => roomItems(r.prop.id, r.prop.kind)
+  .filter(i => ['bench', 'bed', 'bedBare', 'workbench', 'chest', 'shelfJars', 'tableLong', 'sawhorse', 'grindstone'].includes(i.kind))
+  .map(i => ({ x: i.x, z: i.z, w: i.size[0] / 2, d: i.size[1] / 2, c: Math.cos(i.rot), s: Math.sin(i.rot) })));
 
 /**
  * Bakes each vertex's share of the day's light (aDay: from each opening of its house, by its area, how squarely each
@@ -490,6 +501,12 @@ export function bake(g: THREE.BufferGeometry, things: boolean): void {
     let sum = 0;
     for (const o of OPENINGS[h]) {
       d.subVectors(o.c, p);
+      if (o.window && d.y > 0 && n.y > 0) {
+        // Project the aperture down and slightly across the room, softened at each edge.
+        const depth = -d.dot(o.n), across = d.x * o.n.z - d.z * o.n.x + .32 * depth;
+        const offset = depth - 1.45 * d.y;
+        sum += n.y * .54 * Math.exp(-across * across / (.32 + .2 * o.area) - offset * offset / 2.5);
+      }
       const r2 = d.lengthSq();
       d.normalize();
       const seen = Math.max(0, -d.dot(o.n)), facing = 0.3 + 0.7 * Math.max(0, n.dot(d));
@@ -499,11 +516,23 @@ export function bake(g: THREE.BufferGeometry, things: boolean): void {
     // The shade: near the floor and each wall, a vertex not on it.
     let ao = 1;
     const near = (dist: number): void => {
-      if (dist > 0.025) ao *= 1 - 0.32 * Math.exp(-dist / 0.3);
+      if (dist > 0.025) ao *= 1 - 0.47 * Math.exp(-dist / 0.35);
     };
     if (p.y - FLOOR_Y > 0.025) ao *= 1 - 0.22 * Math.exp(-(p.y - FLOOR_Y) / 0.3);
     near(r.ix - p.x); near(p.x + r.ix); near(r.iz - p.z); near(p.z + r.iz);
-    if (things) ao *= 0.72 + 0.28 * Math.min(1, Math.max(0, (p.y - FLOOR_Y) / 0.5));
+    if (things) ao *= 0.67 + 0.33 * Math.min(1, Math.max(0, (p.y - FLOOR_Y) / 0.5));
+    if (!things && p.y <= FLOOR_Y + .001 && n.y > .9) {
+      for (const a of CONTACTS[h]) {
+        const dx = p.x - a.x, dz = p.z - a.z;
+        const u = Math.max(0, Math.abs(dx * a.c - dz * a.s) - a.w);
+        const v = Math.max(0, Math.abs(dx * a.s + dz * a.c) - a.d);
+        ao *= 1 - .53 * Math.exp(-(u * u + v * v) / .052);
+      }
+    }
+    if (r.prop.kind === 'cookhouse' && p.x > HEARTHS.cookhouse.x0 - .18 && p.y > HEARTHS.cookhouse.h - .26) {
+      const up = Math.max(0, p.y - HEARTHS.cookhouse.h);
+      ao *= 1 - .77 * Math.exp(-up * .8 - p.z * p.z / (.77 + up));
+    }
     col.setXYZ(i, col.getX(i) * ao, col.getY(i) * ao, col.getZ(i) * ao);
   }
   day.needsUpdate = col.needsUpdate = true;

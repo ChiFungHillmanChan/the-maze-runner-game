@@ -1,5 +1,7 @@
 import { tr } from '../core/i18n';
 import { starsText, type MissionCard, type MissionsTabView } from '../story/missionBoard';
+import { BOARD_LINES } from '../story/script/s18';
+import type { TodoCard } from '../story/todos';
 import { SCROLL_HINT } from './endingsTab';
 
 // The journal's Missions tab and the Pages tab's Overheard list, as HTML text: pure, so a test can read them. The
@@ -48,11 +50,21 @@ function cardHtml(c: MissionCard, pinned: string | null, current: boolean): stri
  * "Scroll for more", which shows only while the pane scrolls (Journal.fitMissions). The card `current` names carries
  * the mark T pins (none for null, or for a card that is not there).
  */
-export function missionsHtml(v: MissionsTabView, current: string | null = null): string {
+export function missionsHtml(v: MissionsTabView, current: string | null = null, checklist?: TodoCard | null): string {
   const open = [...v.cards, ...v.more];
   const keys = markableIds(v).length > 0 ? `<span class="journal-missions-keys">${esc(MISSIONS_KEYS)}</span>` : '';
   const out = [`<div class="journal-missions-top">${keys}<span class="journal-missions-more">${esc(SCROLL_HINT)}</span></div>`];
-  if (open.length === 0) out.push(`<div class="journal-empty">${NOTHING_TO_DO}</div>`);
+  if (checklist) {
+    const title = tr(BOARD_LINES.todo).replace('{day}', String(checklist.day));
+    out.push(`<div class="journal-mission journal-checklist"><div class="journal-mission-title">${esc(title)}</div>`);
+    for (const l of checklist.lines) {
+      const count = l.done ? tr('Done') : l.expired ? tr('Too late.') : l.progress ?? '';
+      const line = l.done || l.expired ? l.text : l.hint ?? l.text;
+      out.push(`<div class="journal-test${l.done ? ' complete' : ''}"><span>${esc(tr(line))}</span><strong>${esc(count)}</strong></div>`);
+    }
+    out.push('</div>');
+  }
+  if (open.length === 0 && !checklist) out.push(`<div class="journal-empty">${NOTHING_TO_DO}</div>`);
   else for (const c of open) out.push(cardHtml(c, v.pinned, c.id === current));
   if (v.done.length > 0) {
     out.push('<div class="journal-missions-head">Done</div>');

@@ -190,10 +190,14 @@ describe('the strike (Review Focus 4)', () => {
 describe("the player's axe (beta stage 07, §8.2): fewer strikes, and invisible to people", () => {
   test('the gate in two strikes with Bram\'s axe: nobody charged, owners or onlookers', () => {
     const r = rig(at(5, 'day', 150), { axe: 'bram', poses: [pose('cass', GATE.spot.x + 2, GATE.spot.z, {})] });
+    let strokes = 0;
+    r.host.toolStroke = () => { strokes++; };
     atGate(r);
     r.strikes(1);
+    expect(strokes).toBe(1);
     expect(breakTarget(r).prompt).toBe('Break the pen gate (1/2)');
     r.strikes(1);
+    expect(strokes).toBe(2);
     expect(r.people.story.flags['broke.pen.gate']).toBe(5);
     expect(r.toasts).toEqual(['You broke the pen gate.']);
     for (const id of ['fen', 'cass'] as const) expect(r.people.trust[id], id).toBe(start(id));

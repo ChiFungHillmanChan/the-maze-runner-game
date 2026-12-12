@@ -157,6 +157,17 @@ describe('WordPainter', () => {
     }
   });
 
+  it('splits an unbroken name within the margins without dropping letters', async () => {
+    const f = fakeEnv();
+    const p = new WordPainter(1, f.env);
+    const name = 'VeryLongRosterNameWithNoBreaks';
+    p.show({ sheets: [{ ...sheet(name), pad: 10, w: 120 }] });
+    f.fontsIn();
+    await settle();
+    expect(f.texts.map((row) => row.text).join('')).toBe(name);
+    for (const row of f.texts) expect(row.x + row.text.length * row.px * 0.5).toBeLessThanOrEqual(110);
+  });
+
   it('Low halves the canvas: a new texture, the old one freed, the words painted again', async () => {
     const f = fakeEnv();
     const p = new WordPainter(1, f.env);

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { expect, test } from 'vitest';
 import { BODY_IDS } from '../../../src/people/bodies';
+import { PLACE_SLOTS, placeSpot } from '../../../src/people/places';
 import { SEAT, applyProportions, makePerson, motionClips, prepareBody, proportionBones } from '../../../src/render/characters';
 import { Solid } from '../../../src/render/base/solid';
 import { addSeats } from '../../../src/render/base/yard';
@@ -15,6 +16,28 @@ import { addSeats } from '../../../src/render/base/yard';
 
 const LOG_LENGTH = 0.85;
 const HALF_SIDE = Math.PI / 8;
+
+test('the two growth rings on each end are inset from the bark and vary from seat to seat', () => {
+  const solid = new Solid();
+  addSeats(solid);
+  const g = solid.geometry('wood')!, pos = g.getAttribute('position'), tint = g.getAttribute('color');
+  const radii = new Set<number>();
+  for (let i = 0; i < PLACE_SLOTS.campfire; i++) {
+    const sp = placeSpot('campfire', i), fx = Math.sin(sp.yaw), fz = -Math.cos(sp.yaw);
+    const ends = [0, 0];
+    for (let j = 0; j < pos.count; j++) {
+      if (new THREE.Color(tint.getX(j), tint.getY(j), tint.getZ(j)).getHex() !== 0xac7046) continue;
+      const x = pos.getX(j) - sp.x + fx * SEAT.behind, z = pos.getZ(j) - sp.z + fz * SEAT.behind;
+      if (Math.hypot(x, z) > LOG_LENGTH / 2 + 0.02) continue;
+      const across = -fz * x + fx * z;
+      expect(Math.abs(across)).toBeGreaterThan(0.4);
+      ends[across > 0 ? 1 : 0]++;
+      radii.add(Math.round(pos.getY(j) * 1000));
+    }
+    expect(Math.min(...ends)).toBeGreaterThanOrEqual(2 * 8 * 4);
+  }
+  expect(radii.size).toBeGreaterThan(16);
+});
 
 function parseGlb(file: string): Promise<GLTF> {
   const buf = readFileSync(join('public/characters', file));

@@ -155,7 +155,11 @@ export function chunkyBox(seed: number): THREE.BufferGeometry {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const k = (noise3(x * 3.1 + seed, y * 3.1, z * 3.1, seed) - 0.5) * 2 * amt + (noise3(x * 9 + seed, y * 9, z * 9, seed + 1) - 0.5) * amt * 0.6;
     const edge = Math.max(0, Math.abs(x) + Math.abs(y) + Math.abs(z) - 1.1), d = k - edge * 0.03;
-    p.setXYZ(i, x + n.getX(i) * d, y + n.getY(i) * d, z + n.getZ(i) * d);
+    // Knock a corner off each outward face. Shear every copy of the corner together
+    // so the bevel remains watertight without subdividing the stones.
+    const corner = y > 0 && x * z * (seed % 2 ? 1 : -1) > 0;
+    const chip = corner ? 0.065 + 0.45 * Math.max(0, Math.abs(x) + Math.abs(z) - 0.93) : 0;
+    p.setXYZ(i, x + n.getX(i) * d, y + n.getY(i) * d - chip, z + n.getZ(i) * d);
   }
   g.computeVertexNormals();
   return g;

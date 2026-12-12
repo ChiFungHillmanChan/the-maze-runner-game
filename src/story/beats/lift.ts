@@ -21,10 +21,9 @@ import { S9 } from '../script/s9';
 // the story block (story.lift). Pure.
 //  - The axes are invisible to the ten (§8.2): taking one, swinging it and what it breaks are seen by nobody. Only the
 //    chain is heard (Rook, −8) and the glass missed (Tamsin, −8).
-//  - A ride: whoever stands in the car as it sets off rides it, a cut to black and the place below (or above), with the
-//    shaft's scene over the eight seconds. Its end puts the car where the ride took it.
+//  - A ride puts everyone aboard at the far end. The eight-second scene owns the fade, motor and arrival.
 //  - A spawn trip goes down by itself and comes up with its cargo: Tove on day 2, the stores on a wreck day, an unnamed
-//    character on a morning one took a slot, and anyone restored. Left at the bottom, the car comes back after 60 s.
+//    character on a morning one took a slot, and anyone restored. The car waits while the player is below.
 //  - Rescue: a Husk following you that comes to the car at the top is taken down, and comes up as their old self (a
 //    night rescue); Husks that followed you into the car below come up with you (a day rescue).
 
@@ -86,11 +85,10 @@ export function liftBeat(run: LiftRun): Beat {
     return isBelow(c.player.x, c.player.z) ? usesBelow(c) : usesAbove(c);
   }
 
-  /** The car sets off with you in it: the cut, the place at the other end, and the shaft's scene over the way. */
+  /** Place first so the opening doors reveal the same landing on a watched and a skipped ride. */
   function ride(way: 'down' | 'up', out: StoryCue[]): void {
     run.riding = way;
     out.push(
-      { kind: 'cut', atOnce: true },
       { kind: 'place', spot: way === 'down' ? { ...BOTTOM, yaw: 0 } : { ...LIFT_OUT } },
       { kind: 'scene', id: way === 'down' ? 'liftDown' : 'liftUp' },
     );
@@ -161,12 +159,14 @@ export function liftBeat(run: LiftRun): Beat {
       out.push({ kind: 'toast', text: LIFT_TOAST.chained });
       return;
     }
-    out.push({ kind: 'sound', id: 'chains', at: CHAIN_AT });
+    const thick = lift.chain === 'thick';
     if (!axeCuts(axe, lift.chain)) {
+      out.push({ kind: 'liftAction', event: { action: 'blocked', thick } });
       out.push({ kind: 'toast', text: LIFT_TOAST.thick });
       return;
     }
     run.strikes++;
+    out.push({ kind: 'liftAction', event: { action: run.strikes < LIFT.strikes ? 'chain' : 'release', thick } });
     if (run.strikes < LIFT.strikes) return;
     run.strikes = 0;
     if (lift.chain === 'thin') {
@@ -190,11 +190,12 @@ export function liftBeat(run: LiftRun): Beat {
         if (lift.axes.includes('bram')) return;
         lift.axes.push('bram');
         out.push({ kind: 'log', log: 'axe', subject: 'bram' }, { kind: 'learn', source: 'bram.axe' });
+        out.push({ kind: 'liftAction', event: { action: 'take', item: 'bram' } });
         return;
       case 'glassBreak':
         if (lift.glassBroken || heldAxe(lift) === null) return;
         lift.glassBroken = true;
-        out.push({ kind: 'sound', id: 'slab', at: CASE_SPOT }, { kind: 'log', log: 'glass' });
+        out.push({ kind: 'liftAction', event: { action: 'glass' } }, { kind: 'log', log: 'glass' });
         if (isAlive(c.people, 'tamsin')) {
           applyTrust(c.people, 'tamsin', 'smash', c.tp.day);
           out.push({ kind: 'say', who: 'tamsin', text: S9['tamsin.glass'] });
@@ -204,6 +205,7 @@ export function liftBeat(run: LiftRun): Beat {
         if (lift.axes.includes('cass')) return;
         lift.axes.push('cass');
         out.push({ kind: 'log', log: 'axe', subject: 'cass' });
+        out.push({ kind: 'liftAction', event: { action: 'take', item: 'cass' } });
         return;
       case 'chainCut':
         strikeChain(c, out);
@@ -215,13 +217,13 @@ export function liftBeat(run: LiftRun): Beat {
           return;
         }
         if (!send(m, kind === 'liftDown' ? 'down' : 'up')) return;
-        out.push({ kind: 'sound', id: 'cageLift' });
         if (kind === 'liftUp') followersRode = run.followers.length > 0;
         ride(kind === 'liftDown' ? 'down' : 'up', out);
         return;
       case 'treeFell': {
         if (nextTree(c.people.felled) === null) return;
         c.people.felled++;
+        out.push({ kind: 'liftAction', event: { action: 'work' } });
         c.people.stores.logs = Math.min(MAX_STORE, c.people.stores.logs + LOGS_A_TREE);
         out.push({ kind: 'sound', id: 'timber' }, { kind: 'toast', text: LIFT_TOAST.logs });
         return;
@@ -271,7 +273,7 @@ export function liftBeat(run: LiftRun): Beat {
   function props(c: StoryCtx): readonly PropView[] {
     if (isBelow(c.player.x, c.player.z)) return NONE;
     const lift = c.story.lift, out: PropView[] = [];
-    if (!lift.axes.includes('bram')) out.push({ id: 'axe', state: 'block', x: AXE_SPOT.x, z: AXE_SPOT.z, yaw: 0 });
+    out.push({ id: 'axe', state: lift.axes.includes('bram') ? 'empty' : 'block', x: AXE_SPOT.x, z: AXE_SPOT.z, yaw: 0 });
     const glass = glassWhole(lift, c.dev, c.tp) ? 'whole' : 'broken', axe = lift.axes.includes('cass') ? 'empty' : 'axe';
     out.push({ id: 'fireCase', state: `${glass}.${axe}`, x: CASE_SPOT.x, z: CASE_SPOT.z, yaw: Math.PI }); // on the cookhouse's north wall, facing out
     if (lift.chain !== 'none' && !doorOpen(lift, c.dev, c.tp)) out.push({ id: 'chain', state: lift.chain, x: CHAIN_AT.x, z: CHAIN_AT.z, yaw: 0 });

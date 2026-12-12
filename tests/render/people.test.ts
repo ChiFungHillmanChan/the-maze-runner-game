@@ -1318,3 +1318,37 @@ test("a figure's shadow folds its face with its colour pass, frame after frame, 
   expect(v.figure('rook')!.mesh.customDepthMaterial).not.toBe(depth);
   v.dispose();
 });
+
+test('idle phases vary by day and person, while staged people, dialogue and unnamed stand-ins take precedence', () => {
+  const phases = (day: number) => {
+    const view = new PeopleView(), cam = camera(), k = kit([], {rig: true});
+    view.setKit(k);
+    view.day = day;
+    const pair = [standing('tamsin', .4, -3, {activity: 'eat'}), standing('tove', -.4, -3, {activity: 'eat'})];
+    view.update(pair, cam, .1, 'high');
+    const offsets = pair.map(p => view.figure(p.id)!.mixer.clipAction(k.clips.get('idle')!).time);
+    const work = standing('tamsin', .4, -3, {activity: 'work', task:'bench', action: 'stir', place: 'cookhouse', since: 1});
+    const hand = view.hands[CAST.findIndex(n => n.id === 'tamsin')];
+    view.faceless.add(work.id);
+    view.update([work], cam, .1, 'high');
+    expect(hand.pose).toBeNull();
+    expect(view.clipOf(work.id)).toBe(k.clips.get('idle'));
+    view.faceless.clear();
+    view.update([work], cam, .1, 'high', {id: work.id, x: 0, z: 0});
+    expect(hand.pose).toBeNull();
+    view.update([{...work, staged:true, motion:'sit'}], cam, .1, 'high');
+    expect(hand.pose).toBeNull();
+    view.update([work], cam, .1, 'high');
+    expect(hand.pose?.action).toBe('stir');
+    view.update([{...work, z:-100}], cam, .1, 'low');
+    expect(hand.pose).toBeNull();
+    view.update([work], cam, .1, 'high');
+    expect(hand.pose?.action).toBe('stir');
+    view.dispose();
+    return offsets;
+  };
+  const today = phases(2);
+  expect(today[0]).not.toBeCloseTo(today[1]);
+  expect(phases(2)).toEqual(today);
+  expect(phases(3)).not.toEqual(today);
+});

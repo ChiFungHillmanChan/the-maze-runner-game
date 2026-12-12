@@ -2,9 +2,27 @@ import { expect, test } from 'vitest';
 import { mission, outcomeFlag } from '../../src/story/ids';
 import { EMPTY_TAB, missionBoard, missionsTab, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { GRAPH } from '../../src/story/missions';
-import { lockedTabs, nextTab } from '../../src/ui/journal';
+import { lockedTabs, nextTab, scriptHint } from '../../src/ui/journal';
 import { SCROLL_HINT } from '../../src/ui/endingsTab';
 import { MISSIONS_KEYS, markableIds, missionsHtml, overheardHtml } from '../../src/ui/missionsTab';
+
+test('the journal mirrors the test even when there are no story missions', () => {
+  const html = missionsHtml(EMPTY_TAB, null, { day: 1, lines: [
+    { id: 'todo.1.a', text: 'Talk <once>', done: true, ticked: false },
+    { id: 'todo.1.b', text: 'Return', done: false, ticked: false, progress: '2:10' },
+  ] });
+  expect(html).toContain('TODO · day 1');
+  expect(html).toContain('Talk &lt;once&gt;');
+  expect(html).toContain('Done');
+  expect(html).toContain('2:10');
+  expect(html).not.toContain('Nothing to do yet');
+});
+
+test('six pages lead to the terminal and the printed page leads to the sealed zone', () => {
+  expect(scriptHint(5, false)).not.toContain('panel');
+  expect(scriptHint(6, false)).toContain('terminal');
+  expect(scriptHint(6, true)).toContain('sealed zone');
+});
 
 const card = (id: string, over: Partial<MissionCard> = {}): MissionCard => ({
   id, kind: 'main', stars: 2, title: `Title ${id}`, what: `What ${id}`, where: `Where ${id}`, when: null, who: null, reward: null, at: null,

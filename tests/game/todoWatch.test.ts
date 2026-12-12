@@ -40,6 +40,23 @@ const day = (d: number, t: number): TimePoint => ({ day: d, phase: 'day', t });
 const talk = (dev: DevSave, d: number, id: NpcId): void => void appendEntry(dev, entryAt(dev, day(d, 50), 'talk', id));
 
 describe('day 1', () => {
+  test('the checklist counts unique people present and time to the bell, separate from the gate clock', () => {
+    const r = rig();
+    const noon = day(1, 300);
+    r.step(noon);
+    for (const id of ['rook', 'mara', 'mara', 'sol'] as const) talk(r.dev, 1, id);
+    expect(r.w.checklist(noon)?.lines.map((l) => l.progress)).toEqual(['3 / 9', '5:00']);
+    r.step(day(1, PHASE_START.dusk - 1));
+    expect(r.w.checklist(day(1, PHASE_START.dusk - 1))?.lines[1].progress).toBe('0:01');
+    const bell = { day: 1, phase: 'dusk', t: 0 } as const;
+    r.step(bell);
+    expect(r.w.checklist(bell)?.lines[1]).toMatchObject({ done: true, ticked: false });
+    expect(r.w.checklist(bell)?.lines[1].expired).toBeFalsy();
+    const outside = rig();
+    outside.step(bell, 0, 6);
+    expect(outside.w.checklist(bell)?.lines[1].expired).toBe(true);
+  });
+
   test('everyone on the roster who is in the base talked to: the first line, once', () => {
     const r = rig();
     for (const id of ['rook', 'mara', 'pell', 'kit', 'hollis', 'lio', 'tamsin', 'sol'] as const) talk(r.dev, 1, id);
@@ -65,6 +82,17 @@ describe('day 1', () => {
 });
 
 describe('day 2', () => {
+  test('centre progress counts only a valid hold and marks a broken one as expired', () => {
+    const r = rig();
+    const start = { day: 2, phase: 'night', t: 0 } as const;
+    r.step(start, 1, 1);
+    const middle = { ...start, t: 4 };
+    r.step(middle, 1, 1);
+    expect(r.w.checklist(middle)?.lines[1].progress).toBe('4 / 8');
+    r.step({ ...middle, t: 5 }, 8, 8);
+    expect(r.w.checklist({ ...middle, t: 5 })?.lines[1].expired).toBe(true);
+  });
+
   test('standing still in the centre from before the 21:00 build until STILL_SECS after it', () => {
     const r = rig();
     const b = buildTime(2, 1) - absOf(2, 0);
@@ -95,6 +123,7 @@ describe('day 3: out at night, seen by a Husk, back', () => {
     r.step(n(2), out.x, out.z);
     r.husks.push({ mode: 'chase' });
     r.step(n(3), out.x, out.z);
+    expect(r.w.checklist(n(3))?.lines[0]).toMatchObject({ progress: '2 / 3', hint: expect.stringContaining('before dawn') });
     r.husks.length = 0;
     r.step(n(4), 0, 4);
     expect(r.todos()).toEqual(['todo.3.a']);

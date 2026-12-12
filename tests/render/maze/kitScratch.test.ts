@@ -96,12 +96,13 @@ describe("the kit's scratch (task alloc)", () => {
     // Seed 7's far and medium rows re-recorded again in beta 15c: ivy grows on the finished stone only (spec §3), so the
     // missing ring's and the white model's walls lost their curtains and the near leaves that hang on them. The near
     // rows (three cells round the centre, all stone) and the fixture's are as they were.
-    expect(written(seven, KIT.far)).toEqual({ matrices: 138870900, tints: 2295913391, placed: 1906291 });
-    expect(written(seven, KIT.medium, 3)).toEqual({ matrices: 473747488, tints: 2230060352, placed: 428490 });
-    expect(written(seven, KIT.near, 3)).toEqual({ matrices: 1202879218, tints: 238901331, placed: 163005 });
-    expect(written(fixture, KIT.far, 1, MID - 9, MID + 9)).toEqual({ matrices: 2350578717, tints: 1537753035, placed: 13406 });
-    expect(written(fixture, KIT.medium, 1, MID - 9, MID + 9)).toEqual({ matrices: 3462334521, tints: 1246087779, placed: 8868 });
-    expect(written(fixture, KIT.near, 1, MID - 9, MID + 9)).toEqual({ matrices: 2720339250, tints: 3677594676, placed: 4014 });
+    // Flakes at a wall's foot have a shallower bed and height. Only the matrix hashes change.
+    expect(written(seven, KIT.far)).toEqual({ matrices: 3461022011, tints: 2295913391, placed: 1906291 });
+    expect(written(seven, KIT.medium, 3)).toEqual({ matrices: 420612429, tints: 2230060352, placed: 428490 });
+    expect(written(seven, KIT.near, 3)).toEqual({ matrices: 1542906408, tints: 238901331, placed: 163005 });
+    expect(written(fixture, KIT.far, 1, MID - 9, MID + 9)).toEqual({ matrices: 3810359544, tints: 1537753035, placed: 13406 });
+    expect(written(fixture, KIT.medium, 1, MID - 9, MID + 9)).toEqual({ matrices: 1379278318, tints: 1246087779, placed: 8868 });
+    expect(written(fixture, KIT.near, 1, MID - 9, MID + 9)).toEqual({ matrices: 778038140, tints: 3677594676, placed: 4014 });
     // With no tints asked for, the same matrices.
     const m = new Float32Array(KIT.far.per.leaves * 16), tinted = new Float32Array(m.length), t = new Float32Array(KIT.far.per.leaves * 3);
     for (let cx = MID - 9; cx <= MID + 9; cx++) {

@@ -74,6 +74,21 @@ const bodyTop = (p: BaseProp): number => {
 };
 
 describe('the houses', () => {
+  test('six different repairs, trims and straw edges in local space reproduce on a second build', () => {
+    const huts = HOUSES.filter(p => p.kind === 'hut');
+    const signature = (p: BaseProp) => {
+      const front = p.d / 2 - INSET, v = vertsOf(p);
+      const coords = (points: Vert[]) => points.map(q => q.p.toArray().map(x => x.toFixed(3)).join()).join('|');
+      return [
+        coords(v.plaster!.filter(q => q.p.z > front && q.p.x < -.8)),
+        v.wood!.filter(q => q.p.z > front && q.p.y > 2).map(q => q.c.getHex()).join(),
+        coords(v.thatch!.filter(q => q.p.z > front && q.p.y < 3)),
+      ];
+    };
+    const first = huts.map(signature);
+    expect(huts.map(signature)).toEqual(first);
+    for (let i = 0; i < 3; i++) expect(new Set(first.map(h => h[i])).size).toBe(6);
+  });
   test('the kinds are the buildings of the base', () => {
     expect(HOUSE_KINDS).toEqual(['cookhouse', 'healer', 'workshop', 'chartHouse', 'bellTower', 'hut', 'shelter']);
     expect(HOUSES.length).toBe(12);

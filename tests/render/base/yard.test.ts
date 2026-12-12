@@ -225,6 +225,16 @@ describe('the yard things', () => {
     expect(capFront - postFront).toBeGreaterThanOrEqual(0.004);
   });
 
+  test('the board has four timber tacks clear of the painted text, and a worn ledge beneath it', () => {
+    const p = one('board'), inv = frameOf(p).invert(), board = thing(p);
+    const stone = verts(meshOf(board, 'stone')).map(v => v.applyMatrix4(inv));
+    for (const side of [-1, 1]) for (const y of [1.06, 2.22]) {
+      expect(stone.some(v => Math.abs(v.y - y) < 0.025 && Math.abs(v.x - side * 1.1) < 0.025 && v.z > 0.08)).toBe(true);
+    }
+    expect(verts(meshOf(board, 'wood')).map(v => v.applyMatrix4(inv))
+      .some(v => v.y < 1.025 && v.z > 0.15 && v.x < -0.5)).toBe(true);
+  });
+
   test("the board's sheet lies 6 mm before its backing, inside the posts, header at the top", () => {
     const inv = frameOf(one('board')).invert(), q = boardSheet().map((c) => new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(inv));
     const want: readonly (readonly [number, number, number])[] = [[-1.02, 1.025, 0.056], [1.02, 1.025, 0.056], [1.02, 2.3, 0.056], [-1.02, 2.3, 0.056]];
@@ -246,6 +256,23 @@ describe('the yard things', () => {
     // Two stakes a side: four in all, taller than any log (1.15 m).
     const stakes = new Set(pv.filter((v) => Math.abs(v.y - 1.15) < 1e-6).map((v) => `${Math.round(v.x * 4)},${Math.round(v.z * 4)}`));
     expect(stakes.size).toBeGreaterThanOrEqual(4);
+  });
+
+  test('the kindling is tied above the stack and the scattering of chips stops at the footprint', () => {
+    const pile = one('woodpile'), toPile = frameOf(pile).invert();
+    const mesh = meshOf(thing(pile), 'wood');
+    const xyz = verts(mesh).map(v => v.applyMatrix4(toPile)), paint = colours(mesh);
+    const withTint = (tint: number): THREE.Vector3[] => xyz.filter((_, i) => paint[i].getHex() === tint);
+    const twine = withTint(0xe8c081);
+    expect(twine.length).toBeGreaterThan(0);
+    expect(Math.min(...twine.map(v => v.y))).toBeGreaterThan(1);
+    const chips = withTint(0xf5ce90);
+    expect(chips.length).toBeGreaterThanOrEqual(16);
+    for (const q of chips) {
+      expect(q.y).toBeLessThan(0.03);
+      expect(Math.abs(q.x)).toBeLessThan(pile.w / 2);
+      expect(Math.abs(q.z)).toBeLessThan(pile.d / 2);
+    }
   });
 
   test('the herb bed: a wood frame 0.25 m high, soil and ridges and herbs in the plaster slot, nothing above the knee', () => {
@@ -364,8 +391,10 @@ describe('the yard things', () => {
   test('the campfire is twelve stone blocks and four crossed logs, the ash aside', () => {
     const s = thing(one('campfire')), fire = one('campfire'), ash = new THREE.Color(0x1a1410);
     const stone = meshOf(s, 'stone')!, sc = colours(stone), sv = verts(stone);
-    const blocks = sv.filter((_, i) => Math.abs(sc[i].r - ash.r) > 1e-6);
+    const blocks = sv.filter((v, i) => sc[i].getHex() !== ash.getHex() && (v.y > 0.06 || Math.hypot(v.x - fire.x, v.z - fire.z) > 0.58));
     expect(blocks.length).toBe(12 * 24); // twelve boxes
+    const embers = sc.filter((_, i) => sv[i].y <= 0.06 && Math.hypot(sv[i].x - fire.x, sv[i].z - fire.z) <= 0.58);
+    expect(new Set(embers.map(c => c.getHex())).size).toBeGreaterThanOrEqual(3);
     for (const v of blocks) expect(Math.hypot(v.x - fire.x, v.z - fire.z)).toBeLessThan(1.05);
     // Four logs in the wood slot (7 sides: 30 vertices each), each through the middle and raised at one end, and not all in line.
     const wv = verts(meshOf(s, 'wood'));

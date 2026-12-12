@@ -567,6 +567,40 @@ const CRACK_COL = `float crackHalo = 0.0; float crack = uFarDetail > 0.5 ? stone
 /** And moss takes the halo where the stone is mossy already. */
 const CRACK_MOSS = 'm += FAR_CRACK_MOSS * crackHalo * smoothstep( 0.3, 0.6, dB.g + 0.25 );';
 
+// The cap uses this very row of the wall set. Each copy can drain at one of its
+// interior mortar joints. The chosen joint does not change with course or eye.
+const CAP_ROW = WALL_GRID.ys.findIndex(y => y > COURSE_MID) - 1;
+const CAP_JOINTS = WALL_GRID.rows[CAP_ROW];
+const FIXED_FACE = `float faceBit = abs( Nw.z ) > abs( Nw.x ) ? ( Nw.z > 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S )
+    : ( Nw.x > 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E );
+  float dressed = ( 1.0 - abs( up ) ) * ( 1.0 - layoutHas( floor( stoneCell.r * 255.0 + 0.5 ), faceBit * 16.0 ) );
+  float broad = dressed * max( stoneFar, stoneOpen );
+  float runoff = 0.0;
+  float bleached = smoothstep( 0.64, 0.86, t + 0.065 * ( dC.b - 0.5 ) ) * broad;
+  col *= 1.0 + bleached * vec3( 0.58, 0.51, 0.39 );`;
+
+// Reuse the existing block lookup, footprint and detail noise. Repair runs cover
+// two bond courses, ending at real joints instead of cutting through a block.
+const FIXED_TONE = `float coursePair = floor( blk.x * 0.5 );
+  float repairHash = stoneHash( vec4( floor( blk.z * 0.5 ), blk.w, coursePair, plane ) );
+  float repair = broad * ( 0.76 + 0.24 * hB );
+  col *= 1.0 + repair * ( step( 0.74, repairHash ) * vec3( 0.54, 0.44, 0.31 )
+    - ( 1.0 - step( 0.18, repairHash ) ) * vec3( 0.38, 0.32, 0.24 ) );
+  float capX = pUv.x * WALL_M + ${glf(CAP_JOINTS.off)};
+  float drain = stoneHash( vec4( floor( capX / WALL_M ), plane, 31.0, 7.0 ) );
+  int joint = ${CAP_ROW} * WALL_K + 1 + int( fract( drain * 7.0 ) * ${glf(CAP_JOINTS.xs.length - 2)} );
+  float fall = max( 0.0, uWallH - y - ${glf(CAP_H)} );
+  float lane = mod( capX, WALL_M ) - WALL_XS[ joint ] + min( fall, 1.0 ) * 0.18 * ( dB.r - 0.5 );
+  float radius = ( 0.13 + 0.22 * dC.g ) * ( 1.0 - 0.024 * fall );
+  runoff = dressed * step( 0.37, drain ) * ( 1.0 - smoothstep( 0.0, max( crackFw, radius ), abs( lane ) ) )
+    * min( 1.0, radius / crackFw ) * ( 1.0 - smoothstep( 5.0, 12.0 + 18.0 * drain, fall ) );
+  col *= 1.0 - runoff * vec3( 0.61, 0.51, 0.46 );`;
+
+const FIXED_FOOT = `float footing = broad * ( 1.0 - smoothstep( tide + 0.4, tide + 2.6, y ) );
+  col *= 1.0 - footing * vec3( 0.39, 0.28, 0.23 );
+  float mossPocket = dressed * damp * smoothstep( 0.41, 0.7, dB.g ) * ( 1.0 - mask );
+  m += mossPocket * ( 0.48 + 0.52 * dC.b );`;
+
 /**
  * The weathering of `k`'s wall. The near-detail stones keep today's text (W2). The wall kinds (the set's own courses) take
  * the far tone after its first colour and the bolder weathering; those that never move (`bare`) take the cracks too.
@@ -574,10 +608,12 @@ const CRACK_MOSS = 'm += FAR_CRACK_MOSS * crackHalo * smoothstep( 0.3, 0.6, dB.g
 const wallWeather = (k: Kind): string => {
   if (!k.parts) return WEATHER.wall;
   let w = FAR_WEATHER.reduce((s, [today, far]) => swap(s, today, far), WEATHER.wall);
-  w = swap(w, WALL_COL, `${WALL_COL}\n  ${FAR_TONE_GLSL.replaceAll('\n', '\n  ')}${k.bare ? `\n  ${CRACK_COL}` : ''}`);
+  const tone = k.bare ? swap(FAR_TONE_GLSL, '} // far tone end', `  ${FIXED_TONE}\n} // far tone end`) : FAR_TONE_GLSL;
+  w = swap(w, WALL_COL, `${WALL_COL}\n  ${k.bare ? FIXED_FACE + '\n  ' : ''}${tone.replaceAll('\n', '\n  ')}${k.bare ? `\n  ${CRACK_COL}` : ''}`);
   if (!k.bare) return w;
   w = swap(w, WALL_TOP, `${WALL_TOP}\n  ${CRACK_FW}`);
-  return swap(w, MOSS_CLAMP, `${CRACK_MOSS}\n  ${MOSS_CLAMP}`);
+  w = swap(w, MOSS_CLAMP, `${FIXED_FOOT}\n  ${CRACK_MOSS}\n  ${MOSS_CLAMP}`);
+  return swap(w, 'skyVis = mix( uVisMin,', 'wetAmt = max( wetAmt, 0.72 * runoff + 0.24 * footing );\n  skyVis = mix( uVisMin,');
 };
 
 /**

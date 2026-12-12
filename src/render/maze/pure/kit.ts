@@ -320,8 +320,11 @@ function rocks(per: number, m: Float32Array, at: number, t: Float32Array | null)
       const extra = Math.abs((RI[3] + RI[4] + RI[5] - 1.5) / 1.5) * spread * 0.75;
       const along = c + ((RI[0] + RI[1] + RI[2] - 1.5) / 1.5) * spread * 1.3;
       const size = (0.03 + 0.3 * Math.pow(RI[6], 2.4)) * (1.2 - 0.6 * Math.min(1, Math.max(0, extra / spread)));
-      const sy = size < ROCK_S_MAX ? size : ROCK_S_MAX;
-      const sx = sy * (0.8 + 0.5 * RI[7]), sz = sy * (0.8 + 0.5 * RI[8]);
+      // Thin flakes collect by the joint. Only their height and bed change, leaving each
+      // stone's original footprint, clearance from the passage and zone tint intact.
+      const scale = size < ROCK_S_MAX ? size : ROCK_S_MAX;
+      const sx = scale * (0.8 + 0.5 * RI[7]), sz = scale * (0.8 + 0.5 * RI[8]);
+      const sy = scale < 0.098 && extra < 0.18 ? scale * (0.27 + 0.14 * RI[10]) : scale;
       const r = ROCK_REACH * (sx > sz ? sx : sz);
       if (along - r < lo || along + r > hi) continue; // past what the face holds
       const out0 = PLINTH_OUT + r + extra, out = out0 < RUBBLE_REACH ? out0 : RUBBLE_REACH;

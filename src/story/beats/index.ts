@@ -114,6 +114,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       out.hud.objective ??= objective;
       out.hud.meter ??= h.meter ?? null;
       out.hud.items ??= h.items ?? null;
+      if (h.testCount) out.hud.testCount = h.testCount;
       if (h.gun && !out.hud.gun) out.hud.gun = h.gun;
     }
   }

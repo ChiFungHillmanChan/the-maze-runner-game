@@ -18,6 +18,7 @@ import type { StorySave } from './state';
 import type { DevSave, LogKind } from './devlog';
 import type { Pad } from './tops';
 import type { NameSource } from './huskNames';
+import type { LiftEvent } from './lift';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
 // is a pure step over its context; the game turns its cues into scenes, sounds and talks.
@@ -186,6 +187,7 @@ export type StoryCue =
   | { kind: 'say'; who: 'dev'; text: string; id: string; fills?: Readonly<Record<string, string | number>> }
   | { kind: 'toast'; text: string }
   | { kind: 'sound'; id: StorySound; at?: Pt }
+  | { kind: 'liftAction'; event: LiftEvent }
   /** The player put on `spot`, facing its way. With `level` the look is put on the horizon too (a fall from the wall: NG-3). */
   | { kind: 'place'; spot: Spot; level?: true }
   | { kind: 'page'; page: number }
@@ -291,6 +293,8 @@ export interface StoryTarget {
 
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */
 export interface StoryHud {
+  /** The wheel and mementos own their counts. Other tests are watched by the cast. */
+  testCount?: { id: 'todo.2.a' | 'todo.4.a'; current: number; total: number };
   objective: string | null;
   meter: { label: string; value: number } | null;
   items: string | null;

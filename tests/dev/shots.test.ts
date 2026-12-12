@@ -39,7 +39,7 @@ import { allRisen } from '../../src/dev/shots';
 import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
-import { HELD_AT, HELD_VIEWS, heldEye, workMoment } from '../../src/dev/shots';
+import { HELD_AT, HELD_VIEWS, heldEye, workMoment, STATION_TIMES, YARD_VIEWS, showCotRound } from '../../src/dev/shots';
 import { CARRY_AT, CROPS_AT, DUST_AT, FARM_VIEWS, FOOD_AT, GOATS_AT, GOAT_STEP, GO_BEFORE_MS, HOUSE_VIEWS, LIFE_VIEWS, MOVE_VIEWS, goatMoment, holdMove } from '../../src/dev/shots';
 import { goatMood, goatSpeed } from '../../src/render/animals';
 import { PeopleSim } from '../../src/people/sim';
@@ -451,6 +451,47 @@ const farm = (): number => FARM_VIEWS.length;
 const house = (): number => HOUSE_VIEWS.length;
 /** Part 6b's people in the houses, after the houses, before the sights (LIFE_VIEWS). */
 const life = (): number => LIFE_VIEWS.length;
+
+test('the cookhouse can be compared from the door, counter and pot', () => {
+  expect(YARD_VIEWS).toEqual(expect.arrayContaining(['cook-door', 'cook-prep', 'cook-hearth']));
+  expect(shotsWanted('?only=' + YARD_VIEWS.join(','))).toEqual([...YARD_VIEWS]);
+  for (const name of YARD_VIEWS) expect(SHOTS).not.toContain(name);
+});
+test('the Yard review has day and dusk approaches and room details', () => {
+  expect(YARD_VIEWS).toEqual(expect.arrayContaining(['yard-huts', 'yard-kitchen', 'yard-clinic', 'yard-workshop', 'yard-tower', 'yard-map', 'yard-dusk', 'room-map-detail']));
+});
+test('the display and block have separate views in every story state', () => {
+  expect(YARD_VIEWS).toEqual(expect.arrayContaining(['yard-block', 'yard-block-empty', 'yard-case', 'yard-case-empty', 'yard-case-broken', 'yard-case-broken-empty']));
+});
+test('the bench seed puts each person at the photographed station, without posing them', () => {
+  for (const [action, who] of Object.entries({ stir: 'tamsin', serve: 'tamsin', saw: 'hollis', wheel: 'hollis', checkCot: 'mara', listen: 'dace', inspect: 'lio' })) {
+    const sim = new PeopleSim(BENCH_SEED);
+    sim.step(STATION_TIMES[action as keyof typeof STATION_TIMES], 0, { x: 1e6, z: 1e6 });
+    expect(sim.poses.find(p => p.id === who)).toMatchObject({ action, gait: 'still', onStage: true });
+    if (action === 'checkCot') expect(sim.poses.find(p => p.id === 'rook')?.activity).toBe('hurt');
+  }
+});
+test('the bedside review feeds both renderers the real round without changing the live cast or duplicating a person', () => {
+  const figures = vi.fn(), rooms = vi.fn();
+  const game = { seed: BENCH_SEED, player: { x: 0, z: 0 }, peopleSystem: { view: { update: figures } }, houses: { update: rooms } } as unknown as Game;
+  const day = new PeopleSim(BENCH_SEED);
+  day.step({ day: 1, phase: 'day', t: 195.14 }, 0, { x: 1e6, z: 1e6 });
+  const live = day.poses, saved = structuredClone(live);
+  const undo = showCotRound(game);
+  try {
+    const camera = new THREE.PerspectiveCamera();
+    game.peopleSystem.view.update(live, camera, 0, 'high');
+    game.houses.update({ camera, cycle: 195.14, seconds: 0, dt: 0, comers: [], n: 0, people: live });
+    const shown = figures.mock.calls[0][0] as typeof live;
+    expect(rooms.mock.calls[0][0].people).toEqual(shown);
+    expect(shown).toHaveLength(live.length);
+    expect(shown.find(p => p.id === 'mara')).toMatchObject({ action: 'checkCot', place: 'healer' });
+    expect(shown.find(p => p.id === 'rook')).toMatchObject({ activity: 'hurt', place: 'healerCots' });
+    expect(live).toEqual(saved);
+  } finally { undo(); }
+  expect(game.houses.update).toBe(rooms);
+  expect(game.peopleSystem.view.update).toBe(figures);
+});
 /** The movement views of you, in third person (behind thirdOnly). */
 const MOVE_THIRD = ['carry-you', 'dust-run'] as const;
 /** What Part B's blocks count their places from the end past: Part C's views, then the guide's, the third-person views, the board's, the sights, the held views and the movement views. */

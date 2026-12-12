@@ -4,6 +4,8 @@ import { CONFIG } from '../config';
 import { WALL_FACE } from '../core/grid';
 import { hashKey, mulberry32 } from '../core/rng';
 import type { PropView } from '../story/beat';
+import { CHAIN_AT } from '../story/lift';
+import { LiftEffects, type LiftImpact } from './liftEffects';
 import { buildFireFx, setFireLit } from './base/fire';
 import { PLINTH_FACE } from './base/houses';
 import { labGeometry } from './burrow/lab';
@@ -626,6 +628,10 @@ export class StoryPropsView {
    */
   private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
+  private readonly liftFx: LiftEffects;
+  private heldChain: PropView | null = null;
+  private holdingGlass = false;
+  private cabinet: PropView | null = null;
   // Tiny hidden meshes warm both materials at startup. Only the first descent builds the lab.
   private readonly fixtures = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(new THREE.BoxGeometry(), labMetal());
   private readonly glazing = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(new THREE.PlaneGeometry(), labGlass());
@@ -676,6 +682,7 @@ export class StoryPropsView {
   private readonly boxLid = mergeParts(boxLidParts());
 
   constructor(private readonly scene: THREE.Scene) {
+    this.liftFx = new LiftEffects(scene, this.plain);
     this.fixtures.name = 'labFixtures';
     this.glazing.name = 'labGlazing';
     this.fixtures.visible = this.glazing.visible = false;
@@ -705,17 +712,53 @@ export class StoryPropsView {
     scene.add(this.fire);
   }
 
+  /** The story commits on Use. Keep only the old appearance through the short wind-up. */
+  holdLift(action: 'release' | 'glass', thick: boolean): void {
+    this.heldChain = action === 'release' ? { id: 'chain', state: thick ? 'thick' : 'thin', ...CHAIN_AT, yaw: 0 } : null;
+    this.holdingGlass = action === 'glass';
+    if (this.heldChain) this.showDeep(this.heldChain);
+    if (this.cabinet) this.showCabinet(this.cabinet);
+  }
+
+  private showCabinet(p: PropView): void {
+    this.showDeep(this.holdingGlass ? { ...p, state: p.state.endsWith('empty') ? 'whole.empty' : 'whole.axe' } : p);
+  }
+
+  liftImpact(action: LiftImpact, thick: boolean, reduced: boolean): void {
+    this.heldChain = null;
+    this.holdingGlass = false;
+    if (action === 'release') this.shown.delete('chain');
+    if (this.cabinet) this.showDeep(this.cabinet);
+    this.liftFx.impact(action, thick, reduced, this.entries.get('fireCase')?.group);
+    this.syncLift();
+  }
+
+  updateLift(dt: number): void {
+    if (dt > 0) this.liftFx.step(dt);
+    this.syncLift();
+  }
+
+  private syncLift(): void {
+    this.liftFx.sync(this.entries.get('chain')?.group, this.shown.has('chain'), this.cabinet !== null);
+  }
+
   /**
    * Shows exactly `props` (a prop the story names more than once, by its key or else its id, shows its last), and hides
    * every other story prop.
    */
   apply(props: readonly PropView[]): void {
     this.shown.clear();
+    this.cabinet = null;
     let burn = 0;
     let fireAt: PropView | null = null;
     for (const p of props) {
       if (p.id === 'roots' || p.id === 'box') {
         this.showBuilt(p);
+        continue;
+      }
+      if (p.id === 'fireCase') {
+        this.cabinet = p;
+        this.showCabinet(p);
         continue;
       }
       if (isDeepKind(p.id)) {
@@ -735,6 +778,8 @@ export class StoryPropsView {
       }
       if (look.fire) fireAt = p;
     }
+    if (this.heldChain) this.showDeep(this.heldChain);
+    this.syncLift();
     this.burnLight.intensity = burn;
     if (fireAt) this.fire.position.set(fireAt.x, 0, fireAt.z);
     if ((fireAt !== null) !== this.fireOn) {
@@ -896,6 +941,7 @@ export class StoryPropsView {
       m.geometry.dispose();
       (m.material as THREE.Material).dispose();
     }
+    this.liftFx.dispose();
     this.plain.dispose();
     for (const mesh of [this.fixtures, this.glazing]) {
       mesh.removeFromParent();

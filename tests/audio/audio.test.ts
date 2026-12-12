@@ -125,7 +125,7 @@ test('the base sounds: the bell and each tool sound where they are, the lift las
   const bell = heard(() => a.bell({ x: 59, z: -12 }));
   expect(bell.at).toEqual([[59, -12]]);
   expect(bell.last).toBeGreaterThan(2 + 2); // a toll rings on
-  for (const kind of TOOLS) {
+  for (const kind of [...TOOLS, 'take', 'chain', 'blocked', 'release', 'glass'] as const) {
     const tool = heard(() => a.tool(kind, { x: 3, z: -4 }));
     expect(tool.at, kind).toEqual([[3, -4]]);
     expect(tool.last, kind).toBeLessThan(2 + 1.5); // a stroke, a knock or a pour: brief

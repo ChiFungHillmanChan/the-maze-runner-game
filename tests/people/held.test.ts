@@ -13,6 +13,14 @@ import { PROP_IDS } from '../../src/render/propsFile';
 type Pose = Pick<NpcPose, 'task' | 'place' | 'activity' | 'gait'>;
 const at = (task: Task, place: PlaceId, over: Partial<Pose> = {}): Pose => ({ task, place, activity: 'work', gait: 'still', ...over });
 
+test('named stations override the generic task prop and only during the work', () => {
+  expect(heldByPerson({ ...at('bench', 'cookhouse'), action: 'stir' })).toBe('ladle');
+  expect(heldByPerson({ ...at('bench', 'cookhouse'), action: 'serve' })).toBe('bowl');
+  expect(heldByPerson({ ...at('pound', 'workshop'), action: 'saw' })).toBeNull();
+  expect(heldByPerson({ ...at('bench', 'workshop'), action: 'wheel' })).toBeNull();
+  expect(heldByPerson({ ...at('bench', 'cookhouse'), action: 'stir', gait: 'walk' })).toBeNull();
+});
+
 test('every row of the table', () => {
   expect(heldByPerson(at('tend', 'fields'))).toBe('hoe');
   expect(heldByPerson(at('tend', 'forestEdge'))).toBe('axe');

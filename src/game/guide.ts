@@ -1,15 +1,21 @@
 import { CONFIG } from '../config';
+import { ROOM_WAKE } from '../core/baseLayout';
 import { tr } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
+import type { NpcId } from '../people/cast';
 import type { DutyId, StationId } from '../people/duties';
 import type { StepAt, TaskDef, TaskId, TaskStep } from '../people/tasks';
 import type { StoryHud, StoryTarget } from '../story/beat';
+import { bedsOf, inBed } from '../story/cutBeds';
+import type { DevSave } from '../story/devlog';
 import { isMissionId, type MissionId, type PinId } from '../story/ids';
+import type { LiftRun } from '../story/lift';
 import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
 import { BOARD_LINES } from '../story/script/s18';
 import { homeTarget } from '../story/targets';
+import { todoText, type TodoCard } from '../story/todos';
 import { PLACE } from '../ui/taskHud';
 
 // The guide (docs/superpowers/specs/2026-11-29-guide-design.md §4): what the HUD's Today card says to do now, how and
@@ -30,7 +36,7 @@ export type GuideSource = 'story' | 'home' | 'task' | 'duty' | 'run' | 'mission'
 export interface GuideStep {
   text: string;
   state: 'done' | 'now' | 'todo';
-  /** The now step's count, `1 / 2`. */
+  /** A live count or countdown for this step. */
   count?: string;
   /** A rhythm step: the card shows the beat's dot. */
   beat?: boolean;
@@ -132,7 +138,7 @@ export interface GuideInput {
    * no mission is the card or its title; the card's free time is the TODO (fromTodo), and the night is never sleep
    * (§6 rewards staying up 21:00–06:00, P7 punishes sleeping): with the TODO done, the night has no card.
    */
-  beta?: { todo: string | null } | null;
+  beta?: { todo: string | null; checklist?: TodoCard | null } | null;
 }
 
 /** The home call starts this many seconds before the day ends, and runs on through dusk. */
@@ -253,6 +259,7 @@ function fromHome(i: GuideInput): Guide | null {
   const cell = worldToCell(i.player.x, i.player.z);
   if (i.held || cell < 0 || isYard(cell)) return null;
   const { phase, t } = i.tp;
+  if (phase === 'night' && i.tp.day === 3 && i.beta?.todo === todoText('todo.3.a')) return null;
   if (phase === 'night') return { title: HOME_TITLE, label: 'Now', steps: one(NIGHT_STEP), how: null, target: null, source: 'home', mission: null };
   if (phase !== 'dusk' && !(phase === 'day' && t >= CONFIG.DAY - HOME_WARN)) return null;
   return { title: HOME_TITLE, label: 'Now', steps: one(HOME_STEP), how: null, target: plain(homeTarget(cell)), source: 'home', mission: null };
@@ -322,14 +329,29 @@ function fromMission(i: GuideInput): Guide | null {
 }
 
 /**
- * 5b. A beta run's TODO (§5.1): today's first line not done, under the board's head (`TODO · day 3`), with no key and no
- * place (the board says where each is done). Not at dawn, which keeps its own line.
+ * 5b. Show the same checklist as the board. Point home for the last minute before the bell, and to the
+ * centre during the second dusk. A missed window stays in the journal and no longer asks for an impossible action.
  */
 function fromTodo(i: GuideInput): Guide | null {
   const todo = i.beta?.todo ?? null;
   if (todo === null || i.tp.phase === 'dawn') return null;
   const title = BOARD_LINES.todo.replace('{day}', String(i.tp.day));
-  return { title, label: 'Today', steps: one(todo), how: null, target: null, source: 'todo', mission: null };
+  const card = i.beta?.checklist;
+  const base = { title, label: 'Today', how: null, target: null, source: 'todo', mission: null } as const;
+  if (!card) return { ...base, steps: one(todo) };
+  const lines = card.lines.filter((l) => !l.expired);
+  const first = lines.find((l) => !l.done);
+  if (!first) return null;
+  const room = i.tp.day === 1 && i.tp.phase === 'day' && i.tp.t >= CONFIG.DAY - HOME_WARN;
+  const now = (room && lines.find((l) => l.id === 'todo.1.b' && !l.done)) || first;
+  let target: GuideTarget | null = null;
+  if (now.id === 'todo.1.b') target = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
+  if (now.id === 'todo.2.b') target = { x: 0, z: 0, label: 'Base centre' };
+  const steps = lines.map((l): GuideStep => ({
+    text: l.hint ?? l.text, state: l.done ? 'done' : l === now ? 'now' : 'todo',
+    ...(l.progress ? { count: l.progress } : {}),
+  }));
+  return { ...base, label: room ? 'Now' : 'Today', target, steps };
 }
 
 /** A meal this close (s) is worth waiting for: the card names it as coming. */
@@ -385,6 +407,39 @@ function inYard(p: { readonly x: number; readonly z: number }): boolean {
  */
 export const NO_CARD: Guide = Object.freeze({ title: '', label: 'Now', steps: [], how: null, target: null, source: 'none', mission: null });
 
+/** The live underground state. A rescued, deleted or following sleeper no longer needs a warning. */
+export interface UndergroundView {
+  dev: DevSave;
+  lift: Pick<LiftRun, 'motion' | 'riding' | 'followers'>;
+  extra: readonly NpcId[];
+}
+
+/** Below the lift the surface trail ends. While a sleeper stirs, only show how to let it settle. */
+export function undergroundGuide(view: UndergroundView, tp: TimePoint, flags: GuideInput['flags'], controls: {
+  touch: boolean; crouched: boolean; lit: boolean; stirring: boolean; canRide: boolean;
+}): Guide {
+  const { touch, crouched, lit, stirring, canRide } = controls;
+  if (view.lift.riding !== null) return NO_CARD;
+  const card: Guide = { title: 'Read the bed plates', label: 'Now', steps: [], how: null, target: null, source: 'story', mission: null };
+  const step = (text: string) => card.steps.push({ text, state: card.steps.length === 0 ? 'now' : 'todo' });
+  if (stirring) {
+    card.title = 'Someone is waking up!';
+    if (lit) step(touch ? 'Stop. Tap Lantern to turn it off.' : 'Stop. Press F to turn off your lantern.');
+    step('Stay still until the meter empties.');
+    return card;
+  }
+  if (bedsOf(view.extra).some(b => !view.lift.followers.includes(b.owner) && inBed(b, flags, tp))) {
+    card.title = 'People are asleep';
+    if (!crouched) step(touch ? 'Tap Crouch.' : 'Press C to crouch.');
+    if (lit) step(touch ? 'Tap Lantern to turn it off.' : 'Press F to turn off your lantern.');
+    else if (!crouched) step('Keep your lantern off.');
+    step('Read the bed plates');
+  }
+  // The lid closes the shaft climb only. The side passage stays open even if the lift button is gone.
+  step(canRide ? (touch ? 'Tap ↑ in the lift to go up.' : 'Press E in the lift to go up.') : 'Follow the side passage to climb out.');
+  return card;
+}
+
 /**
  * What the Today card says now: the first of §4's sources that applies. While the story holds the gates or the night
  * (GuideInput.held: the exit night from its dusk through the walk and the stand, the stolen gun's line, below the
@@ -395,8 +450,9 @@ export const NO_CARD: Guide = Object.freeze({ title: '', label: 'Now', steps: []
 export function guideFor(i: GuideInput): Guide {
   const urgent = fromStory(i) ?? fromHome(i);
   if (urgent) return urgent;
-  if (i.held) return fromMission(i) ?? NO_CARD;
-  const work = fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? fromTodo(i);
+  const todo = fromTodo(i);
+  if (i.held) return fromMission(i) ?? (i.tp.day === 7 ? todo : null) ?? NO_CARD;
+  const work = fromTask(i) ?? (i.duties?.known ? todo : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
   if (work) return work;
   // A beta night with the TODO done: no card, never the old bedroll line.
   return i.beta && i.tp.phase === 'night' ? NO_CARD : freeTime(i);

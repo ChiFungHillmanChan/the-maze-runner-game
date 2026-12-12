@@ -34,7 +34,7 @@ export function chartPx(sx: number, sy: number): { x: number; y: number } {
 /** The ink of the map's strokes and words, the colour the 3D ink boxes were. */
 const CHART_INK = '#3a3026';
 /** Cream paint, the header's letters on the dark stain. */
-const CREAM = '#efe4c8';
+const CREAM = '#fff3cd';
 
 const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
 
@@ -48,24 +48,24 @@ const LETTER_RY = 0.36;
 /** The header, the board's papers and the parchment, in the order they are painted; `notice` is today's notice's lines. */
 function boardSheets(notice: readonly string[], words: DutyBoardWords): Sheet[] {
   const standing = (i: number, x: number, y: number, w: number, h: number, tone: string, tilt: number, torn: boolean, nails: 1 | 2): Sheet => ({
-    x, y, w, h, tone, tilt, torn, nails, pad: 10,
+    x, y, w, h, tone, tilt, torn, nails, pad: 13, fold: 9,
     lines: (words.standing[i] ?? []).map((text) => ({ text, em: 16, hand: true })),
   });
   return [
     // The header board's dark stain, with its faint grain; its word is a mark.
     { x: BOARD_REGION.x, y: BOARD_REGION.y, w: BOARD_REGION.w, h: HEADER_PX, tone: '#3a2d22', nails: 0, lines: [] },
     {
-      x: 20, y: 110, w: 250, h: 272, tone: '#f2ead5', tilt: -0.012, nails: 2, pad: 16,
-      lines: notice.map((text, i) => (i === 0 ? { text, em: 34, bold: true } : { text, em: 28 })),
+      x: 12, y: 106, w: 280, h: 282, tone: '#fff6dc', ink: '#211811', tilt: -0.012, nails: 2, pad: 16, fold: 15,
+      lines: notice.map((text, i) => (i === 0 ? { text, em: 37, bold: true } : { text, em: 29 })),
     },
     {
-      x: 284, y: 114, w: 164, h: 236, tone: '#e9dfc4', tilt: 0.008, nails: 2, pad: 12,
+      x: 305, y: 115, w: 157, h: 258, tone: '#e9dfc4', tilt: 0.008, nails: 2, pad: 13, fold: 11,
       // The roster's paper, under the mission board's tag for it (story/dutyBoard paintedRoster).
       lines: [{ text: BOARD_TABS.roster, em: 22, bold: true, centre: true }, ...words.roster.map((text) => ({ text, em: 17 }))],
     },
     // The old notice: the board's one torn paper, darker with age.
-    standing(0, 462, 108, 162, 132, '#d6c49a', 0.035, true, 1),
-    standing(1, 464, 252, 160, 128, '#ede4cb', -0.02, false, 2),
+    standing(0, 475, 108, 151, 132, '#d6c49a', 0.035, true, 1),
+    standing(1, 477, 252, 148, 128, '#e0cfaa', -0.02, false, 2),
     { ...CHART_REGION, tone: hex(PARCHMENT), tilt: 0, nails: 4, pad: 0, lines: [] },
   ];
 }
@@ -95,7 +95,7 @@ export function boardPage(words: DutyBoardWords | null): Page {
     return { x0: a.x, y0: a.y, x1: b.x, y1: b.y, width: 3, ink: CHART_INK };
   });
   const roses: Rose[] = [{ ...chartPx(-0.82, -0.575), r: 10, ink: CHART_INK }];
-  const marks: Mark[] = [{ text: 'DUTIES', x: 320, y: 47, em: 84, bold: true, ink: CREAM }, ...chartMarks()];
+  const marks: Mark[] = [{ text: 'DUTIES', x: 320, y: 47, em: 92, bold: true, ink: CREAM }, ...chartMarks()];
   return { sheets: boardSheets(words ? words.notice : [], told), strokes, roses, marks };
 }
 
@@ -142,7 +142,12 @@ export class BaseWords extends THREE.Mesh {
 
   constructor(env?: WordsEnv) {
     const painter = new WordPainter(1, env);
-    const material = new THREE.MeshStandardMaterial({ map: painter.texture, alphaTest: 0.5, roughness: 0.9, metalness: 0 });
+    // Sky bounce on paper below the eaves. Reuse the ink map so the dark strokes stay dark.
+    let bounce = 0.36;
+    const material = new THREE.MeshStandardMaterial({
+      map: painter.texture, emissiveMap: painter.texture, emissive: 0xffefd9, emissiveIntensity: bounce,
+      alphaTest: 0.5, roughness: 0.9, metalness: 0,
+    });
     super(wordsGeometry(), material);
     this.painter = painter;
     this.name = 'baseWords';
@@ -152,8 +157,10 @@ export class BaseWords extends THREE.Mesh {
     // Never `needsUpdate` on the material: the map stays a map, so the program stays; only the texture under it changes.
     makeAware(this, {
       graphics: (v) => {
-        if (painter.setScale(v.textures === 'low' ? 0.5 : 1)) material.map = painter.texture;
+        if (painter.setScale(v.textures === 'low' ? 0.5 : 1)) material.map = material.emissiveMap = painter.texture;
       },
+      sky(s) { material.emissiveIntensity = bounce = 0.36 - s.night * 0.30; },
+      dim(k) { material.emissiveIntensity = bounce * k; },
     });
   }
 

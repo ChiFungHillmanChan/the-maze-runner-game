@@ -42,8 +42,42 @@ const MAIN = 'void main()';
 /** A number as a GLSL float literal. */
 const glslFloat = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));
 
-/** The pool's line: after the vertex colours, so it scales the walls' colour as setLamp's does, before the hold and the fog. */
-const POOL_LINE = `\tdiffuseColor.rgb *= mix( ${glslFloat(LAMP_POOL.floor)}, 1.0, exp( - abs( vProjP.y - uLampY ) / ${glslFloat(LAMP_POOL.reach)} ) );`;
+// Local light in the unlit set. The cross-shaft strips throw horizontal pools across the ladder and the pipework.
+// The front lamp travels with the cage. Its near-field falloff and the normal term pick out the lips of the ribs.
+// Lamp and monitor vertices are above 1 in linear space (shaftDetails); they keep their own colour under the plate.
+const FIXTURES = /* glsl */ `
+  {
+    vec3 p = vProjP;
+    vec3 n = normalize( vProjN );
+    float front = smoothstep( -1.0, 1.1, p.z );
+    float depth = -p.y;
+    // The steel-plate projection must not stamp full-size seams and rivets across the dial or monitor.
+    bool instrument = p.z > 2.2 && p.z < 3.65 && abs( p.x ) < 1.1;
+    bool wheel = p.x > 1.2 && p.x < 1.65 && abs( p.z - 0.74 ) < 0.32 && abs( depth - 14.0 ) < 0.69;
+    if ( instrument || wheel ) diffuseColor.rgb = vColor.rgb * diffuse * 0.86;
+    diffuseColor.rgb *= mix( ${glslFloat(LAMP_POOL.floor)}, 1.0, exp( - abs( vProjP.y - uLampY ) / ${glslFloat(LAMP_POOL.reach)} ) );
+    float amber = exp( -1.7 * min( abs( depth - 6.45 ), abs( depth - 35.535 ) ) );
+    float warning = exp( -1.9 * min( abs( depth - 25.595 ), abs( depth - 31.945 ) ) );
+    float lab = 1.0 - smoothstep( 1.12, 2.19, abs( depth - 22.7 ) );
+    float cool = exp( -1.6 * min( abs( depth - 10.34 ), abs( depth - 18.85 ) ) );
+    float plant = 1.0 - smoothstep( 1.9, 4.0, abs( depth - 14.0 ) );
+    vec3 offset = vec3( -1.42, uLampY - 0.85, 1.74 ) - p;
+    float lamp = 1.0 / ( 0.29 + dot( offset, offset ) * 2.4 );
+    vec3 bounce = vec3( 1.0, 0.51, 0.20 ) * lamp;
+    bounce += front * ( vec3( 1.6, 0.72, 0.18 ) * amber + vec3( 1.74, 0.064, 0.024 ) * warning
+              + vec3( 0.21, 0.79, 1.17 ) * ( cool + lab * 0.35 + plant * 0.26 ) );
+    float key = max( dot( n, vec3( -0.58, 0.68, -0.45 ) ), 0.0 );
+    float glint = pow( max( 0.0, dot( n, vec3( -0.77, 0.27, -0.574 ) ) ), 18.0 );
+    vec3 ambient = vec3( 0.44, 0.51, 0.61 ) + key * 0.69;
+    diffuseColor.rgb *= ambient + bounce * ( 0.71 + key * 0.85 );
+    diffuseColor.rgb += diffuse * ( bounce * 0.025 + vec3( 0.087, 0.102, 0.11 ) * glint );
+    // Roll off painted highlights before displayHeld inverts ACES. Inputs near 1 otherwise flood High's bloom.
+    float peak = max( max( diffuseColor.r, diffuseColor.g ), diffuseColor.b );
+    diffuseColor.rgb /= 1.0 + max( 0.0, peak - 0.42 ) * 1.29;
+    if ( max( max( vColor.r, vColor.g ), vColor.b ) > 1.0 ) {
+      diffuseColor.rgb = vColor.rgb * ( 0.12 + 0.166 * diffuse.r );
+    }
+  }`;
 
 /** The walls' patch, run before the hold: the box projection, then the lamps' pool on its object-space position. */
 function shaftPatch(shader: THREE.WebGLProgramParametersWithUniforms): void {
@@ -51,7 +85,7 @@ function shaftPatch(shader: THREE.WebGLProgramParametersWithUniforms): void {
   const f = shader.fragmentShader;
   if (!f.includes(COLOR_FRAGMENT) || !f.includes(MAIN)) throw new Error(`shaftLook: the fragment shader has no ${COLOR_FRAGMENT}`);
   shader.uniforms.uLampY = LAMP_Y;
-  shader.fragmentShader = f.replace(MAIN, `uniform float uLampY;\n${MAIN}`).replace(COLOR_FRAGMENT, `${COLOR_FRAGMENT}\n${POOL_LINE}`);
+  shader.fragmentShader = f.replace(MAIN, `uniform float uLampY;\n${MAIN}`).replace(COLOR_FRAGMENT, `${COLOR_FRAGMENT}\n${FIXTURES}`);
 }
 
 /**

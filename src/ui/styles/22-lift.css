@@ -200,6 +200,15 @@
   pointer-events: none;
 }
 
+/* Leave two lines and the padding of the dev caption clear above the bed's name. */
+.game-ui:has(> .dev-caption:not([hidden])) > .cut-plate {
+  top: calc(var(--hud-top) + var(--safe-top) + var(--chip-h) + var(--gap) + 2.9 * var(--dev-caption-size) + 18px);
+}
+
+.game-ui:has(> .fade:not([hidden])) > .cut-plate {
+  visibility: hidden;
+}
+
 .cut-plate-name {
   font-weight: 600;
   letter-spacing: 0.08em;

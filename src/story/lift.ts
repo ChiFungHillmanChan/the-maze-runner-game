@@ -27,6 +27,15 @@ export type ChainState = 'thin' | 'none' | 'thick';
 export type AxeId = 'bram' | 'cass';
 export const AXE_IDS: readonly AxeId[] = Object.freeze(['bram', 'cass'] as const);
 
+/** One accepted interaction, for presentation only. The beat commits the outcome on Use as before. */
+export type LiftEvent =
+  | { action: 'take'; item: AxeId }
+  | { action: 'chain' | 'blocked' | 'release'; thick: boolean }
+  | { action: 'glass' | 'work' };
+export type LiftAction = LiftEvent['action'];
+/** Time in seconds shared by the figure, hand, sounds and world props. */
+export const LIFT_CONTACT = 0.22, LIFT_DURATION = 0.64;
+
 /** The run's lift, as its story block keeps it. */
 export interface LiftSave {
   v: 1;
@@ -327,6 +336,8 @@ export interface LiftRun {
   plate: PlateView | null;
   bedside: { husk: number; owner: HuskOwner } | null;
   calls: BedCall[];
+  /** The reason shown on a bedside catch. Only lasts until the rollback. */
+  wrongCall: boolean;
   followers: HuskOwner[];
   /** Where each follower stands, by owner, as the beat walks them behind you. */
   trail: Map<HuskOwner, Pt>;
@@ -334,5 +345,5 @@ export interface LiftRun {
 }
 
 export function newLiftRun(): LiftRun {
-  return { motion: newMotion(), riding: null, plate: null, bedside: null, calls: [], followers: [], trail: new Map(), strikes: 0 };
+  return { motion: newMotion(), riding: null, plate: null, bedside: null, calls: [], wrongCall: false, followers: [], trail: new Map(), strikes: 0 };
 }

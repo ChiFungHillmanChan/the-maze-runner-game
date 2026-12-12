@@ -258,6 +258,8 @@ export class CastSystem implements RunSystem {
       dev: this.host.log.dev, people: this.host.people, day: tp.day, now: absOf(tp.day, ctOf(tp)), today, tonight,
       idles: this.host.idles(), nameOf: (id) => this.nameOf(id), remyBack: hasFlag(this.host.people, rescuedFlag('you')), // beta 12: NPC_10 back
     });
+    const card = view.todo.cards[0];
+    if (card) this.todos.addProgress(card, tp);
     return this.pinned.length === 0 ? view : { ...view, notes: [...this.pinned, ...view.notes] };
   }
 

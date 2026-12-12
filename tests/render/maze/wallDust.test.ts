@@ -28,6 +28,14 @@ test('a whole wave beyond the fog cannot starve or alter a near scrape', () => {
   expect(puffs(only).some(([, , z]) => z > 0.36)).toBe(true);
 });
 
+test('a reported mover held at the same pose for several seconds stops shedding dust', () => {
+  const d = new WallDust(), p = wall(11, 0, 0);
+  d.update(dt, [p], fog, 0, 1);
+  expect(puffs(d).length).toBeGreaterThan(0);
+  for (let i = 0; i < 150; i++) d.update(dt, [p], fog, 0, 1);
+  expect(puffs(d)).toHaveLength(0);
+});
+
 test('nearby movement kicks grit in its direction, and faster pieces throw more', () => {
   const sweep = (speed: number, alongX: boolean) => {
     const d = new WallDust(), p = { ...wall(77, 0, 0), alongX };

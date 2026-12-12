@@ -1,7 +1,8 @@
 import type { NpcId } from '../people/cast';
 import { poolOnly, type RosterSave } from '../people/roster';
 import type { EndingsBook } from './book';
-import { zeroTodoDays, type DevSave } from './devlog';
+import type { DevSave } from './devlog';
+import { dayTodos, doneOn, TODO_DAYS } from './todos';
 import { CUT_DAY } from './dutyBoard';
 import { humanityOf } from './humanity';
 
@@ -20,7 +21,7 @@ export interface VariantFacts {
   knows: boolean;
   /** Humanity passed 4 at some point this run (the clean Release needs it never did). */
   passedFour: boolean;
-  /** Every day's TODO done, days 1 to 6 (the seventh is the walk out itself: Release is reached by doing it). */
+  /** Every scripted line on its own day. The deadline can also trigger Release without walking out. */
   todosAll: boolean;
   /** The day-6 cut was made on the board. */
   cutObeyed: boolean;
@@ -30,13 +31,20 @@ export interface VariantFacts {
   letGo: boolean;
 }
 
+function allTestsDone(dev: DevSave): boolean {
+  for (let day = 1; day <= TODO_DAYS; day++) {
+    if (!dayTodos(day).every((id) => doneOn(dev, id, day))) return false;
+  }
+  return true;
+}
+
 /** The facts of a run: its dev log, its roster, the endings book and whether "Let me go." was pinned. */
 export function variantFacts(dev: DevSave, roster: Pick<RosterSave, 'cuts'>, book: EndingsBook | null, letGo: boolean): VariantFacts {
   const h = humanityOf(dev);
   return {
     knows: h.knows,
     passedFour: h.reached.o > 0,
-    todosAll: zeroTodoDays(dev, CUT_DAY + 1).length === 0,
+    todosAll: allTestsDone(dev),
     cutObeyed: roster.cuts.some((c) => c.how === 'board' && c.day === CUT_DAY),
     firstSeen: book?.first !== undefined,
     letGo,

@@ -14,7 +14,11 @@ export function deadlineBeat(): Beat {
   let cued = false;
   return {
     id: 'deadline',
-    rules: (c) => (deadlineNight(c) ? { holdNight: true } : {}),
+    rules(c) {
+      if (!deadlineNight(c)) return {};
+      // Only the week's last bedroll skips Release. Older campaigns can continue well past day seven.
+      return c.tp.day === RUN_DAYS ? { holdNight: true, sleep: false } : { holdNight: true };
+    },
     step(c: StoryCtx, _inputs, out: StoryCue[]) {
       if (cued || !deadlineNight(c) || c.tp.t < CONFIG.FINAL.holdAt - 1e-6) return;
       cued = true;

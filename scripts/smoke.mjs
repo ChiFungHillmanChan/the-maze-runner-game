@@ -1200,7 +1200,7 @@ function steps(S, G) {
       await G.both('hud');
     },
 
-    /** 3. The duty board: walked up to and read, Close, and the Today card moves on to the day's duty. */
+    /** 3. The duty board: walked up to and read, Close, and the Today card shows both tests, with the live contact count. */
     board: async () => {
       await S.load('', fresh());
       await G.start();
@@ -1216,8 +1216,9 @@ function steps(S, G) {
       await G.both('duty-board');
       await S.press('.mission-board-close');
       await S.wait(PLAYING, 10, 'play after the board');
+      await S.wait(`!__smoke.find('.hud-objective')?.innerText.includes('Read the duty board')`, 5, 'the guide refresh');
       const after = await G.card();
-      G.check(after !== before && /Start work/.test(after), `the Today card moves on from "${before}" to "${after}"`);
+      G.check(after !== before && /Talk to every character/.test(after) && /18:00/.test(after) && /0 ?\/ ?9/.test(after), `the Today card moves on from "${before}" to "${after}"`);
       await G.both('today-card');
     },
 

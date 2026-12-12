@@ -404,6 +404,19 @@ describe('part 7: the far relief', () => {
 });
 
 describe('part 7: the far tone', () => {
+  test('repairs follow courses and rain starts at an actual joint of the cap, without painting on signs', () => {
+    const f = compiled(M.wall).fragmentShader;
+    const cap = WALL_GRID.rows.find((_, i) => WALL_GRID.ys[i] < WALL_COURSE.lo && WALL_GRID.ys[i + 1] > WALL_COURSE.hi)!;
+    expect(f).toContain(`float capX = pUv.x * WALL_M + ${cap.off};`);
+    expect(f).toContain('float repair =');
+    expect(f).toContain('float bleached =');
+    expect(f).toContain('float footing =');
+    expect(f).toContain('runoff *');
+    expect(f).toContain('float mossPocket =');
+    for (const mat of [M.floor, M.rock, M.riding, M.piece(0x5a5550)]) {
+      expect(compiled(mat).fragmentShader).not.toContain('float capX =');
+    }
+  });
   const wallFs = (): string => compiled(M.wall).fragmentShader;
   const toneOf = (f: string): string => f.slice(f.indexOf('// far tone (part 7)'), f.indexOf('// far tone end'));
   const block = () => ({ dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0] as readonly number[], r: 0, j: 0 });

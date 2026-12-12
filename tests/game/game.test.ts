@@ -60,7 +60,8 @@ import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
-import { newLiftRun } from '../../src/story/lift';
+import { CHAIN_AT, LIFT, LIFT_SPOT, newLiftRun } from '../../src/story/lift';
+import { AXE_SPOT, liftBeat } from '../../src/story/beats/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { shiftPoseAt } from '../../src/core/timeline';
 import { gapSite, nowhereSite } from '../story/jumpSites';
@@ -773,6 +774,8 @@ vi.stubGlobal('cancelAnimationFrame', () => void frames.splice(0));
 vi.stubGlobal('location', { search: '' });
 
 afterEach(() => {
+  // A spy retains its target, often a complete game and its scene, until it is restored.
+  vi.restoreAllMocks();
   frames.splice(0);
   fakes.freed.splice(0);
   fakes.story.make = null;
@@ -5034,6 +5037,42 @@ describe('third person', () => {
     expect(crosses(cam.x, cam.z)).toBe(false);
   });
 
+  test('the chase stays below the lab lighting and cables on the walk from the lift to the first bed', async () => {
+    const { r, g, cams } = await thirdRun();
+    const at = burrowStart();
+    Object.assign(g.player, at, { pitch: -0.12 }); // the look from the button, carried through the ride
+    r.tick(0);
+    for (let i = 1; i <= 50; i++) {
+      g.player.z = at.z - i * 0.25;
+      r.tick();
+    }
+    expect(cams.length).toBe(51);
+    expect(cams.at(-1)!.z).toBeCloseTo(at.z - 12.5 + ARM * Math.cos(13 * Math.PI / 180 + 0.12), 4);
+    for (const cam of cams) {
+      expect(cam.y).toBeLessThan(2.58);
+      expect(cam.y).toBeGreaterThan(CONFIG.PLAYER.eye);
+    }
+  });
+
+  test('the lift deck supports both views, the body and its hand without moving the player horizontally', async () => {
+    const { r, g, settings, cams, hands, eyes } = await thirdRun();
+    g.story.lift.chain = 'none';
+    Object.assign(g.player, LIFT_SPOT, { yaw: 0, pitch: 0 });
+    r.tick(0);
+    r.tick();
+    expect(g.player).toMatchObject(LIFT_SPOT);
+    const root = g.you.children.find((o) => o !== g.you.faces.mesh)!;
+    expect(root.position.y).toBeCloseTo(0.42);
+    expect(hands.at(-1)!.y).toBeCloseTo(CONFIG.CHASE.lantern.up + 0.42);
+    expect(cams.at(-1)!.lookY).toBeCloseTo(PIVOT_Y + 0.42);
+    settings.view = 'first';
+    r.tick();
+    expect(eyes.mock.calls.at(-1)![3]).toBeCloseTo(CONFIG.PLAYER.eye + 0.42);
+    g.player.z += LIFT.hatch + CONFIG.PLAYER.radius;
+    r.tick();
+    expect(eyes.mock.calls.at(-1)![3]).toBeCloseTo(CONFIG.PLAYER.eye);
+  });
+
   test('third person places the chase behind the player and hangs the lantern at the hand', async () => {
     const { r, g, cams, hands, eyes, at } = await openRun();
     r.tick(0);
@@ -6534,12 +6573,26 @@ describe('beta 15d: the patches that change the world', () => {
       r.tick();
       for (let k = 0; k < 30; k++) r.tick(100);
       expect(wallsAt(g.world, g.clock.timePoint(), g.run)[n], `turn ${i + 1}`).toBe(i % 2 === 0 ? 1 : 0);
+      if (i === 1) expect(g.cast.todos.checklist(g.clock.timePoint())?.lines[0].progress).toBe('1 / 5');
     }
     expect(doneOn(g.betaLog.dev, 'todo.2.a', 2)).toBe(true);
     expect(g.betaLog.dev.log.filter((e) => e.kind === 'todo' && e.subject === 'todo.2.a')).toHaveLength(1);
   });
 
-  test('TODO 4 by hand, and the clean Release proved: days 1 to 6 each with a TODO done through the run, Humanity never past 4, the day-6 cut', () => {
+  test('the narrator sees a return home on the very frame the bell rings', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.input.next = { lookDX: 1 };
+    r.tick();
+    g.clock.jumpTo({ day: 1, phase: 'day', t: PHASE_START.dusk - 1 });
+    Object.assign(g.player, { x: ROOM_WAKE.x, z: ROOM_WAKE.z });
+    g.betaLog.logEvent('said', 'prompt.ask.1b.0');
+    for (let i = 0; i < 25; i++) r.tick(100);
+    const marks = g.betaLog.dev.log.filter((e) => e.subject === 'todo.1.b');
+    expect(marks.map((m) => m.kind)).toEqual(['todo']);
+  });
+
+  test('TODO 4 by hand: one line each day through day 6 avoids a zero day but does not earn the clean Release', () => {
     fakes.story.make = () => makeLoopBeats(); // the wheel and the mementos; the rest of the story has no TODO
     const r = rig(), g = r.game, dev = g.betaLog.dev;
     r.tick(0);
@@ -6589,6 +6642,7 @@ describe('beta 15d: the patches that change the world', () => {
       press();
       expect(r.ui.use, `put ${i}`).toMatchObject({ kind: 'story', use: 'mementoPut' });
       press();
+      if (i === 3) expect(g.cast.todos.checklist(g.clock.timePoint())?.lines[0].progress).toBe('4 / 5');
     }
     // Day 5: the outer vault's door and back.
     g.clock.jumpTo({ day: 5, phase: 'day', t: 50 });
@@ -6611,7 +6665,7 @@ describe('beta 15d: the patches that change the world', () => {
     expect(zeroTodoDays(dev, 7)).toEqual([]);
     const facts = variantFacts(dev, rosterOf(g.people), null, false);
     expect(humanityOf(dev).reached.o).toBe(0);
-    expect(releaseClean(facts)).toBe(true);
+    expect(releaseClean(facts)).toBe(false);
   });
 
   test('§6 lead: a chasing Husk on a person, kept chasing you till it is far from them, is a lead and +2 Humanity', () => {
@@ -6761,6 +6815,19 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     if (choice) setFlag(save.people, n6Flag(choice), NIGHT_SIX);
     return save;
   };
+
+  test('the last night cannot be slept through into a day-eight save', () => {
+    fakes.story.make = fakes.story.real;
+    const c = endRig({ save: lastNight() });
+    c.g.clock.jumpTo(night(NIGHT_SEVEN, 20));
+    until(c, 3);
+    const shelter = BASE_PROPS.find((p) => p.kind === 'shelter')!;
+    expect(useAt(c, BEDROLL_ANCHOR, toWorld(shelter, 0, 0))).not.toMatchObject({ kind: 'bedroll' });
+    c.g.clock.jumpTo(night(NIGHT_SEVEN, CONFIG.FINAL.holdAt - 0.1));
+    until(c, 4);
+    expect(c.r.endings.map((e) => e.id)).toEqual(['ship']);
+    expect(c.g.clock.day).toBe(NIGHT_SEVEN);
+  });
 
   test("Release: night 7's 21:00 has the _cut/ bar across the sky and EMPTIED on the notes; Walk out at the // TODO cell", () => {
     const c = endRig({ save: lastNight() }), g = c.g;
@@ -6953,6 +7020,44 @@ describe('beta stage 11: the Up, Down and Out endings, from their cues to their 
     r.tick();
     expect(draw).toHaveBeenCalled(); // the effect went with the scene
   });
+});
+
+test('Use keeps the item visible in first person and releases the chain on contact', () => {
+  const run = newLiftRun();
+  fakes.story.make = () => [liftBeat(run)];
+  const r = rig(), g = r.game;
+  const say = vi.spyOn(g.cutscene, 'say').mockImplementation(() => {}); // the DOM caption is outside this rig
+  r.tick(0);
+  g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+  r.tick();
+  const hand = g.view.scene.getObjectByName('liftHand')!;
+  const use = (at: {x: number; z: number}) => {
+    Object.assign(g.player, { x: at.x, z: at.z + 1, yaw: 0 });
+    r.tick();
+    r.input.next = { interact: true };
+    r.tick();
+  };
+  expect(hand.visible).toBe(false);
+  use(AXE_SPOT);
+  expect(g.story.lift.axes).toEqual(['bram']);
+  expect(hand.visible).toBe(true);
+  for (let i = 0; i < 8; i++) r.tick(100);
+  expect(hand.visible).toBe(true);
+  for (let i = 0; i < LIFT.strikes; i++) {
+    use(CHAIN_AT);
+    expect(run.strikes).toBe((i + 1) % LIFT.strikes);
+    if (i === LIFT.strikes - 1) break;
+    for (let j = 0; j < 8; j++) r.tick(100);
+  }
+  expect(g.story.lift.chain).toBe('none');
+  expect(say).toHaveBeenCalledWith('rook', expect.any(String));
+  expect(g.view.scene.getObjectByName('liftDebris')!.visible).toBe(false);
+  for (let i = 0; i < 3; i++) r.tick(100);
+  expect(g.view.scene.getObjectByName('liftDebris')!.visible).toBe(true);
+  expect(hand.visible).toBe(true);
+  g.people.hands = 'meal';
+  for (let i = 0; i < 8; i++) r.tick(100);
+  expect(hand.visible).toBe(false);
 });
 
 describe('beta 15e: the axe on a Husk wired in (§8.2)', () => {

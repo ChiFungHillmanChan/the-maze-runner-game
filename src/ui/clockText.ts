@@ -8,7 +8,7 @@ export interface Countdown {
 }
 
 /** Whole seconds as `M:SS`. */
-const mss = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+export const mss = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 /**
  * The line under the day on the clock chip (spec §5.4), from how far through its phase the clock is:

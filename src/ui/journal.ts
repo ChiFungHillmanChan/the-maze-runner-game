@@ -26,6 +26,7 @@ import { S18V } from '../story/script/s18v';
 import { BookPager } from './bookPager';
 import type { BookPage } from '../story/endingsBook';
 import type { HuskOwner } from '../people/husks';
+import type { TodoCard } from '../story/todos';
 import { markableIds, missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
 import { logHtml } from './logTab';
@@ -155,8 +156,17 @@ export function journalFoot(drawing: boolean, touch: boolean): string {
 
 /** What the story gives the journal: the Missions tab's view (missionBoard missionsTab) and the Pages tab's Overheard lines. */
 export interface JournalStory {
+  /** Present in a beta run. A note in place of today's tests is null. */
+  checklist?: TodoCard | null;
   missions: MissionsTabView;
   overheard: readonly string[];
+}
+
+/** The pages follow the terminal route in the beta story. The early campaign used the dial panel. */
+export function scriptHint(held: number, printed: boolean): string {
+  if (printed) return 'Take page 7 to the // TODO door in the sealed zone.';
+  if (held >= CONFIG.PAGES) return 'Use the underground terminal to write your name and print page 7.';
+  return 'Collect all six script pages. Look in the vault and the sealed zone.';
 }
 
 const NO_STORY: JournalStory = { missions: EMPTY_TAB, overheard: [] };
@@ -514,6 +524,7 @@ export class Journal {
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
     if (this.pageSeven) held++; // beta 15b: page 7, once printed, counts, out of seven
+    if (story.checklist) open += story.checklist.lines.filter((l) => !l.done && !l.expired).length;
     for (const c of story.missions.cards) if (isMissionCard(c)) open++;
     for (const c of story.missions.more) if (isMissionCard(c)) open++;
     this.syncCounts(tabCounts({
@@ -931,10 +942,11 @@ export class Journal {
     const ids = (this.missionsIds = markableIds(view));
     if (this.touch || ids.length === 0) this.missionsAt = null;
     else if (this.missionsAt === null || !ids.includes(this.missionsAt)) this.missionsAt = ids[0];
-    const key = `${JSON.stringify(view)}|${this.missionsAt}`;
+    const checklist = this.args?.story.checklist;
+    const key = `${JSON.stringify(view)}|${this.missionsAt}|${JSON.stringify(checklist)}`;
     if (key === this.missionsKey) return;
     this.missionsKey = key;
-    this.panes.missions.innerHTML = missionsHtml(view, this.missionsAt);
+    this.panes.missions.innerHTML = missionsHtml(view, this.missionsAt, checklist);
   }
 
   /**
@@ -1065,10 +1077,12 @@ export class Journal {
       slot.append(div(doc, 'journal-slot-n', String(i + 1)));
       slots.append(slot);
     }
+    const beta = story.checklist !== undefined;
     this.panes.code.replaceChildren(
-      div(doc, 'journal-code-title', 'The way out'),
+      div(doc, 'journal-code-title', beta ? 'Script pages' : 'The way out'),
       slots,
-      div(doc, 'journal-empty', `Each page gives the glyph for its place. The door's panel stays dark until all ${CONFIG.PAGES} are held.`),
+      div(doc, 'journal-empty', beta ? scriptHint(held.length, !!this.pageSeven)
+        : `Each page gives the glyph for its place. The door's panel stays dark until all ${CONFIG.PAGES} are held.`),
     );
   }
 

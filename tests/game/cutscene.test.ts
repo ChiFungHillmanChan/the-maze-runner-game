@@ -19,6 +19,10 @@ import { withName } from '../../src/story/names';
 import { ACTOR_SPEED, readFor, resolveAt, sceneFrame, type Scene, type SceneFrame } from '../../src/story/scene';
 import { ACT1_SCENES } from '../../src/story/scenes/act1';
 import { ACT2_SCENES } from '../../src/story/scenes/act2';
+import { LIFT_SCENES } from '../../src/story/scenes/lift';
+import { BOTTOM } from '../../src/story/cutBeds';
+import { LIFT_OUT } from '../../src/story/lift';
+import { BRAKE, LANDING, LOW_DECK, TOP_DECK, deckHeight } from '../../src/story/liftRide';
 import { createWorld } from '../../src/core/world';
 import { newRoster } from '../../src/people/roster';
 import { endingSite } from '../../src/story/endingSites';
@@ -868,6 +872,82 @@ test('storyCage: a rising cue with `over` keeps easing the lift through an open 
   expect(storyCage(early, 5)).toEqual({ lift: 1, hatch: 0 }); // up, waiting, still shut
   expect(storyCage(early, 6)).toEqual({ lift: 1, hatch: 0 });
   // Without `over`, a rise still runs to the next cage cue and an open cue still snaps to the top (the cases above).
+});
+
+test.each(['liftDown', 'liftUp'] as const)('%s actually draws the shaft, passes the observation room and opens onto the destination', (id) => {
+  const r = rig(), down = id === 'liftDown';
+  const end = down ? { ...BOTTOM, yaw: 0 } : LIFT_OUT;
+  Object.assign(r.player, end);
+  written.set(id, LIFT_SCENES[id]);
+  r.cut.play({ id });
+  const shaft = r.kit.scene.getObjectByName('shaft')!;
+  const first = r.frame(0.4)!;
+  expect(shaft.visible).toBe(true);
+  const car = r.kit.scene.getObjectByName('liftCabin')!;
+  expect(car.visible).toBe(true);
+  expect(first.cam.y - car.position.y).toBeGreaterThan(1);
+  r.run(3.1);
+  const lab = r.frame(0.05)!;
+  expect(lab.cam.y).toBeCloseTo(-22.7, 0);
+  expect(Math.abs(lab.cam.lookX - shaft.position.x)).toBeLessThan(0.6);
+  expect(lab.cam.lookZ - shaft.position.z).toBeGreaterThan(1.9);
+  expect(car.position.y).toBeCloseTo(-24.25, 0);
+  expect(r.audio.story.mock.calls.map(([sound]) => sound).filter((s) => s === 'cageLift')).toHaveLength(1);
+  r.run(3.9);
+  const door = r.frame()!;
+  expect(r.audio.story.mock.calls.map(([sound]) => sound)).toEqual(['cageLift', 'liftDoors']);
+  expect(shaft.visible).toBe(false);
+  expect(door.fade).toBe(0);
+  expect(door.cam.x).toBeCloseTo(end.x);
+  expect(Math.abs(door.cam.z - end.z)).toBeLessThan(1);
+  if (down) expect(door.props).toContainEqual(expect.objectContaining({ id: 'burrow', state: 'on', x: BOTTOM.x }));
+  r.run(0.7);
+  expect(r.done).toEqual([[id, false]]);
+  expect(r.player).toMatchObject({ ...end, pitch: 0 });
+  expect(car.visible).toBe(false);
+  r.cut.dispose();
+  expect(r.kit.scene.getObjectByName('liftCabin')).toBeUndefined();
+});
+
+test.each([false, true])('the deck runs one way, brakes, then changes sets behind the closed doors (up %s)', (up) => {
+  const s = LIFT_SCENES[up ? 'liftUp' : 'liftDown']!, r = rig();
+  const anchors = { ...r.anchors(), player: up ? { ...LIFT_OUT } : { ...BOTTOM, yaw: 0 } };
+  let y = up ? LOW_DECK : TOP_DECK;
+  for (let i = 0; i < 60 * LANDING; i++) {
+    const t = i / 60, next = deckHeight(up, t);
+    expect((next - y) * (up ? 1 : -1)).toBeGreaterThanOrEqual(-1e-9);
+    y = next;
+    const { cam } = sceneFrame(s, t, anchors);
+    expect(cam.y - y).toBeGreaterThan(1.2);
+    expect(cam.y).toBeLessThan(0);
+  }
+  expect(deckHeight(up, BRAKE)).toBeCloseTo(up ? TOP_DECK : LOW_DECK);
+  expect(y).toBeCloseTo(deckHeight(up, BRAKE));
+  const before = sceneFrame(s, LANDING - 0.001, anchors).cam;
+  const after = sceneFrame(s, LANDING, anchors).cam;
+  expect(before.y - y).toBeCloseTo(after.y);
+  expect(before.fov).toBe(after.fov);
+  expect(after.z).toBeCloseTo(anchors.player.z + Math.cos(anchors.player.yaw) * 1.55);
+  r.cut.dispose();
+});
+
+test('climbing the escape ladder films the shaft without summoning a second car and can be skipped', () => {
+  const r = rig();
+  Object.assign(r.player, LIFT_OUT);
+  written.set('liftClimb', LIFT_SCENES.liftClimb);
+  r.cut.play({ id: 'liftClimb' });
+  const first = r.frame(0.3)!;
+  expect(first.cam.lookX).toBeLessThan(first.cam.x);
+  expect(r.kit.scene.getObjectByName('shaft')?.visible).toBe(true);
+  expect(r.kit.scene.getObjectByName('liftCabin')?.visible).toBe(false);
+  r.run(4.5);
+  expect(r.frame()!.cam.y).toBeGreaterThan(first.cam.y);
+  r.held.skip = true;
+  r.run(CONFIG.SCENES.skipHold + 0.1);
+  expect(r.done).toEqual([['liftClimb', true]]);
+  expect(r.player).toMatchObject({ ...LIFT_OUT, pitch: 0 });
+  expect(r.kit.scene.getObjectByName('shaft')?.visible).toBe(false);
+  r.cut.dispose();
 });
 
 test("the shaft shows under the cage for its cue, its lamps riding with the cage and burning at the scene's lights, and goes after", () => {

@@ -6,6 +6,7 @@ import { CONFIG } from '../config';
 import { HOUSE_ROOMS, ROOM_WAKE, roomAt } from '../core/baseLayout';
 import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
+import { tr } from '../core/i18n';
 import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import type { Stroke } from '../core/mapMarks';
@@ -52,6 +53,8 @@ import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, sceneSky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
+import { LiftHand } from '../render/liftHand';
+import { LiftActions } from './liftActions';
 import { makeTextures } from '../render/textures';
 import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
@@ -91,7 +94,7 @@ import { boardHeading } from '../ui/missionBoard';
 import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { lanternShown, lightPoint, stepBoxes } from './below';
+import { BURROW_HEADROOM, lanternShown, liftDeckY, lightPoint, stepBoxes } from './below';
 import { castLantern, holdBack } from './lanternClear';
 import { Beacons } from '../render/beacons';
 import { withStacks } from './stackBoxes';
@@ -397,6 +400,8 @@ export class Game {
   readonly husks: HuskSystem;
   /** The lift (beta stage 07, game/liftSystem): its run shared with the beats, the terminal and console, the car's door. */
   readonly lift: LiftSystem;
+  private readonly liftActions: LiftActions;
+  private readonly liftHand: LiftHand;
   /** S20: the set pieces' run (beats/setPieces): the piece in play and its live wall edits. */
   readonly pieceRun: PieceRun = newPieceRun();
   /** Beta 15e: the axe swung at a Husk (game/axeSwing). */
@@ -697,6 +702,8 @@ export class Game {
         timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.reachEnding('ship'),
       });
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
+      this.liftActions = new LiftActions(storyProps, this.audio, () => opts.settings.reducedMotion);
+      this.liftHand = new LiftHand(this.view.scene);
       this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
       this.view.scene.add(this.trail.root, this.beacons.group); // beta 15c: the grey's cubes seen from a top, hidden till then
       // Your figure, from the first compile too (its face layer's program with it), untransformed at the world's origin:
@@ -851,15 +858,6 @@ export class Game {
       this.systems.push(this.endFx);
       this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day), ...this.cast.duskExtra(day) }); // beta 05 → 03: the bench's dusk line; 04 → 03: tonight's cut and the warning
       this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
-      // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
-      this.systems.push(new LiveNarrator({
-        seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player,
-        busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
-          || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
-        todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
-        nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
-        pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
-      }));
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
       // which takes the pointer back. Step away is Escape too, a press the browser
@@ -884,6 +882,8 @@ export class Game {
       });
       this.systems.push(this.grey);
       this.ui.beta = { // beta 15b: the HUD's beta part (the Today card's TODO, the grey zone, page 7)
+        underground: () => ({ dev: this.betaLog.dev, lift: this.lift.run, extra: this.story.husks.extra }),
+        checklist: (tp) => this.cast.todos.checklist(tp),
         todo: (day) => betaTodo(this.betaLog.dev, day, this.story.idles), inGrey: () => this.grey.inside, pageSeven: () => this.story.lift.door && this.story.name !== null,
       };
       // Beta stage 13: your room (its shelves' keepsakes, their close-up, the logs put down), before the story.
@@ -933,6 +933,7 @@ export class Game {
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
         runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view, voice: this.voice,
         props: { apply: showProps, dispose: () => storyProps.dispose() },
+        liftAction: event => this.liftActions.start(event),
         touch: () => this.control.touch,
         rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (id, site) => this.reachEnding(id, site), caught: () => this.act({ kind: 'catch' }),
@@ -982,6 +983,7 @@ export class Game {
       // Beta stage 04: the roster, after the story, whose absent hook it wraps.
       this.cast = new CastSystem({
         people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
+        testCount: () => this.ui.storyView.hud?.testCount,
         log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
         faceless: (ids) => this.peopleSystem.setFaceless(ids),
         nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
@@ -1007,6 +1009,16 @@ export class Game {
         pin: (slips) => void (this.cast.pinned = slips),
       });
       this.systems.push(this.loadWindow);
+      // Resolve the cast’s TODOs before the narrator judges missed deadlines on this same frame.
+      // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
+      this.systems.push(new LiveNarrator({
+        seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player,
+        busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
+          || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
+        todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
+        nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
+        pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
+      }));
       // Beta stage 12: the last nights and the Stay and Dev endings. It steps before the duties and the story, whose
       // board and `story` uses it may take first (night 7's talk, the walks out, the editor's desk).
       const relock = (): void => {
@@ -1071,7 +1083,8 @@ export class Game {
         audio: this.audio, notify, journalOpen,
         roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
-        axe: () => this.lift.axe(), // beta stage 07: the player's axe, unseen
+        axe: () => this.lift.axe(), // unseen by the cast
+        toolStroke: () => this.liftActions.start({ action: 'work' }),
         inBase: (id) => this.cast.inBase(id), // beta 15a: Ewan mends only in the base
         strikesScale: (kind) => (kind === 'house' ? doorStrength(this.betaLog.dev) : 1), // beta 15d: P10
       });
@@ -1120,6 +1133,8 @@ export class Game {
         topSpeed: () => truckTop(this.betaLog.dev), // beta 15d: P11
       });
       this.systems.push(this.truck);
+      this.peopleSystem.view.truck = this.truck.pose;
+      this.peopleSystem.view.soilDust = this.footDust;
       // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
       // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
       // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).
@@ -1128,6 +1143,7 @@ export class Game {
       try {
         freeAll([
           () => this.input?.dispose(),
+          () => this.liftHand?.dispose(),
           () => this.control?.dispose(),
           () => this.peopleSystem?.dispose(),
           () => {
@@ -1210,6 +1226,7 @@ export class Game {
     freeAll([
       () => this.stop(),
       () => this.input.dispose(),
+      () => this.liftHand.dispose(),
       () => this.control.dispose(),
       ...[...this.systems].reverse().map((s) => () => s.dispose()),
       () => this.night.reset(),
@@ -1542,10 +1559,11 @@ export class Game {
     if (this.doors.escaping) return;
     for (const s of this.systems) s.step?.(f);
     this.stepped = true;
-    night.sync(tp, below);
-    // Stage 10: below, the night's Husks above don't step, so none of them catches or flushes: the sleepers are the
-    // only danger there, and they are the story's (beats/burrow).
-    const event = below || grey ? 'none' : night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
+    // A lift ride can move the player between layers in the story step. The lantern belongs to the destination.
+    // The surface hunt needs both the player and this frame's collision boxes above ground, including on return.
+    const nowBelow = isBelow(this.player.x, this.player.z);
+    night.sync(tp, nowBelow);
+    const event = below || nowBelow || grey ? 'none' : night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
     // The Husks that rose this frame (once the big shift is done, or after a debug jump) scream from their burrows: the
     // nearest CONFIG.SCREAM.maxVoices of them.
     for (const c of screamPlan(night.takeRisen(), Math.random, this.player)) this.audio.scream(c.pos, c);
@@ -1949,7 +1967,13 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
-    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), DEATH_CAPTION);
+    let caption: string = DEATH_CAPTION;
+    if (isBelow(this.player.x, this.player.z)) {
+      caption = this.lift.run.wrongCall
+        ? tr('That name woke the sleeper. Only call a name you know.')
+        : tr('A sleeper woke up. When the meter rises, stop and turn off your lantern.');
+    }
+    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), caption);
   }
 
   /**
@@ -2123,6 +2147,7 @@ export class Game {
     // you, or a talk from the side. A frame the rig cannot place (its arm under minArm, or a talk walled on both sides) is
     // drawn first person, the body hidden.
     const wanted = this.chaseWanted(), filming = shot !== null && shot.third !== null && wanted;
+    this.liftActions.update(dt);
     const written = shot !== null && !filming && wanted;
     const chase = !shot && wanted;
     if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
@@ -2161,7 +2186,10 @@ export class Game {
     this.sceneTracked = filming;
     this.lastShot = shot !== null;
     if (shot) this.sceneId = this.cutscene.playingId ?? this.sceneId; // a scene's frames, its last too
-    const third = filming ? this.filmThird(shot) : written ? this.filmWritten(tp, shot) : chase && this.placeChase(tp, dt, realDt);
+    // One visual support for the body, first-person eye, follow camera and lantern. The landing never moves the player.
+    const rules = this.storySystem.rules(), support = liftOf(rules);
+    const feetY = support + this.jumpH + (shot || truckCam || support > 0 ? 0 : liftDeckY(p.x, p.z));
+    const third = filming ? this.filmThird(shot) : written ? this.filmWritten(tp, shot) : chase && this.placeChase(tp, dt, realDt, feetY);
     if (filming) {
       // A scene filmed with you in it (filmThird placed its camera), the sun's shadows following you.
       this.view.followShadow(shot.you!.x, shot.you!.z);
@@ -2186,7 +2214,7 @@ export class Game {
     } else {
       // On Kit's route (ending 14) the eye is the perch's height up the wall.
       this.view.placeEye(p, paused || fixed ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z) + this.axe.kick(), this.viewSeconds,
-        eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()) + this.jumpH + this.lens.lift, VIEW_FOV + this.lens.widen);
+        eyeOver(rules, this.eye) + feetY + this.lens.lift, VIEW_FOV + this.lens.widen);
       this.view.followShadow(p.x, p.z);
     }
     this.beacons.place(this.view.camera.position, look.far, !shot && !inGrey && this.storySystem.rules().top != null); // beta 15c: from a top
@@ -2222,6 +2250,15 @@ export class Game {
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
     // Something in your hand (the duty's carried, R8) changes nothing of your gait (R40): render/held hangs it in the fist.
     const bodyShown = third && this.rig.bodyShown && this.bodyIn;
+    const gesture = this.liftActions.event;
+    // Only one prop per hand. During a pickup the carried item gives way, then returns at the end of the gesture.
+    const stowed = shot || truckCam || inGrey || this.peopleSystem.talkSpot || this.night.hiddenIn >= 0 ||
+      rules.armed || this.tool.raised || rules.perch || rules.top?.sit || (third && (!bodyShown || this.axe.swinging)) ||
+      (!gesture && (this.duties.carried || this.duties.working));
+    const held = stowed ? null : this.lift.axe();
+    const action = gesture?.action ?? (this.axe.swinging ? 'work' : null);
+    const seconds = !gesture && this.axe.swinging ? this.axe.swingTime : this.liftActions.seconds;
+    this.you.setLiftPose(third ? held : null, action, seconds);
     const flight = this.flight;
     this.you.setMotionState(shot || !flight ? null : flight.t / flight.duration, shot ? Infinity : this.motion.landingAge,
       third && chase && !this.talkFramed ? this.rig.arm : Infinity, shot ? undefined : this.motion.speed);
@@ -2232,11 +2269,11 @@ export class Game {
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
       // Sat on a wall top (beta stage 05), the body sits down and stays sat.
-      const rules = this.storySystem.rules(), sat = rules.top?.sit === true;
+      const sat = rules.top?.sit === true;
       this.satFor = sat ? this.satFor + realDt : 0;
       const swung = third && chase && this.axe.swinging; // beta 15e: the axe's swing, shown as the pound's stroke
-      const work = sat ? 'sit' : swung ? 'pound' : third && chase ? this.workShown : null;
-      this.you.update(p.x, liftOf(rules) + this.jumpH, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime); // a jump lifts your body too
+      const work = sat ? 'sit' : swung ? 'pound' : third && chase && !held ? this.workShown : null;
+      this.you.update(p.x, feetY, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime);
     }
     // Your touch-downs, while your body is shown: the soundscape hears them. At a run only sprinting, as first person's
     // steps (R33): your walk plays the jog clip. A scene's film of you is no sprint of yours.
@@ -2255,7 +2292,9 @@ export class Game {
     this.footDust.update(dt, this.feet, this.dustFog.getHex()); // the frame's touch-downs, yours and theirs, kick up dust (dustFog: the fog just placed)
     // The tools in hand, at the fists as this frame's mixers and proportions left them: yours above, the people's in
     // their draw. None in first person (your body is not shown) nor in a hand that is not fully animated.
-    this.heldThings.update();
+    this.heldThings.update(held !== null);
+    const stride = Math.min(1, this.motion.speed / CONFIG.PLAYER.walk) * Math.sin(this.viewSeconds * 10);
+    this.liftHand.show(held, action, seconds, this.view.camera, third ? this.you : null, stride, this.opts.settings.reducedMotion);
     if (this.endFx?.frozen !== true) this.view.draw(); // beta stage 11: a frozen frame (Not Responding) draws nothing new
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
@@ -2302,7 +2341,7 @@ export class Game {
    * the chase follows behind you, cut by the walls, doors and props; one box query at the player serves either. True when
    * it placed the camera: rig.cam and rig.hand are this frame's only then.
    */
-  private placeChase(tp: TimePoint, dt: number, realDt: number): boolean {
+  private placeChase(tp: TimePoint, dt: number, realDt: number, feetY: number): boolean {
     const p = this.player, rig = this.rig;
     const talk = this.peopleSystem.talkSpot;
     // At a duty's work (DutySystem.working) your body does the work, standing, turned to the thing worked at as it turns
@@ -2311,16 +2350,17 @@ export class Game {
     const work = talk === null && !this.walking ? this.duties.working : null;
     this.workShown = work;
     const boxes = this.boxesAt(tp, p.x, p.z);
-    if (work === null) {
+    const target = !this.walking && !talk ? this.liftActions.target : null;
+    if (!target && work === null) {
       // As the feet brake, the shoulders can already turn back towards the camera heading.
       const steering = this.flight !== null || this.frameInput.forward !== 0 || this.frameInput.strafe !== 0;
       rig.face(this.walking && steering, this.walkYaw, p.yaw, dt);
     }
     else {
-      const at = this.duties.workSpot, dx = at.x - p.x, dz = at.z - p.z;
+      const at = target ?? this.duties.workSpot, dx = at.x - p.x, dz = at.z - p.z;
       let to = dx * dx + dz * dz > WORK_FACE_MIN * WORK_FACE_MIN ? Math.atan2(dx, -dz) : rig.bodyYaw;
       // A work that bends to the ground bends where the head goes into nothing: beside a wall you stand against, not into it.
-      if (work === 'tend' || work === 'gather') to = bendYaw(p.x, p.z, to, REACH.foot, boxes);
+      if (!target && (work === 'tend' || work === 'gather')) to = bendYaw(p.x, p.z, to, REACH.foot, boxes);
       rig.face(true, to, p.yaw, dt);
     }
     this.talkFramed = talk !== null;
@@ -2329,7 +2369,8 @@ export class Game {
     if (talk) return rig.talk(p, this.eye, talk.x, talk.z, boxes);
     // Inside a walk-in house (base detail part 6.7) the camera keeps under its ceiling, and the doorway's guard holds.
     const room = lift > 0 ? -1 : roomAt(p.x, p.z);
-    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, lift + this.jumpH, room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling);
+    const ceiling = isBelow(p.x, p.z) ? BURROW_HEADROOM : room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling;
+    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, feetY, ceiling);
   }
 
   /**

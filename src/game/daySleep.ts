@@ -27,7 +27,7 @@ const NONE: readonly UseAnchor[] = Object.freeze([]);
 
 /** Whether a frame's input gets you up: any key, button or tap but the look and the pause. */
 export function wakes(i: InputFrame): boolean {
-  return i.forward !== 0 || i.strafe !== 0 || i.sprint || i.crouch || i.interact || i.useHeld || i.lantern || i.journal || i.pen
+  return i.forward !== 0 || i.strafe !== 0 || i.sprint || i.crouch || i.interact || i.lantern || i.journal || i.pen
     || i.fire === true || i.orbitHeld === true || i.skipHeld === true || i.callHeld === true || i.tool === true;
 }
 

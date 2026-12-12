@@ -55,7 +55,7 @@ export const STORY_SOUNDS = [
   'shot',
   // Beta 15d: night 2's ten things waking under the base centre.
   'stir',
-  'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur',
+  'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur', 'liftDoors',
 ] as const;
 export type StorySound = (typeof STORY_SOUNDS)[number];
 

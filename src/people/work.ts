@@ -18,6 +18,14 @@ import { wayBetween } from './walkGraph';
 /** What someone's hands are at, standing at work; the figures play the motion of the same name (render/people). */
 export type Task = 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart' | 'rest';
 
+/** Presentation only. The underlying task still owns the station's duration and beats. */
+export type WorkAction =
+  | 'fetch' | 'prep' | 'stir' | 'serve'
+  | 'fit' | 'saw' | 'wheel'
+  | 'mix' | 'reachHerbs' | 'checkCot'
+  | 'draft' | 'trace' | 'listen' | 'inspect' | 'pullRope'
+  | 'observe' | 'copy' | 'soil';
+
 /**
  * Seconds one go of each task takes: the length of its motion (tests/render/people pins each to its clip), so a step
  * of whole goes ends as the figure straightens, never part-way through a bend. `rest` is standing easy, counted in
@@ -92,6 +100,7 @@ type Pt = { readonly x: number; readonly z: number };
 /** One step of a round: where they stand, the way they face, what they do and how many goes of it. */
 export interface Station extends Spot {
   readonly task: Task;
+  readonly action?: WorkAction;
   readonly goes: number;
   /** Corners walked through on the way here from the step before (else the straightest clear way, walkGraph wayBetween). */
   readonly via?: readonly Pt[];
@@ -140,12 +149,13 @@ const prop = (id: string): BaseProp => {
 const yawToward = (from: Pt, to: Pt): number => Math.atan2(to.x - from.x, -(to.z - from.z)) + 0;
 
 /** A step at `at`, facing `toward`. */
-const step = (at: Pt, toward: Pt, task: Task, goes: number, via?: readonly Pt[], far?: boolean): Station =>
-  Object.freeze({ x: at.x, z: at.z, yaw: yawToward(at, toward), task, goes, via, far });
+const step = (at: Pt, toward: Pt, task: Task, goes: number, detail?: WorkAction | Pick<Station, 'via' | 'far' | 'action'>): Station =>
+  Object.freeze({ x: at.x, z: at.z, yaw: yawToward(at, toward), task, goes,
+    ...(typeof detail === 'string' ? { action: detail } : detail) });
 
 /** A step on the stop's own slot, facing as the slot does or toward `toward`. */
-const onSlot = (slot: Readonly<Spot>, task: Task, goes: number, toward?: Pt): Station =>
-  Object.freeze({ x: slot.x, z: slot.z, yaw: toward ? yawToward(slot, toward) : slot.yaw, task, goes });
+const onSlot = (slot: Readonly<Spot>, task: Task, goes: number, toward?: Pt, action?: WorkAction): Station =>
+  Object.freeze({ x: slot.x, z: slot.z, yaw: toward ? yawToward(slot, toward) : slot.yaw, task, goes, action });
 
 function legOf(points: readonly Pt[]): Leg {
   let length = 0;
@@ -212,10 +222,10 @@ function farm(slot: Readonly<Spot>): Job {
   const edge = hd - 0.6, lane = hd + BESIDE, side = s * (hw + BESIDE);
   const corner = at(side, lane);
   return jobOf(slot, [
-    onSlot(slot, 'tend', 2),
-    step(at(s * 1.7, edge), at(s * 1.7, 0), 'tend', 2),
-    step(at(side, 2.2), at(0, 2.2), 'tend', 2, [at(s * 2.4, lane), corner]),
-    step(at(side, -1.3), at(0, -1.3), 'tend', 2),
+    onSlot(slot, 'tend', 2, undefined, 'soil'),
+    step(at(s * 1.7, edge), at(s * 1.7, 0), 'tend', 2, 'soil'),
+    step(at(side, 2.2), at(0, 2.2), 'tend', 2, { via: [at(s * 2.4, lane), corner], action: 'soil' }),
+    step(at(side, -1.3), at(0, -1.3), 'tend', 2, 'soil'),
   ], { close: [corner, at(s * 3.6, lane)] });
 }
 
@@ -243,11 +253,11 @@ function edgeTrees(slot: Readonly<Spot>, dir: -1 | 1, n: number): number[] {
 function wood(slot: Readonly<Spot>, slotIndex: number): Job {
   const dir = slotIndex === 1 ? -1 : 1;
   const trees = edgeTrees(slot, dir, 2);
-  const stations = [onSlot(slot, 'gather', 2), ...trees.map((i) => under(i, 'gather', 2))];
+  const stations = [onSlot(slot, 'gather', 2, undefined, slotIndex === 1 ? 'listen' : undefined), ...trees.map((i) => under(i, 'gather', 2))];
   if (slotIndex !== 0) {
     const pile = prop('woodpile');
     // The pile's back, away from where the newcomer stacks (people/duties woodpile station): set down at its foot.
-    stations.push(step(toWorld(pile, 0, -(pile.d / 2 + AT_FOOT)), pile, 'tend', 2, undefined, true));
+    stations.push(step(toWorld(pile, 0, -(pile.d / 2 + AT_FOOT)), pile, 'tend', 2, { far: true }));
   }
   return jobOf(slot, stations);
 }
@@ -267,17 +277,17 @@ function build(slot: Readonly<Spot>, slotIndex: number): Job {
     // grindstone, through the door from his slot and back (the walk graph's way in).
     const bench = toWorld(w, 1.0, -2.62), saw = toWorld(w, -2.45, 1.0), stone = toWorld(w, 2.7, 1.4);
     return jobOf(slot, [
-      step(bench, toWorld(w, 1.0, -3.62), 'bench', 3),
-      step(saw, toWorld(w, -2.6, 0.2), 'pound', 3),
-      step(stone, toWorld(w, 3.6, 1.4), 'bench', 2),
+      step(bench, toWorld(w, 1.0, -3.62), 'bench', 3, 'fit'),
+      step(saw, toWorld(w, -2.6, 0.2), 'pound', 3, 'saw'),
+      step(stone, toWorld(w, 3.6, 1.4), 'bench', 2, 'wheel'),
     ], { idle: 'rest', idleYaw: slot.yaw });
   }
   if (slotIndex === 1) {
     const corner = at(hw + AT_HAND, face);
     return jobOf(slot, [
-      step(at(3.6, face), wall(3.6), 'pound', 3),
-      step(at(5, face), wall(5), 'bench', 3),
-      step(at(hw + AT_SILL, 0), at(0, 0), 'bench', 2, [corner]),
+      step(at(3.6, face), wall(3.6), 'pound', 3, 'inspect'),
+      step(at(5, face), wall(5), 'bench', 3, 'inspect'),
+      step(at(hw + AT_SILL, 0), at(0, 0), 'bench', 2, { via: [corner], action: 'inspect' }),
     ], { close: [corner], idle: 'rest', idleYaw: slot.yaw });
   }
   const pile = prop('woodpile');
@@ -286,8 +296,8 @@ function build(slot: Readonly<Spot>, slotIndex: number): Job {
   const end = toWorld(pile, pile.w / 2 + AT_FOOT, 0);
   return jobOf(slot, [
     step(at(-3.6, face), wall(-3.6), 'pound', 3),
-    step(end, pile, 'gather', 2, [out, by]),
-    step(at(-2.4, face), wall(-2.4), 'bench', 3, [by, at(-2.4, face + 2.3)]),
+    step(end, pile, 'gather', 2, { via: [out, by] }),
+    step(at(-2.4, face), wall(-2.4), 'bench', 3, { via: [by, at(-2.4, face + 2.3)] }),
   ], { idle: 'rest', idleYaw: slot.yaw });
 }
 
@@ -301,8 +311,8 @@ function cook(slot: Readonly<Spot>, hand: boolean): Job {
   const at = (u: number, v: number): Pt => toWorld(c, u, v);
   const end = c.w / 2 + AT_FOOT, corner = at(end, face);
   return jobOf(slot, [
-    step(at(3.2, face), at(3.2, c.d / 2), 'bench', 3),
-    step(at(end, 2.2), at(0, 2.2), 'gather', 2, [corner]),
+    step(at(3.2, face), at(3.2, c.d / 2), 'bench', 3, 'copy'),
+    step(at(end, 2.2), at(0, 2.2), 'gather', 2, { via: [corner] }),
   ], { close: [corner], idle: 'rest', idleYaw: slot.yaw });
 }
 
@@ -316,10 +326,10 @@ function kitchen(slot: Readonly<Spot>): Job {
   const c = prop('cookhouse');
   const at = (u: number, v: number): Pt => toWorld(c, u, v);
   return jobOf(slot, [
-    step(at(-1.6, -2.15), at(-1.6, -3.48), 'gather', 2),
-    step(at(BOARDS[1].x + 0.3, -1.4), at(BOARDS[1].x, BOARDS[1].z), 'pound', 4),
-    step(at(3.25, -0.95), at(POT.x, POT.z), 'bench', 3),
-    step(at(0.5, 0.35), at(-0.5, 0.35), 'bench', 2),
+    step(at(-1.6, -2.15), at(-1.6, -3.48), 'gather', 2, 'fetch'),
+    step(at(BOARDS[1].x + 0.3, -1.4), at(BOARDS[1].x, BOARDS[1].z), 'pound', 4, 'prep'),
+    step(at(3.25, -0.95), at(POT.x, POT.z), 'bench', 3, 'stir'),
+    step(at(0.5, 0.35), at(-0.5, 0.35), 'bench', 2, 'serve'),
   ], { idle: 'rest', idleYaw: slot.yaw });
 }
 
@@ -332,9 +342,9 @@ function heal(slot: Readonly<Spot>): Job {
   const h = prop('healer');
   const at = (u: number, v: number): Pt => toWorld(h, u, v);
   return jobOf(slot, [
-    step(at(-2.6, -1.6), at(-2.6, -0.6), 'bench', 3),
-    step(at(3.55, 0.6), at(4.4, 0.6), 'gather', 2),
-    step(at(3.4, 0.0), at(3.4, -1.2), 'tend', 2),
+    step(at(-2.6, -1.6), at(-2.6, -0.6), 'bench', 3, 'mix'),
+    step(at(3.55, 0.6), at(4.4, 0.6), 'gather', 2, 'reachHerbs'),
+    step(at(3.4, 0.0), at(3.4, -1.2), 'tend', 2, 'checkCot'),
   ]);
 }
 
@@ -360,8 +370,8 @@ function charts(slot: Readonly<Spot>): Job {
   const c = prop('chartHouse'), face = c.d / 2 + AT_SILL;
   const at = (u: number, v: number): Pt => toWorld(c, u, v);
   return jobOf(slot, [
-    step(at(-2.8, face), at(-2.8, c.d / 2), 'bench', 3),
-    step(at(2, face), at(2, c.d / 2), 'chart', 3),
+    step(at(-2.8, face), at(-2.8, c.d / 2), 'bench', 3, 'draft'),
+    step(at(2, face), at(2, c.d / 2), 'chart', 3, 'trace'),
   ], { idle: 'rest', idleYaw: slot.yaw });
 }
 
@@ -393,14 +403,14 @@ function ring(slot: Readonly<Spot>): Job {
   const out = { x: slot.x - Math.sin(slot.yaw) * 40, z: slot.z + Math.cos(slot.yaw) * 40 };
   return jobOf(slot, [
     onSlot(slot, 'rest', (BELL_TOLLS[0] - TASK_BEATS.ring[0]) / TASK_SECONDS.rest),
-    onSlot(slot, 'ring', BELL_TOLLS.length),
+    onSlot(slot, 'ring', BELL_TOLLS.length, undefined, 'pullRope'),
     onSlot(slot, 'scan', 1, out),
   ], { once: true });
 }
 
 /** Standing in one place, two things in turn (the leader on his round, the hands at the cage). */
-const inTurn = (slot: Readonly<Spot>, a: Task, goesA: number, b: Task, goesB: number): Job =>
-  jobOf(slot, [onSlot(slot, a, goesA), onSlot(slot, b, goesB)]);
+const inTurn = (slot: Readonly<Spot>, a: Task, goesA: number, b: Task, goesB: number, action?: WorkAction): Job =>
+  jobOf(slot, [onSlot(slot, a, goesA, undefined, action), onSlot(slot, b, goesB)]);
 
 /** The stop a job is for: its place's slot and what is done there. */
 export interface WorkStop {
@@ -417,7 +427,7 @@ function makeJob(def: NpcDef, at: WorkStop): Job | null {
   // Taking the supplies off the cage, whoever it is.
   if (at.place === 'cage') return inTurn(slot, 'gather', 2, 'rest', 3);
   // The leader works nowhere: he looks each place over on his round, and at the Chart House follows the map with a finger.
-  if (def.duty === 'leader') return at.place === 'chartHouse' ? inTurn(slot, 'chart', 2, 'rest', 6) : inTurn(slot, 'scan', 1, 'rest', 6);
+  if (def.duty === 'leader') return at.place === 'chartHouse' ? inTurn(slot, 'chart', 2, 'rest', 6) : inTurn(slot, 'scan', 1, 'rest', 6, 'observe');
   switch (at.place) {
     case 'fields': return farm(slot);
     case 'forestEdge': return wood(slot, at.slot);
@@ -453,6 +463,7 @@ interface Stretch {
   end: number;
   at: Spot | null;
   task: Task;
+  action?: WorkAction;
   leg: Leg | null;
 }
 
@@ -461,7 +472,7 @@ export interface Timeline {
   readonly stretches: readonly Stretch[];
 }
 
-const standingAt = (end: number, at: Spot, task: Task): Stretch => ({ end, at, task, leg: null });
+const standingAt = (end: number, at: Spot, task: Task, action?: WorkAction): Stretch => ({ end, at, task, action, leg: null });
 const walking = (end: number, leg: Leg): Stretch => ({ end, at: null, task: 'rest', leg });
 
 /**
@@ -482,7 +493,7 @@ export function layOut(job: Job, seconds: number, pace: number): Timeline {
     stations.forEach((s, k) => {
       const lastOne = k + 1 === stations.length;
       t = lastOne ? Infinity : t + s.goes * TASK_SECONDS[s.task];
-      out.push(standingAt(t, s, s.task));
+      out.push(standingAt(t, s, s.task, s.action));
       if (!lastOne && legs[k].length > 0) out.push(walking((t += walkSeconds(legs[k].length, pace)), legs[k]));
     });
     return { stretches: out };
@@ -516,7 +527,7 @@ export function layOut(job: Job, seconds: number, pace: number): Timeline {
     if (enter.length > 0) out.push(walking((t += walkSeconds(enter.length, pace)), enter));
     for (let i = 0; i < goes.length; i++) {
       const k = i % n, s = stations[k], lastOne = i + 1 === goes.length;
-      out.push(standingAt((t += goes[i] * TASK_SECONDS[s.task]), s, s.task));
+      out.push(standingAt((t += goes[i] * TASK_SECONDS[s.task]), s, s.task, s.action));
       const leg = lastOne ? leave : legs[k];
       if (leg.length > 0) out.push(walking((t += walkSeconds(leg.length, pace)), leg));
     }
@@ -537,6 +548,8 @@ export interface Moment {
   yaw: number;
   speed: number;
   task: Task | null;
+  action?: WorkAction;
+  remaining?: number;
   since: number;
 }
 
@@ -548,6 +561,8 @@ export function momentAt(line: Timeline, t: number, pace: number, out: Moment): 
   let i = 0, from = 0;
   while (i + 1 < stretches.length && t >= stretches[i].end) from = stretches[i++].end;
   const s = stretches[i];
+  out.action = s.action;
+  out.remaining = s.action ? Math.max(0, s.end - t) : undefined;
   if (s.leg === null) {
     const at = s.at!;
     out.x = at.x;

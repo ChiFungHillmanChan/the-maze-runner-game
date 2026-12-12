@@ -63,6 +63,31 @@ const NEWCOMER: Pt[] = [
 ];
 
 describe('the jobs', () => {
+  test('Tamsin serves after stirring, keeping the existing job clock', () => {
+    const stations = jobOf('tamsin', 'cookhouse').rounds[0].stations;
+    expect(stations.map(s => s.task)).toEqual(['gather', 'pound', 'bench', 'bench']);
+    expect(stations.map(s => s.action)).toEqual(['fetch', 'prep', 'stir', 'serve']);
+  });
+
+  test('Hollis braces, saws and uses the wheel without changing the stop lengths', () => {
+    const stations = jobOf('hollis', 'workshop').rounds[0].stations;
+    expect(stations.map(s => [s.task, s.goes])).toEqual([['bench', 3], ['pound', 3], ['bench', 2]]);
+    expect(stations.map(s => s.action)).toEqual(['fit', 'saw', 'wheel']);
+  });
+
+  test('action tags are local to each station, including after a jump, interruption or short stop', () => {
+    const job = jobOf('tamsin', 'cookhouse'), line = layOut(job, 90, 1.5);
+    const m: Moment = { x: 0, z: 0, yaw: 0, speed: 0, task: null, since: 0 };
+    const i = line.stretches.findIndex(s => s.task === 'pound');
+    const prep = line.stretches[i - 1].end + 0.6;
+    expect(momentAt(line, prep, 1.5, m).action).toBe('prep');
+    expect(momentAt(line, line.stretches[i].end + 0.05, 1.5, m).action).toBeUndefined();
+    expect(momentAt(line, line.stretches[i + 1].end + 0.05, 1.5, m).action).toBe('stir');
+    expect(momentAt(layOut(job, 1, 1.5), 0.2, 1.5, m).action).toBeUndefined();
+    expect(momentAt(layOut(job, 90, 1.5), prep, 1.5, m).action).toBe('prep');
+    expect(momentAt(line, 100, 1.5, m).action).toBeUndefined();
+  });
+
   test('the cook, the healer and the mender work inside, in through the door from their slots (part 6b)', () => {
     for (const [id, place, house] of [['tamsin', 'cookhouse', 'cookhouse'], ['mara', 'healer', 'healer'], ['hollis', 'workshop', 'workshop']] as const) {
       const job = jobOf(id, place), room = WALKIN_HOUSES.findIndex((h) => h.id === house);

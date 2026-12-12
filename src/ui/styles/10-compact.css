@@ -178,6 +178,12 @@
 
   .touch-mode .chart-board-sheet {
     font-size: max(12px, calc(13px * var(--fit)));
+    padding: 7px 12px;
+  }
+
+  /* Preserve the tap-to-close line on a 320px-high phone. Longer forecasts can still scroll. */
+  .touch-mode .chart-board-line {
+    margin-bottom: 0.2em;
   }
 
   /* The mini map stands beside Journal and Pause here, 112px in from the edge and 104px wide. So the toast stands at the

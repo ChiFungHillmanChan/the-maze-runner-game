@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { deletedFlag, rescuedFlag } from '../../src/people/husks';
 import { STIR, isBelow, pathCentre } from '../../src/story/burrow';
 import {
@@ -71,6 +72,34 @@ describe('the stir', () => {
     expect(up[0]).toBeCloseTo(STIR.rise);
     expect(stirBeds(up, beds, [false], near, 1)[0]).toBeLessThan(up[0]); // an empty bed stirs nobody
     expect(stirBeds(up, beds, [true], { ...near, crouched: true, still: true }, 1)[0]).toBeLessThan(up[0]);
+  });
+
+  test('stop in the dark and the sleeper settles; a light still gives you away until you crouch or put it out', () => {
+    const beds = bedsOf([]).slice(0, 1);
+    const still = { ...p, ...beds[0].spot, still: true };
+    const lit = { ...still, lantern: true };
+    expect(stirBeds([1], beds, [true], still, 1)[0]).toBeCloseTo(1 - STIR.fall);
+    expect(stirBeds([1], beds, [true], lit, 1)[0]).toBeGreaterThan(STIR.wake);
+    expect(stirBeds([1], beds, [true], { ...lit, crouched: true }, 1)[0]).toBeLessThan(1);
+  });
+
+  test('one pass along the middle of the first passage warns a walker, but a sprint or a lit lantern wakes the sleeper', () => {
+    const beds = bedsOf([]).slice(0, 1);
+    for (const dt of [1 / 60, 0.1]) {
+      const peak = (sprinting: boolean, lantern: boolean) => {
+        let levels = [0], max = 0;
+        const speed = sprinting ? CONFIG.PLAYER.sprint : CONFIG.PLAYER.walk;
+        for (let z = BOTTOM.z; z > BOTTOM.z - 4 * CONFIG.CELL; z -= dt * speed) {
+          levels = stirBeds(levels, beds, [true], { ...p, x: BOTTOM.x, z, sprinting, lantern }, dt);
+          max = Math.max(max, levels[0]);
+        }
+        return max;
+      };
+      expect(peak(false, false)).toBeGreaterThan(0.5);
+      expect(peak(false, false)).toBeLessThan(STIR.wake);
+      expect(peak(true, false)).toBeGreaterThanOrEqual(STIR.wake);
+      expect(peak(false, true)).toBeGreaterThanOrEqual(STIR.wake);
+    }
   });
 });
 

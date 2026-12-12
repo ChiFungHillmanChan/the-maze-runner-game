@@ -111,6 +111,7 @@ test('it opens on Today, under the heading, with the four tags; Close takes the 
 test('Today: a line done shows the dev\'s tick from the next lunch; once they know, their note instead', () => {
   const { panel, root } = built();
   panel.open(view(2, (_, d) => appendEntry(d, entryAt(d, { day: 1, phase: 'day', t: 5 }, 'todo', 'todo.1.a'))), 'h');
+  expect(root.find('duty-progress').map((l) => l.textContent)).toContain('Done');
   expect(root.find('duty-todo-line').filter((l) => l.has('ticked')).length).toBe(0); // day 2 before its lunch
   panel.open(view(2, (_, d) => appendEntry(d, entryAt(d, { day: 1, phase: 'day', t: 5 }, 'todo', 'todo.1.a')), 400), 'h');
   const ticked = root.find('duty-todo-line').filter((l) => l.has('ticked'));
@@ -221,4 +222,18 @@ test("night 6's question takes the board's place: a greyed choice can't be picke
   expect(root.find('duty-q-choice')[1].has('on')).toBe(true);
   root.find('duty-q-pin')[0].click();
   expect(picks).toEqual(['coop']);
+});
+
+test('night six: the last arrival can join reserves without forfeiting the choice', () => {
+  const { panel, root } = built();
+  const v = view(6);
+  v.roster.waiting = 'Arlo';
+  v.question = nightSixView(newRoster(), { nameOf });
+  let waited = false;
+  panel.onWait = () => { waited = true; };
+  panel.open(v, 'h');
+  expect(root.shown().join(' ')).toContain('Arlo');
+  root.find('duty-wait')[0].click();
+  expect(waited).toBe(true);
+  expect(root.find('duty-q-choice')).toHaveLength(4);
 });

@@ -39,6 +39,8 @@ test('on a phone or a short screen the sheet keeps its text at 12px or more and 
   const touch = rule('.touch-mode .chart-board-sheet', 0, SHORT);
   const short = rule('.chart-board-sheet', SHORT);
   const shortTouch = rule('.touch-mode .chart-board-sheet', SHORT);
+  expect(shortTouch.padding).toBe('7px 12px');
+  expect(rule('.touch-mode .chart-board-line', SHORT)['margin-bottom']).toBe('0.2em');
   for (const r of [touch, short, shortTouch]) expect(r['font-size']).toMatch(/^max\(12px, /);
   for (const r of [touch, short]) {
     expect(r['overflow-y']).toBe('auto');

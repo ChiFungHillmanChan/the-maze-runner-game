@@ -36,41 +36,103 @@ function checkerHead(at: readonly [number, number, number], w: number, h: number
 }
 
 /** Bram's axe sunk in a chopping block: a stump, the haft leaning out of it, and the checker head in the wood. */
-function axeParts(): Part[] {
+function axeParts(empty = false): Part[] {
   const stump = new THREE.CylinderGeometry(0.28, 0.32, 0.45, 8);
-  return [
+  const parts = [
+    part(new THREE.RingGeometry(0.29, 0.356, 8), 0x3e3523, [0, 0.004, 0], [-Math.PI / 2, 0, 0]),
     part(stump, BARK, [0, 0.225, 0]),
     part(new THREE.CylinderGeometry(0.28, 0.28, 0.02, 8), ENDGRAIN, [0, 0.455, 0]),
-    part(box(0.05, 0.75, 0.05), HANDLE, [-0.16, 0.78, 0], [0, 0, 0.55]),
-    ...checkerHead([0.06, 0.5, 0], 0.24, 0.14),
+    part(new THREE.RingGeometry(0.18, 0.193, 8), 0x825936, [0.013, 0.467, 0.017], [-Math.PI / 2, 0, 0]),
+    part(new THREE.RingGeometry(0.09, 0.103, 8), 0x825936, [0.022, 0.467, 0.012], [-Math.PI / 2, 0, 0]),
   ];
+  if (empty) {
+    parts.push(part(box(0.17, 0.001, 0.013), 0x48311d, [0.06, 0.468, 0]));
+  } else {
+    parts.push(part(box(0.05, 0.75, 0.05), HANDLE, [-0.16, 0.78, 0], [0, 0, 0.55]),
+      ...checkerHead([0.06, 0.5, 0], 0.24, 0.14));
+  }
+  // Streaks lie along the taper of the same eight bark facets as the stump.
+  for (let i = 0; i < 8; i++) {
+    const a = (i + 0.5) * Math.PI / 4, d = 0.3 * Math.cos(Math.PI / 8) + 0.003;
+    const g = new THREE.PlaneGeometry(i % 3 === 0 ? 0.084 : 0.032, 0.41 - 0.025 * (i % 3));
+    g.rotateX(-Math.atan(0.04 * Math.cos(Math.PI / 8) / 0.45));
+    parts.push(part(g, i % 2 ? 0x79553c : 0x3b2b24, [Math.sin(a) * d, 0.225, Math.cos(a) * d], [0, a, 0]));
+  }
+  return parts;
 }
 
 /** The kitchen's case on the wall: a red box, its glass whole or gone (shards at its foot), the fire axe in it or not. */
 function caseParts(whole: boolean, axe: boolean): Part[] {
   const parts: Part[] = [
+    // Timber rails tied into the window uprights behind the case.
+    part(box(1.9, 0.09, 0.13), 0x553b2a, [0, 1.55, -0.145]),
+    part(box(1.9, 0.09, 0.13), 0x473023, [0, 1.05, -0.145]),
     part(box(0.7, 0.04, 0.14), RED, [0, 1.62, 0]), part(box(0.7, 0.04, 0.14), RED, [0, 0.98, 0]),
     part(box(0.04, 0.6, 0.14), RED, [-0.33, 1.3, 0]), part(box(0.04, 0.6, 0.14), RED, [0.33, 1.3, 0]),
-    part(box(0.7, 0.68, 0.02), RED, [0, 1.3, -0.07]), // the back
+    part(box(0.7, 0.68, 0.02), 0x641b16, [0, 1.3, -0.07]),
   ];
-  if (whole) parts.push(part(box(0.62, 0.6, 0.01), GLASS, [0, 1.3, 0.065]));
+  const rim = 0xefad78;
+  for (const sign of [-1, 1]) {
+    parts.push(line(rim, 0, 1.3 + sign * 0.314, 0.073, 0.66, 0.012));
+    parts.push(line(rim, sign * 0.324, 1.3, 0.073, 0.012, 0.616));
+    parts.push(line(0xce4531, sign * 0.342, 1.3, 0.073, 0.009, 0.43));
+    parts.push(line(0x5e382a, sign * 0.324, 1.58, 0.076, 0.009, 0.009));
+  }
+  // The shared opaque material cannot draw through glass. Put the tinted reflection behind
+  // the contents and two narrow glints across the front, leaving the middle readable.
+  if (whole) {
+    parts.push(line(0x51696f, 0, 1.3, -0.056, 0.62, 0.6));
+    parts.push(line(0xd5edeb, -0.22, 1.448, 0.065, 0.023, 0.312, -0.44));
+    parts.push(line(0xd5edeb, -0.168, 1.49, 0.065, 0.008, 0.21, -0.44));
+    parts.push(line(GLASS, 0.238, 1.115, 0.065, 0.014, 0.215, -0.44));
+  }
   else for (let i = 0; i < 3; i++) parts.push(part(box(0.12, 0.01, 0.08), GLASS, [-0.15 + i * 0.14, 0.005, 0.25 + (i % 2) * 0.08], [0, i * 0.7, 0]));
   if (axe) parts.push(part(box(0.04, 0.5, 0.04), RED, [0, 1.3, 0]), part(box(0.18, 0.1, 0.03), STEEL, [0.06, 1.52, 0]));
   return parts;
 }
 
-/** The chain across the car's door, post to post (2.6 m), with a padlock: thin, or the build's thick one. */
-function chainParts(thick: boolean): Part[] {
-  const links = 9, span = 2.6, r = thick ? 0.07 : 0.045, tube = thick ? 0.022 : 0.012;
-  const parts: Part[] = [];
-  for (const sx of [-1, 1]) parts.push(part(box(0.1, 0.9, 0.1), IRON, [sx * (span / 2 + 0.05), 0.45, 0]));
-  for (let i = 0; i < links; i++) {
-    const f = (i + 0.5) / links, x = -span / 2 + f * span, sag = 0.12 * Math.sin(Math.PI * f);
-    const link = new THREE.TorusGeometry(r, tube, 4, 6);
-    parts.push(part(link, IRON, [x, 0.72 - sag, 0], [0, i % 2 === 0 ? 0 : Math.PI / 2, 0], [1.5, 1, 1]));
+// The two halves meet at the lock. Share the centreline and rigid parts with the moving chain.
+export const LINKS_PER_SIDE = 5;
+export const CHAIN_JOINTS = Array.from({ length: LINKS_PER_SIDE * 2 + 1 }, (_, i) => {
+  const u = i / LINKS_PER_SIDE - 1;
+  return new THREE.Vector3(1.3 * u, 0.6 + 0.18 * u * u, 0);
+});
+
+export function chainPieces(thick: boolean): { posts: Part[]; links: Part[]; lock: Part[] } {
+  const posts: Part[] = [];
+  for (const side of [-1, 1]) {
+    const x = 1.35 * side;
+    posts.push(
+      part(box(0.1, 0.9, 0.1), IRON, [x, 0.45, 0]),
+      part(box(0.18, 0.07, 0.18), 0x292727, [x, 0.035, 0]),
+      part(box(0.128, 0.045, 0.128), 0x73675a, [x, 0.9, 0]),
+    );
   }
-  parts.push(part(box(0.12, 0.14, 0.05), STEEL, [0.15, 0.52, 0.03]));
-  return parts;
+  const r = thick ? 0.078 : 0.059;
+  const links = CHAIN_JOINTS.slice(1).map((b, i) => {
+    const a = CHAIN_JOINTS[i], link = new THREE.TorusGeometry(r, thick ? 0.023 : 0.014, 3, 8);
+    // Extend the straight sides without stretching the metal at either end. Twist about the
+    // length, not the vertical, so each loop passes through the next even on the sloping ends.
+    const p = link.getAttribute('position'), extension = a.distanceTo(b) / 2 + 0.027 - r;
+    for (let j = 0; j < p.count; j++) {
+      const x = p.getX(j);
+      if (Math.abs(x) > 1e-5) p.setX(j, x + Math.sign(x) * extension);
+    }
+    link.rotateX(i % 2 ? Math.PI / 2 - 0.34 : -0.34);
+    return part(link, i % 2 ? 0x787873 : 0x514e48, [(a.x + b.x) / 2, (a.y + b.y) / 2, 0],
+      [0, 0, Math.atan2(b.y - a.y, b.x - a.x)]);
+  });
+  const lock = [
+    part(new THREE.TorusGeometry(0.055, 0.014, 3, 4, Math.PI), STEEL, [0, 0.548, 0.046]),
+    part(box(0.154, 0.13, 0.085), 0xb58243, [0, 0.49, 0.046]),
+    part(new THREE.PlaneGeometry(0.024, 0.041), 0x302826, [0, 0.49, 0.09]),
+  ];
+  return { posts, links, lock };
+}
+
+function chainParts(thick: boolean): Part[] {
+  const { posts, links, lock } = chainPieces(thick);
+  return [...posts, ...links, ...lock];
 }
 
 type Point = readonly [number, number, number];
@@ -210,7 +272,7 @@ const CONSOLE_GLOW: Glow = { size: 0.94, y: 1.14, z: 0.1, color: PINK, opacity: 
 
 /** The lift's looks, by state. */
 export const LIFT_LOOKS: Record<LiftKind, Record<string, Look>> = {
-  axe: { block: { parts: axeParts } },
+  axe: { block: { parts: () => axeParts() }, empty: { parts: () => axeParts(true) } },
   fireCase: {
     'whole.axe': { parts: () => caseParts(true, true) },
     'broken.axe': { parts: () => caseParts(false, true) },

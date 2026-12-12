@@ -65,6 +65,7 @@
 }
 
 .duty-todo-head,
+.duty-optional,
 .duty-slip-head {
   font: 600 12px var(--font-ui);
   letter-spacing: 0.1em;
@@ -76,6 +77,39 @@
   display: flex;
   gap: 6px;
   align-items: baseline;
+}
+
+.duty-todo-line + .duty-todo-line {
+  border-top: 1px dotted var(--c-cork-edge);
+  margin-top: 5px;
+  padding-top: 5px;
+}
+
+.duty-todo-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.duty-progress {
+  color: var(--c-dev-pen);
+  font: 600 13px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.duty-board-line {
+  display: flex;
+  gap: 8px;
+  margin: 4px;
+}
+
+.duty-optional {
+  align-self: baseline;
+  flex-shrink: 0;
+  padding: 2px 4px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  opacity: 0.9;
 }
 
 .duty-tick {

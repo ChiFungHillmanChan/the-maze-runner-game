@@ -16,7 +16,7 @@ import { awareIn, makeAware, type Aware } from '../../src/render/gfx/aware';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { presetValues } from '../../src/render/gfx/settings';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
-import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_OUT, SHOULDER_TOP, gripMatrix, ropeGeometry } from '../../src/render/held';
+import { BELL_ROPE, CARRY_AT, GRIP, HAND, HeldThings, SHOULDER_OUT, SHOULDER_TOP, gripMatrix, planeGeometry, ropeGeometry } from '../../src/render/held';
 import { PeopleView, type PersonHand } from '../../src/render/people';
 import { PlayerFigure, type PlayerWork } from '../../src/render/playerFigure';
 import { ATLAS_GRID, PROP_IDS, ROPE_CELL, TOOL_IDS, decodeProps, isTool, type PropId, type Props, type ToolId } from '../../src/render/propsFile';
@@ -547,10 +547,12 @@ test('has(id) is false while the arrival\'s compile holds the tools back, as not
   expect([stuck.has('bowl'), stuck.holding]).toEqual([false, true]);
 });
 
-test('its room is sized from the tools present when the props arrive, the rope with them', () => {
+test('its room is sized from the tools present when the props arrive, the rope and plane with them', () => {
   const p = props();
   const { mesh } = built(sources(), p);
-  let verts = ropeGeometry().getAttribute('position').count, indices = ropeGeometry().getIndex()!.count;
+  const rope = ropeGeometry(), plane = planeGeometry();
+  let verts = rope.getAttribute('position').count + plane.getAttribute('position').count;
+  let indices = rope.getIndex()!.count + plane.getIndex()!.count;
   // The tools alone: the file's other things (batch 2's crops, food, goat and furniture) are drawn by their own views.
   for (const [id, g] of p.geometry) {
     if (!isTool(id)) continue;
@@ -888,7 +890,7 @@ test("the run makes the held things, adds them to the scene only once they are a
   // The frame: your figure, then the systems' draws (the people's mixers), then the held things, then the draw.
   const you = game.indexOf('this.you.update(p.x');
   const systems = game.indexOf('s.draw?.(dt, realDt)');
-  const update = game.indexOf('this.heldThings.update()');
+  const update = game.indexOf('this.heldThings.update(held !== null)');
   const draw = game.indexOf('this.view.draw()');
   expect(you).toBeGreaterThan(0);
   expect(systems).toBeGreaterThan(you);
@@ -896,6 +898,19 @@ test("the run makes the held things, adds them to the scene only once they are a
   expect(draw).toBeGreaterThan(update);
   // Out of the scene before the scene is freed (it would free the shared atlas), in dispose.
   expect(game).toMatch(/this\.heldThings\.root\.removeFromParent\(\);\s*this\.heldThings\.dispose\(\);/);
+});
+
+test("a gesture occupies the hand temporarily, without clearing the carried item", () => {
+  const { held, mesh, you, duty } = built();
+  const { figure, fist } = figureWithArm(0.3, [2, 0, 1]);
+  Object.assign(you, { fist, figure, working: null });
+  Object.assign(duty, { carried: 'bowl' });
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
+  held.update(true);
+  expect(mesh.getVisibleAt(PLAYER)).toBe(false);
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
 });
 
 test("the axe you swing at a Husk (beta 15e) is in your fist while it swings and your body plays its stroke; not otherwise", () => {
@@ -923,4 +938,20 @@ test("the axe you swing at a Husk (beta 15e) is in your fist while it swings and
   you.working = 'pound';
   held.update();
   mesh.getMatrixAt(PLAYER, m4()).elements.forEach((x, i) => expect(x, `element ${i}`).toBeCloseTo(axe.elements[i], 6));
+});
+
+test('the fitted plane follows the hand at the sawhorse only, reusing the one tool draw', () => {
+  const { held, crowd } = built();
+  const hand = crowd.hands[0];
+  hand.fist = fist();
+  hand.pose = work('pound', 'workshop', { action: 'saw' });
+  held.update();
+  expect(held.showing(0)).toBe(true);
+  expect(drawCost(held.root).draws).toBe(1);
+  hand.pose = work('pound', 'workshop', { action: 'saw', gait: 'walk' });
+  held.update();
+  expect(held.showing(0)).toBe(false);
+  hand.pose = work('bench', 'workshop', { action: 'wheel' });
+  held.update();
+  expect(held.showing(0)).toBe(false);
 });

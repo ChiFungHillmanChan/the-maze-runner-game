@@ -93,7 +93,7 @@ describe('in and out', () => {
     const r = rig();
     r.step();
     expect(r.step(0.1, use('shaftClimb')).cues).toEqual([
-      { kind: 'cut', atOnce: true }, { kind: 'place', spot: { ...LIFT_OUT } }, { kind: 'scene', id: 'liftClimb' }, { kind: 'log', log: 'shaft' },
+      { kind: 'place', spot: { ...LIFT_OUT } }, { kind: 'scene', id: 'liftClimb' }, { kind: 'log', log: 'shaft' },
     ]);
     const lid = newDev();
     lid.notes.push({ day: 2, build: 1, lines: [patchLine('patch.lid', {}, { rule: 'P15' })] });

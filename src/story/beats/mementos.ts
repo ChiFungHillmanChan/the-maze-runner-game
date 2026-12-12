@@ -54,8 +54,11 @@ export function mementosBeat(): Beat {
         }
       }
     },
-    hud() {
-      return run.carried === null ? {} : { items: mementoItem(run.carried) };
+    hud(c) {
+      return {
+        ...(run.carried === null ? {} : { items: mementoItem(run.carried) }),
+        ...(c.tp.day === 4 ? { testCount: { id: 'todo.4.a', current: mementosBack(run), total: MEMENTOS_BACK } } : {}),
+      };
     },
     props(c): readonly PropView[] {
       const spots = mementoSpots(c.world), out: PropView[] = [];

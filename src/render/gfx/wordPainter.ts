@@ -55,6 +55,8 @@ export interface Sheet {
   readonly torn?: boolean;
   /** Iron nails: 1 at the top middle, 2 at the top corners, 4 at all corners. */
   readonly nails?: 0 | 1 | 2 | 4;
+  /** Loose paper: turned lower corner in the margin, in design px. */
+  readonly fold?: number;
   /** Space between the sheet's edge and its words; default 12. */
   readonly pad?: number;
   readonly lines: readonly Line[];
@@ -146,6 +148,7 @@ const DEFAULT_INK = '#2b2520';
 interface Row {
   readonly text: string;
   readonly font: string;
+  readonly em: number;
   readonly x: number;
   readonly y: number;
 }
@@ -352,6 +355,15 @@ function paintSheet(ctx: CanvasRenderingContext2D, sheet: Sheet, withWords: bool
   ctx.translate(sheet.x + w / 2, sheet.y + h / 2);
   ctx.rotate(sheet.tilt ?? 0);
   ctx.translate(-w / 2, -h / 2);
+  if (sheet.fold) {
+    // A paper's shadow shares its shape and rotation. Stay above the alpha-test cutoff.
+    ctx.save();
+    ctx.translate(3, 5);
+    shape(ctx, sheet);
+    ctx.fillStyle = 'rgba(25, 17, 11, 0.78)';
+    ctx.fill();
+    ctx.restore();
+  }
   shape(ctx, sheet);
   ctx.fillStyle = sheet.tone;
   ctx.fill();
@@ -378,31 +390,44 @@ function paintSheet(ctx: CanvasRenderingContext2D, sheet: Sheet, withWords: bool
   ctx.strokeStyle = 'rgba(40, 28, 16, 0.32)';
   ctx.lineWidth = 3;
   ctx.stroke();
+  if (sheet.fold) {
+    const f = Math.min(sheet.fold, sheet.pad ?? DEFAULT_PAD);
+    ctx.beginPath();
+    ctx.moveTo(w - f, h);
+    ctx.lineTo(w - f, h - f);
+    ctx.lineTo(w, h - f);
+    ctx.closePath();
+    ctx.fillStyle = '#ddbe87';
+    ctx.fill();
+    ctx.strokeStyle = '#b0906f';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w - f, h);
+    ctx.lineTo(w, h - f);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = '#60452a';
+    ctx.fill();
+  }
   paintNails(ctx, sheet);
   if (withWords) paintLines(ctx, sheet);
   ctx.restore();
   ctx.restore();
 }
 
-function paintNails(ctx: CanvasRenderingContext2D, sheet: Sheet): void {
+export function pinPositions(sheet: Sheet): [number, number][] {
   const { w, h } = sheet;
-  const at: [number, number][] =
-    sheet.nails === 1
-      ? [[w / 2, 8]]
-      : sheet.nails === 2
-        ? [
-            [9, 8],
-            [w - 9, 8],
-          ]
-        : sheet.nails === 4
-          ? [
-              [9, 8],
-              [w - 9, 8],
-              [9, h - 8],
-              [w - 9, h - 8],
-            ]
-          : [];
-  for (const [nx, ny] of at) {
+  switch (sheet.nails) {
+    case 1: return [[w / 2, 8]];
+    case 2: return [[9, 8], [w - 9, 8]];
+    case 4: return [[9, 8], [w - 9, 8], [9, h - 8], [w - 9, h - 8]];
+    default: return [];
+  }
+}
+
+function paintNails(ctx: CanvasRenderingContext2D, sheet: Sheet): void {
+  for (const [nx, ny] of pinPositions(sheet)) {
     // An iron head about 4.5 px across: a soft shadow under it, the dark iron, then a highlight.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
     ctx.beginPath();
@@ -419,14 +444,23 @@ function paintNails(ctx: CanvasRenderingContext2D, sheet: Sheet): void {
   }
 }
 
-/** Flows the sheet's lines from the top, wrapped to its width and shrunk together until they fit. */
 function paintLines(ctx: CanvasRenderingContext2D, sheet: Sheet): void {
   if (sheet.lines.length === 0) return;
-  const pad = sheet.pad ?? DEFAULT_PAD;
-  const room = sheet.w - 2 * pad;
   ctx.fillStyle = sheet.ink ?? DEFAULT_INK;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
+  for (const row of sheetRows(ctx, sheet)) {
+    ctx.font = row.font;
+    ctx.fillText(row.text, row.x, row.y);
+  }
+}
+
+type Measure = { font: string; measureText(t: string): { width: number } };
+
+/** Flow the translated lines within the same inset as the tacks and folded corner. */
+export function sheetRows(ctx: Measure, sheet: Sheet): Row[] {
+  const pad = sheet.pad ?? DEFAULT_PAD;
+  const room = sheet.w - 2 * pad;
   let rows: Row[] = [];
   for (let step = 0; ; step++) {
     const shrink = Math.max(SHRINK_FLOOR, 1 - step * SHRINK_STEP);
@@ -438,33 +472,43 @@ function paintLines(ctx: CanvasRenderingContext2D, sheet: Sheet): void {
       ctx.font = font;
       for (const piece of wrap(ctx, tr(line.text), room)) {
         const x = line.centre ? pad + Math.max(0, (room - ctx.measureText(piece).width) / 2) : pad;
-        rows.push({ text: piece, font, x, y: y + em });
+        rows.push({ text: piece, font, x, y: y + em, em });
         y += em * LINE_HEIGHT;
       }
       // An empty line still takes its height, as a gap.
       if (!line.text.trim()) y += em * LINE_HEIGHT;
     }
-    if (y <= sheet.h - pad || shrink <= SHRINK_FLOOR) break;
+    if (y <= sheet.h - pad) return rows;
+    if (shrink <= SHRINK_FLOOR) break;
   }
-  for (const row of rows) {
-    ctx.font = row.font;
-    ctx.fillText(row.text, row.x, row.y);
+  // Keep the full copy in the expanded panel. End a very long notice at a whole row.
+  const fit = rows.filter(row => row.y + row.em * (LINE_HEIGHT - 1) <= sheet.h - pad);
+  const last = fit.at(-1);
+  if (last && fit.length < rows.length) {
+    ctx.font = last.font;
+    const chars = Array.from(last.text);
+    while (chars.length && last.x + ctx.measureText(chars.join('') + '…').width > sheet.w - pad) chars.pop();
+    fit[fit.length - 1] = { ...last, text: chars.join('') + '…' };
   }
+  return fit;
 }
 
 /**
- * `text` split into the fewest rows (greedily) that each measure within `room`; a single long word keeps a row to
- * itself. Chinese (no spaces) may break between any two characters, though not before closing punctuation.
+ * `text` split into the fewest rows (greedily) that each measure within `room`. Chinese may break
+ * between characters except before closing punctuation. Only split a word wider than an entire row.
  */
-function wrap(ctx: CanvasRenderingContext2D, text: string, room: number): string[] {
+function wrap(ctx: Measure, text: string, room: number): string[] {
   const out: string[] = [];
   let row = '';
   for (const { word, space } of wrapUnits(text)) {
     const next = row ? `${row}${space ? ' ' : ''}${word}` : word;
-    if (row && ctx.measureText(next).width > room) {
-      out.push(row);
-      row = word;
-    } else row = next;
+    if (ctx.measureText(next).width <= room) { row = next; continue; }
+    if (row) out.push(row);
+    row = '';
+    for (const ch of word) {
+      if (row && ctx.measureText(row + ch).width > room) { out.push(row); row = ''; }
+      row += ch;
+    }
   }
   if (row) out.push(row);
   return out;

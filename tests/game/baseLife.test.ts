@@ -33,6 +33,12 @@ const DT = 0.1;
 /** A drawn frame's real seconds, for the step voices. */
 const STEP_DT = 1 / 60;
 const SEED = 3;
+test('real station sounds do not bleed into visually different tasks', () => {
+  expect(toolOf({ task: 'pound', place: 'workshop', action: 'saw' })).toBeNull();
+  expect(toolOf({ task: 'bench', place: 'cookhouse', action: 'serve' })).toBeNull();
+  expect(toolOf({ task: 'bench', place: 'cookhouse', action: 'stir' })).toBe('stir');
+  expect(toolOf({ task: 'bench', place: 'healer', action: 'mix' })).toBe('stir');
+});
 const ORDER: readonly TimePoint['phase'][] = ['day', 'dusk', 'night', 'dawn'];
 const at = (day: number, phase: TimePoint['phase'], t: number): TimePoint => ({ day, phase, t });
 const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
@@ -331,6 +337,41 @@ describe('the dusk bell and the base', () => {
     r.frame();
     expect(r.felled).toEqual([0, 2]); // told again only when it changes
     expect(FELL_ORDER.length).toBeGreaterThan(2);
+  });
+
+  test('tool beats restart silently after travel, an interruption, a clock jump and loading mid-step', () => {
+    const p = working('tamsin', 'cookhouse', 0, { task: 'bench', action: 'stir', since: 0.95 });
+    const run = () => {
+      const r = rig(at(2, 'day', 150), livePeople(newPeople()), [p]);
+      r.player.x = p.x;
+      r.player.z = p.z;
+      return r;
+    };
+    const r = run();
+    r.frame();
+    p.since = 1.05;
+    r.frame();
+    expect(r.sounds.tool.map(([tool]) => tool)).toEqual(['stir']);
+    p.since = 2.05;
+    expect(r.frame(at(2, 'day', 155)).jumped).toBe(true);
+    p.gait = 'walk';
+    r.frame();
+    p.gait = 'still';
+    p.action = 'serve';
+    p.since = 0.95;
+    r.frame();
+    p.since = 1.05;
+    r.frame();
+    p.action = 'stir';
+    p.onStage = false;
+    r.frame();
+    p.onStage = true;
+    p.since = 1.86;
+    r.frame();
+    expect(r.sounds.tool).toHaveLength(1);
+    const reloaded = run();
+    reloaded.frame();
+    expect(reloaded.sounds.tool).toHaveLength(0);
   });
 
   test('the two nearest people at work within 20 m are heard at what their hands are at', () => {

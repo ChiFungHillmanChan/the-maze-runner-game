@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { AXE_SPOT, CASE_SPOT } from '../story/beats/lift';
 import { BASE_PROPS, WALKIN_HOUSES, footprint, roomAt, toWorld, type BaseBox, type BaseProp } from '../core/baseLayout';
 import { GOAT_COUNT, Goats, goatMood, goatSpeed, goatSpot } from '../render/animals';
 import type { TimePoint } from '../core/clock';
@@ -127,6 +128,7 @@ export type ShotName =
   | 'crops-ripe' | 'crops-sown' | 'crops-cut' | 'goats' | 'goat-walk' | 'goat-graze' | 'goat-idle' | 'store-food'
   | 'house-day' | 'house-night' | 'house-bed' | 'room-hut' | 'room-hut-dusk' | 'room-cook' | 'room-workshop' | 'room-healer' | 'room-chart' | 'room-tower' | 'door-third'
   | (typeof LIFE_VIEWS)[number]
+  | (typeof YARD_VIEWS)[number]
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
@@ -510,7 +512,24 @@ export const HOUSE_VIEWS = [
  * tower's ground room. Each waits for the props file (the rooms' furniture) and for its people to be where the routine
  * puts them. After the houses, before the sights.
  */
-export const LIFE_VIEWS = ['life-sleep', 'life-cook', 'life-healer', 'life-workshop', 'life-bell'] as const;
+export const LIFE_VIEWS = [
+  'life-sleep', 'life-cook', 'life-healer', 'life-workshop', 'life-bell',
+] as const;
+
+/** Only on request, so the review never changes the usual benchmark or its world state. */
+export const YARD_VIEWS = [
+  'cook-door', 'cook-prep', 'cook-hearth',
+  'cook-hands',
+  'empty-cook', 'empty-healer', 'empty-workshop', 'yard-fire',
+  'board-near-dusk', 'board-far-dusk', 'chart-map-dusk',
+  'yard-huts', 'yard-shelter', 'room-map-detail', 'yard-kitchen', 'yard-kitchen-dusk',
+  'yard-workshop', 'yard-workshop-dusk', 'yard-clinic', 'yard-clinic-dusk', 'yard-tower',
+  'yard-tower-dusk', 'yard-map', 'yard-map-dusk', 'yard-dusk', 'bunk-1',
+  'bunk-2', 'bunk-3', 'bunk-4', 'bunk-5', 'bunk-6',
+  'yard-block', 'yard-block-empty', 'yard-case', 'yard-case-empty', 'yard-case-broken',
+  'yard-case-broken-empty', 'life-stir', 'life-serve', 'life-saw', 'life-wheel',
+  'life-listen', 'life-inspect', 'life-patient',
+] as const;
 
 /** A view of someone at a step of their work, by HELD_AT: the held views, and the cook's. */
 export type WorkView = HeldView | 'held-cook';
@@ -762,12 +781,13 @@ export function shotsWanted(search: string): ShotName[] | null {
   const only = new URLSearchParams(search).get('only');
   if (only === null) return [...SHOTS];
   const names = only.split(',').map((s) => s.trim());
-  const onAsk: readonly string[] = [...WORLD_VIEWS, ...END_VIEWS]; // shot only when named (beta stage 08's world: dev/worldShots; 11's endings: dev/endShots)
+  const onAsk: readonly string[] = [...WORLD_VIEWS, ...END_VIEWS, ...YARD_VIEWS];
   if (names.some((n) => !SHOTS.some((s) => s === n) && !onAsk.includes(n))) return null;
   return [
     ...SHOTS.filter((s) => names.includes(s) || names.some((n) => FOLLOWS[n as ShotName] === s)),
     ...WORLD_VIEWS.filter((n) => names.includes(n)),
     ...END_VIEWS.filter((n) => names.includes(n)),
+    ...YARD_VIEWS.filter((n) => names.includes(n)),
   ];
 }
 
@@ -4215,7 +4235,7 @@ function views(): Record<ShotName, View> {
     'people-dusk': trio(DUSK),
     // Someone sitting at the fire, from 2.5 m, a little above. The first at the fire who has sat down: at dusk some are
     // still on their way (their activity is the fire's already).
-    'people-sit': (game) => peopleAt(game, DUSK, () => {
+    'people-sit': (game) => peopleAt(game, { ...DUSK, t: 49 }, () => {
       const sitter = game.peopleSystem.poses.find((p) => p.activity === 'fire' && p.gait === 'still' && p.onStage);
       if (!sitter) throw new Error('nobody is sitting at the fire');
       const eye = eyeFacing(onStage(game, sitter.id), SITTER_FROM);
@@ -4559,6 +4579,50 @@ function views(): Record<ShotName, View> {
     // Part 6b's people in the houses (LIFE_VIEWS).
     'life-sleep': lifeView('hut1', [0.75, 1.65], [-0.5, -0.9], -0.42, () => LIFE_SLEEP, ['rook', 'pell', 'kit']),
     'life-cook': lifeView('cookhouse', [0.1, 1.5], [3.1, -1.4], -0.3, lifeCook, ['tamsin']),
+    'cook-door': roomView('cookhouse', [0, 3.58], [1.42, -1.18], -.16, AFTERNOON_POINT),
+    'cook-prep': lifeView('cookhouse', [1.04, -1.11], [2.72, -2.08], -.31, lifeCook, ['tamsin']),
+    'cook-hands': lifeView('cookhouse', [4.4, -1.23], [2.72, -2.08], -.31, lifeCook, ['tamsin']),
+    'empty-cook': roomView('cookhouse', [0, 3.58], [1.42, -1.18], -.16, BREAKFAST),
+    'empty-healer': roomView('healer', [-3.12, 2.37], [2.68, -1.31], -.14, BREAKFAST),
+    'empty-workshop': roomView('workshop', [-3.95, 2.63], [1.5, -3.6], -.12, BREAKFAST),
+    'yard-fire': roomView('campfire', [-2.95, 4.7], [0, 0], -.21, AFTERNOON_POINT),
+    'board-near-dusk': facing('dutyBoard', 0, 2.5, 0, DUSK_POINT),
+    'board-far-dusk': facing('dutyBoard', 0, 15, .03, DUSK_POINT),
+    'chart-map-dusk': facing('chartHouse', 2.6, 4, 0, DUSK_POINT),
+    'cook-hearth': roomView('cookhouse', [2.2, 1.44], [4.44, 0], -.29, AFTERNOON_POINT),
+    'yard-huts': roomView('hut1', [-11, 15], [12, -8], .054, AFTERNOON_POINT),
+    'yard-shelter': roomView('shelter', [2.8, 6.7], [0, 0], -.04, AFTERNOON_POINT),
+    'room-map-detail': roomView('chartHouse', [.86, 1.27], [.45, -.32], -.56, AFTERNOON_POINT),
+    'yard-kitchen': roomView('cookhouse', [-7, 15], [0, 0], .055, AFTERNOON_POINT),
+    'yard-kitchen-dusk': roomView('cookhouse', [-7, 15], [0, 0], .055, DUSK_POINT),
+    'yard-workshop': roomView('workshop', [-6, 16], [0, 0], .055, AFTERNOON_POINT),
+    'yard-workshop-dusk': roomView('workshop', [-6, 16], [0, 0], .055, DUSK_POINT),
+    'yard-clinic': roomView('healer', [6, 14], [0, 0], .055, AFTERNOON_POINT),
+    'yard-clinic-dusk': roomView('healer', [6, 14], [0, 0], .055, DUSK_POINT),
+    'yard-tower': roomView('bellTower', [-5, 12], [0, 0], .21, AFTERNOON_POINT),
+    'yard-tower-dusk': roomView('bellTower', [-5, 12], [0, 0], .21, DUSK_POINT),
+    'yard-map': roomView('chartHouse', [6, 14], [0, 0], .055, AFTERNOON_POINT),
+    'yard-map-dusk': roomView('chartHouse', [6, 14], [0, 0], .055, DUSK_POINT),
+    'yard-dusk': roomView('hut1', [-11, 15], [12, -8], .054, DUSK_POINT),
+    'bunk-1': roomView('hut1', [.35, 1.76], [-.41, -1.08], -.28, AFTERNOON_POINT),
+    'bunk-2': roomView('hut2', [.35, 1.76], [-.41, -1.08], -.28, AFTERNOON_POINT),
+    'bunk-3': roomView('hut3', [.35, 1.76], [-.41, -1.08], -.28, AFTERNOON_POINT),
+    'bunk-4': roomView('hut4', [.35, 1.76], [-.41, -1.08], -.28, AFTERNOON_POINT),
+    'bunk-5': roomView('hut5', [.35, 1.76], [-.41, -1.08], -.28, AFTERNOON_POINT),
+    'bunk-6': roomView('hut6', [.35, 1.76], [-.41, -1.08], -.28, AFTERNOON_POINT),
+    'yard-block': yardDisplay('block', false),
+    'yard-block-empty': yardDisplay('block', true),
+    'yard-case': yardDisplay('case', false),
+    'yard-case-empty': yardDisplay('case', true),
+    'yard-case-broken': yardDisplay('case', false, true),
+    'yard-case-broken-empty': yardDisplay('case', true, true),
+    'life-stir': lifeView('cookhouse', [1.94, 1.33], [3.85, -.48], -.38, () => STATION_TIMES.stir, ['tamsin']),
+    'life-serve': lifeView('cookhouse', [1.45, -1.05], [-.05, .31], -.31, () => STATION_TIMES.serve, ['tamsin']),
+    'life-saw': lifeView('workshop', [-1.09, -1.11], [-2.45, .52], -.35, () => STATION_TIMES.saw, ['hollis']),
+    'life-wheel': lifeView('workshop', [1.83, 3.28], [3.18, 1.43], -.36, () => STATION_TIMES.wheel, ['hollis']),
+    'life-patient': patientView,
+    'life-listen': jobPortrait('dace', STATION_TIMES.listen, -.8, -.21, true),
+    'life-inspect': jobPortrait('lio', STATION_TIMES.inspect, 1.05, 2.11),
     'life-healer': lifeView('healer', [0.6, 2.2], [-2.4, -0.8], -0.22, () => LIFE_HEALER, ['mara']),
     'life-workshop': lifeView('workshop', [4.2, 2.9], [-1.2, -1.2], -0.2, () => LIFE_WORKSHOP, ['hollis']),
     'life-bell': lifeView('bellTower', [1.2, 1.4], [-0.3, -0.5], 0.05, () => LIFE_BELL, ['kit']),
@@ -4604,6 +4668,61 @@ const LIFE_HEALER: TimePoint = { day: DAY, phase: 'day', t: 250 };
 const LIFE_WORKSHOP: TimePoint = { day: DAY, phase: 'day', t: 255 };
 /** Dusk's second toll: Kit at the rope in the tower's ground room (people/work BELL_TOLLS). */
 const LIFE_BELL: TimePoint = { day: DAY, phase: 'dusk', t: 3 };
+
+/** Bench seed, measured during real rounds. Rook occupies the end cot on day five. */
+const atWork = (t: number, day = 1): TimePoint => ({ day, phase: 'day', t });
+export const STATION_TIMES = {
+  stir: atWork(215.0), serve: atWork(227.55), saw: atWork(211.93), wheel: atWork(226.27),
+  checkCot: atWork(195.14, 5), listen: atWork(200.4), inspect: atWork(234.12),
+};
+/** Day jumps trigger the story's staging and roster cuts. Sample the pair independently,
+ * giving both the figure and blanket renderers the same routine while the run stays on day one. */
+export function showCotRound(game: Game): () => void {
+  const sim = new PeopleSim(game.seed);
+  sim.step(STATION_TIMES.checkCot, 0, game.player);
+  const pair = sim.poses.filter(p => p.id === 'mara' || p.id === 'rook');
+  const house = WALKIN_HOUSES.findIndex(h => h.id === 'healer');
+  if (pair.length !== 2 || !pair.every(p => roomAt(p.x, p.z) === house && p.gait === 'still'
+    && (p.id === 'rook' ? p.activity === 'hurt' : p.task === 'tend'))) throw new Error('no bedside round at this seed');
+  const others = (p: { id: NpcId }) => p.id !== 'rook' && p.id !== 'mara';
+  const view = game.peopleSystem.view, houses = game.houses;
+  const figures = view.update, rooms = houses.update;
+  view.update = (poses, ...args) => figures.call(view, [...poses.filter(others), ...pair], ...args);
+  houses.update = frame => rooms.call(houses, { ...frame, people: [...frame.people.filter(others), ...pair] });
+  return () => { view.update = figures; houses.update = rooms; };
+}
+const patientView: View = heldAt(atWork(STATION_TIMES.checkCot.t), tp => async game => {
+  await roomView('healer', [.97, -1.9], [3.41, -1.53], -.32, tp)(game);
+  const restore = showCotRound(game);
+  try {
+    await frames(PROGRAM_FRAMES);
+    return async () => restore();
+  } catch (error) {
+    restore();
+    throw error;
+  }
+});
+const jobPortrait = (id: NpcId, tp: TimePoint, dx: number, dz: number, crouch = false): View => heldAt(tp, () => async game => {
+  await jump(game, tp);
+  await frames(PROGRAM_FRAMES);
+  const p = onStage(game, id), x = p.x + dx, z = p.z + dz;
+  const was = game.player.crouched;
+  stand(game, x, z, yawToward(x, z, p.x, p.z), crouch ? .33 : -.19);
+  if (crouch) game.player.crouched = true;
+  return async () => { game.player.crouched = was; };
+});
+
+/** Only replace the two fields read by the prop builder. Never run a story interaction for a photo. */
+const yardDisplay = (which: 'case' | 'block', empty: boolean, broken = false): View => heldAt(AFTERNOON_POINT, tp => async game => {
+  await jump(game, tp);
+  const lift = game.story.lift, { axes, glassBroken } = lift;
+  const { x, z } = which === 'case' ? CASE_SPOT : AXE_SPOT;
+  const cx = x + .58, cz = z + (which === 'case' ? -1.8 : 1.85);
+  stand(game, cx, cz, yawToward(cx, cz, x, z), which === 'case' ? -.21 : -.57);
+  lift.axes = empty ? [which === 'case' ? 'cass' : 'bram'] : [];
+  lift.glassBroken = broken;
+  return async () => { lift.axes = axes; lift.glassBroken = glassBroken; };
+});
 
 /** The cook chopping at her board, mid-morning (people/work kitchen): her first knife stroke landing on a held clock. */
 const lifeCook = (seed: number): TimePoint => {
@@ -4677,8 +4796,8 @@ const heldView = (name: WorkView): View => async (game) => {
  * A view in the afternoon standing `back` m out from the front face of the prop `id`, at `along` m along it, looking
  * square at that point of the face with `pitch` (BOARD_VIEWS).
  */
-const facing = (id: string, along: number, back: number, pitch: number): View => async (game) => {
-  await jump(game, AFTERNOON_POINT);
+const facing = (id: string, along: number, back: number, pitch: number, tp = AFTERNOON_POINT): View => async (game) => {
+  await jump(game, tp);
   const p = BASE_PROPS.find((q) => q.id === id)!;
   const at = toWorld(p, along, p.d / 2 + back), face = toWorld(p, along, p.d / 2);
   stand(game, at.x, at.z, yawToward(at.x, at.z, face.x, face.z), pitch);

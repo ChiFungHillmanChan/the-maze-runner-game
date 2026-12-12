@@ -82,6 +82,25 @@ describe('what it draws at each level', () => {
 });
 
 describe('the slots as the eye moves', () => {
+  test('a return step restores the same grit, chips and tints, uploading only one column in place', () => {
+    const n = near(); n.eye(0, -8); upload(n);
+    const rocks = mesh(n, 'nearRocks'), stones = mesh(n, 'nearStones');
+    const attrs = [rocks.instanceMatrix, rocks.instanceColor!, stones.instanceMatrix, stones.instanceColor!];
+    const before = attrs.map(a => a.array.slice());
+    for (const x of [CONFIG.CELL, 0]) {
+      n.eye(x, -8);
+      for (const a of attrs) expect(ranged(a)).toBe(a.array.length / 7);
+      upload(n);
+    }
+    attrs.forEach((a, i) => expect(a.array).toEqual(before[i]));
+    const m = rocks.instanceMatrix.array;
+    let chips = 0;
+    for (let k = 0; k < m.length; k += 16) {
+      const width = Math.hypot(m[k], m[k + 2]), height = m[k + 5];
+      if (height > 0 && height < 0.03 && width > height * 1.8) chips++;
+    }
+    expect(chips).toBeGreaterThan(20);
+  });
   test('a step into the next cell rewrites seven cells; standing still writes nothing', () => {
     const n = near(); n.eye(0, 0); const full = n.written; n.eye(0.5, 0.5); expect(n.written).toBe(0);
     n.eye(0, -4); expect(n.written).toBe(Math.round(full / 7));

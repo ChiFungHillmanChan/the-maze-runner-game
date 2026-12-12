@@ -244,7 +244,9 @@ const BUILD: Readonly<Record<FurnitureKind, Build>> = {
   ladder: (s, i) => {
     const [w, d, h] = i.size;
     for (const sx of [-1, 1]) s.box('wood', sx * (w / 2 - 0.03), 0, 0, 0.05, h, d * 0.6, { color: OAK });
-    for (let y = 0.28; y < h - 0.1; y += 0.3) s.cyl('wood', -w / 2 + 0.03, y, 0, 0.018, w - 0.06, 5, { color: DARK, rot: [0, 0, -Math.PI / 2] });
+    // Solid rotates about the cylinder's midpoint. Both ends should touch the rails.
+    const length = w - 0.06;
+    for (let y = 0.28; y < h - 0.1; y += 0.3) s.cyl('wood', 0, y - length / 2, 0, 0.018, length, 7, { color: DARK, rot: [0, 0, -Math.PI / 2] });
   },
   bellRope: (s, i) => {
     s.cyl('plaster', 0, 0, 0, 0.018, i.size[2], 5, { color: 0x9a7a50 });

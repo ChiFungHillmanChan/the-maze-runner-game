@@ -22,6 +22,7 @@ import type { EndingsBook } from '../story/book';
 import type { NameSource } from '../story/huskNames';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
+import type { LiftEvent } from '../story/lift';
 import { finalText } from '../story/typer';
 import type { CutscenePlayer } from './cutscene';
 import type { DevVoice } from './devVoice';
@@ -63,6 +64,7 @@ export interface StoryParts {
   kit: SceneKit;
   /** The story's props in the world (render/storyProps), made once a run with its trap light; the story system frees it. */
   props: Pick<StoryPropsView, 'apply' | 'dispose'>;
+  liftAction?(event: LiftEvent): void;
   touch(): boolean;
   /**
    * The New Game's start save again, with the story as it is now (P4-PF12), while it is still the run's latest save:
@@ -169,6 +171,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       return;
     case 'sound':
       p.audio.story(cue.id, cue.at);
+      return;
+    case 'liftAction':
+      p.liftAction?.(cue.event);
       return;
     case 'place':
       Object.assign(p.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw });

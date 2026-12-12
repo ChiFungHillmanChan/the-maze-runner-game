@@ -9,8 +9,7 @@ import type { Quad, Vec3 } from './vec3';
 // The yard's things in look C (the mockup's `props` and `campfire`), built with the solid kit: the pen, the campfire's ring and
 // logs, the duty board, the woodpile, the herb bed, the fields' edging, the stores' landing, the fire's seats and
 // the bedroll. Wood, stone and plaster only (cloth, paper, straw and soil take the plaster slot with a colour; iron and water
-// the stone's). Everything is drawn where today's base draws it, on the same footprints (the grass leaves them 0.25 m clear,
-// 0.3 m round the pen: baseMask). Nothing here is added to the game yet; Task 13 swaps it in.
+// the stone's). Everything is drawn on its existing footprint (the grass leaves them 0.25 m clear, 0.3 m round the pen).
 
 /** The props this file draws. `cage` is the stores' landing (its dressed curb and its deck of planks): CageView holds the crates a wreck's stores come in (P2). */
 export const YARD_KINDS = ['pen', 'campfire', 'board', 'woodpile', 'herbBed', 'field', 'cage'] as const;
@@ -165,6 +164,13 @@ function campfire(s: Solid): void {
     });
   }
   s.cyl('stone', 0, 0, 0, 0.7, 0.04, 14, { top: 0.62, color: ASH });
+  // Pale flakes on the cooler outer bed and darker coals under the crossed logs.
+  const coal = [0x76635a, 0xa79b89, 0x49302a, 0xb75429];
+  for (let i = 0; i < 23; i++) {
+    const theta = i * 2.4, hot = i % 2, d = 0.42 + 0.055 * jitter(i, 38) - 0.19 * hot;
+    s.cyl('stone', Math.cos(theta) * d, 0.039, Math.sin(theta) * d, 0.035 + jitter(i, 11) * 0.046,
+      0.013 + 0.007 * jitter(i, 25), 5, { top: 0.018, color: coal[hot * 2 + (i % 4 < 2 ? 0 : 1)], turnY: theta });
+  }
   // Two crossed pairs: each log rises toward one end, so the pair makes an X seen from the side.
   for (let k = 0; k < 4; k++) lying(s, 0, 0.23 + 0.07 * (k % 2), 0, 0.08, 1.1, 7, { tilt: 0.25, turnY: 0.3 + (k * Math.PI) / 2, color: CHAR });
 }
@@ -217,12 +223,22 @@ function board(s: Solid): void {
   // The backing: five planks stacked from 0.95 to 2.0, each its own tint and its own strip of the timber set, so the seams read.
   const bands: readonly (readonly [number, number])[] = [[0.03, 0.17], [0.23, 0.37], [0.43, 0.57], [0.63, 0.77], [0.83, 0.97]];
   for (let i = 0; i < 5; i++) {
-    s.box('wood', 0, 0.95 + (i * 1.05) / 5, 0, 2.04, 1.05 / 5, plank, { color: shade(BOARD, 0.94 + 0.06 * jitter(i, 41)), band: bands[i] });
+    const gap = i === 4 ? 0 : 0.003 + 0.004 * jitter(i, 33);
+    s.box('wood', 0, 0.95 + (i * 1.05) / 5, i % 2 ? -0.004 : 0, 2.04, 1.05 / 5 - gap, plank,
+      { color: shade(BOARD, 0.76 + 0.24 * jitter(i, 41)), band: bands[i] });
   }
   // The header board above them, oak, its face painted over with the letters; a cap moulding on it (its front 5 mm proud of the posts' faces, so the two never z-fight), and a ledge rail at the foot.
   s.box('wood', 0, 2.0, 0, 2.04, 0.3, plank, { color: OAK, band: PLANK_BAND });
   s.box('wood', 0, 2.3, 0.01, 2.16, 0.06, 0.15, { color: OAK, band: PLANK_BAND });
-  s.box('wood', 0, 0.92, 0.025, 2.12, 0.06, 0.17, { color: OAK, band: PLANK_BAND });
+  s.box('wood', 0, 0.92, 0.068, 2.12, 0.06, 0.23, { color: OAK, band: PLANK_BAND });
+  // The ledge is polished where readers rest their hand below the day's paper.
+  s.quad('wood', [
+    { x: -0.98, y: 0.982, z: 0.17 }, { x: -0.24, y: 0.982, z: 0.177 },
+    { x: -0.35, y: 0.982, z: 0.114 }, { x: -0.86, y: 0.982, z: 0.079 },
+  ], { color: 0xffdda0, band: PLANK_BAND });
+  for (const side of [-1, 1]) for (const y of [1.06, 2.22]) {
+    s.cyl('stone', px * side, y - 0.012, 0.087, 0.025, 0.024, 6, { top: 0.019, rot: [Math.PI / 2, 0, 0], color: 0xbd9465 });
+  }
 
   // The roof, in its own frame: `u` m down the slope from the back edge, `h` m along its normal from the roof board's top.
   // A box turned about x by the tilt lies along the slope with its top facing out and up.
@@ -264,6 +280,13 @@ function board(s: Solid): void {
 /** The woodpile: logs lying along its front in rows of 5, 4, 3 and 2, held at each end by two stakes, their sawn ends lighter. */
 function woodpile(s: Solid, p: BaseProp): void {
   const { w, d } = p, r = 0.15, len = w - 0.3;
+  // Flattened straw bridges the gap below the octagonal logs. Keep the chips inside the stakes.
+  s.box('wood', 0, 0, 0, w - 0.12, 0.013, d - 0.03, { color: 0x8a8851 });
+  for (let i = 0; i < 12; i++) {
+    const z = (i / 11 - 0.5) * (d - 0.44);
+    s.box('wood', w / 2 - 0.064 - jitter(i, 28) * 0.12, 0.012, z, 0.061 + 0.04 * jitter(i, 23),
+      0.012, 0.025, { color: 0xf5ce90, turnY: jitter(i, 19) * Math.PI });
+  }
   for (let row = 0, y = r; row < 4; row++, y += r * 1.75) {
     const n = 5 - row;
     for (let i = 0; i < n; i++) {
@@ -273,6 +296,19 @@ function woodpile(s: Solid, p: BaseProp): void {
     }
   }
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) s.box('wood', sx * (w / 2 - 0.08), 0, sz * (d / 2 - 0.08), 0.1, 1.15, 0.1, { color: OAK, band: PLANK_BAND });
+  // Tied kindling in the valley between the last two logs, cut to uneven lengths.
+  const bx = -w / 6, by = r * (1 + 3 * 1.75) + 0.192;
+  for (let i = 0; i < 7; i++) {
+    const a = i * Math.PI / 3, y = i ? Math.cos(a) * 0.071 : 0, z = i ? Math.sin(a) * 0.071 : 0;
+    lying(s, bx + (jitter(i, 3) - 0.5) * 0.11, by + y, z, 0.036, 1.03 + jitter(i, 50) * 0.36, 6,
+      { color: LOG_TINTS[i % 3], spin: a });
+  }
+  for (const x of [bx - 0.34, bx + 0.34]) {
+    for (let i = 0; i < 12; i++) {
+      const onBand = (j: number, u: number) => ({ x: x + u, y: by + 0.108 * Math.cos(j * Math.PI / 6), z: 0.108 * Math.sin(j * Math.PI / 6) });
+      s.quad('wood', [onBand(i, -0.02), onBand(i + 1, -0.02), onBand(i + 1, 0.02), onBand(i, 0.02)], { color: 0xe8c081 });
+    }
+  }
 }
 
 /** The herb bed: soil edged in a wood frame 0.25 m high, four rows of low herbs, a few in flower. Walkable, like a field. */
@@ -371,10 +407,27 @@ export function addSeats(s: Solid): void {
   for (let i = 0; i < PLACE_SLOTS.campfire; i++) {
     const sp = placeSpot('campfire', i);
     // Their facing is (sin yaw, -cos yaw); the log lies across it, turned a little either way so the ring looks laid by hand.
-    lying(s, sp.x - Math.sin(sp.yaw) * SEAT.behind, cy, sp.z + Math.cos(sp.yaw) * SEAT.behind, r, LOG_LENGTH, 8, {
-      turnY: -sp.yaw + (jitter(i, 17) - 0.5) * 0.12, color: LOG_TINTS[i % LOG_TINTS.length], spin: HALF_SIDE,
-    });
+    const frame = new THREE.Matrix4().makeRotationY(-sp.yaw + (jitter(i, 17) - 0.5) * 0.12);
+    frame.setPosition(sp.x - Math.sin(sp.yaw) * SEAT.behind, cy, sp.z + Math.cos(sp.yaw) * SEAT.behind);
+    s.at(frame, true);
+    lying(s, 0, 0, 0, r, LOG_LENGTH - 0.01, 8, { color: LOG_TINTS[i % LOG_TINTS.length], spin: HALF_SIDE });
+    for (const e of [-1, 1]) {
+      lying(s, e * (LOG_LENGTH / 2 - 0.005), 0, 0, r * 0.92, 0.006, 8, { color: LOG_END, spin: HALF_SIDE });
+      // A pair of uneven annual rings on the sawn face. Neither rim reaches the flat sitting surface.
+      const grain = (j: number, k: number) => {
+        const a = j * Math.PI / 4, radius = r * k * (0.9 + jitter(i, (j % 8) + 4) * 0.16);
+        return { x: e * LOG_LENGTH / 2, y: radius * Math.cos(a), z: e * radius * Math.sin(a) };
+      };
+      for (const k of [0.34, 0.68]) for (let j = 0; j < 8; j++) {
+        s.quad('wood', [grain(j, k), grain(j + 1, k), grain(j + 1, k - 0.08), grain(j, k - 0.08)], { color: 0xac7046 });
+      }
+      // Scales on the two vertical facets. Mirror pairs about the log's centre to keep the sitter centred.
+      const x = e * (jitter(i, 21) - 0.5) * 0.42, z = e * (r * Math.cos(HALF_SIDE) + 0.002);
+      const flake = (u: number, v: number) => ({ x: x + e * u, y: v * r, z });
+      s.quad('wood', [flake(-0.16, -0.15), flake(0.11, -0.26), flake(0.18, 0.08), flake(-0.06, 0.22)], { color: 0xad8766 });
+    }
   }
+  s.at(new THREE.Matrix4(), true);
 }
 
 /** The bedroll, laid across the shelter by its back wall, BED_OFFSET behind where it is used (BEDROLL_ANCHOR): a mat, a blanket, a pillow and a roll, in the plaster slot. */

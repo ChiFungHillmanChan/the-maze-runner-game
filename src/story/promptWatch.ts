@@ -12,13 +12,13 @@ import type { HumanityStage } from './humanity';
 import { todoKey, type Rung } from './liveIds';
 import { saidOnDay, type Want } from './liveLines';
 import { PROMPTS } from './script/s19live';
-import { doneOn, type TodoId } from './todos';
+import { CENTRE_HOLD_SECONDS, doneOn, type TodoId } from './todos';
 
 /** When each TODO can be done (its prompt) and when the dev gives up on it, as clock times on its day. */
 export const TODO_WINDOW: Readonly<Record<string, { from: string; until: string }>> = {
   'todo.1.b': { from: '17:00', until: '18:00' },
   'todo.2.b': { from: '20:30', until: '21:00' },
-  'todo.3.a': { from: '21:00', until: '04:30' },
+  'todo.3.a': { from: '21:00', until: '05:00' },
   'todo.7.a': { from: '21:00', until: '04:30' },
   'todo.getup': { from: '06:30', until: '12:00' },
 };
@@ -39,6 +39,7 @@ export function windowOf(id: TodoId, day: number): { from: number; until: number
   const w = TODO_WINDOW[id] ?? ANY_TIME;
   const from = absOf(day, ctOf(tpAt(day, w.from)));
   let until = absOf(day, ctOf(tpAt(day, w.until)));
+  if (id === 'todo.2.b') until += CENTRE_HOLD_SECONDS;
   if (until <= from) until = from + 1;
   return { from, until };
 }

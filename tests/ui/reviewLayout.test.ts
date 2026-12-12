@@ -9,6 +9,13 @@ const css = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
 const { depth } = cssDepth(css);
 const COMPACT = '@media (max-height: 500px)';
 
+test('a remembered name cannot cover the journal’s timed mission or contact count', () => {
+  const selector = '.game-ui:has(> .journal:not([hidden]) .journal-missions:not([hidden])) > .toast';
+  expect(rule(selector, '@media (min-height: 501px) and (max-height: 849px)').visibility).toBe('hidden');
+  const at = rule(selector, '@media (min-height: 850px)');
+  expect([at.top, at.bottom, at.transform]).toEqual(['auto', 'calc(8px + var(--safe-bottom))', 'translateX(-50%)']);
+});
+
 /** The declarations of every rule with exactly `selector` in the block `media` (null: the top level), merged in order. */
 function rule(selector: string, media: string | null = null): Record<string, string> {
   const out: Record<string, string> = {};
@@ -26,10 +33,17 @@ function rule(selector: string, media: string | null = null): Record<string, str
 /** The room between Journal and Pause's column on the right and the same on the left, as the compact touch rules write it. */
 const BESIDE_BUTTONS = 'calc(100% - 2 * (var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--gap) + var(--safe-right)))';
 
+test('bed names clear the dev caption and leave the screen during a rollback', () => {
+  expect(rule('.game-ui:has(> .dev-caption:not([hidden])) > .cut-plate').top).toContain('2.9 * var(--dev-caption-size)');
+  expect(rule('.game-ui:has(> .fade:not([hidden])) > .cut-plate').visibility).toBe('hidden');
+});
+
 test("the phone's top band: the caption, the bed's plate and the call ring each have the middle, and the card and map step aside", () => {
   // Touch: the mini map stands left of Journal and Pause, so the middle is bounded by the buttons, and the map steps aside.
   expect(rule('.game-ui.touch-mode > .dev-caption', COMPACT)['max-width']).toBe(BESIDE_BUTTONS);
   expect(rule('.game-ui.touch-mode > .cut-plate', COMPACT)['max-width']).toBe(BESIDE_BUTTONS);
+  const reading = rule('.game-ui.touch-mode:has(> .journal:not([hidden])) > .dev-caption', COMPACT);
+  expect(reading).toMatchObject({ left: 'auto', transform: 'none', 'max-width': '176px' });
   // No touch: the plate keeps between the mini maps, as the caption does.
   expect(rule('.cut-plate', COMPACT)['max-width']).toBe('calc(100% - 2 * (var(--mini-size) + var(--hud-edge) + var(--gap)))');
   const aside = rule('.game-ui:has(> :is(.dev-caption, .cut-plate):not([hidden]), .call-ring-names:not([hidden])) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud)', COMPACT);
