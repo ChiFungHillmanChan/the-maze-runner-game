@@ -140,11 +140,11 @@ test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons ins
   ]);
   const thumbs = TOUCH_CONTROLS;
   expect(thumbs.map((c) => c.keys)).toEqual(
-    ['Left thumb', 'Right thumb', 'Crouch', 'Use', 'Use (hold)', 'Use (cookhouse)', 'Use (to the beat)', 'Tap a reply', '× (Leave)', 'Use (hidden)',
+    ['Left thumb', 'Right thumb', 'Jump', 'Crouch', 'Use', 'Use (hold)', 'Use (cookhouse)', 'Use (to the beat)', 'Tap a reply', '× (Leave)', 'Use (hidden)',
       'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)', 'Raise / Lower', 'Delete']);
   const left = thumbs[0].action;
   expect(left).toMatch(/^Move/);
-  expect(left).toMatch(/push out past the ring and hold your thumb there a moment/);
+  expect(left).toMatch(/hold.*forward past the ring.*1\.5 s to sprint/i);
   expect(thumbs[1].action).toMatch(/^Look around/);
   const pen = TOUCH_PEN_CONTROLS, panel = TOUCH_PANEL_CONTROLS;
   expect(pen.map((c) => c.keys)).toEqual(['Draw', 'Pen', 'Eraser', 'Undo', 'Clear (tap twice)', 'Done']);

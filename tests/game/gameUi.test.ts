@@ -12,6 +12,7 @@ import { EMPTY_BOARD, GameUi, useText, walkedOffDutyBoard, type MapKnowledge, ty
 import { EMPTY_DUTY_BOARD } from '../../src/story/dutyBoard';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
+import { newPlayer } from '../../src/game/player';
 import type { StoryHud } from '../../src/story/beat';
 import { BURROW_ORIGIN } from '../../src/story/burrow';
 import { EMPTY_TAB, missionBoard, pinLine, pinnedCard, pinTarget } from '../../src/story/missionBoard';
@@ -174,7 +175,7 @@ const TP: TimePoint = { day: 1, phase: 'day', t: 10 };
 
 /** A GameUi on a run that is only what its HUD update reads, with `extra` (the duties, the trail) over it. */
 function gameUi(extra: Partial<UiRun> = {}): GameUi {
-  const el = { append() {} };
+  const el = { append() {}, classList: { toggle() {} } };
   const uiRoot = { ownerDocument: { createElement: () => ({ ...el }) }, appendChild: <T>(c: T) => c };
   const run = {
     world: { code: [] }, memory: new MapMemory(), run: newRun(), people: livePeople(newPeople()),
@@ -182,6 +183,34 @@ function gameUi(extra: Partial<UiRun> = {}): GameUi {
   } as unknown as UiRun;
   return new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
 }
+
+test('the HUD sees the sprint latch, current input mode and available wall-top range', () => {
+  const player = newPlayer(0);
+  const ui = gameUi({ player }), hud = fakes.Hud.last;
+  ui.updateHud(TP);
+  expect(hud.state).toMatchObject({ winded: false, touch: false, jumpCells: 0 });
+  ui.setTouch(true);
+  player.winded = true;
+  ui.jumpCells = 2;
+  ui.updateHud(TP);
+  expect(hud.state).toMatchObject({ winded: true, touch: true, jumpCells: 2 });
+});
+
+test('a sprint folds the guide at once and waits 600 ms after the last burst to restore it', () => {
+  const player = newPlayer(0);
+  const ui = gameUi({ player }), hud = fakes.Hud.last;
+  const compact = (sprinting: boolean, dt: number): unknown => {
+    player.noisy = sprinting;
+    ui.updateHud(TP, dt);
+    return hud.state.compactGuide;
+  };
+  expect(compact(false, 0)).toBe(false);
+  expect(compact(true, 0.016)).toBe(true);
+  expect(compact(false, 0.5)).toBe(true);
+  expect(compact(true, 0.016)).toBe(true);
+  expect(compact(false, 0.59)).toBe(true);
+  expect(compact(false, 0.011)).toBe(false);
+});
 
 test('toasts raised in one frame all show, joined in the order raised; the next update has none', () => {
   const ui = gameUi(), hud = fakes.Hud.last;
@@ -490,6 +519,14 @@ test('the gates held mid-run reach the Husks on the very next map step, not the 
   ui.stepMap(0.01, tp);
   expect(given).toHaveLength(3);
   expect(gateWalls()).toEqual(gates.map(() => 1));
+  state.edits = { open: [gates[0]], closed: [], sides: [] };
+  ui.stepMap(0.01, tp);
+  expect(given).toHaveLength(4);
+  expect(gateWalls()[0]).toBe(0);
+  state.coreDoorOpen = true;
+  ui.stepMap(0.01, tp);
+  expect(given).toHaveLength(5);
+  expect(given.at(-1)![WORLD.base.sealed.door]).toBe(0);
 });
 
 const DUSK: TimePoint = { day: 8, phase: 'dusk', t: 5 };

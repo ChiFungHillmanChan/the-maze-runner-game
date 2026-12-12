@@ -48,7 +48,7 @@ export class GuideCard {
   private nowRow = -1;
   private readonly shown = {
     hidden: true, label: '', title: '', how: null as string | null, where: null as string | null, foot: false,
-    bar: false, fill: '', beat: '', flash: '',
+    bar: false, fill: '', beat: '', flash: '', minimized: false,
   };
 
   constructor(doc: Document) {
@@ -86,8 +86,11 @@ export class GuideCard {
    * The card for `guide` (null hides it), its where line (`↙ woodpile · 50 m`, or null), and while it shows a task the
    * task panel's state (its bar, beat and flash, live every frame). Cheap every frame.
    */
-  update(guide: Guide | null, where: string | null, task: TaskPanelState | null): void {
+  update(guide: Guide | null, where: string | null, task: TaskPanelState | null, compact = false): void {
     const shown = this.shown;
+    // An urgent "Now" and a task with its live progress never fold, even mid-sprint.
+    const minimized = compact && guide?.label === 'Today' && guide.source !== 'task';
+    if (minimized !== shown.minimized) this.root.classList.toggle('minimized', (shown.minimized = minimized));
     if (guide !== this.guide) {
       this.guide = guide;
       this.draw(guide);

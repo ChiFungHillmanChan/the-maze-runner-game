@@ -3,6 +3,7 @@ import type { TimePoint } from '../core/clock';
 import type { Husk, HuskMode } from '../core/husk';
 import { vaultWarningAt } from '../core/timeline';
 import type { Vault } from '../core/vaults';
+import { pieceDistanceSq } from '../render/maze/pure/contacts';
 import { surfaceAt } from '../render/base/pure/surface';
 import type { FootRing } from '../render/footfall';
 import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
@@ -49,6 +50,10 @@ export interface SoundFrame {
   husks: readonly Husk[];
   /** The pieces that moved on this frame's pose. */
   movers: readonly Mover[];
+  preShift?: readonly (Mover & { alongX: boolean; halfLen: number; halfT: number })[];
+  /** Self-propelled ground metres on this frame. No free steps from moving walls or teleports. */
+  stride?: number;
+  land?: 'ground' | 'stone';
   /**
    * How your steps are heard: 'third' while your body is shown (third person, the camera out of your head), on its feet
    * as they touch down (`feet`); 'first' otherwise, on the timer.
@@ -93,6 +98,9 @@ export function cookhouseLevel(dist: number, eaters: number): number {
 export class Soundscape {
   /** Seconds until the next footstep may fall. */
   private stepWait = 0;
+  private stepPhase = 0;
+  private landingWait = 0;
+  private impending = -1;
   private lastX = NaN;
   private lastZ = NaN;
   /** Per Husk id: seconds to its next click, and its mode on the last frame. */
@@ -148,7 +156,25 @@ export class Soundscape {
     this.lastX = p.x;
     this.lastZ = p.z;
     const heard = !f.hidden && !f.silentSteps;
+    this.landingWait = Math.max(0, this.landingWait - f.dt);
+    if (heard && f.land) {
+      this.out.step(f.land === 'stone' ? 'stone' : surfaceAt(p.x, p.z), null, true, 1, 0.84);
+      this.landingWait = 0.13;
+      this.stepPhase = 0;
+    }
+    if (this.landingWait > 0) return;
     if (f.view === 'third' && heard) this.yourFeet(f.feet, p.crouched);
+    if (f.stride !== undefined) {
+      if (!heard || f.view === 'third') { this.stepPhase = 0; return; }
+      const length = p.crouched ? CONFIG.CROUCH.walk * A.stepWalk * CONFIG.CROUCH.stepInterval
+        : p.noisy ? CONFIG.PLAYER.sprint * A.stepSprint : CONFIG.PLAYER.walk * A.stepWalk;
+      this.stepPhase += f.stride / length;
+      if (this.stepPhase >= 1 - 1e-8) {
+        this.stepPhase = Math.max(0, this.stepPhase - 1);
+        this.out.step(surfaceAt(p.x, p.z), null, p.noisy, p.crouched ? CONFIG.CROUCH.stepVolume : 1);
+      }
+      return;
+    }
     const walking = f.view !== 'third' && heard && speed >= STEP_MIN && speed <= STEP_MAX;
     if (!walking) {
       this.stepWait = Math.max(0, this.stepWait - f.dt);
@@ -244,6 +270,18 @@ export class Soundscape {
     const warning = this.warning;
     warning.length = 0;
     for (const d of this.doors) if (vaultWarningAt(d.vault, f.tp)) warning.push(d.door);
+    // One nearby tension sound leaves room for the doors and sliding pieces in the fixed voice pool.
+    let closest: Mover | undefined, radiusSq = 12 * 12;
+    if (f.preShift) for (const p of f.preShift) {
+      const d = pieceDistanceSq(p, f.player.x, f.player.z);
+      if (d < radiusSq) { closest = p; radiusSq = d; }
+    }
+    if (closest) warning.push(closest);
+    const impending = closest?.id ?? -1;
+    if (this.impending !== impending) {
+      this.impending = impending;
+      this.repick = 0;
+    }
     const has = (list: readonly Mover[], id: number): boolean => list.some((m) => m.id === id);
     for (const id of this.grinding) {
       if (has(warning, id) || has(f.movers, id)) continue;

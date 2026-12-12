@@ -169,6 +169,7 @@ Export save, in the pause menu, downloads the run as a file, and Import, under L
 | Right mouse (hold) | none | In third person, stop and look round at yourself. Let go and the camera comes back behind you |
 | W A S D | Thumb on the left half | Move |
 | Shift (hold) | Push the stick out past its ring and hold it there 1.5 s | Sprint while the stamina bar lasts. A push to the ring itself only walks. Shift also stands you up from a crouch. On touch a crouched player stays crouched however far the stick goes, and only Stand stands you up |
+| Space (tap) | Jump | Hop with your current momentum. On wall tops, move to jump two cells or sprint to jump three if you have a second of sprint left |
 | C | Crouch (then Stand) | Crouch or stand up |
 | E | Use | Use what you face: talk, read a board, work at your duty, eat or take a bowl, start the wayfinder trial, take a page, hide or step out, sleep, open a door or the exit panel. Also carry and set things down, swing what you hold, break a gate, a fence or a door, and get into or out of the truck |
 | Space or Esc (hold) | Hold the Skip button | Skip a short movie. Hold for half a second, so a stray press does not skip it |
@@ -192,6 +193,10 @@ Export save, in the pause menu, downloads the run as a file, and Import, under L
 | Type the letters, then Enter | Tap the letters, then Key it | Key five letters into the box's keypad. Backspace takes one back, and Esc (or Step away) leaves it |
 | W and S, A and D (in the truck) | Thumb on the left half | Drive the truck, once Lio has taught you: forward and brake or reverse, and steer left and right. E (Use) gets you out |
 | W or S, with the mouse (as Lio drives) | Both thumbs | Tell Lio to go, or to back up: hold W or S, or push the left thumb forward or pull it back. He steers the way you look, so turn your view to turn the truck |
+
+Release Shift or ease the stick back inside its ring after running out of stamina. The mark at 15% shows when you can start a fresh sprint. A sprint jump keeps using stamina in the air. A three-cell jump pays its full cost at take-off. On a sliding wall, look for the amber chevrons. They point towards the closing passage 1.2 seconds before the stone moves.
+
+**Reduce camera motion** in Settings keeps the field of view steady and turns off camera shake and the landing dip. The first time you play, it follows your device preference.
 
 Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun. It also has the view (Third person, on by default; off is first person), look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. The first time it starts, the game tests your computer and picks one for you. The gun, Kit's climb and the truck's seat are always seen through your eyes or from behind the truck, whichever view you picked.
 
@@ -238,6 +243,7 @@ The game's earlier addresses are gone: their Workers were deleted on 2026-12-04,
 
 Add these to the address:
 
+- On a local dev server, add `?instantRun` for immediate ground speed, `?highHop` for the previous one-second ground arc or `?plainWalls` to compare the stone effects. These switches leave save slots alone. Run `npm test -- tests/dev/motionReplay.test.ts` to compare 30, 60, 120 and 144 Hz. In the dev console, `console.table((await import('/src/dev/motionReplay.ts')).motionReplay(60, 'corner'))` prints the motion trace. Other drills are `hops`, `blocked` and `slide`.
 - `?debug=1` turns on the debug overlay and its keys: Alt+1, Alt+2 and Alt+3 set time to ×1, ×10 or ×60 (the plain digits pick replies), N jumps to the next wall wave, Alt+D to the next dawn, B jumps to the time the wayfinders next come back (the music speeds up), P grants every page, O opens the sealed door, Alt+R shows the pages, the exit and the vaults on the overlay, Alt+M reveals the journal map, G is god mode, Alt+P keeps everyone in the base all day, H brings a Husk out of the nearest burrow, K plays a Husk scream, and Alt+V mutes the sound. For the wayfinders: Alt+T passes the wayfinder trial today (the map now, a wayfinder from tomorrow), Alt+Y gives the full forecast, and Alt+L takes one wayfinder out for good (Ivo; off the rota from tomorrow). For the story: Alt+C plays the next scene and Alt+X marks the next open mission done, which steps the story along. Settings lists them too.
 - `?touch=1` uses the touch controls on a desktop.
 

@@ -705,6 +705,12 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   runScreen('hud-day', 'day', 'day', 'both', (l, s) => {
     drawRun(l, s, { use: { kind: 'talk', npc: 'bram' }, hud: { duty: DAY_DUTY, story: dayStory, fed: true, toast: TOASTS_JOINED } });
   }),
+  runScreen('hud-sprint', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { hud: { compactGuide: true, jumpCells: CONFIG.JUMP.sprintCells } });
+  }),
+  runScreen('hud-winded', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { use: { kind: 'page', page: 2 }, hud: { stamina: 0.09, winded: true, touch: l.touch } });
+  }),
   runScreen('hud-dusk-task', 'dusk', 'day', 'both', (l, s) => {
     // Review Focus 1: a task running, the longest objective and the duty line, all in the top-left stack.
     l.taskHud.show(taskAt('farm.plant', 12));

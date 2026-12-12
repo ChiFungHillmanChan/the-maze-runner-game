@@ -246,6 +246,27 @@ test('Settings lists the Chart House board, the mini map and Esc closing the boa
   expect(row(GAME_CONTROLS, 'Esc')).toMatch(/Also closes the exit panel and the Chart House board/);
 });
 
+test('the Moving table explains the sprint restart mark and the release gesture for this input', () => {
+  for (const [touch, key, release] of [[false, 'Shift', /release Shift/i], [true, 'Left thumb', /inside the ring/i]] as const) {
+    const row = keyGroups(false, touch).find((g) => g.title === 'Moving')!.rows.find((r) => r.caps.includes(key));
+    expect(row?.detail).toMatch(/15% mark/);
+    expect(row?.detail).toMatch(release);
+  }
+});
+
+test('a jump is a tap in Moving, separate from holding to skip a movie', () => {
+  for (const [touch, key, controls] of [[false, 'Space', GAME_CONTROLS], [true, 'Jump', TOUCH_CONTROLS]] as const) {
+    const groups = keyGroups(false, touch);
+    const jump = groups.find((g) => g.title === 'Moving')!.rows.find((r) => r.caps.includes(key));
+    expect(jump).toMatchObject({ caps: [key], title: 'Jump', how: 'tap' });
+    expect(jump!.detail).toMatch(/wall top.*2 cells.*walk.*3.*sprint.*stamina/);
+    expect(controls.find((c) => c.keys === key)?.action).toContain(jump!.detail);
+    expect(groups.find((g) => g.title === 'Game')!.rows).toContainEqual(expect.objectContaining({
+      caps: touch ? ['Skip'] : ['Space', 'Esc'], how: 'hold', title: 'Skip a short movie',
+    }));
+  }
+});
+
 test('every Skip control is listed in both tables', () => {
   const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
   expect(row(GAME_CONTROLS, 'Space or Esc (hold)')).toEqual({ keys: 'Space or Esc (hold)', action: 'Skip a short movie' });

@@ -8,20 +8,20 @@ import { CELL_COUNT, DIRS, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, e
 import type { Layout } from '../core/layout';
 import { rngFor } from '../core/rng';
 import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
-import { gatePoseOf, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
+import { activeShift, gatePoseOf, locksAt, shiftingIds, shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
 import { sideKey } from '../core/wallEdits';
 import type { World } from '../core/world';
-import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
+import { boundaryBox, edgeBox, gateLeafCenter, type WallBox } from '../core/wallBoxes';
 import { yardGround } from './base/ground';
 import { chunkOfCell, chunkedInstances, type Chunked } from './chunks';
-import { makeAware } from './gfx/aware';
-import { sessionSurfaces } from './gfx/surfaces';
+import { hash2 } from './gfx/paint/noise';
 import { LockSlabs, SLAB_LEN, SLAB_T, lockGeometry } from './locks';
 import { mazeLook, type MazeLook } from './maze/compose';
 import { IVY_W, placeCurtain } from './maze/farIvy';
 import type { NearDetail } from './maze/nearDetail';
 import { FACE_SALT, bareOn, faceDraw, mazeLayout, type IvyFace } from './maze/pure/layout';
 import { CAP_H, CAP_W, pieceGeo, wallGeo } from './maze/shapes';
+import { plainWalls, slideIron, trackDetail, trackGeometry } from './maze/slideIron';
 import { EXIT_DOOR } from './props';
 import { ringLookOf, ringMaterials, type RingLook } from './ringLooks';
 import { mixHex } from './sky';
@@ -42,6 +42,21 @@ export interface Piece {
   readonly halfT: number;
   /** Its wall line runs along x (a horizontal edge); otherwise along z. */
   readonly alongX: boolean;
+  /** Local stone pigment. Gates, doors and locks throw neutral dust. */
+  readonly tone?: number;
+}
+
+/** The two rests are fixed. Interpolate in place without building a centre object for each mover each frame. */
+export interface Slider extends Piece {
+  readonly x0: number;
+  readonly z0: number;
+  readonly dx: number;
+  readonly dz: number;
+  /** Zone colour of the worn metal, and how far the catches stand above their seats. */
+  readonly tone: number;
+  lift: number;
+  /** Signed direction along the track. Zero while parked. */
+  direction: number;
 }
 
 /**
@@ -87,9 +102,13 @@ export interface MazeMeshes {
    * Where every moving piece stands, indexed like the meshes (shift walls like `world.shiftWalls`); `locks` holds one
    * per border passage, keyed by its edge, as a lock may rise on any of them.
    */
-  pieces: { shift: Piece[]; gateLeaves: Piece[]; vaultDoors: Piece[]; coreDoor: Piece; locks: ReadonlyMap<number, Piece> };
+  pieces: { shift: Slider[]; gateLeaves: Piece[]; vaultDoors: Piece[]; coreDoor: Piece; locks: ReadonlyMap<number, Piece> };
   /** The pieces that moved in the last applyPoses: positions (x, z), the shift walls', gate leaves', doors' and locks'. */
   moving: Piece[];
+  /** The next slide's walls, still parked while their mechanisms engage. */
+  warnings: Slider[];
+  /** State held by the shift instances. -1 is the broken build. */
+  slide: { state: number; active: boolean; warning: number };
   /**
    * Beta stage 08: every static wall's instance by where it stands (a fixed wall by its edge, an outer one by its
    * core/wallEdits sideKey), with its ring look; and what render/worldLooks needs to lay a wall of its own (the static
@@ -252,17 +271,20 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   });
   for (const sw of world.shiftWalls) setShiftAt(shift, sw.id, edgeCenter(sw.edges[0]));
 
-  const grooveGeo = new THREE.PlaneGeometry(GROOVE_LEN, GROOVE_W).rotateX(-Math.PI / 2);
+  const plain = plainWalls(), grooveGeo = trackGeometry(GROOVE_LEN, GROOVE_W, plain);
   scaleUVs(grooveGeo, GROOVE_LEN / TEXTURE_METRES.groove, 1);
   const grooveMat = new THREE.MeshStandardMaterial({
-    map: tex.groove, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    map: tex.groove, roughness: plain ? 0.9 : 0.56, vertexColors: !plain,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   const grooves = chunkedInstances(grooveGeo, grooveMat, world.shiftWalls.length, (i, o) => {
     const sw = world.shiftWalls[i];
     const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
     o.position.set((a.x + b.x) / 2, 0.004, (a.z + b.z) / 2);
     o.rotation.y = edgeIsVertical(sw.edges[0]) ? Math.PI / 2 : 0;
+    if (!plain) return mixHex(0xffffff, SECTORS[sw.sector].wallColor, 0.15 + 0.12 * hash2(sw.id, 3, world.seed));
   }, { name: 'grooves', receiveShadow: true }).meshes;
+  if (!plain && grooves.length) trackDetail(grooves[0]);
 
   // Gates, doors, locks and plaques: their own shapes in the stone (pieceGeo: no cap, no plinth, flush wherever they slide,
   // SR-6), in today's colours at today's mean (F-7: stone.ts's piece gain). What moves rides; the plaques are static stone.
@@ -306,20 +328,25 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   // passages' locks, each of those down in the floor until it first rises.
   let nextId = world.shiftWalls.length;
   const pieces = {
-    shift: world.shiftWalls.map((sw) => piece(sw.id, sw.edges[0], VISUAL_LEN, SHIFT_T)),
+    shift: world.shiftWalls.map((sw) => {
+      const p = piece(sw.id, sw.edges[0], VISUAL_LEN, SHIFT_T), end = edgeCenter(sw.edges[1]);
+      return { ...p, x0: p.x, z0: p.z, dx: end.x - p.x, dz: end.z - p.z, tone: SECTORS[sw.sector].wallColor, lift: 0, direction: 0 };
+    }),
     gateLeaves: gateLeaves.map((mesh, k) => piece(nextId++, world.base.gateEdges[DIRS[k >> 1]], LEN / 2, DOOR_T, mesh.position)),
     vaultDoors: world.vaults.map((v) => piece(nextId++, v.door, VISUAL_LEN, DOOR_T)),
     coreDoor: piece(nextId++, sealed.door, VISUAL_LEN, CORE_DOOR_T),
     locks: new Map(world.passages.map((p) => [p.edge, { ...piece(nextId++, p.edge, SLAB_LEN, SLAB_T), y: -H }])),
   };
 
+  // Chunk meshes have identity transforms, except when FlatWalls sinks them. The catches sink with them.
+  if (!plain && pieces.shift.length) shift.meshes[0].add(slideIron(pieces.shift, world.seed));
   group.add(
     ...fixed, ...boundary, exitDoorway, ...ivy, ...shift.meshes, ...grooves, ...gateLeaves, ...vaultDoors, coreDoor, locks.mesh,
     ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]), look.near,
   );
   return {
     group, fixed, finished, boundary, exitDoorway, exitWall, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [], walls,
-    vaultGlyphs, coreGlyph, near: look.near,
+    vaultGlyphs, coreGlyph, near: look.near, warnings: [], slide: { state: 0, active: false, warning: -1 },
   };
 }
 
@@ -458,13 +485,7 @@ export function applyVaultGlyphs(m: MazeMeshes, world: Layout, tp: TimePoint, se
  */
 export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose: number, held = false, broken = false): void {
   m.moving.length = 0;
-  const shift = shiftPoseAt(world, tp);
-  for (const sw of world.shiftWalls) {
-    // A build stuck mid-way (beta stage 10, Disconnected): each shift wall halfway along its slide, floating or sunk.
-    const pose = broken ? 0.5 : shift[sw.id], y = broken ? brokenLift(sw.id) : 0;
-    const c = shiftWallCenter(sw, pose);
-    if (place(m, m.pieces.shift[sw.id], c.x, y, c.z, broken ? 1 : pose)) setShiftAt(m.shift, sw.id, c, y);
-  }
+  applySlide(m, world, tp, broken);
   DIRS.forEach((d, i) => {
     const e = world.base.gateEdges[d], gate = gatePoseOf(world, d, tp, held); // the north one by hand too (beta 15d)
     const a = gateLeafCenter(e, -1, gate), b = gateLeafCenter(e, 1, gate);
@@ -479,6 +500,64 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose
     const p = m.pieces.locks.get(edge)!; // every lock is on a border passage
     place(m, p, p.x, (pose - 1) * H, p.z, pose);
   }
+}
+
+const RELEASE = 1.2, LIFT = 0.082;
+/** In particular, the first slide's warning is in the last 1.2 seconds of dusk. */
+function warningWave(tp: TimePoint): number {
+  if (tp.phase !== 'night' && tp.phase !== 'dusk') return -1;
+  const t = tp.phase === 'dusk' ? tp.t - CONFIG.DUSK : tp.t;
+  const waves = CONFIG.WAVE_TIMES;
+  for (let i = 0; i < waves.length; i++) {
+    if (t >= waves[i] - RELEASE && t < waves[i]) return (tp.day - 1) * waves.length + i + 1;
+  }
+  return -1;
+}
+
+/** A settled wave needs no pass over the sliders. Only a seek or a broken build requires a full refresh. */
+function applySlide(m: MazeMeshes, world: Layout, tp: TimePoint, broken: boolean): void {
+  const last = m.slide, k = broken ? -1 : stateIndexAt(tp), active = !broken && activeShift(tp) > 0;
+  const warning = broken ? -1 : warningWave(tp);
+  if (warning !== last.warning) {
+    for (const p of m.warnings) p.direction = p.lift = 0;
+    m.warnings.length = 0;
+    if (warning > 0) for (const id of shiftingIds(world, warning)) m.warnings.push(m.pieces.shift[id]);
+    last.warning = warning;
+  }
+  if (last.state !== k || active || last.active) placeSliders(m, world, tp, k, active, broken);
+  if (warning > 0) {
+    const waves = CONFIG.WAVE_TIMES;
+    const remaining = waves[(warning - 1) % waves.length] - tp.t + (tp.phase === 'dusk' ? CONFIG.DUSK : 0);
+    const u = Math.min(1, (RELEASE - remaining) / 0.85);
+    for (const p of m.warnings) {
+      p.lift = LIFT * u * u * (3 - 2 * u);
+      p.direction = travel(p, world, warning);
+    }
+  }
+}
+
+/** The target is the next planned rest, including during the warning when the speed is still zero. */
+function travel(p: Slider, world: Layout, k: number): number {
+  return Math.sign(p.dx + p.dz) * (world.states[k][p.id] - world.states[k - 1][p.id]);
+}
+
+function placeSliders(m: MazeMeshes, world: Layout, tp: TimePoint, k: number, active: boolean, broken: boolean): void {
+  const last = m.slide, waves = CONFIG.WAVE_TIMES;
+  const sequential = k > 0 && (last.state === k || (!last.active && last.state + 1 === k));
+  const ids = sequential ? shiftingIds(world, k) : null;
+  const poses = broken ? null : shiftPoseAt(world, tp);
+  const pieces = m.pieces.shift, count = ids?.length ?? pieces.length;
+  // The pin snaps down in the last tenth of a second. The load never displaces the stone off its collision box.
+  const lift = active ? LIFT * Math.min(1, (waves[(k - 1) % waves.length] + CONFIG.SHIFT_DURATION - tp.t) / 0.1) : 0;
+  for (let i = 0; i < count; i++) {
+    const p = pieces[ids ? ids[i] : i];
+    p.direction = active ? travel(p, world, k) : 0;
+    p.lift = p.direction ? lift : 0;
+    const pose = poses ? poses[p.id] : 0.5, y = broken ? brokenLift(p.id) : 0;
+    if (place(m, p, p.x0 + p.dx * pose, y, p.z0 + p.dz * pose, broken ? 1 : pose)) setShiftAt(m.shift, p.id, p, y);
+  }
+  last.state = k;
+  last.active = active;
 }
 
 /** Metres a shift wall stands off the floor in a broken build (Disconnected): some float, some are half sunk. */
@@ -510,108 +589,7 @@ function place(m: MazeMeshes, p: Piece, x: number, y: number, z: number, pose: n
   return true;
 }
 
-const DUST_POOL = 512;
-/** Puffs per second at each moving piece, while the pool can hold them all. */
-const DUST_RATE = 24;
-const DUST_LIFE_MIN = 1.2;
-const DUST_LIFE_SPAN = 1.0;
-/**
- * The most puffs per second in all: a slot comes round again only after DUST_POOL more spawns, so at this rate the
- * puff in it has always died first. Past about 10 moving pieces each one puffs less instead.
- */
-const DUST_MAX_RATE = DUST_POOL / (DUST_LIFE_MIN + DUST_LIFE_SPAN);
-const DUST_COLOR = 0xb4a68e;
-/** Share of the fog colour mixed into the (unlit) dust, so it darkens and cools with the light. */
-const DUST_HAZE = 0.45;
-const DUST_ALPHA = 0.5;
-/** The share of the puffs drawn at Fog, smoke & fireflies `low` (§6.1). */
-const DUST_LOW_SHARE = 0.35;
-
-/**
- * Grit kicked up at the base of moving walls: one Points object over a fixed pool, recycled in spawn order, each puff the
- * session's `mazepuff` sprite. The points hear the graphics values (gfx/aware): at Fog, smoke & fireflies `low` they puff
- * DUST_LOW_SHARE as often. Nothing is allocated per frame.
- */
-export class WallDust {
-  readonly points: THREE.Points;
-  private readonly material: THREE.PointsMaterial;
-  private readonly pos = new Float32Array(DUST_POOL * 3);
-  /** RGBA; alpha 0 is a free slot. */
-  private readonly rgba = new Float32Array(DUST_POOL * 4).fill(1);
-  private readonly vel = new Float32Array(DUST_POOL * 3);
-  /** Seconds left, 0 when free. */
-  private readonly life = new Float32Array(DUST_POOL);
-  private readonly lifeTotal = new Float32Array(DUST_POOL).fill(1);
-  private readonly posAttr: THREE.BufferAttribute;
-  private readonly rgbaAttr: THREE.BufferAttribute;
-  private next = 0;
-  private owed = 0;
-  /** The share of DUST_RATE puffed: 1, or DUST_LOW_SHARE at fx low. */
-  private share = 1;
-
-  constructor() {
-    for (let i = 0; i < DUST_POOL; i++) this.rgba[i * 4 + 3] = 0;
-    const geo = new THREE.BufferGeometry();
-    this.posAttr = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
-    this.rgbaAttr = new THREE.BufferAttribute(this.rgba, 4).setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('position', this.posAttr);
-    geo.setAttribute('color', this.rgbaAttr);
-    this.material = new THREE.PointsMaterial({
-      size: 0.6, map: sessionSurfaces().set('mazepuff').map, color: DUST_COLOR, vertexColors: true, transparent: true, depthWrite: false,
-    });
-    this.points = new THREE.Points(geo, this.material);
-    this.points.frustumCulled = false; // the puffs move every frame; their bounds are never computed
-    this.points.name = 'wallDust';
-    makeAware(this.points, { graphics: (v) => void (this.share = v.fx === 'low' ? DUST_LOW_SHARE : 1) });
-  }
-
-  /** Spawns puffs along the base of each moving piece and ages the rest. Real seconds, not clock time. */
-  update(dt: number, moving: readonly Piece[], fogColor: number): void {
-    this.material.color.setHex(mixHex(DUST_COLOR, fogColor, DUST_HAZE));
-    if (moving.length === 0) this.owed = 0;
-    else this.owed += Math.min(moving.length * DUST_RATE, DUST_MAX_RATE) * this.share * dt;
-    // Cosmetic randomness, so Math.random is allowed here.
-    for (; this.owed >= 1; this.owed--) this.spawn(moving[Math.floor(Math.random() * moving.length)]);
-
-    const drag = Math.exp(-1.6 * dt);
-    for (let i = 0; i < DUST_POOL; i++) {
-      if (this.life[i] <= 0) continue;
-      this.life[i] = Math.max(0, this.life[i] - dt);
-      const k = i * 3;
-      this.vel[k] *= drag;
-      this.vel[k + 1] = this.vel[k + 1] * drag - 0.05 * dt;
-      this.vel[k + 2] *= drag;
-      this.pos[k] += this.vel[k] * dt;
-      this.pos[k + 1] = Math.max(0.05, this.pos[k + 1] + this.vel[k + 1] * dt);
-      this.pos[k + 2] += this.vel[k + 2] * dt;
-      // Swell in over the first fifth of the life, thin out over the rest.
-      const age = 1 - this.life[i] / this.lifeTotal[i];
-      this.rgba[i * 4 + 3] = this.life[i] > 0 ? DUST_ALPHA * Math.min(age / 0.2, (1 - age) / 0.8) : 0;
-    }
-    this.posAttr.needsUpdate = true;
-    this.rgbaAttr.needsUpdate = true;
-  }
-
-  private spawn(p: Piece): void {
-    const along = (Math.random() * 2 - 1) * p.halfLen;
-    const side = Math.random() < 0.5 ? -1 : 1;
-    const out = side * (p.halfT + 0.05);
-    const outSpeed = side * (0.3 + Math.random() * 0.6);
-    const drift = (Math.random() * 2 - 1) * 0.2;
-    const alongX = p.alongX;
-    const i = this.next;
-    this.next = (this.next + 1) % DUST_POOL;
-    const k = i * 3;
-    this.pos[k] = p.x + (alongX ? along : out);
-    this.pos[k + 1] = 0.15 + Math.random() * 0.3;
-    this.pos[k + 2] = p.z + (alongX ? out : along);
-    this.vel[k] = alongX ? drift : outSpeed;
-    this.vel[k + 1] = 0.15 + Math.random() * 0.45;
-    this.vel[k + 2] = alongX ? outSpeed : drift;
-    this.lifeTotal[i] = this.life[i] = DUST_LIFE_MIN + Math.random() * DUST_LIFE_SPAN;
-    this.rgba[i * 4 + 3] = 0;
-  }
-}
+export { WallDust } from './maze/wallDust';
 
 /** -1 for a wall touching the Yard, else the sector of its first cell (the rule shift walls use too). */
 function sectorOfEdge(e: number): number {

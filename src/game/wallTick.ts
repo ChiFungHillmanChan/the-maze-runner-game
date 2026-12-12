@@ -6,15 +6,17 @@
  */
 export class WallTick {
   private left = 0;
+  private epoch = 0;
   private key: string | null = null;
 
   constructor(private readonly every: number) {}
 
-  due(dt: number, key: string): boolean {
+  due(dt: number, key: string, epoch = 0): boolean {
     this.left -= dt;
-    if (this.left > 0 && key === this.key) return false;
+    if (this.left > 0 && key === this.key && epoch === this.epoch) return false;
     this.left = this.every;
     this.key = key;
+    this.epoch = epoch;
     return true;
   }
 

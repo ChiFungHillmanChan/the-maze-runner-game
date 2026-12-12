@@ -4,6 +4,7 @@ import type { BodyTemplate } from '../characters';
 import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
 import { ROLE_INDEX, ROLE_LOOK } from './bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
+import { SCREEN_DOOR_GLSL } from './screenDoor';
 import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator';
 
 // Every person's face as one instance of one InstancedMesh, so all the faces cost one draw (ruling F7). Each instance is
@@ -95,11 +96,7 @@ export const FACE_KIND_LOOK: readonly FaceKindLook[] = Object.freeze([
  */
 export const BROW_TONE = 0.8 * new THREE.Color().setRGB(PAINTED.hairFlat / 255, 0, 0, THREE.SRGBColorSpace).r;
 
-/**
- * The 4 × 4 Bayer matrix the fade's screen door is cut by, row by row: a pixel at (x, y) mod 4 is drawn while the fade
- * is at least (SCREEN_DOOR[x + 4 y] + 0.5) / 16, so a fade of k / 16 keeps k of every 16, spread evenly.
- */
-export const SCREEN_DOOR = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5] as const;
+export { SCREEN_DOOR } from './screenDoor';
 
 /** The looks' fixed colours (sRGB hex), handed to the shader in linear light. */
 const FACE_UNIFORMS = {
@@ -164,12 +161,7 @@ ${floats('FACE_SHEEN', FACE_KIND_LOOK.map((l) => l.sheen))}
 ${floats('FACE_SHEEN_ROUGH', FACE_KIND_LOOK.map((l) => l.sheenRough))}
 ${vec3s('FACE_SHEEN_TO', FACE_KIND_LOOK.map((l) => l.sheenTo))}
 ${floats('FACE_SHEEN_MIX', FACE_KIND_LOOK.map((l) => l.sheenMix))}
-// The screen door's threshold at a pixel: the 4 × 4 Bayer matrix (faceLayer SCREEN_DOOR).
-float faceDoor( vec2 fragCoord ) {
-	const float DOOR[ 16 ] = float[ 16 ]( ${SCREEN_DOOR.map((d) => d.toFixed(1)).join(', ')} );
-	ivec2 p = ivec2( fragCoord ) & 3;
-	return ( DOOR[ p.x + 4 * p.y ] + 0.5 ) / 16.0;
-}`;
+${SCREEN_DOOR_GLSL}`;
 
 const FRAGMENT_FADE = /* glsl */ `
 	// The fade: a screen door, so a face comes and goes with no blending (ruling F10).

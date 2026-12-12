@@ -750,7 +750,7 @@ export type SettingsTab = 'game' | 'controls' | 'graphics' | 'sound';
 export const SETTINGS_TABS: readonly [SettingsTab, string][] = [['game', 'Game'], ['controls', 'Controls'], ['graphics', 'Graphics'], ['sound', 'Sound']];
 
 /**
- * Settings, in tabs: Game (look sensitivity, invert Y and the guide trail), Controls (every control the game answers to: the keys, or in
+ * Settings, in tabs: Game (language, view, camera motion, guide trail and captions), Controls (every control the game answers to: the keys, or in
  * touch mode the thumbs and buttons), Graphics (graphicsMenu.ts) and Sound (master volume). Changes apply at once.
  * The tabs stay in sight while a long tab scrolls.
  */
@@ -836,6 +836,15 @@ export class SettingsPanel extends Layer {
     const thirdRow = el(doc, 'label', 'menu-setting', 'Third person');
     thirdRow.append(third);
     panes.game.append(thirdRow);
+    const motion = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    this.sync.push(() => (motion.checked = settings.reducedMotion));
+    motion.addEventListener('change', () => {
+      settings.reducedMotion = motion.checked;
+      onChange(settings);
+    });
+    const motionRow = el(doc, 'label', 'menu-setting', 'Reduce camera motion');
+    motionRow.append(motion);
+    panes.game.append(motionRow);
     // The dev's captions whole at once instead of typed (beta §17.1), off by default.
     const instant = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
     this.sync.push(() => (instant.checked = settings.instantText));

@@ -183,6 +183,42 @@ function countingContext(size: number): { g: CanvasRenderingContext2D; lines: ()
   return { g, lines: () => n };
 }
 
+test('a sliding wall keeps its departing edge on both maps only when personally seen this wave', () => {
+  const world = createWorld(1);
+  const moving = world.shiftWalls.filter(({ id }) => world.states[0][id] !== world.states[1][id]);
+  const oldEdges = moving.map(({ edges }) => edges[0]);
+  // One clear sample, with no second wall sliding away from the same cell.
+  const edge = oldEdges.find((e) => edgeCells(e).every((c) => oldEdges.every((other) => other === e || !edgeCells(other).includes(c))))!;
+  const [a, b] = edgeCells(edge);
+  const player = newPlayer(a);
+  const view = miniView(player.x, player.z);
+  const memory = new MapMemory(), own = new MapMemory();
+  const run = newRun();
+  memory.markSeen([a, b], 1); // the chart is current, but only a personal sighting can add the temporary line
+  const sketch = (mini: boolean, t: number): number => {
+    const ctx = countingContext(400);
+    sketchMap(ctx.g, { world, memory, own, run, player, stateIndex: 1, tp: { day: 1, phase: 'night', t } }, view,
+      { size: 400, dpr: 1, mini, sealedShown: false });
+    return ctx.lines();
+  };
+  for (const mini of [true, false]) {
+    const end = CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION;
+    run.edits = undefined;
+    own.markSeen([a, b], 0);
+    const normal = sketch(mini, end);
+    expect(sketch(mini, 0)).toBe(normal);
+    own.markSeen([b], 1);
+    expect(sketch(mini, 0)).toBe(normal + 1);
+    own.markSeen([a], 1);
+    const version = own.version;
+    expect(sketch(mini, end - 0.01)).toBe(normal + 1);
+    expect(sketch(mini, end)).toBe(normal);
+    expect(own.version).toBe(version);
+    run.edits = { open: [edge], closed: [], sides: [] };
+    expect(sketch(mini, 0)).toBe(normal);
+  }
+});
+
 test("the board's locks are drawn on the map: a bar across a passage locked now, a cross on one the coming night newly locks", () => {
   const a = busyArgs();
   const edge = a.world.passages[0].edge;

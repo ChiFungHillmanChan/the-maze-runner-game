@@ -635,7 +635,7 @@ vi.mock('../../src/render/gfx/envLight', async (orig) => {
   return { ...real, pmremBaker: () => ({ bake: () => ({ texture: new THREE.Texture(), dispose() {} }), timeBake: () => 1 }) };
 });
 
-const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, devVoice: 0, view: 'first', instantText: false, language: 'en' };
+const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, devVoice: 0, view: 'first', reducedMotion: false, instantText: false, language: 'en' };
 const LOW = presetValues('low', { touch: false, shortSide: 1080 });
 
 /**
@@ -972,7 +972,7 @@ test("no method of Game shares a name with a function it imports, so a call to t
     .map((s) => s.trim())
     .filter((s) => s !== '' && !s.startsWith('type '))
     .map((s) => s.split(/\s+as\s+/).at(-1)!);
-  expect(imported).toContain('stepPlayer'); // the imports were read
+  expect(imported).toContain('Locomotion'); // the imports were read
   const methods = new Set([...source.matchAll(/^ {2}(?:private |protected |public )?(?:readonly )?(\w+)\(/gm)].map((m) => m[1]));
   expect(methods).toContain('update');
   expect(imported.filter((name) => methods.has(name))).toEqual([]);
@@ -7096,6 +7096,10 @@ describe('the jump (Space; live dev narrator, Task 2)', () => {
     expect(g.storySystem.rules().top).toMatchObject({ y });
     expect(r.deaths).toEqual([]);
     expect(Math.max(...eyes)).toBeGreaterThan(eye + y + 1.1);
+    expect(eyes.at(-1)).toBeGreaterThan(eye + y - 0.04);
+    expect(eyes.at(-1)).toBeLessThan(eye + y); // the eye absorbs landing while the body already stands
+    expect(bodies.at(-1)).toBeCloseTo(y, 6);
+    for (let i = 0; i < 10; i++) r.tick();
     expect(eyes.at(-1)).toBeCloseTo(eye + y, 6);
     expect(Math.max(...bodies)).toBeGreaterThan(y + 1.1);
     expect(bodies.at(-1)).toBeCloseTo(y, 6);
@@ -7113,7 +7117,7 @@ describe('the jump (Space; live dev narrator, Task 2)', () => {
     expect(logged(g)).toEqual(['jump 1', 'fell 1']);
   });
 
-  test('on the ground a jump is a hop where you stand: up and down in a second, no walk under it, one press one jump; sat on a top there is none', () => {
+  test('on the ground a jump is a hop where you stand: up and down in 0.72 seconds, no walk under it, one press one jump; sat on a top there is none', () => {
     fakes.story.make = () => [climbBeat()];
     const r = rig(), g = r.game;
     r.tick(0);
@@ -7127,10 +7131,10 @@ describe('the jump (Space; live dev narrator, Task 2)', () => {
     expect(g.airborne).toBe(true);
     let frames = 0;
     for (; frames < 120 && g.airborne; frames++) r.tick();
-    expect(frames).toBeGreaterThan(50); // a second at 60 frames a second
-    expect(frames).toBeLessThan(70);
+    expect(frames).toBeGreaterThanOrEqual(41); // 0.72 s at 60 Hz, including the take-off frame
+    expect(frames).toBeLessThanOrEqual(45);
     expect([g.player.x, g.player.z]).toEqual([at.x, at.z]);
-    expect(Math.max(...eyes)).toBeCloseTo(CONFIG.PLAYER.eye + 1.225, 1);
+    expect(Math.max(...eyes)).toBeCloseTo(CONFIG.PLAYER.eye + 0.635, 2);
     expect(eyes.at(-1)).toBeCloseTo(CONFIG.PLAYER.eye, 6);
     expect(logged(g)).toEqual(['jump 1']);
   });

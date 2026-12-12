@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { WallBox } from '../../src/core/wallBoxes';
-import { BACK_MARGIN, holdBack, type LanternHeld } from '../../src/game/lanternClear';
+import { BACK_MARGIN, castLantern, holdBack, type LanternHeld } from '../../src/game/lanternClear';
 
 // The lantern held back from the wall you face (fix/lantern-near-wall): a step from a wall at night, lantern lit, the
 // screen went white, its inverse-square falloff giving the wall ~70 times the light it takes at 3 m.
@@ -69,4 +69,18 @@ test("climbing the wall's face, the light stands out in the corridor; on the top
 test("a walk-in house's furniture, low, is passed over", () => {
   const table: WallBox = { minX: -0.5, maxX: 0.5, minZ: -0.5, maxZ: 0, line: 'x', moving: false, furniture: true };
   expect(holdBack({ x: 0, y: 1.2, z: 0.4 }, ...north, [table], NEAR, out())).toEqual({ x: 0, y: 1.2, z: 0.4, scale: 1 });
+});
+
+test('a shielded third-person lamp casts its pool forward, preserving clearance as a wall approaches', () => {
+  const hand = { x: 0.28, y: 1.2, z: 7 };
+  const lit = castLantern(hand, ...north, CORRIDOR, out());
+  expect(hand.z - lit.z).toBeGreaterThan(1);
+  expect(lit.scale).toBeLessThan(0.7);
+  expect(lit.y).toBeLessThan(hand.y);
+  expect(castLantern({ ...hand, z: 2.9 }, ...north, CORRIDOR, out()).z).toBe(2.9);
+  for (let z = 0.2; z < 6; z += 0.05) {
+    const h = castLantern({ ...hand, z }, ...north, CORRIDOR, out());
+    expect(onWall(h)).toBeLessThanOrEqual(1 + 1e-8);
+    expect(h.z).toBeGreaterThan(0);
+  }
 });

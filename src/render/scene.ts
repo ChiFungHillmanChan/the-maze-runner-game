@@ -128,7 +128,7 @@ export interface SceneKit {
    * Puts the camera at the player's eye (at VIEW_FOV, whatever a story scene left it at), `eye` m up (game/player eyeHeight: lower while crouched), shaken by up to
    * `shake` metres at real time `seconds`.
    */
-  placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number): void;
+  placeEye(p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number, fov?: number): void;
   /**
    * Puts the camera where a story scene films from: at (x, y, z), looking at (lookX, lookY, lookZ). The projection is
    * rebuilt only when `fov` is not the camera's already.
@@ -431,7 +431,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     -Math.cos(SUN_ELEVATION) * Math.cos(SUN_AZIMUTH),
   );
 
-  const placeEye = (p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number): void => {
+  const placeEye = (p: { x: number; z: number; yaw: number; pitch: number }, shake: number, seconds: number, eye: number, fov = VIEW_FOV): void => {
     camera.position.set(
       p.x + shake * Math.sin(seconds * 71),
       eye + shake * Math.sin(seconds * 89 + 1.3),
@@ -439,9 +439,9 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     );
     // Player yaw grows clockwise from above; three.js turns counter-clockwise about +y.
     camera.rotation.set(p.pitch, -p.yaw, 0);
-    // A story scene's fov never outlives it: the player's eye is always VIEW_FOV (resize and setFar rebuild from it).
-    if (camera.fov !== VIEW_FOV) {
-      camera.fov = VIEW_FOV;
+    // A story scene's lens never outlives it. Only the sprint response can widen the default eye.
+    if (camera.fov !== fov) {
+      camera.fov = fov;
       camera.updateProjectionMatrix();
     }
   };

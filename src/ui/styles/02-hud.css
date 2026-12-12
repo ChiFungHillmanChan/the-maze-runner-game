@@ -255,6 +255,37 @@
   opacity: 0;
 }
 
+/* Keep the restart mark over the unscaled track, aligned to the fill inside the well's padding. */
+.hud-stamina-track {
+  position: relative;
+  height: 100%;
+}
+
+.hud-stamina-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--c-hud-cardinal);
+  box-shadow: 0 0 0 1px var(--c-shadow);
+}
+
+.hud-movement {
+  padding: 2px 10px;
+  font: 600 12px/16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  color: var(--c-accent-text);
+  white-space: nowrap;
+}
+
+.hud-movement.warn {
+  color: var(--c-warn);
+  background: var(--c-cover);
+}
+
 .hud-meter-fill {
   height: 100%;
   border-radius: var(--r-1);

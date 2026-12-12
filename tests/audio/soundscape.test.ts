@@ -480,3 +480,23 @@ test('stop() silences the run, and frames that still come after it sound nothing
   run(0.5, { tp: NIGHT, hidden: true, husks: [husk(1, player.x + 3, player.z)] });
   expect(rec.calls.slice(after)).toEqual([]);
 });
+
+test('movement distance drives first-person feet, a landing plays once even if a third-person foot lands too', () => {
+  const { run, rec } = setup();
+  run(1, { stride: 0 });
+  expect(rec.of('footstep')).toHaveLength(0);
+  run(1, { stride: 4 * DT });
+  expect(rec.of('footstep')).toHaveLength(2);
+  run(DT, { land: 'ground', view: 'third' });
+  run(0.1, { stride: 0.1 });
+  expect(rec.of('footstep')).toHaveLength(3);
+});
+
+test('one nearby pre-wave ratchet, none in the distance, turning into the ordinary grind', () => {
+  const { run, rec } = setup();
+  const slab = { id: 101, x: 5, z: 0, alongX: true, halfLen: 2.3, halfT: 0.3 };
+  run(DT, { preShift: [{ ...slab, x: 44 }, slab] });
+  expect(rec.of('grindStart').map(c => c.args)).toEqual([[101, { x: 5, z: 0 }, true]]);
+  run(DT, { movers: [slab] });
+  expect(rec.last('grindStart')!.args[2]).toBe(false);
+});
