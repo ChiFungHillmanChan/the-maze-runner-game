@@ -24,8 +24,12 @@ export function trackGeometry(length: number, width: number, plain: boolean): TH
   const color = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3);
   for (let i = 0; i < p.count; i++) {
     const d = profile[i >> 1], raised = Math.abs(d) === 0.81 || Math.abs(d) === 0.89;
-    const wear = raised ? 1.65 : 1;
-    color.setXYZ(i, wear, wear, wear);
+    // A cold burnished running edge against the rusty bevel. The two outer rows double
+    // as Low's flat track and stay neutral.
+    const wear = Math.abs(d) === 0.89 ? 2.15 : 1.62;
+    if (raised) color.setXYZ(i, wear, wear, wear * 1.07);
+    else if (Math.abs(d) === 0.92) color.setXYZ(i, 0.68, 0.56, 0.5);
+    else color.setXYZ(i, 1, 1, 1);
     p.setXYZ(i, p.getX(i), raised ? 0.024 : 0, d * width / 2);
     uv.setY(i, (1 - d) / 2);
   }
@@ -54,7 +58,7 @@ const PIN_X = 1.24;
  * head at eye height. Keep clear of the ends where perpendicular walls can meet this one. */
 function ironGeometry(halfT: number): THREE.BufferGeometry {
   const parts: Part[] = [], toe = halfT + PLINTH_OUT;
-  const iron = 0x49403a, edge = 0x827263, bronze = 0xb08a59;
+  const iron = 0x423b34, edge = 0xb1aa99, bronze = 0xc69658;
   for (const x of [-PIN_X, PIN_X]) for (const side of [-1, 1]) {
     const plate = (w: number, h: number, depth: number, y: number, z: number, color: number) =>
       parts.push(part(new THREE.BoxGeometry(w, h, depth), color, [x, y, side * z]));
@@ -62,7 +66,11 @@ function ironGeometry(halfT: number): THREE.BufferGeometry {
       new THREE.CylinderGeometry(radius * 0.82, radius, 0.026, 6), bronze, [x, y, side * z], [side * Math.PI / 2, 0, 0],
     ));
     plate(0.15, 1.35, 0.038, 0.98, halfT, iron);
-    plate(0.055, 1.1, 0.018, 1.02, halfT + 0.022, edge);
+    plate(0.066, 1.1, 0.018, 1.02, halfT + 0.022, edge);
+    // The shoulder lines up with the plinth. A recessed shoe and a bright lip read as
+    // one sliding catch, away from both the chevrons and the ground-level track.
+    plate(0.225, 0.095, 0.064, 0.521, halfT + 0.015, iron);
+    plate(0.18, 0.026, 0.016, 0.552, halfT + 0.051, bronze);
     plate(0.22, 0.18, 0.05, 1.51, halfT + 0.017, iron);
     bolt(1.51, halfT + 0.05, 0.055);
     plate(0.28, 0.33, 0.065, PLINTH_H / 2, toe - 0.014, iron);

@@ -172,6 +172,15 @@ test('a chunky box is a unit box, a touch rounded and chipped; two seeds differ'
   expect([...a.getAttribute('position').array]).not.toEqual([...b.getAttribute('position').array]);
 });
 
+test('one upper corner of the plinth stone is cut back on each front', () => {
+  const p = chunkyBox(3).getAttribute('position');
+  for (const side of [-1, 1]) {
+    const tips = [-1, 1].map(end => Math.max(...Array.from({ length: p.count }, (_, i) =>
+      side * p.getZ(i) > 0.44 && end * p.getX(i) > 0.44 ? p.getY(i) : 0)));
+    expect(Math.max(...tips) - Math.min(...tips)).toBeGreaterThan(0.04);
+  }
+});
+
 test('a tuft is six blades from one root, with the wind\'s aT (0 at the root) and a colour ramp', () => {
   const g = tuftGeo(), p = g.getAttribute('position'), t = g.getAttribute('aT'), c = g.getAttribute('color');
   expect(t.count).toBe(p.count);

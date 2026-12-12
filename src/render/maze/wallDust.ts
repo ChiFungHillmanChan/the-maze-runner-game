@@ -113,7 +113,7 @@ export class WallDust {
       const force = Math.min(1, Math.abs(c.speed) / 0.6 + Math.abs(lift) / 4);
       if (!c.warning && (!old || old.warning) && distance < 10) this.burst(p, c.speed, false);
       // Loose dirt shakes free before travel. Friction builds with speed, then drops away as the stone brakes.
-      const rate = c.warning ? 5 : 8 + 20 * force;
+      const rate = c.warning ? 5 : 28 * force;
       c.owed = (old?.owed ?? 0) + weight * weight * rate * this.share * Math.min(dt, 0.25);
       for (; c.owed >= 1; c.owed--) this.spawn(p, c.speed, c.warning ? 0.32 : 0.6 + 0.4 * force, false);
       if (old) old.p = null;
