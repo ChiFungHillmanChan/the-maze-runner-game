@@ -105,7 +105,7 @@ void main() {
   vec3 albedo = vCol * mix(vec3(0.82), texture2D(uMap, vUv).rgb, vTex);
   vec3 n = normalize(vN);
   // The day's light: what comes in at the openings, a little of it everywhere (bounce).
-  vec3 light = uDayCol * (0.12 + 0.88 * vDay);
+  vec3 light = uDayCol * (vec3(0.12) + vec3(.83, .96, 1.14) * vDay);
   int h = int(vHouse + 0.5) * ${LIGHTS_PER_HOUSE};
   vec3 warm = vec3(0.0);
   for (int k = 0; k < ${LIGHTS_PER_HOUSE}; k++) {
@@ -118,7 +118,8 @@ void main() {
   light += uWarm * warm;
   // Embers and a lit lamp glass glow by the strength of their light: aGlow positive for the fire (slot 0), negative for the lamp (slot 1).
   float glow = vGlow > 0.0 ? vGlow * uLamp[h].w : -vGlow * uLamp[h + 1].w;
-  vec3 col = albedo * light * uDim + uWarm * glow * 1.6 * uDim;
+  vec3 emission = vGlow > 0.0 ? vec3(1.0, .25, .035) : uWarm;
+  vec3 col = albedo * light * uDim + emission * glow * 1.6 * uDim;
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

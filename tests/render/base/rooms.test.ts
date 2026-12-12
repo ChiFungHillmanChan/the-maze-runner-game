@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
 import { WALKIN_HOUSES, roomAt } from '../../../src/core/baseLayout';
 import { FLOOR_Y } from '../../../src/core/houseForm';
-import { GONE_HUT, roomItems } from '../../../src/core/houseRooms';
+import { BOARDS, GONE_HUT, HEARTH_TOP, POT, roomItems } from '../../../src/core/houseRooms';
 import { DOOR_NEAR, HouseDoors, SHUT_AFTER_S, SWING_S, type Comer } from '../../../src/render/base/doors';
 import { houseGlass } from '../../../src/render/base/glass';
 import { ROOM_DRAW } from '../../../src/render/base/houseLife';
@@ -204,6 +204,24 @@ describe('the doors (part 6.3)', () => {
 });
 
 describe('the furniture (part 6.5)', () => {
+  test('scorch and cutting wear sit on their real surfaces in the kitchen span with or without the fitted models', () => {
+    const r = ROOM_FORMS.find(q => q.prop.kind === 'cookhouse')!;
+    const table = roomItems(r.prop.id, r.prop.kind).find(i => i.spot === 'choppingTable')!;
+    const model = new THREE.BoxGeometry();
+    for (const models of [null, new Map([['cookPot', model], ['tableLong', model], ['choppingBoard', model]])]) {
+      const f = buildFurniture(models), g = f.placeholders!, inv = r.frame.clone().invert();
+      const [start, count] = f.spans.placeholders[r.index];
+      const points = [...new Set(g.index!.array.slice(start, start + count))].map(i => {
+        expect(g.getAttribute('aHouse').getX(i)).toBe(r.index);
+        return new THREE.Vector3().fromBufferAttribute(g.getAttribute('position'), i).applyMatrix4(inv);
+      });
+      for (const [at, top, rx, rz] of [[POT, HEARTH_TOP, 0.35, 0.36], [BOARDS[1], table.y + table.size[2], 0.34, 0.23]] as const) {
+        const ring = points.filter(p => Math.abs(Math.hypot((p.x - at.x) / rx, (p.z - at.z) / rz) - 1) < 0.002);
+        expect(ring.length).toBeGreaterThanOrEqual(12);
+        for (const p of ring) expect(Math.abs(p.y - top)).toBeLessThan(0.01);
+      }
+    }
+  });
   test('nothing before the props file; then each thing as the file\'s model where it holds one (a synthetic file: a cot), the rest code-built', () => {
     const v = view();
     expect(v.placeholders).toBeNull();
