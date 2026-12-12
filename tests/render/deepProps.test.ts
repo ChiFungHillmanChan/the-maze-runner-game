@@ -5,6 +5,7 @@ import { CONFIG } from '../../src/config';
 import { boxAt } from '../../src/core/wallBoxes';
 import { createWorld } from '../../src/core/world';
 import { DEEP_LOOKS, DEEP_TRIS } from '../../src/render/deepProps';
+import { LIFT_LOOKS } from '../../src/render/liftProps';
 import { mergeParts } from '../../src/render/props';
 import type { Look } from '../../src/render/storyProps';
 import { CAP_H, CAP_W } from '../../src/render/maze/shapes';
@@ -31,6 +32,30 @@ const geometry = (look: Look): THREE.BufferGeometry => {
 };
 const bounds = (look: Look): THREE.Box3 => new THREE.Box3().setFromBufferAttribute(geometry(look).getAttribute('position') as THREE.BufferAttribute);
 const triangles = (look: Look): number => geometry(look).getAttribute('position').count / 3;
+
+test('the four cabinet states keep a faded trim, differing in contents and reflected glass', () => {
+  const cases = LIFT_LOOKS.fireCase;
+  expect(Object.keys(cases).sort()).toEqual(['broken.axe', 'broken.empty', 'whole.axe', 'whole.empty']);
+  for (const [state, look] of Object.entries(cases)) {
+    const parts = look.parts(), frame = parts.filter(p => p.color === 0xefad78);
+    expect(frame).toHaveLength(4);
+    const rim = new THREE.Box3();
+    for (const p of frame) {
+      p.geo.computeBoundingBox();
+      rim.union(p.geo.boundingBox!);
+    }
+    expect(rim.max.x - rim.min.x).toBeCloseTo(0.66, 2);
+    expect(rim.min.y).toBeCloseTo(0.98, 2);
+    expect(rim.max.y).toBeCloseTo(1.62, 2);
+    expect(rim.min.z).toBeGreaterThan(0.07);
+    expect(parts.some(p => p.color === 0xd5edeb)).toBe(state.startsWith('whole'));
+    expect(parts.some(p => p.color === 0x8a8d90)).toBe(state.endsWith('axe'));
+    expect(triangles(look)).toBeLessThanOrEqual(200);
+  }
+  const block = LIFT_LOOKS.axe.block;
+  expect(block.parts().map(p => p.color)).toEqual(expect.arrayContaining([0xff5cb4, 0x111114, 0x825936]));
+  expect(triangles(block)).toBeLessThanOrEqual(200);
+});
 /** `v` to the centimetre, as a key: a point a hair under zero reads as zero. */
 const cm = (v: number): string => (Math.round(v * 100) / 100 + 0).toFixed(2);
 

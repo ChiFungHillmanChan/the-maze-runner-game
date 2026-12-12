@@ -38,12 +38,23 @@ function checkerHead(at: readonly [number, number, number], w: number, h: number
 /** Bram's axe sunk in a chopping block: a stump, the haft leaning out of it, and the checker head in the wood. */
 function axeParts(): Part[] {
   const stump = new THREE.CylinderGeometry(0.28, 0.32, 0.45, 8);
-  return [
+  const parts = [
+    part(new THREE.RingGeometry(0.29, 0.356, 8), 0x3e3523, [0, 0.004, 0], [-Math.PI / 2, 0, 0]),
     part(stump, BARK, [0, 0.225, 0]),
     part(new THREE.CylinderGeometry(0.28, 0.28, 0.02, 8), ENDGRAIN, [0, 0.455, 0]),
+    part(new THREE.RingGeometry(0.18, 0.193, 8), 0x825936, [0.013, 0.467, 0.017], [-Math.PI / 2, 0, 0]),
+    part(new THREE.RingGeometry(0.09, 0.103, 8), 0x825936, [0.022, 0.467, 0.012], [-Math.PI / 2, 0, 0]),
     part(box(0.05, 0.75, 0.05), HANDLE, [-0.16, 0.78, 0], [0, 0, 0.55]),
     ...checkerHead([0.06, 0.5, 0], 0.24, 0.14),
   ];
+  // Streaks lie along the taper of the same eight bark facets as the stump.
+  for (let i = 0; i < 8; i++) {
+    const a = (i + 0.5) * Math.PI / 4, d = 0.3 * Math.cos(Math.PI / 8) + 0.003;
+    const g = new THREE.PlaneGeometry(i % 3 === 0 ? 0.084 : 0.032, 0.41 - 0.025 * (i % 3));
+    g.rotateX(-Math.atan(0.04 * Math.cos(Math.PI / 8) / 0.45));
+    parts.push(part(g, i % 2 ? 0x79553c : 0x3b2b24, [Math.sin(a) * d, 0.225, Math.cos(a) * d], [0, a, 0]));
+  }
+  return parts;
 }
 
 /** The kitchen's case on the wall: a red box, its glass whole or gone (shards at its foot), the fire axe in it or not. */
@@ -51,9 +62,23 @@ function caseParts(whole: boolean, axe: boolean): Part[] {
   const parts: Part[] = [
     part(box(0.7, 0.04, 0.14), RED, [0, 1.62, 0]), part(box(0.7, 0.04, 0.14), RED, [0, 0.98, 0]),
     part(box(0.04, 0.6, 0.14), RED, [-0.33, 1.3, 0]), part(box(0.04, 0.6, 0.14), RED, [0.33, 1.3, 0]),
-    part(box(0.7, 0.68, 0.02), RED, [0, 1.3, -0.07]), // the back
+    part(box(0.7, 0.68, 0.02), 0x641b16, [0, 1.3, -0.07]),
   ];
-  if (whole) parts.push(part(box(0.62, 0.6, 0.01), GLASS, [0, 1.3, 0.065]));
+  const rim = 0xefad78;
+  for (const sign of [-1, 1]) {
+    parts.push(line(rim, 0, 1.3 + sign * 0.314, 0.073, 0.66, 0.012));
+    parts.push(line(rim, sign * 0.324, 1.3, 0.073, 0.012, 0.616));
+    parts.push(line(0xce4531, sign * 0.342, 1.3, 0.073, 0.009, 0.43));
+    parts.push(line(0x5e382a, sign * 0.324, 1.58, 0.076, 0.009, 0.009));
+  }
+  // The shared opaque material cannot draw through glass. Put the tinted reflection behind
+  // the contents and two narrow glints across the front, leaving the middle readable.
+  if (whole) {
+    parts.push(line(0x51696f, 0, 1.3, -0.056, 0.62, 0.6));
+    parts.push(line(0xd5edeb, -0.22, 1.448, 0.065, 0.023, 0.312, -0.44));
+    parts.push(line(0xd5edeb, -0.168, 1.49, 0.065, 0.008, 0.21, -0.44));
+    parts.push(line(GLASS, 0.238, 1.115, 0.065, 0.014, 0.215, -0.44));
+  }
   else for (let i = 0; i < 3; i++) parts.push(part(box(0.12, 0.01, 0.08), GLASS, [-0.15 + i * 0.14, 0.005, 0.25 + (i % 2) * 0.08], [0, i * 0.7, 0]));
   if (axe) parts.push(part(box(0.04, 0.5, 0.04), RED, [0, 1.3, 0]), part(box(0.18, 0.1, 0.03), STEEL, [0.06, 1.52, 0]));
   return parts;

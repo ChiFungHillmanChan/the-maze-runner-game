@@ -248,6 +248,23 @@ describe('the yard things', () => {
     expect(stakes.size).toBeGreaterThanOrEqual(4);
   });
 
+  test('the kindling is tied above the stack and the scattering of chips stops at the footprint', () => {
+    const pile = one('woodpile'), toPile = frameOf(pile).invert();
+    const mesh = meshOf(thing(pile), 'wood');
+    const xyz = verts(mesh).map(v => v.applyMatrix4(toPile)), paint = colours(mesh);
+    const withTint = (tint: number): THREE.Vector3[] => xyz.filter((_, i) => paint[i].getHex() === tint);
+    const twine = withTint(0xe8c081);
+    expect(twine.length).toBeGreaterThan(0);
+    expect(Math.min(...twine.map(v => v.y))).toBeGreaterThan(1);
+    const chips = withTint(0xf5ce90);
+    expect(chips.length).toBeGreaterThanOrEqual(16);
+    for (const q of chips) {
+      expect(q.y).toBeLessThan(0.03);
+      expect(Math.abs(q.x)).toBeLessThan(pile.w / 2);
+      expect(Math.abs(q.z)).toBeLessThan(pile.d / 2);
+    }
+  });
+
   test('the herb bed: a wood frame 0.25 m high, soil and ridges and herbs in the plaster slot, nothing above the knee', () => {
     const p = one('herbBed'), s = thing(p), wood = verts(meshOf(s, 'wood'));
     expect(Math.max(...wood.map((v) => v.y))).toBeCloseTo(0.25, 6);
@@ -364,8 +381,10 @@ describe('the yard things', () => {
   test('the campfire is twelve stone blocks and four crossed logs, the ash aside', () => {
     const s = thing(one('campfire')), fire = one('campfire'), ash = new THREE.Color(0x1a1410);
     const stone = meshOf(s, 'stone')!, sc = colours(stone), sv = verts(stone);
-    const blocks = sv.filter((_, i) => Math.abs(sc[i].r - ash.r) > 1e-6);
+    const blocks = sv.filter((v, i) => sc[i].getHex() !== ash.getHex() && (v.y > 0.06 || Math.hypot(v.x - fire.x, v.z - fire.z) > 0.58));
     expect(blocks.length).toBe(12 * 24); // twelve boxes
+    const embers = sc.filter((_, i) => sv[i].y <= 0.06 && Math.hypot(sv[i].x - fire.x, sv[i].z - fire.z) <= 0.58);
+    expect(new Set(embers.map(c => c.getHex())).size).toBeGreaterThanOrEqual(3);
     for (const v of blocks) expect(Math.hypot(v.x - fire.x, v.z - fire.z)).toBeLessThan(1.05);
     // Four logs in the wood slot (7 sides: 30 vertices each), each through the middle and raised at one end, and not all in line.
     const wv = verts(meshOf(s, 'wood'));
