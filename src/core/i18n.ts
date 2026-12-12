@@ -60,10 +60,13 @@ const WRITING: Readonly<Record<Lang, Writing>> = {
   pl: latin(['„', '”'], 'i'),
 };
 
-/** The language on's joins for text code puts together: between sentences, a list, a comma, a semicolon, a colon. */
-export function punct(): { space: string; sep: string; comma: string; semi: string; colon: string } {
+/**
+ * The language on's joins for text code puts together: between sentences, a list, a comma, a semicolon, a colon, and
+ * the full stop a sentence ends on (none in Thai).
+ */
+export function punct(): { space: string; sep: string; comma: string; semi: string; colon: string; stop: string } {
   const w = WRITING[current];
-  return { space: w.closed ? '' : ' ', sep: w.sep, comma: w.comma, semi: w.semi, colon: w.colon };
+  return { space: w.closed ? '' : ' ', sep: w.sep, comma: w.comma, semi: w.semi, colon: w.colon, stop: w.stop };
 }
 
 /** Each language's own browser tag, first part: a browser naming it picks it. */
@@ -177,12 +180,27 @@ export function setCatalog(l: Lang, cat: Catalog): void {
 /** The catalogs, each its own chunk: English loads none. */
 const LOADERS = import.meta.glob<Catalog>('../i18n/catalog/*.json', { import: 'default' });
 
-/** Loads `l`'s catalog (once), turns it on and tells every listener. English needs nothing. */
+/** The language last asked for: a catalog that arrives after the player has picked another is kept, not turned on. */
+let wanted: Lang = 'en';
+
+/**
+ * Loads `l`'s catalog (once), turns it on and tells every listener. English needs nothing. A catalog that does not
+ * arrive (offline, or a page older than the last deploy asking for a chunk that is gone) leaves the language as it was;
+ * picking it again tries again.
+ */
 export async function setLang(l: Lang): Promise<void> {
+  wanted = l;
   if (l !== 'en' && !catalogs.has(l)) {
     const load = LOADERS[`../i18n/catalog/${l}.json`];
-    const cat = load ? await load() : {};
+    let cat: Catalog;
+    try {
+      cat = load ? await load() : {};
+    } catch (err) {
+      console.warn(`i18n: the ${l} catalog did not load`, err);
+      return;
+    }
     setCatalog(l, cat);
+    if (wanted !== l) return; // a later pick (English, or a catalog already here) won while this one loaded
   }
   const changed = l !== current;
   current = l;
@@ -192,6 +210,7 @@ export async function setLang(l: Lang): Promise<void> {
 
 /** Turns `l` on with whatever catalog it has, synchronously (tests). */
 export function useLang(l: Lang): void {
+  wanted = l;
   const changed = l !== current;
   current = l;
   loaded = l === 'en' ? null : catalogs.get(l) ?? null;

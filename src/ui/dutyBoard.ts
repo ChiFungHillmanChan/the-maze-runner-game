@@ -1,4 +1,4 @@
-import { tr } from '../core/i18n';
+import { tr, trIn } from '../core/i18n';
 import type { NpcId } from '../people/cast';
 import { BOARD_TAB_IDS, type BoardTab, type DutyBoardView, type RosterCard } from '../story/dutyBoard';
 import type { NightSixChoice, NightSixView } from '../story/nightSix';
@@ -201,11 +201,13 @@ export class DutyBoardPanel {
       const id = this.confirming;
       confirm.append(
         div(doc, 'duty-confirm-text', fill(BOARD_LINES.cutConfirm, { person: who?.name ?? '' })),
-        button(doc, 'duty-button duty-confirm-cut', BOARD_LINES.cut, () => {
+        // Cut someone from the game, not the chain at the lift (whose touch button reads the bare "Cut"): its own word,
+        // put in the language here, so the page translator leaves it be.
+        Object.assign(button(doc, 'duty-button duty-confirm-cut', trIn('roster', BOARD_LINES.cut), () => {
           this.confirming = null;
           this.picking = false;
           this.onCut(id);
-        }),
+        }), { translate: false }),
         button(doc, 'duty-button duty-confirm-dont', BOARD_LINES.dont, () => {
           this.confirming = null;
           this.draw(view);

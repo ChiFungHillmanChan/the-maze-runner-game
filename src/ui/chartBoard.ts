@@ -203,7 +203,9 @@ export class ChartBoardPanel {
     const doc = this.root.ownerDocument;
     this.title.textContent = CHART_TITLE;
     this.root.className = 'chart-board';
-    this.list.replaceChildren(...lines.map((l) => div(doc, 'chart-board-line', l)));
+    // Each line is already in the language on (trf): read again by the page translator, a translated line can pass
+    // for an English key ("zona B se move" as "{zones} move").
+    this.list.replaceChildren(...lines.map((l) => Object.assign(div(doc, 'chart-board-line', l), { translate: false })));
     this.show();
   }
 

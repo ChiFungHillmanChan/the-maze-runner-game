@@ -872,10 +872,10 @@ export class SettingsPanel extends Layer {
       return { l, b };
     });
     // On a phone the thirteen buttons would fill the pane: the same choice as the system's own picker (the CSS shows
-    // one or the other).
-    const langPick = Object.assign(el(doc, 'select', 'menu-lang-pick'), { translate: false });
+    // one or the other). Each name stays in its own words; the picker's own label is read in the language on.
+    const langPick = el(doc, 'select', 'menu-lang-pick');
     langPick.setAttribute('aria-label', 'Language');
-    for (const l of LANGS) langPick.append(Object.assign(el(doc, 'option', '', LANG_NAMES[l]), { value: l, lang: l }));
+    for (const l of LANGS) langPick.append(Object.assign(el(doc, 'option', '', LANG_NAMES[l]), { value: l, lang: l, translate: false }));
     langPick.addEventListener('change', () => {
       const l = LANGS.find((x) => x === langPick.value);
       if (!l) return;

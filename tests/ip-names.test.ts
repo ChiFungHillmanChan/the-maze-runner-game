@@ -33,11 +33,12 @@ const WORDS = new RegExp(
 const PHRASES = /\b[Tt]he (Box|Changing|Scorch|Gathering|Slammer|Deadheads|Creators)|\bMap [Rr]oom|\bGood that\b|\bslim it\b/;
 
 /**
- * In a catalog's translations a whole word is whole in that language's letters ("Rüben" holds no "ben", which the
- * ASCII \\b would split at the ü), and a common word of the language that is spelled like a cast name is the language's
- * own: Turkish "ben" is "I".
+ * In a catalog's translations a whole word is whole in Latin letters ("Rüben" holds no "ben", which the ASCII \\b would
+ * split at the ü), while a name written flush against Chinese, Japanese, Korean or Thai ("Thomasは", "Newt說") is still a
+ * word of its own; and a common word of the language that is spelled like a cast name is the language's own: Turkish
+ * "ben" is "I".
  */
-const LETTER = '[\\p{L}\\p{N}_]';
+const LETTER = '[\\p{Script=Latin}\\p{N}_]';
 const CATALOG_WORDS = new RegExp(`(?<!${LETTER})${WORDS.source.slice(2, -2)}(?!${LETTER})`, 'iu');
 const OWN_WORDS: Readonly<Record<string, RegExp>> = { 'tr.json': new RegExp(`(?<!${LETTER})ben(?!${LETTER})`, 'giu') };
 const CATALOG = /src[\\/]i18n[\\/]catalog[\\/]([^\\/]+\.json)$/;
@@ -60,7 +61,9 @@ test('no franchise names in src', () => {
   ]) expect(hit, hit).toMatch(WORDS);
   for (const miss of ['bench', 'chucked', 'keeping', 'cranky', 'shanty', 'arise', 'greenery', 'tracking', 'medical', 'sliced', 'slicing', 'bricks']) expect(miss, miss).not.toMatch(WORDS);
   // In a translation: the names still caught, a word with a non-ASCII letter whole, and Turkish "ben" (I) its own.
-  for (const hit of ['die Lichtung, Glade', 'Ben kam', 'Минхо и Newt', 'Thomas’ın']) expect(hit, hit).toMatch(CATALOG_WORDS);
+  for (const hit of ['die Lichtung, Glade', 'Ben kam', 'Минхо и Newt', 'Thomas’ın', 'Thomasは', 'Newt說', 'Glade에서', 'ข้ามGladeไป']) {
+    expect(hit, hit).toMatch(CATALOG_WORDS);
+  }
   for (const miss of ['Rüben', 'Bohnenbeet', 'Ebene']) expect(miss, miss).not.toMatch(CATALOG_WORDS);
   expect('Ben Arlo. Neden ben?'.replace(OWN_WORDS['tr.json']!, '')).not.toMatch(CATALOG_WORDS);
   for (const hit of [
