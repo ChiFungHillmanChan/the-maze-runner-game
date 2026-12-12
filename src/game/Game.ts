@@ -717,6 +717,9 @@ export class Game {
         storyProps.apply(this.endFx?.dress(shown) ?? shown); // beta stage 11: Recycle Bin's beds
         if (this.beyondShown || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
         this.beyondShown = true;
+        // Write Yourself, Everyone and Co-Developer bypass the panel that usually sinks the slab.
+        this.worldSys.releaseExit();
+        this.exitProp.setOpen(1);
         this.exitProp.showBeyond(true);
         openExitWall(this.maze, true);
       };
@@ -877,7 +880,7 @@ export class Game {
       this.grey = new GreySystem({
         player: this.player, timePoint: () => this.clock.timePoint(), story: this.story, eye: () => this.view.camera.position,
         log: (kind, subject, place) => this.betaLog.logEvent(kind, subject, place), reachEnding: (id, site) => this.reachEnding(id, site),
-        look: new GreyView(this.view.scene),
+        look: new GreyView(this.view.scene, undefined, () => this.cutscene.playingId === 'end.out' ? this.cutscene.sceneTime() : null),
       });
       this.systems.push(this.grey);
       this.ui.beta = { // beta 15b: the HUD's beta part (the Today card's TODO, the grey zone, page 7)
