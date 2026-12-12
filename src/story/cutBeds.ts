@@ -102,21 +102,23 @@ export function bedNear(beds: readonly Bed[], x: number, z: number, reach = PLAT
   return best;
 }
 
-/** How far a sleeper hears you (burrow's stirRadius), but nothing from someone crouched and still (§8.5's bedside crouch). */
+/** No footsteps at rest. Standing in the light still gives you away, but the bedside crouch stays safe (§8.5). */
 export function bedStirRadius(p: Stirrer & { still: boolean }): number {
-  return p.crouched && p.still ? 0 : stirRadius(p);
+  return p.still && (p.crouched || !p.lantern) ? 0 : stirRadius(p);
 }
 
 /**
- * One step of the stir (burrow's STIR): each bed slept in, within `bedStirRadius` of you, rises STIR.rise a second; the
- * rest fall STIR.fall a second, never below 0. `levels` is by bed, as `beds` lists them.
+ * Walking in the dark gets quieter from the crouch radius to the edge of hearing. A single pass down the
+ * middle of the passage warns without waking. Close steps, a sprint or a lantern still count at full strength.
  */
 export function stirBeds(levels: readonly number[], beds: readonly Bed[], slept: readonly boolean[], p: Stirrer & { still: boolean }, dt: number): number[] {
   const r = bedStirRadius(p);
   return beds.map((b, i) => {
     const v = levels[i] ?? 0;
-    const near = slept[i] && Math.hypot(b.spot.x - p.x, b.spot.z - p.z) < r;
-    return near ? v + STIR.rise * dt : Math.max(0, v - STIR.fall * dt);
+    const d = slept[i] && r > 0 ? Math.hypot(b.spot.x - p.x, b.spot.z - p.z) : Infinity;
+    if (d >= r) return Math.max(0, v - STIR.fall * dt);
+    const strength = p.sprinting || p.lantern || d <= STIR.crouch ? 1 : (STIR.walk - d) / (STIR.walk - STIR.crouch);
+    return v + strength * STIR.rise * dt;
   });
 }
 

@@ -76,6 +76,7 @@ export function burrowBeat(deep: DeepState, run: LiftRun): Beat {
   /** Down: the oil filled, the stir cleared, and `cutdown` logged (+2 Humanity the first time, §6). */
   function enter(out: StoryCue[]): void {
     phase = 'below';
+    run.wrongCall = false;
     oil = OIL_SECONDS;
     stir = [];
     heard = null;
@@ -118,7 +119,7 @@ export function burrowBeat(deep: DeepState, run: LiftRun): Beat {
           out.push({ kind: 'toast', text: LIFT_TOAST.lid });
           return;
         }
-        out.push({ kind: 'cut', atOnce: true }, { kind: 'place', spot: { ...LIFT_OUT } }, { kind: 'scene', id: 'liftClimb' }, { kind: 'log', log: 'shaft' });
+        out.push({ kind: 'place', spot: { ...LIFT_OUT } }, { kind: 'scene', id: 'liftClimb' }, { kind: 'log', log: 'shaft' });
         leave();
         return;
       case 'terminal':
@@ -170,6 +171,7 @@ export function burrowBeat(deep: DeepState, run: LiftRun): Beat {
         const b = beds.find((x) => x.owner === call.owner);
         if (b) run.trail.set(call.owner, { x: b.spot.x, z: b.spot.z });
       } else {
+        run.wrongCall = true;
         out.push({ kind: 'caught' }); // a wrong name wakes it: a catch (§7.6)
         phase = 'woken';
         return;

@@ -15,6 +15,11 @@ import { guidePath } from '../../src/game/guidePath';
 import { newPlayer } from '../../src/game/player';
 import type { StoryHud } from '../../src/story/beat';
 import { BURROW_ORIGIN } from '../../src/story/burrow';
+import { newDev } from '../../src/story/devlog';
+import { newLiftRun } from '../../src/story/lift';
+import { patchLine } from '../../src/story/patches';
+import { LIFT_UI, LIFT_TOAST } from '../../src/story/script/s18lift';
+import { HUSK_OWNERS, rescuedFlag } from '../../src/people/husks';
 import { EMPTY_TAB, missionBoard, pinLine, pinnedCard, pinTarget } from '../../src/story/missionBoard';
 import { MISSION_IDS, mission } from '../../src/story/ids';
 import { stationSpot } from '../../src/people/duties';
@@ -358,7 +363,7 @@ function trailUi() {
     trail: { setPath: (p: readonly GuidePoint[] | null) => void paths.push(p) },
   } as unknown as UiRun;
   const ui = new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
-  return { ui, hud: fakes.Hud.last, paths, player, state, gate, out, inside, board };
+  return { ui, hud: fakes.Hud.last, paths, player, state, gate, out, inside, board, night: run.night, people: run.people };
 }
 
 /** The story's lines with an objective and its place `at`, named `label`. */
@@ -415,6 +420,93 @@ test("in `_cut/` the card keeps its place but no where line points up to it acro
   Object.assign(player, out);
   ui.updateHud(TP, 0.6);
   expect(hud.state.where).toBeNull();
+});
+
+function undergroundUi() {
+  const context = trailUi();
+  const { ui, hud, player } = context;
+  const lift = newLiftRun(), dev = newDev();
+  lift.motion.at = 'bottom';
+  ui.beta = { todo: () => null, inGrey: () => false, pageSeven: () => false, underground: () => ({ lift, dev, extra: [] }) };
+  Object.assign(player, BURROW_ORIGIN);
+  const guide = (tp = TP, dt = 0): Guide => {
+    ui.updateHud(tp, dt);
+    return hud.state.guide as Guide;
+  };
+  return { ...context, guide, lift, dev };
+}
+
+test('a beta descent replaces the surface task and its trail immediately, and restores the surface guide on return', () => {
+  const { ui, player, inside, paths, guide, hud, night } = undergroundUi();
+  Object.assign(player, inside);
+  ui.stepMap(0.3, TP);
+  expect(guide().source).toBe('duty');
+  expect(paths.at(-1)).toBeTruthy();
+  Object.assign(player, BURROW_ORIGIN);
+  ui.duty = 'Woodcutting with Bram';
+  night.lanternOn = true;
+  const below = guide();
+  expect(below).toMatchObject({ label: 'Now', title: 'People are asleep', target: null });
+  expect(below.steps.map(s => s.text)).toEqual(['Press C to crouch.', 'Press F to turn off your lantern.', 'Read the bed plates', 'Press E in the lift to go up.']);
+  expect(hud.state).toMatchObject({ pin: null, where: null, duty: null, task: null });
+  expect(paths.at(-1)).toBeNull();
+  expect(guide()).toBe(below);
+  player.crouched = true;
+  night.lanternOn = false;
+  expect(guide().steps.map(s => s.text)).toEqual(['Read the bed plates', 'Press E in the lift to go up.']);
+  Object.assign(player, inside);
+  expect(guide().source).toBe('duty');
+});
+
+test('the first stir overrides the normal hint, even between guide ticks, until the oil meter returns', () => {
+  const { ui, guide, night } = undergroundUi();
+  night.lanternOn = true;
+  ui.setTouch(true);
+  expect(guide().steps.map(s => s.text)).toEqual(['Tap Crouch.', 'Tap Lantern to turn it off.', 'Read the bed plates', 'Tap ↑ in the lift to go up.']);
+  const meter = { label: 'Stirring', value: 0.01 };
+  ui.storyView = { hud: { objective: null, meter, items: null }, board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
+  expect(guide().steps.map(s => s.text)).toEqual(['Stop. Tap Lantern to turn it off.', 'Stay still until the meter empties.']);
+  ui.setTouch(false);
+  expect(guide().steps[0].text).toBe('Stop. Press F to turn off your lantern.');
+  night.lanternOn = false;
+  expect(guide().steps).toEqual([{ text: 'Stay still until the meter empties.', state: 'now' }]);
+  meter.label = 'Oil';
+  expect(guide().title).toBe('People are asleep');
+});
+
+test('the rollback caption never shares the screen with a hint that everyone is still asleep', () => {
+  const { ui, guide } = undergroundUi();
+  expect(guide().title).toBe('People are asleep');
+  Object.assign(ui.blackout, { active: true });
+  expect(guide()).toBeNull();
+});
+
+test('sleepers are away by night except night seven, and rescued or following people leave their beds empty', () => {
+  const { guide, people, lift } = undergroundUi();
+  const night = { ...TP, phase: 'night' as const };
+  expect(guide(night).title).toBe('Read the bed plates');
+  expect(guide({ ...night, day: 7 }).title).toBe('People are asleep');
+  for (const owner of HUSK_OWNERS.slice(1)) setFlag(people, rescuedFlag(owner), 1);
+  lift.followers.push(HUSK_OWNERS[0]);
+  expect(guide().title).toBe('Read the bed plates');
+});
+
+test('a missing button or a closed shaft never offers a blocked use. Only the button affects the ride', () => {
+  const { ui, guide, hud, dev, lift } = undergroundUi();
+  dev.notes.push({ day: 1, build: 1, lines: [patchLine('patch.lid', {}, { rule: 'P15' })] });
+  ui.use = { kind: 'story', use: 'shaftClimb', ...LIFT_UI.shaft };
+  expect(guide().steps.at(-1)?.text).toBe('Press E in the lift to go up.');
+  expect(hud.state.prompt).toBe(LIFT_TOAST.lid);
+  dev.notes.push({ day: 1, build: 2, lines: [patchLine('patch.button', {}, { rule: 'P14' })] });
+  ui.use = { kind: 'story', use: 'liftUp', ...LIFT_UI.up };
+  expect(guide().steps.at(-1)?.text).toBe('Follow the side passage to climb out.');
+  expect(hud.state.prompt).toBe(LIFT_TOAST.nobutton);
+  dev.tonight = { day: 1, ids: ['button'] };
+  const threeAM = { ...TP, phase: 'night' as const, t: CONFIG.WAVE_TIMES[2] };
+  expect(guide(threeAM).steps.at(-1)?.text).toBe('Press E in the lift to go up.');
+  expect(hud.state.prompt).toBe('E  Press ↑');
+  lift.riding = 'up';
+  expect(guide(threeAM)).toBeNull();
 });
 
 test("the trail is laid afresh when the walls change under a player standing still, and only then (guide review M4)", () => {

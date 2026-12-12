@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import type { Pt } from '../story/beat';
 import { burrowBoxes, isBelow } from '../story/burrow';
+import { LIFT, LIFT_SPOT } from '../story/lift';
 import type { BoxSource } from './collision';
 
 // Below the roots in the run (stage 10, spec 5.7): what Game changes while the player, or the eye that films the frame,
@@ -14,6 +15,24 @@ import type { BoxSource } from './collision';
  * stand, and a weak machine never draws the cave to a day's distance (Review Focus 3).
  */
 export const BELOW_LIGHT: TimePoint = Object.freeze({ day: 1, phase: 'night', t: CONFIG.FINAL.holdAt });
+
+/** The lowest hanging cable in render/burrow/lab. The chase keeps its usual indoor clearance beneath it. */
+export const BURROW_HEADROOM = 2.58;
+
+/** Drawn heights of the landing in render/base/yard. Ease over each lip within a footstep, leaving collision flat. */
+const DECK = 0.42, CURB = 0.45, INNER = LIFT.hatch - 0.35;
+export function liftDeckY(x: number, z: number): number {
+  const d = Math.max(Math.abs(x - LIFT_SPOT.x), Math.abs(z - LIFT_SPOT.z));
+  if (d >= LIFT.hatch + CONFIG.PLAYER.radius) return 0;
+  if (d <= INNER - 0.1) return DECK;
+  if (d < INNER) {
+    const t = (INNER - d) / 0.1;
+    return CURB + (DECK - CURB) * t * t * (3 - 2 * t);
+  }
+  if (d <= LIFT.hatch) return CURB;
+  const t = (d - LIFT.hatch) / CONFIG.PLAYER.radius;
+  return CURB * (1 - t * t * (3 - 2 * t));
+}
 
 /** The time of day to light the frame by: BELOW_LIGHT when the eye is below, else `fallback`. */
 export function lightPoint(eye: Pt, fallback: TimePoint): TimePoint {

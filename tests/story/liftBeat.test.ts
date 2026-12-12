@@ -145,14 +145,14 @@ describe('the chain (§8.2, §8.3)', () => {
 });
 
 describe('the rides (§8.1)', () => {
-  test('in the car at the top, ↓ rides down: a cut, the bottom, and the shaft\'s scene; its end has the car at the bottom', () => {
+  test('the scene owns the fade and motor sound, and hands back at the bottom', () => {
     const r = rig();
     r.story.lift.chain = 'none';
     r.at = { ...LIFT_SPOT };
     expect(r.step().uses.map((u) => u.use)).toContain('liftDown');
     const cues = r.step(0.1, use('liftDown')).cues;
     expect(cues).toEqual([
-      { kind: 'sound', id: 'cageLift' }, { kind: 'cut', atOnce: true }, { kind: 'place', spot: { ...BOTTOM, yaw: 0 } }, { kind: 'scene', id: 'liftDown' },
+      { kind: 'place', spot: { ...BOTTOM, yaw: 0 } }, { kind: 'scene', id: 'liftDown' },
     ]);
     expect(r.lift.riding).toBe('down');
     r.at = { ...BOTTOM };

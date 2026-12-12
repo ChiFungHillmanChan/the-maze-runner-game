@@ -1472,7 +1472,7 @@ export class AudioEngine {
    * if not. The story's own sounds are made by storySounds.ts; the engine's own ids go to the methods it already has,
    * with fixed options (STORY_ENGINE), the spatial ones sounding where the listener stands when no place is given.
    */
-  story(id: StorySound, at?: SoundPos): void {
+  story(id: StorySound, at?: SoundPos, liftSeconds: number = STORY_ENGINE.cageLiftSeconds): void {
     const g = this.live;
     if (!g) return;
     const { ctx } = g, t = ctx.currentTime;
@@ -1488,7 +1488,7 @@ export class AudioEngine {
           sourceLog = sources;
           if (id === 'scream') this.scream(at ?? here(), STORY_ENGINE.scream);
           else if (id === 'bell') this.bell(at ?? here());
-          else if (id === 'cageLift') this.cageLift(at ?? here(), STORY_ENGINE.cageLiftSeconds);
+          else if (id === 'cageLift') this.cageLift(at ?? here(), liftSeconds);
           else if (id === 'murmur') this.murmur(at ?? here(), STORY_ENGINE.murmur.voice, STORY_ENGINE.murmur.lines);
           else if (id === 'horn') this.horn();
           else this.doorOpen();

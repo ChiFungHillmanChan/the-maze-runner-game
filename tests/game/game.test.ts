@@ -60,7 +60,7 @@ import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
-import { CHAIN_AT, LIFT, newLiftRun } from '../../src/story/lift';
+import { CHAIN_AT, LIFT, LIFT_SPOT, newLiftRun } from '../../src/story/lift';
 import { AXE_SPOT, liftBeat } from '../../src/story/beats/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { shiftPoseAt } from '../../src/core/timeline';
@@ -5033,6 +5033,42 @@ describe('third person', () => {
     const cam = cams.at(-1)!;
     expect(cam.z).toBeGreaterThan(at.z); // behind you
     expect(crosses(cam.x, cam.z)).toBe(false);
+  });
+
+  test('the chase stays below the lab lighting and cables on the walk from the lift to the first bed', async () => {
+    const { r, g, cams } = await thirdRun();
+    const at = burrowStart();
+    Object.assign(g.player, at, { pitch: -0.12 }); // the look from the button, carried through the ride
+    r.tick(0);
+    for (let i = 1; i <= 50; i++) {
+      g.player.z = at.z - i * 0.25;
+      r.tick();
+    }
+    expect(cams.length).toBe(51);
+    expect(cams.at(-1)!.z).toBeCloseTo(at.z - 12.5 + ARM * Math.cos(13 * Math.PI / 180 + 0.12), 4);
+    for (const cam of cams) {
+      expect(cam.y).toBeLessThan(2.58);
+      expect(cam.y).toBeGreaterThan(CONFIG.PLAYER.eye);
+    }
+  });
+
+  test('the lift deck supports both views, the body and its hand without moving the player horizontally', async () => {
+    const { r, g, settings, cams, hands, eyes } = await thirdRun();
+    g.story.lift.chain = 'none';
+    Object.assign(g.player, LIFT_SPOT, { yaw: 0, pitch: 0 });
+    r.tick(0);
+    r.tick();
+    expect(g.player).toMatchObject(LIFT_SPOT);
+    const root = g.you.children.find((o) => o !== g.you.faces.mesh)!;
+    expect(root.position.y).toBeCloseTo(0.42);
+    expect(hands.at(-1)!.y).toBeCloseTo(CONFIG.CHASE.lantern.up + 0.42);
+    expect(cams.at(-1)!.lookY).toBeCloseTo(PIVOT_Y + 0.42);
+    settings.view = 'first';
+    r.tick();
+    expect(eyes.mock.calls.at(-1)![3]).toBeCloseTo(CONFIG.PLAYER.eye + 0.42);
+    g.player.z += LIFT.hatch + CONFIG.PLAYER.radius;
+    r.tick();
+    expect(eyes.mock.calls.at(-1)![3]).toBeCloseTo(CONFIG.PLAYER.eye);
   });
 
   test('third person places the chase behind the player and hangs the lantern at the hand', async () => {

@@ -4,10 +4,14 @@ import { tr } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
+import type { NpcId } from '../people/cast';
 import type { DutyId, StationId } from '../people/duties';
 import type { StepAt, TaskDef, TaskId, TaskStep } from '../people/tasks';
 import type { StoryHud, StoryTarget } from '../story/beat';
+import { bedsOf, inBed } from '../story/cutBeds';
+import type { DevSave } from '../story/devlog';
 import { isMissionId, type MissionId, type PinId } from '../story/ids';
+import type { LiftRun } from '../story/lift';
 import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
 import { BOARD_LINES } from '../story/script/s18';
 import { homeTarget } from '../story/targets';
@@ -402,6 +406,39 @@ function inYard(p: { readonly x: number; readonly z: number }): boolean {
  * The one object, so no frame makes one.
  */
 export const NO_CARD: Guide = Object.freeze({ title: '', label: 'Now', steps: [], how: null, target: null, source: 'none', mission: null });
+
+/** The live underground state. A rescued, deleted or following sleeper no longer needs a warning. */
+export interface UndergroundView {
+  dev: DevSave;
+  lift: Pick<LiftRun, 'motion' | 'riding' | 'followers'>;
+  extra: readonly NpcId[];
+}
+
+/** Below the lift the surface trail ends. While a sleeper stirs, only show how to let it settle. */
+export function undergroundGuide(view: UndergroundView, tp: TimePoint, flags: GuideInput['flags'], controls: {
+  touch: boolean; crouched: boolean; lit: boolean; stirring: boolean; canRide: boolean;
+}): Guide {
+  const { touch, crouched, lit, stirring, canRide } = controls;
+  if (view.lift.riding !== null) return NO_CARD;
+  const card: Guide = { title: 'Read the bed plates', label: 'Now', steps: [], how: null, target: null, source: 'story', mission: null };
+  const step = (text: string) => card.steps.push({ text, state: card.steps.length === 0 ? 'now' : 'todo' });
+  if (stirring) {
+    card.title = 'Someone is waking up!';
+    if (lit) step(touch ? 'Stop. Tap Lantern to turn it off.' : 'Stop. Press F to turn off your lantern.');
+    step('Stay still until the meter empties.');
+    return card;
+  }
+  if (bedsOf(view.extra).some(b => !view.lift.followers.includes(b.owner) && inBed(b, flags, tp))) {
+    card.title = 'People are asleep';
+    if (!crouched) step(touch ? 'Tap Crouch.' : 'Press C to crouch.');
+    if (lit) step(touch ? 'Tap Lantern to turn it off.' : 'Press F to turn off your lantern.');
+    else if (!crouched) step('Keep your lantern off.');
+    step('Read the bed plates');
+  }
+  // The lid closes the shaft climb only. The side passage stays open even if the lift button is gone.
+  step(canRide ? (touch ? 'Tap ↑ in the lift to go up.' : 'Press E in the lift to go up.') : 'Follow the side passage to climb out.');
+  return card;
+}
 
 /**
  * What the Today card says now: the first of §4's sources that applies. While the story holds the gates or the night

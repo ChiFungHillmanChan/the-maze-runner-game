@@ -447,7 +447,8 @@ export class Hud {
       this.itemsEl.hidden = items === null;
     }
     const meter = story?.meter ?? null;
-    const label = meter?.label ?? null;
+    // Bed plates hide the guide on short screens. Keep the immediate response on the meter itself.
+    const label = meter?.label === 'Stirring' ? 'Stirring · Stop. Lights off.' : meter?.label ?? null;
     if (label !== shown.meterLabel) {
       this.storyMeter.hidden = label === null;
       this.storyMeterLabel.textContent = (shown.meterLabel = label) ?? '';

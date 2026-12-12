@@ -5,6 +5,7 @@ import { CAST, type NpcId } from '../people/cast';
 import type { Spot } from '../people/places';
 import type { PropView } from '../story/beat';
 import type { SceneId } from '../story/ids';
+import { BRAKE } from '../story/liftRide';
 import { withName } from '../story/names';
 import {
   SceneQueue, SkipHold, cuesBetween, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, type AnchorCtx, type Scene, type SceneCall,
@@ -13,6 +14,7 @@ import {
 import { sceneFor } from '../story/scenes/index';
 import { VIEW_FOV, type SceneKit } from '../render/scene';
 import { createShaft } from '../render/shaft';
+import { LiftCabin } from '../render/cutscene/liftCabin';
 import { speakerName, type CutsceneOverlay, type OverlayLine } from '../ui/cutscene';
 import type { InputFrame } from './input';
 import type { StageLayer, StagePose } from './people';
@@ -177,6 +179,7 @@ export class CutscenePlayer implements RunSystem {
   /** Fed every frame, scenes or not, and reset as each starts: a hold begun before a scene never skips it. */
   private readonly skip = new SkipHold();
   private readonly shaft = createShaft();
+  private readonly cabin = new LiftCabin();
   private props: { apply(p: readonly PropView[]): void } | null = null;
   private playing: Playing | null = null;
   /** The frame advance() made this frame, which draw() shows. */
@@ -207,7 +210,7 @@ export class CutscenePlayer implements RunSystem {
   private onBlack = false;
 
   constructor(private readonly host: CutsceneHost) {
-    host.kit.scene.add(this.shaft.group);
+    host.kit.scene.add(this.shaft.group, this.cabin.root);
   }
 
   /**
@@ -366,15 +369,25 @@ export class CutscenePlayer implements RunSystem {
       }
       return;
     }
-    const cage = storyCage(p.scene, p.t);
+    const id = p.scene.id;
+    const riding = id === 'liftDown' || id === 'liftUp';
+    const cage = riding ? null : storyCage(p.scene, p.t);
     if (cage) this.host.cage.storyPose(cage.lift, cage.hatch);
-    const shaft = this.shaft, on = f.props.some((v) => v.id === 'shaft' && v.state === 'on');
-    shaft.group.visible = on;
-    if (on) {
+    const shaft = this.shaft, axis = f.props.find((v) => v.id === 'shaft');
+    const lift = riding && axis
+      ? this.cabin.pose(id === 'liftUp', p.t, axis, p.anchors.player, f.lights)
+      : cage?.lift ?? 0;
+    shaft.group.visible = axis?.state === 'on';
+    if (axis?.state === 'on') {
       const { position, quaternion } = this.host.cage;
-      shaft.group.position.set(position.x, 0, position.z);
-      shaft.group.quaternion.copy(quaternion);
-      shaft.setLift(cage?.lift ?? 0);
+      if (riding || id === 'liftClimb') {
+        shaft.group.position.set(axis.x, 0, axis.z);
+        shaft.group.quaternion.identity();
+      } else {
+        shaft.group.position.set(position.x, 0, position.z);
+        shaft.group.quaternion.copy(quaternion);
+      }
+      shaft.setLift(lift);
       shaft.setLamp(f.lights); // the scene's lights cues are the lamps' flicker down the shaft
     }
     this.props?.apply(f.props.filter((v) => v.id !== 'shaft' && v.id !== 'cage'));
@@ -406,6 +419,7 @@ export class CutscenePlayer implements RunSystem {
     this.host.overlay.hide();
     this.shaft.group.removeFromParent();
     this.shaft.dispose();
+    this.cabin.dispose();
   }
 
   /**
@@ -450,7 +464,9 @@ export class CutscenePlayer implements RunSystem {
       else if (c.kind === 'fx') this.host.fx?.(c); // beta stage 11: the endings' effects (a skip passes none)
       if (c.kind !== 'sound') continue;
       const at = c.at && resolveAt(c.at, p.anchors);
-      this.host.audio.story(c.id, at ? { x: at.x, z: at.z } : undefined);
+      if (c.id === 'cageLift' && (p.scene.id === 'liftUp' || p.scene.id === 'liftDown')) {
+        this.host.audio.story(c.id, undefined, BRAKE - c.t);
+      } else this.host.audio.story(c.id, at ? { x: at.x, z: at.z } : undefined);
     }
     p.cuedTo = t;
   }
@@ -496,6 +512,7 @@ export class CutscenePlayer implements RunSystem {
     if (!this.bridging) this.host.overlay.hide();
     this.host.people.stage('scene', null);
     this.shaft.group.visible = false;
+    this.cabin.root.visible = false;
     this.props?.apply([]);
     const camera = this.host.kit.camera;
     if (camera.fov !== VIEW_FOV) {

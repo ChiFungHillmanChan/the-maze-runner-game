@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeParts, part, type Part } from './props';
 import { shaftWallMaterial } from './cutscene/shaftLook';
+import { LAB, finishShaft } from './shaftDetails';
 
 // The lift shaft under the base's hatch, drawn for the story's cutscenes (the cage rising from the dark). It is a
 // separate group, hidden until a scene shows it, in the hatch's own frame: its middle on the cage's axis, y = 0 at the
@@ -36,19 +37,31 @@ const WALL_UNLIT = 0.08;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
 
-/** The four walls and the floor: plain panels with a rib every RIB_GAP m and a post in each corner, and a guide rail on each ±x wall. */
+/** The observation room opens through the +Z plate. Stop its ribs at the jambs so the room has real depth in motion. */
 function wallParts(): Part[] {
   const out: Part[] = [];
   const t = 0.1; // panel thickness, behind the face at ±HALF
   out.push(part(box(SHAFT_SIDE + 2 * t, t, SHAFT_SIDE + 2 * t), PANEL, [0, -SHAFT_DEPTH - t / 2, 0]));
   for (const s of [-1, 1]) {
-    out.push(part(box(SHAFT_SIDE + 2 * t, SHAFT_DEPTH, t), PANEL, [0, -SHAFT_DEPTH / 2, s * (HALF + t / 2)]));
+    const cover = (top: number, bottom: number) =>
+      part(box(SHAFT_SIDE + 2 * t, top - bottom, t), PANEL, [0, (top + bottom) / 2, s * (HALF + t / 2)]);
+    if (s < 0) out.push(cover(0, -SHAFT_DEPTH));
+    else {
+      out.push(cover(0, LAB.top), cover(LAB.bottom, -SHAFT_DEPTH));
+      const w = HALF + t - LAB.half;
+      for (const side of [-1, 1]) {
+        out.push(part(box(w, LAB.top - LAB.bottom, t), PANEL, [side * (LAB.half + w / 2), (LAB.top + LAB.bottom) / 2, HALF + t / 2]));
+      }
+    }
     out.push(part(box(t, SHAFT_DEPTH, SHAFT_SIDE), PANEL, [s * (HALF + t / 2), -SHAFT_DEPTH / 2, 0]));
     for (const u of [-1, 1]) out.push(part(box(0.2, SHAFT_DEPTH, 0.2), RIB, [s * (HALF - 0.1), -SHAFT_DEPTH / 2, u * (HALF - 0.1)]));
   }
   for (let y = -RIB_GAP / 2; y > -SHAFT_DEPTH; y -= RIB_GAP) {
     for (const s of [-1, 1]) {
-      out.push(part(box(SHAFT_SIDE, 0.12, 0.1), RIB, [0, y, s * (HALF - 0.05)]));
+      if (s > 0 && y > LAB.bottom && y < LAB.top) {
+        const w = HALF - LAB.half;
+        for (const side of [-1, 1]) out.push(part(box(w, 0.12, 0.1), RIB, [side * (LAB.half + w / 2), y, HALF - 0.05]));
+      } else out.push(part(box(SHAFT_SIDE, 0.12, 0.1), RIB, [0, y, s * (HALF - 0.05)]));
       out.push(part(box(0.1, 0.12, SHAFT_SIDE), RIB, [s * (HALF - 0.05), y, 0]));
     }
   }
@@ -66,10 +79,12 @@ function wallParts(): Part[] {
 
 /** One caged lamp on the wall at ±z, in the lamps' own frame (y = the cage's floor): an iron cage round a bulb. */
 function lampParts(side: -1 | 1, y: number): { cage: Part[]; bulb: Part[] } {
-  const z = side * (HALF - 0.18), cage: Part[] = [];
-  cage.push(part(box(0.3, 0.05, 0.3), IRON, [0, y + 0.19, z]), part(box(0.3, 0.05, 0.3), IRON, [0, y - 0.19, z]));
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) cage.push(part(box(0.03, 0.38, 0.03), IRON, [sx * 0.135, y, z + sz * 0.135]));
-  return { cage, bulb: [part(new THREE.SphereGeometry(0.12, 8, 6), BULB, [0, y, z])] };
+  const x = side === 1 ? -1.42 : 0, z = side * (HALF - 0.26), cage: Part[] = [];
+  for (const s of [-1, 1]) {
+    cage.push(part(box(0.3, 0.05, 0.3), IRON, [x, y + s * 0.19, z]));
+    for (const sz of [-1, 1]) cage.push(part(box(0.03, 0.38, 0.03), IRON, [x + s * 0.135, y, z + sz * 0.135]));
+  }
+  return { cage, bulb: [part(new THREE.SphereGeometry(0.12, 12, 8), BULB, [x, y, z])] };
 }
 
 /** A flicker between 0 and 1 for a lamp (`seed` tells lamps apart) at `t` s: pure, so the same t always gives the same. */
@@ -92,7 +107,7 @@ export function createShaft(): { group: THREE.Group; setLift(lift: number): void
   const wallMat = shaftWallMaterial(); // look C: the shaft's plate, held at build (gfx/unlit's holdWith); its lamp pool reads the shaftLamps group by that name (cutscene/shaftLook), which shaft.test pins
   const cageMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const bulbMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-  const walls = new THREE.Mesh(mergeParts(wallParts()), wallMat);
+  const walls = new THREE.Mesh(finishShaft(wallParts()), wallMat);
   walls.name = 'shaftWalls';
   const lamps = new THREE.Group();
   lamps.name = 'shaftLamps';

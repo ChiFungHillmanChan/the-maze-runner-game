@@ -333,6 +333,15 @@ test('the HUD draws the card, meter and items only when given', () => {
   expect(meter.find('hud-meter-fill')!.style.transform).toBe('scaleX(1.000)');
 });
 
+test('the stirring meter includes the immediate response even when the guide is hidden', () => {
+  const { hud, root } = built();
+  const label = root.find('hud-story-meter')!.find('hud-meter-label')!;
+  hud.update(state({ objective: null, meter: { label: 'Stirring', value: 0.02 }, items: null }));
+  expect(label.textContent).toBe('Stirring · Stop. Lights off.');
+  hud.update(state({ objective: null, meter: { label: 'Oil', value: 0.83 }, items: null }));
+  expect(label.textContent).toBe('Oil');
+});
+
 test('the story meter writes only on change, and a label holding a bar is kept whole', () => {
   const { hud, root } = built();
   const meter = root.find('hud-story-meter')!;

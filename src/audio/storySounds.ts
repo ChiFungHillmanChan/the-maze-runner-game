@@ -19,7 +19,7 @@ export const STORY_ENGINE = {
 export const STORY_SOUND_LENGTH: Record<StorySound, number> = {
   // The story's own.
   chains: 10, breath: 10, hatch: 3.5, flash: 1.6, cry: 3.1, slab: 3.2, fire: 3, blaze: 6, burn: 3.5, coreHum: 8, timber: 1.5,
-  crowd: 6, swing: 1, glow: 45, shot: 0.5, stir: 7,
+  crowd: 6, swing: 1, glow: 45, shot: 0.5, stir: 7, liftDoors: 1.5,
   // The engine's own, at the options above.
   scream: STORY_ENGINE.scream.length, bell: 7.3, horn: 8.5, cageLift: STORY_ENGINE.cageLiftSeconds + 1, doorOpen: 3, murmur: 2,
 };
@@ -472,4 +472,20 @@ const stir: Voice = (r) => {
   });
 };
 
-const SOUNDS: Record<OwnSound, Voice> = { chains, breath, hatch, flash, cry, slab, fire, blaze, burn, coreHum, timber, crowd, swing, glow, shot, stir };
+/** The landing signal, the leaves rolling apart and the two buffers hitting their stops a little out of sync. */
+const liftDoors: Voice = (r) => {
+  for (const [hz, gain] of [[698, 0.082], [1048, 0.032], [1410, 0.014]]) {
+    const ring = mix(r.ctx, 0, r.bus);
+    tone(r, 'sine', hz, ring);
+    blip(ring.gain, r.at, gain, 0.006, 0.21);
+  }
+  noise(r, r.brown, link(band(r.ctx, 'lowpass', 370), swell(r, 0.23, 0.29, 0.33, 0.08, 1.12)), 0.08, 1.12);
+  noise(r, r.white, link(band(r.ctx, 'bandpass', 1260, 1.3), swell(r, 0.049, 0.31, 0.37, 0.08, 1.12)), 0.08, 1.12);
+  for (const t of [1.05, 1.12]) {
+    const stop = mix(r.ctx, 0, r.bus);
+    tone(r, 'sine', 105, stop, t);
+    blip(stop.gain, r.at + t, 0.15, 0.006, 0.033);
+  }
+};
+
+const SOUNDS: Record<OwnSound, Voice> = { chains, breath, hatch, flash, cry, slab, fire, blaze, burn, coreHum, timber, crowd, swing, glow, shot, stir, liftDoors };

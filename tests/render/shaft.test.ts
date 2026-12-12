@@ -96,6 +96,39 @@ describe('the lift shaft', () => {
     shaft.dispose();
   });
 
+  test('the travelling front lamp clears the view and the inspection bay is a real recess', () => {
+    const shaft = createShaft();
+    const walls = shaft.group.getObjectByName('shaftWalls') as THREE.Mesh;
+    const bulbs = (shaft.group.getObjectByName('shaftBulbs') as THREE.Mesh).geometry.getAttribute('position');
+    const front = new THREE.Box3();
+    for (let i = 0; i < bulbs.count; i++) {
+      if (bulbs.getZ(i) > 0) front.expandByPoint(new THREE.Vector3().fromBufferAttribute(bulbs, i));
+    }
+    expect(front.getCenter(new THREE.Vector3()).x).toBeCloseTo(-1.42);
+    const depth = (y: number) => new THREE.Raycaster(new THREE.Vector3(0, y, 0), new THREE.Vector3(0, 0, 1))
+      .intersectObject(walls)[0]?.distance;
+    expect(depth(-22.7)).toBeGreaterThan(2.4);
+    expect(depth(-22.7)).toBeLessThan(4.5);
+    for (const y of [-20, -25]) expect(depth(y)).toBeLessThanOrEqual(2.01);
+    shaft.dispose();
+  });
+
+  test('the walls carry warm, cold and emergency fixtures with no extra draws', () => {
+    const shaft = createShaft();
+    const g = (shaft.group.getObjectByName('shaftWalls') as THREE.Mesh).geometry;
+    const p = g.getAttribute('position'), c = g.getAttribute('color');
+    let amber = false, cold = false, red = false;
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i);
+      if (y > -10 && c.getX(i) > 1 && c.getY(i) > c.getZ(i)) amber = true;
+      if (y < -21 && y > -24.5 && c.getZ(i) > 1 && c.getZ(i) > c.getX(i)) cold = true;
+      if (y < -25 && y > -31 && c.getX(i) > 1 && c.getY(i) < 0.15) red = true;
+    }
+    expect({ amber, cold, red }).toEqual({ amber: true, cold: true, red: true });
+    expect(draws(shaft.group)).toBe(3);
+    shaft.dispose();
+  });
+
   test('setLamp dims the lamps and the walls they light', () => {
     const shaft = createShaft();
     const bulbs = shaft.group.getObjectByName('shaftBulbs') as THREE.Mesh;

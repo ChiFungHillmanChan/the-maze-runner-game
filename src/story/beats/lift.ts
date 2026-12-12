@@ -21,10 +21,9 @@ import { S9 } from '../script/s9';
 // the story block (story.lift). Pure.
 //  - The axes are invisible to the ten (§8.2): taking one, swinging it and what it breaks are seen by nobody. Only the
 //    chain is heard (Rook, −8) and the glass missed (Tamsin, −8).
-//  - A ride: whoever stands in the car as it sets off rides it, a cut to black and the place below (or above), with the
-//    shaft's scene over the eight seconds. Its end puts the car where the ride took it.
+//  - A ride puts everyone aboard at the far end. The eight-second scene owns the fade, motor and arrival.
 //  - A spawn trip goes down by itself and comes up with its cargo: Tove on day 2, the stores on a wreck day, an unnamed
-//    character on a morning one took a slot, and anyone restored. Left at the bottom, the car comes back after 60 s.
+//    character on a morning one took a slot, and anyone restored. The car waits while the player is below.
 //  - Rescue: a Husk following you that comes to the car at the top is taken down, and comes up as their old self (a
 //    night rescue); Husks that followed you into the car below come up with you (a day rescue).
 
@@ -86,11 +85,10 @@ export function liftBeat(run: LiftRun): Beat {
     return isBelow(c.player.x, c.player.z) ? usesBelow(c) : usesAbove(c);
   }
 
-  /** The car sets off with you in it: the cut, the place at the other end, and the shaft's scene over the way. */
+  /** Place first so the opening doors reveal the same landing on a watched and a skipped ride. */
   function ride(way: 'down' | 'up', out: StoryCue[]): void {
     run.riding = way;
     out.push(
-      { kind: 'cut', atOnce: true },
       { kind: 'place', spot: way === 'down' ? { ...BOTTOM, yaw: 0 } : { ...LIFT_OUT } },
       { kind: 'scene', id: way === 'down' ? 'liftDown' : 'liftUp' },
     );
@@ -219,7 +217,6 @@ export function liftBeat(run: LiftRun): Beat {
           return;
         }
         if (!send(m, kind === 'liftDown' ? 'down' : 'up')) return;
-        out.push({ kind: 'sound', id: 'cageLift' });
         if (kind === 'liftUp') followersRode = run.followers.length > 0;
         ride(kind === 'liftDown' ? 'down' : 'up', out);
         return;

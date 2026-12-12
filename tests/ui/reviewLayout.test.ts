@@ -33,6 +33,11 @@ function rule(selector: string, media: string | null = null): Record<string, str
 /** The room between Journal and Pause's column on the right and the same on the left, as the compact touch rules write it. */
 const BESIDE_BUTTONS = 'calc(100% - 2 * (var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--gap) + var(--safe-right)))';
 
+test('bed names clear the dev caption and leave the screen during a rollback', () => {
+  expect(rule('.game-ui:has(> .dev-caption:not([hidden])) > .cut-plate').top).toContain('2.9 * var(--dev-caption-size)');
+  expect(rule('.game-ui:has(> .fade:not([hidden])) > .cut-plate').visibility).toBe('hidden');
+});
+
 test("the phone's top band: the caption, the bed's plate and the call ring each have the middle, and the card and map step aside", () => {
   // Touch: the mini map stands left of Journal and Pause, so the middle is bounded by the buttons, and the map steps aside.
   expect(rule('.game-ui.touch-mode > .dev-caption', COMPACT)['max-width']).toBe(BESIDE_BUTTONS);

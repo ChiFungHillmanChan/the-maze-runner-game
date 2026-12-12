@@ -184,6 +184,8 @@ export interface Scene {
   cast: CastMember[];
   crowd?: Crowd;
   camera: CamKey[];
+  /** A moving platform carries both the eye and its target while the camera pans independently. */
+  cameraHeight?: (seconds: number) => number;
   marks: ActorMark[];
   lines: SubLine[];
   cues: SceneCue[];
@@ -472,6 +474,11 @@ export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
   if (s.crowd) actors.push(...crowdAt(s.crowd, a.site.crowd ?? [], now, a));
   const card = s.cues.find((c) => c.kind === 'card' && now >= c.t && now < c.t + c.for);
   const cam = cameraAt(s.camera, now, a);
+  if (s.cameraHeight) {
+    const rise = s.cameraHeight(now);
+    cam.y += rise;
+    cam.lookY += rise;
+  }
   return {
     cam,
     actors,

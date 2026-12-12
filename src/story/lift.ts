@@ -336,6 +336,8 @@ export interface LiftRun {
   plate: PlateView | null;
   bedside: { husk: number; owner: HuskOwner } | null;
   calls: BedCall[];
+  /** The reason shown on a bedside catch. Only lasts until the rollback. */
+  wrongCall: boolean;
   followers: HuskOwner[];
   /** Where each follower stands, by owner, as the beat walks them behind you. */
   trail: Map<HuskOwner, Pt>;
@@ -343,5 +345,5 @@ export interface LiftRun {
 }
 
 export function newLiftRun(): LiftRun {
-  return { motion: newMotion(), riding: null, plate: null, bedside: null, calls: [], followers: [], trail: new Map(), strikes: 0 };
+  return { motion: newMotion(), riding: null, plate: null, bedside: null, calls: [], wrongCall: false, followers: [], trail: new Map(), strikes: 0 };
 }

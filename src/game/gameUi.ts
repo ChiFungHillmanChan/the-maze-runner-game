@@ -39,7 +39,9 @@ import { TouchSource } from '../ui/touchControls';
 import type { DevSave } from '../story/devlog';
 import { devNote, nextTodo, type TodoCard } from '../story/todos';
 import { isBelow } from '../story/burrow';
-import { NO_CARD, arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
+import { buttonHere, lidShut } from '../story/lift';
+import { LIFT_TOAST } from '../story/script/s18lift';
+import { NO_CARD, arrowIndex, guideFor, trailLeads, undergroundGuide, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
 import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength } from './guidePath';
 import type { InputFrame } from './input';
@@ -192,6 +194,8 @@ export interface BetaHud {
   /** Today's first TODO line not done (story/todos nextTodo), or null with none: the Today card's free time and night. */
   todo(day: number): string | null;
   checklist?(tp: TimePoint): TodoCard | null;
+  /** Only read while below the lift. */
+  underground?(): UndergroundView;
   /** You are out in the grey zone: the Today card, its trail and the line under it are put away (nothing there is the base's). */
   inGrey(): boolean;
   /** Page 7 is printed (the terminal, StorySave.lift.door): the pages chip counts it, out of seven. */
@@ -325,7 +329,8 @@ export class GameUi {
   /** What the guide was last worked out from that makes it due at once when it changes: a task's count, the story's lines. */
   private readonly guideKey = {
     run: null as TaskRun | null, step: -1, progress: -1, carrying: false, objective: null as string | null, target: null as string | null, touch: false,
-    pin: null as string | null, held: false,
+    pin: null as string | null, held: false, below: false, stirring: false, lit: false, crouched: false, canRide: false,
+    phase: null as TimePoint['phase'] | null, day: -1,
   };
   /** The trail's path now (null for none), its length from its second point on, and what it was laid for. */
   private path: GuidePoint[] | null = null;
@@ -538,9 +543,18 @@ export class GameUi {
   updateHud(tp: TimePoint, dt = 0): void {
     const { player, run, night } = this.r, beta = this.beta;
     const grey = beta?.inGrey() === true, seven = beta?.pageSeven() === true;
-    const guide = grey ? NO_CARD : this.stepGuide(tp, dt);
+    const below = isBelow(player.x, player.z) ? beta?.underground?.() : undefined;
+    const button = below && buttonHere(below.dev, tp);
+    // The wake clears the meter as the rollback begins. Don't switch back to the sleeping hint under the caption.
+    const guide = grey || (below && this.blackout.active) ? NO_CARD : this.stepGuide(tp, dt, below, button && below?.lift.motion.at === 'bottom');
+    // A patched use still returns an explanation when pressed. Don't advertise it as an exit.
+    let blocked: string | null = null;
+    if (below && this.use?.kind === 'story') {
+      if (this.use.use === 'liftUp' && !button) blocked = LIFT_TOAST.nobutton;
+      if (this.use.use === 'shaftClimb' && lidShut(below.dev, tp)) blocked = LIFT_TOAST.lid;
+    }
     const task = guide.source === 'task';
-    this.taskHud.absorb(task);
+    this.taskHud.absorb(task || !!below);
     const duty = this.runLine ?? this.duty;
     const lineInCard = guide.source === 'run' || ((task || guide.source === 'duty') && this.runLine === null);
     const where = this.whereLine(guide, this.stepTrail(guide, dt));
@@ -558,12 +572,12 @@ export class GameUi {
       phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
       pages: run.pages.filter(Boolean).length + (seven ? 1 : 0),
       pagesOf: seven ? CONFIG.PAGES + 1 : CONFIG.PAGES,
-      prompt: this.use && this.promptFor(this.use),
+      prompt: blocked ?? (this.use && this.promptFor(this.use)),
       toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null,
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
-      duty: lineInCard || grey || this.storyHolds() ? null : guide.source === 'todo' && duty ? [tr('Free time'), tr(duty)].join(' · ') : duty,
+      duty: lineInCard || below || grey || this.storyHolds() ? null : guide.source === 'todo' && duty ? [tr('Free time'), tr(duty)].join(' · ') : duty,
       story: this.storyView.hud,
       clockHeld: this.clockHeld,
       clock: hudClock(tp, this.clockHeld),
@@ -574,7 +588,7 @@ export class GameUi {
       glow: (this.glow?.level ?? 0) > 0,
     });
     this.toasts.length = 0;
-    this.touchSource.setUse(useLabel(this.use, run.pages));
+    this.touchSource.setUse(blocked ? null : useLabel(this.use, run.pages));
     this.touchSource.setCrouched(player.crouched);
   }
 
@@ -585,17 +599,27 @@ export class GameUi {
    * tick as the exit night begins), and on a run day the run line it shows. Else the last one, so nothing is made on
    * most frames.
    */
-  private stepGuide(tp: TimePoint, dt: number): Guide {
-    const { player, people } = this.r, story = this.storyView.hud, k = this.guideKey;
+  private stepGuide(tp: TimePoint, dt: number, below?: UndergroundView, canRide = false): Guide {
+    const { player, people, night } = this.r, story = this.storyView.hud, k = this.guideKey;
+    this.guideIn -= dt;
+    if (below) {
+      const stirring = story?.meter?.label === 'Stirring', lit = night.lanternOn, crouched = player.crouched;
+      if (k.below && this.guide && this.guideIn > 0 && k.stirring === stirring && k.lit === lit && k.crouched === crouched
+        && k.touch === this.touch && k.canRide === canRide && k.phase === tp.phase && k.day === tp.day
+        && (this.guide === NO_CARD) === (below.lift.riding !== null)) return this.guide;
+      this.guideIn = GUIDE_TICK;
+      Object.assign(k, { below: true, stirring, lit, crouched, canRide, touch: this.touch, phase: tp.phase, day: tp.day });
+      return (this.guide = undergroundGuide(below, tp, people.story.flags, k));
+    }
     const task = this.r.duties?.runner.run ?? null, objective = story?.objective ?? null, target = story?.target?.label ?? null;
     const pin = this.storyView.board.pinned, held = this.storyHolds();
-    this.guideIn -= dt;
-    const due = this.guide === null || this.guideIn <= 0 || task !== k.run || objective !== k.objective || target !== k.target || this.touch !== k.touch
+    const due = k.below || this.guide === null || this.guideIn <= 0 || task !== k.run || objective !== k.objective || target !== k.target || this.touch !== k.touch
       || pin !== k.pin || held !== k.held
       || (task !== null && (task.stepIndex !== k.step || task.progress !== k.progress || task.carrying !== k.carrying))
       || (this.guide.source === 'run' && this.guide.steps[0]?.text !== this.runLine);
     if (!due) return this.guide!;
     this.guideIn = GUIDE_TICK;
+    k.below = false;
     k.run = task;
     k.step = task?.stepIndex ?? -1;
     k.progress = task?.progress ?? -1;
