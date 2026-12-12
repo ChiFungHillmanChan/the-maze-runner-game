@@ -174,6 +174,29 @@ const hudState = (over: Partial<HudState>): HudState => ({
   ...over,
 });
 
+test('sprinting folds routine guidance while preserving the live task, urgent directions and overlays', () => {
+  const root = new El(fakeDoc());
+  const hud = new Hud(root as unknown as HTMLElement);
+  const card = root.find('hud-objective')!;
+  const guide: Guide = { ...FELL, source: 'duty' };
+  const route = { guide, where: '↙ woodpile · 50 m' };
+  hud.update(hudState({ ...route, compactGuide: true }));
+  expect(card.classes.has('minimized')).toBe(true);
+  expect(seen(card).where).toBe('↙ woodpile · 50 m');
+  hud.update(hudState({ ...route, compactGuide: false }));
+  expect(card.classes.has('minimized')).toBe(false);
+  expect(seen(card).how).toBe('E');
+  hud.update(hudState({ guide: FELL, task: PANEL, compactGuide: true }));
+  expect(card.classes.has('minimized')).toBe(false);
+  expect(seen(card).bar).toBe(true);
+  for (const source of ['story', 'home'] as const) {
+    hud.update(hudState({ guide: { ...guide, label: 'Now', source }, compactGuide: true }));
+    expect(card.classes.has('minimized')).toBe(false);
+  }
+  hud.update(hudState({ guide: null, compactGuide: true }));
+  expect(card.hidden).toBe(true);
+});
+
 test('the task panel hides while the card shows the task, keeps what it is shown for the card, and comes back after', () => {
   const root = new El(fakeDoc());
   const hud = new Hud(root as unknown as HTMLElement);

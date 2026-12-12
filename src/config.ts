@@ -323,7 +323,7 @@ export const CONFIG = {
   CROUCH: { walk: 1.8, eye: 1.0, ease: 0.2, huskProximity: 1.2, stepVolume: 0.35, stepInterval: 1.4 },
 
   /**
-   * The jump (Space, or the touch Jump button; game/jump). `air` s from take-off to landing. On the wall tops a jump is
+   * The jump (Space, or the touch Jump button). `air` is the wall-top flight. A ground hop uses game/locomotion. On the wall tops a jump is
    * long: it carries `walkCells` cells from a walk and `sprintCells` from a sprint (the owner, 2026-12-05: "jump 2 block.
    * if speed up and jump will be 3x"). On the ground (`groundHop`) it is a hop at the speed you had, so it never outruns
    * a Husk. It lands on the nearest top within `landReach` m of where you come down, from `landBelow` m under to
@@ -447,6 +447,8 @@ export const CONFIG = {
     devVoice: 1,
     /** The view (Settings › Game): third person by default; 'first' is the first-person camera. */
     view: 'third' as 'first' | 'third',
+    /** Camera effects stay on unless the player or their system prefers reduced motion. */
+    reducedMotion: false,
     /** The dev's captions whole at once, untyped (Settings › Game, beta §17.1). */
     instantText: false,
     /** The language (Settings › Game) when nothing is stored and the browser names none we have: a first start picks by the browser's languages. */

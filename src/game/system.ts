@@ -20,6 +20,8 @@ export interface StepFrame {
   jumped: boolean;
   input: InputFrame;
   player: PlayerState;
+  /** A single high-speed normal contact, when supplied by the physics controller. */
+  sprintImpact?: boolean;
   /** What E or Use would use this step: null with none in reach, while hidden or with an overlay up. */
   target: Interaction | null;
 }

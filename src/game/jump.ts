@@ -13,6 +13,7 @@ export const GRAVITY = 9.8;
 /** A jump in the air: `t` s since take-off, the move each second, its peak and its height now over the take-off. */
 export interface Flight {
   t: number;
+  duration: number;
   vx: number;
   vz: number;
   /** The height at the middle of the flight: GRAVITY times air squared over 8 (1.225 m for a second). */
@@ -44,13 +45,13 @@ export function startJump(p: PlayerState, move: Pick<MoveInput, 'forward' | 'str
   const speed = long
     ? ((sprinting ? J.sprintCells : J.walkCells) * CONFIG.CELL) / J.air
     : (sprinting ? P.sprint : p.crouched ? CONFIG.CROUCH.walk : P.walk) * p.paceScale * d.lean;
-  return { t: 0, vx: d.x * speed + 0, vz: d.z * speed + 0, peak: (GRAVITY * J.air ** 2) / 8, h: 0, long };
+  return { t: 0, duration: J.air, vx: d.x * speed + 0, vz: d.z * speed + 0, peak: (GRAVITY * J.air ** 2) / 8, h: 0, long };
 }
 
-/** `dt` s more of `f`: its height then, and whether it has landed (never past CONFIG.JUMP.air). */
+/** `dt` s more of `f`: its height then, and whether it has landed (never past its duration). */
 export function stepFlight(f: Flight, dt: number): { h: number; landed: boolean } {
-  const air = CONFIG.JUMP.air;
-  f.t = Math.min(air, f.t + dt);
+  const air = f.duration;
+  f.t = f.t + dt >= air - 1e-9 ? air : f.t + dt;
   const u = f.t / air;
   f.h = f.t >= air ? 0 : 4 * f.peak * u * (1 - u);
   return { h: f.h, landed: f.t >= air };
@@ -65,7 +66,7 @@ const MAX_SUBSTEP = 0.25;
  * whether it landed, as stepFlight.
  */
 export function flyStep(p: PlayerState, f: Flight, boxes: BoxSource | null, dt: number): { h: number; landed: boolean } {
-  const used = Math.max(0, Math.min(dt, CONFIG.JUMP.air - f.t));
+  const used = Math.max(0, Math.min(dt, f.duration - f.t));
   const dx = f.vx * used, dz = f.vz * used;
   if (boxes === null) {
     p.x += dx;

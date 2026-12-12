@@ -1,9 +1,11 @@
 import { lang, tr } from '../core/i18n';
 import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
 import { MID, N, cellIdx, edgeCells, edgeIsVertical, toGrid, type Dir } from '../core/grid';
 import type { CellArea, MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
 import { SECTORS } from '../core/sectors';
+import { activeShift, shiftingIds } from '../core/timeline';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { MapStage } from '../people/runnerTypes';
@@ -46,6 +48,7 @@ const BASE_LABEL = `rgba(${GRAPHITE}, 0.6)`;
 const NORTH_LABEL = `rgba(${GRAPHITE}, 0.7)`;
 const WALL_PASSES = [`rgba(${GRAPHITE}, 0.85)`, `rgba(${GRAPHITE}, 0.35)`] as const;
 const BASE_DASH = [4, 4];
+const SHIFT_DASH = [2, 2];
 const SEALED_DASH = [6, 4];
 const NO_DASH: number[] = [];
 /** Where the exit's label sits, in cells from the exit cell's middle: inside the maze, clear of the boundary wall. */
@@ -71,6 +74,8 @@ export interface SketchArgs {
   run: RunState;
   player: PlayerState;
   stateIndex: number;
+  /** The live clock, to show the departing edge of a shift only until the wall locks. */
+  tp?: TimePoint;
   /**
    * What the player has seen themselves, without the runners' charting `memory` may carry (C3): a vault is marked from
    * this alone, so a runner's chart never gives one away. Leave it out and `memory` stands for it.
@@ -142,7 +147,7 @@ export function clipToWindow(g: CanvasRenderingContext2D, size: number, pad = PA
  * and the vaults' edgeCells make one pair each).
  */
 export function sketchMap(
-  g: CanvasRenderingContext2D, { world, memory, own, run, player, stateIndex, locks }: SketchArgs, view: MapView,
+  g: CanvasRenderingContext2D, { world, memory, own, run, player, stateIndex, tp, locks }: SketchArgs, view: MapView,
   { size, dpr, mini, sealedShown }: SketchStyle,
 ): void {
   const backing = g.canvas.width;
@@ -241,6 +246,25 @@ export function sketchMap(
   }
   g.globalAlpha = 1;
 
+  // The memory holds the destination. Add the temporarily blocked edge in dashed pencil only
+  // where the player has seen a side of it this wave, without changing what the map remembers.
+  const sight = (own ?? memory).seen;
+  if (tp && stateIndex > 0 && activeShift(tp) === stateIndex) {
+    g.setLineDash(SHIFT_DASH);
+    g.strokeStyle = PENCIL;
+    g.lineWidth = heavy;
+    g.beginPath();
+    for (const id of shiftingIds(world, stateIndex)) {
+      const e = world.shiftWalls[id].edges[world.states[stateIndex - 1][id]];
+      const [a, b] = edgeCells(e);
+      if (sight[a] !== stateIndex && sight[b] !== stateIndex) continue;
+      if ((!inArea(area, a) && !inArea(area, b)) || run.edits?.open.includes(e)) continue;
+      sketchWall(g, ox + colOf(a) * cell, oy + rowOf(a) * cell, cell, edgeIsVertical(e) ? 'E' : 'S', e, 0);
+    }
+    g.stroke();
+    g.setLineDash(NO_DASH);
+  }
+
   // The board's locks, over the walls. The board is common knowledge, so they are drawn seen or not. Both maps draw the
   // same two marks (a bar for a lock standing now, a cross for one the coming nightfall newly locks), so a mini map
   // that shows only a bar and a journal that shows only a cross are showing different locks, not different marks.
@@ -272,7 +296,6 @@ export function sketchMap(
     g.fill();
     if (!mini) markLabel(g, name, x, y, Math.max(12, cell * 0.8), 11, PENCIL, size);
   }
-  const sight = (own ?? memory).seen; // the player's own: a runner's chart never marks a vault
   for (const v of world.vaults) {
     // The door is a wall of the cell in front of it, so seeing that cell is seeing the vault.
     const [a, b] = edgeCells(v.door);

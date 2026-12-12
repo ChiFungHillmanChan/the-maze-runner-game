@@ -25,8 +25,15 @@ export const toastMs = (text: string): number => Math.min(TOAST_MAX_MS, Math.max
 export interface HudState {
   /** Player yaw: 0 faces north, growing clockwise. */
   yaw: number;
-  /** 0..1; the bar hides when full. */
+  /** 0..1. A full bar hides once sprint has been released. */
   stamina: number;
+  /** Sprint must be released before another burst, even if the bar has filled. */
+  winded?: boolean;
+  touch?: boolean;
+  /** Wall-top jump range in cells, zero or absent without a moving take-off. */
+  jumpCells?: number;
+  /** Fold routine guidance during and just after a sprint. */
+  compactGuide?: boolean;
   day: number;
   phase: Phase;
   /** 0..1 through the current phase. */
@@ -207,6 +214,7 @@ export class Hud {
   private readonly pagesText: HTMLElement;
   private readonly stamina: HTMLElement;
   private readonly staminaFill: HTMLElement;
+  private readonly movement: HTMLElement;
   private readonly hideEl: HTMLElement;
   private readonly hideLabel: HTMLElement;
   private readonly hideFill: HTMLElement;
@@ -228,7 +236,7 @@ export class Hud {
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
   private shown = {
-    strip: '', head: '', hand: '', moon: false, pages: '', stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
+    strip: '', head: '', hand: '', moon: false, pages: '', stamina: '', movement: '', fed: false, hide: '', crouched: false, duty: null as string | null,
     pin: null as string | null, glow: false, prompt: null as string | null, countdown: null as string | null, warn: false,
     meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
@@ -329,11 +337,16 @@ export class Hud {
     this.hideEl.hidden = true;
     this.crouchEl = div(doc, 'hud-crouch hud-chip', 'Crouching');
     this.crouchEl.hidden = true;
+    this.movement = div(doc, 'hud-movement hud-chip');
+    this.movement.hidden = true;
     this.stamina = div(doc, 'hud-meter hud-stamina');
-    this.staminaFill = this.stamina.appendChild(div(doc, 'hud-meter-fill'));
+    const track = this.stamina.appendChild(div(doc, 'hud-stamina-track'));
+    this.staminaFill = track.appendChild(div(doc, 'hud-meter-fill'));
+    const tick = track.appendChild(div(doc, 'hud-stamina-tick'));
+    tick.style.left = `${CONFIG.PLAYER.sprintResume * 100}%`;
     this.itemsEl = div(doc, 'hud-items hud-chip');
     this.itemsEl.hidden = true;
-    bottom.append(this.hideEl, this.crouchEl, this.stamina, this.itemsEl);
+    bottom.append(this.hideEl, this.crouchEl, this.movement, this.stamina, this.itemsEl);
 
     this.toastEl = div(doc, 'toast');
 
@@ -369,15 +382,25 @@ export class Hud {
     const pages = `Pages ${s.pages} / ${s.pagesOf ?? CONFIG.PAGES}`;
     if (pages !== shown.pages) this.pagesText.textContent = shown.pages = pages;
 
-    const stamina = s.stamina >= 1 ? 'full' : s.stamina.toFixed(3);
+    const full = s.stamina >= 1 && !s.winded;
+    const stamina = full ? 'full' : s.stamina.toFixed(3);
     if (stamina !== shown.stamina) {
       shown.stamina = stamina;
-      this.stamina.classList.toggle('full', s.stamina >= 1);
+      this.stamina.classList.toggle('full', full);
       this.stamina.classList.toggle('low', s.stamina < 0.25);
-      if (s.stamina < 1) this.staminaFill.style.transform = `scaleX(${stamina})`;
+      if (!full) this.staminaFill.style.transform = `scaleX(${stamina})`;
     }
 
     if (s.fed !== shown.fed) this.stamina.classList.toggle('fed', (shown.fed = s.fed));
+
+    const movement = s.hide ? '' : s.winded
+      ? (s.touch ? 'Winded · ease back inside the ring' : 'Winded · release Shift')
+      : s.jumpCells ? `Jump · ${s.jumpCells} cells` : '';
+    if (movement !== shown.movement) {
+      this.movement.textContent = shown.movement = movement;
+      this.movement.hidden = movement === '';
+      this.movement.classList.toggle('warn', !!s.winded);
+    }
 
     const text = s.hide ? hideMeterText(s.hide) : '';
     const fill = s.hide ? Math.min(1, Math.max(0, s.hide.fill)).toFixed(3) : '';
@@ -399,7 +422,7 @@ export class Hud {
       this.dutyEl.hidden = s.duty === null;
     }
 
-    this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null);
+    this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null, s.compactGuide);
 
     const pin = s.pin ? (s.pin.where === null ? s.pin.text : `${s.pin.text} · ${s.pin.where}`) : null;
     if (pin !== shown.pin) {

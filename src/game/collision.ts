@@ -18,7 +18,7 @@ export type { WallBox };
 /**
  * Pushes a circle out of every box it overlaps, three passes.
  * Moving boxes go first and push perpendicular to their `line` toward the side the centre is on (ties go to the +
- * side), so a closing wall can never shove the player along it. Static boxes push along the axis of least penetration.
+ * side), so a closing wall can never shove the player along it. Static corners follow the contact normal. Inside a box we take the shortest way out.
  */
 export function resolveCircle(x: number, z: number, r: number, boxes: readonly WallBox[]): { x: number; z: number } {
   for (let iter = 0; iter < 3; iter++) {
@@ -29,6 +29,14 @@ export function resolveCircle(x: number, z: number, r: number, boxes: readonly W
     }
     for (const b of boxes) {
       if (b.moving || !overlaps(x, z, r, b)) continue;
+      const dx = x - Math.min(Math.max(x, b.minX), b.maxX);
+      const dz = z - Math.min(Math.max(z, b.minZ), b.maxZ);
+      if (dx && dz) {
+        const excess = r / Math.hypot(dx, dz) - 1;
+        x += dx * excess;
+        z += dz * excess;
+        continue;
+      }
       // Penetration of the box grown by r, per face; the smallest one is the way out.
       const left = x - (b.minX - r), right = b.maxX + r - x;
       const up = z - (b.minZ - r), down = b.maxZ + r - z;

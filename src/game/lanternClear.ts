@@ -66,3 +66,21 @@ export function holdBack(at: Readonly<Pt3>, dirX: number, dirZ: number, boxes: r
   if (reach < near) out.scale = reach <= 0 ? 0 : (reach / near) ** 2;
   return out;
 }
+
+/**
+ * Approximate a hooded lamp without another light or shadow pass. In open space, bias the effective
+ * source down the path, reducing spill on the carrier. Ease to the actual hand before the wall guard
+ * takes over. A sweep with a margin also prevents crossing a jamb at a grazing angle.
+ */
+export function castLantern(at: Readonly<Pt3>, dirX: number, dirZ: number, boxes: readonly WallBox[], out: LanternHeld): LanternHeld {
+  const near = CONFIG.LANTERN_NEAR, range = near + 2;
+  const room = firstHit(at.x, at.z, at.x + dirX * range, at.z + dirZ * range, boxes, BACK_MARGIN) * range;
+  const u = Math.max(0, Math.min(1, (room - near - 0.2) / 1.5));
+  if (!u) return holdBack(at, dirX, dirZ, boxes, near, out);
+  const weight = u * u * (3 - 2 * u);
+  out.x = at.x + dirX * 1.18 * weight;
+  out.z = at.z + dirZ * 1.18 * weight;
+  out.y = at.y - 0.12 * weight;
+  out.scale = 1 - 0.46 * weight;
+  return out;
+}

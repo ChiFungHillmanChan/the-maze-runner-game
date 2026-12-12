@@ -67,13 +67,14 @@ const stamps = (intervals: readonly number[]): number[] => {
 const steady = (ms: number, count: number): number[] => Array.from({ length: count }, () => ms);
 
 test('summarise: a steady run with one slow frame', () => {
-  expect(summarise('x', [10, 10, 10, 10, 10, 10, 10, 10, 10, 50])).toEqual({ name: 'x', frames: 10, avgMs: 14, p95Ms: 50, worstMs: 50 });
+  expect(summarise('x', [10, 10, 10, 10, 10, 10, 10, 10, 10, 50])).toEqual({ name: 'x', frames: 10, avgMs: 14, p95Ms: 50, p99Ms: 50, worstMs: 50 });
 });
 
 test('summarise: p95 is the nearest rank, and no frames is zeros', () => {
   const hundred = Array.from({ length: 100 }, (_, i) => i + 1);
   expect(summarise('x', hundred).p95Ms).toBe(95);
-  expect(summarise('x', [])).toEqual({ name: 'x', frames: 0, avgMs: 0, p95Ms: 0, worstMs: 0 });
+  expect(summarise('x', hundred).p99Ms).toBe(99);
+  expect(summarise('x', [])).toEqual({ name: 'x', frames: 0, avgMs: 0, p95Ms: 0, p99Ms: 0, worstMs: 0 });
 });
 
 test('summarise: leaves the intervals as they were, and rounds to hundredths', () => {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { meshSpace, roleOf, type BodyTemplate, type PartRole } from '../characters';
+import { SCREEN_DOOR_GLSL } from './screenDoor';
 import { TERMINATOR_FUNCTION, TERMINATOR_K, TERMINATOR_UNIFORM, TERM_K, terminatorShadowmapVertex } from './terminator';
 
 // The people's body material (rulings F1, F3, F4, F12): one MeshPhysicalMaterial per person, every one with the same
@@ -135,6 +136,7 @@ const VERTEX_SKINNED = /* glsl */ `
 transformed *= 1.0 - uFaceHidden * uFaceOfPart[ bodyPart ];`;
 
 const FRAGMENT_DECLARATIONS = /* glsl */ `
+${SCREEN_DOOR_GLSL}
 uniform sampler2DArray uAttireMap;
 uniform sampler2DArray uAttireNormal;
 uniform sampler2DArray uAttireRough;
@@ -171,6 +173,8 @@ vec2 bodyGx = vec2( bodyDa.x, dFdx( bodyUv.y ) );
 vec2 bodyGy = vec2( bodyDa.y, dFdy( bodyUv.y ) );
 vec3 bodyQ0 = dFdx( - vViewPosition );
 vec3 bodyQ1 = dFdy( - vViewPosition );
+// Only a short chase arm fades the player. Keep the face's pixels and opaque depth.
+if ( opacity < 1.0 && opacity < faceDoor( gl_FragCoord.xy ) ) discard;
 // The look, by role: no branch, every map read with the derivatives above. The role is an interpolated float, not an
 // int varying, which ANGLE emulates with a geometry shader on D3D11 and rebuilt index buffers on Metal: every triangle
 // lies in one part, so the role is the same at its three corners, and rounding takes off what interpolation adds. The

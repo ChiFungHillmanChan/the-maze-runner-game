@@ -4,7 +4,7 @@ import { CELL_COUNT, worldToCell, type Walls } from '../core/grid';
 import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
 import { exitUnlocked, type RunState } from '../core/rules';
 import { isYard } from '../core/sectors';
-import { blockingKey, stateIndexAt, wallsAt } from '../core/timeline';
+import { blockingKey, stateIndexAt, wallEpoch, wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import type { BoardView } from '../people/board';
 import { npcDef } from '../people/cast';
@@ -258,6 +258,8 @@ export class GameUi {
   storyView: StoryView = { hud: null, board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
   /** True while the story holds the night (the final run): the clock stands still, so the HUD shows no countdown. */
   clockHeld = false;
+  /** Range of a jump from the current wall top, or zero without a running or walking take-off. */
+  jumpCells = 0;
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
   /**
@@ -291,6 +293,8 @@ export class GameUi {
   private readonly toasts: string[] = [];
   /** Real seconds to the next map update. */
   private readonly mapTick = new WallTick(MAP_TICK);
+  private lastEdits: RunState['edits'];
+  private lastCore = false;
   /** Debug Alt+M: the journal draws every cell as seen. */
   private mapReveal = false;
   /**
@@ -314,6 +318,8 @@ export class GameUi {
   /** The Today card's guide (game/guide), and the real seconds until it is worked out afresh. */
   private guide: Guide | null = null;
   private guideIn = 0;
+  /** Real seconds left in the sprint's shorter view of the Today card. */
+  private compactFor = 0;
   /** What the guide was last worked out from that makes it due at once when it changes: a task's count, the story's lines. */
   private readonly guideKey = {
     run: null as TaskRun | null, step: -1, progress: -1, carrying: false, objective: null as string | null, target: null as string | null, touch: false,
@@ -480,7 +486,12 @@ export class GameUi {
       this.mapTick.reset(); // the mini map hides with the board, and comes back with it, on this step
     }
     // The gates held or let go (the final run) change the walls at once: the tick is due on that frame (Task 16).
-    if (!this.mapTick.due(dt, blockingKey(world, tp, run.gatesHeld === true))) return;
+    if (this.lastEdits !== run.edits || this.lastCore !== run.coreDoorOpen) {
+      this.lastEdits = run.edits;
+      this.lastCore = run.coreDoorOpen;
+      this.mapTick.reset();
+    }
+    if (!this.mapTick.due(dt, blockingKey(world, tp, run.gatesHeld === true), wallEpoch(tp, run.gatesHeld))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
@@ -505,6 +516,7 @@ export class GameUi {
       a.memory = seen;
       a.own = own;
       a.stateIndex = k;
+      a.tp = tp;
       a.locks = known.board ? boardLocks(known.board) : undefined;
       a.glow = this.glow;
       this.miniMap.render(a, known.stage === 3);
@@ -526,9 +538,15 @@ export class GameUi {
     this.taskHud.absorb(task);
     const lineInCard = guide.source === 'run' || ((task || guide.source === 'duty') && this.runLine === null);
     const where = this.whereLine(guide, this.stepTrail(guide, dt));
+    // Brief breaks in a sprint should not make the card spring open at every turn.
+    this.compactFor = player.noisy ? 0.6 : Math.max(0, this.compactFor - dt);
     this.hud.update({
       yaw: player.yaw,
       stamina: player.stamina,
+      winded: player.winded,
+      touch: this.touch,
+      jumpCells: this.jumpCells,
+      compactGuide: this.compactFor > 0,
       day: hudDay(tp),
       phase: tp.phase,
       phaseProgress: tp.t / PHASE_LENGTH[tp.phase],

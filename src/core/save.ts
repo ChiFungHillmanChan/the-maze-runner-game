@@ -135,6 +135,8 @@ export interface Settings {
   devVoice: number;
   /** First person, or third (the default): where the camera stands. */
   view: ViewSetting;
+  /** Keep the camera steady through sprints, landings and shakes. */
+  reducedMotion: boolean;
   /** The dev's captions shown whole at once, not typed (beta §17.1, accessibility). Off by default. */
   instantText: boolean;
   /** The language the game shows: English, 繁體中文 or 简体中文. */
@@ -389,19 +391,22 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[]; boo
   return save && marks && { save, marks, book: f.book === undefined ? null : readBook(f.book), keep: f.keep === undefined ? null : readKeep(f.keep) };
 }
 
-export function defaultSettings(): Settings {
+export function defaultSettings(reducedMotion: boolean = CONFIG.SETTINGS.reducedMotion): Settings {
   const d = CONFIG.SETTINGS;
-  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music, devVoice: d.devVoice, view: d.view, instantText: d.instantText, language: d.language };
+  return {
+    sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail,
+    musicOn: d.musicOn, music: d.music, devVoice: d.devVoice, view: d.view, reducedMotion, instantText: d.instantText, language: d.language,
+  };
 }
 
 /**
  * The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. With
  * no language stored (a first start, or settings from before languages), the language is the first of the browser's
- * `languages` (navigator.languages) the game has, else English.
+ * `languages` (navigator.languages) the game has, else English. Camera motion likewise defaults to the system preference.
  */
-export function loadSettings(kv: KV | null, languages: readonly string[] = []): Settings {
+export function loadSettings(kv: KV | null, languages: readonly string[] = [], prefersReducedMotion?: boolean): Settings {
   const s = read(kv, SETTINGS_KEY) as Partial<Record<keyof Settings, unknown>> | null;
-  const out = defaultSettings();
+  const out = defaultSettings(prefersReducedMotion);
   if (languages.length > 0) out.language = detectLang(languages);
   if (typeof s !== 'object' || s === null) return out;
   if (isLang(s.language)) out.language = s.language;
@@ -416,12 +421,16 @@ export function loadSettings(kv: KV | null, languages: readonly string[] = []): 
   if (inRange(s.music, 0, 1)) out.music = s.music;
   if (inRange(s.devVoice, 0, 1)) out.devVoice = s.devVoice;
   if (isView(s.view)) out.view = s.view;
+  if (typeof s.reducedMotion === 'boolean') out.reducedMotion = s.reducedMotion;
   if (typeof s.instantText === 'boolean') out.instantText = s.instantText;
   return out;
 }
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
-  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music, devVoice: s.devVoice, view: s.view, instantText: s.instantText, language: s.language });
+  return write(kv, SETTINGS_KEY, {
+    sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail,
+    musicOn: s.musicOn, music: s.music, devVoice: s.devVoice, view: s.view, reducedMotion: s.reducedMotion, instantText: s.instantText, language: s.language,
+  });
 }
 
 /** The stored endings book, read leniently (readBook); empty with no storage, blocked storage or bad JSON. */

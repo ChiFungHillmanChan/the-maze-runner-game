@@ -15,13 +15,15 @@ import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
 import { sessionSurfaces } from './gfx/surfaces';
 import { FADE, castsOn, tierCasts } from './people';
+import { PlayerPose, runRate } from './playerPose';
 import type { Tier } from './quality';
 
 // The player's own figure, for the third-person view: one more person, built, dressed, faded and faced by the same code
 // as each of the cast (render/figure/person, as PeopleView uses it), on the session's attire set, with its face on a
 // face layer of its own, but in the player's palette, which nobody in the cast wears. It has the people's proportions:
 // its head and fists are scaled after every step of its mixer (applyProportions), as a near person's are. Its legs keep
-// pace with the ground (R18): the clip and its rate follow how fast the body really moves (playerGait), a change of clip
+// pace with the ground (R18): playerGait picks the base clip, then PlayerPose plants the feet to match the actual speed,
+// including past the original jog's ceiling. The jump's own clock drives the airborne pose and recovery. A clip changes
 // only once it has held for GAIT_HOLD frames, so a jump plays no step (R23), and a speed past any real gait (JUMP_SPEED)
 // reads as none and counts for nothing, so two jumps running play none either (M2). Shown again after it was hidden, it
 // plays the gait its speed says from that first frame, cut to it with no fade out of what it played before (M3). At a
@@ -144,6 +146,7 @@ function makeHull(body: THREE.SkinnedMesh): THREE.SkinnedMesh {
 
 /** The figure setKit built (buildFigure's), with the mixer and actions that move it. */
 interface Built extends DressedFigure {
+  readonly pose: PlayerPose | null;
   readonly mixer: THREE.AnimationMixer;
   /** One action per motion, made once here, so a frame's change of motion makes none. */
   readonly actions: Readonly<Record<PlayerMotion, THREE.AnimationAction>>;
@@ -185,6 +188,10 @@ export class PlayerFigure extends THREE.Group {
   private lastX = NaN;
   private lastZ = NaN;
   private speed = 0;
+  private relativeSpeed: number | undefined;
+  private airPhase: number | null = null;
+  private landingAge = Infinity;
+  private cameraDistance = Infinity;
   /** The gait it plays now: its motion is playerGait's `last`. */
   private readonly gait: Gait = { motion: 'idle', rate: 1 };
   /** What playerGait picked this frame (written in place), and the gait not yet playing it has picked, and for how many frames running (GAIT_HOLD). */
@@ -248,7 +255,7 @@ export class PlayerFigure extends THREE.Group {
       'you', template, PLAYER_PALETTE, PLAYER_IRIS, sessionSurfaces().layers('attire'), () => tierCasts(this.toldTier),
     );
     this.add(dressed.root);
-    // Its face is always fully in when shown (fade 1), so the model's own features stay folded away.
+    // Body and face fade together, so the model's own features stay folded away.
     setFaceHidden(dressed.material, dressed.face !== null);
     const mixer = new THREE.AnimationMixer(dressed.root);
     const actions = {
@@ -265,7 +272,10 @@ export class PlayerFigure extends THREE.Group {
       sit: sit ? mixer.clipAction(sit) : null,
     };
     const all = [...new Set([...Object.values(actions), ...Object.values(works)])].filter((a): a is THREE.AnimationAction => a !== null);
-    this.built = { ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones), feet: feetOf(dressed.root) };
+    this.built = {
+      ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones),
+      feet: feetOf(dressed.root), pose: PlayerPose.build(dressed.root, idle),
+    };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
     if (this.outlined) this.applyOutline(this.built);
   }
@@ -305,8 +315,17 @@ export class PlayerFigure extends THREE.Group {
 
   // ---- per call
 
+  /** Chase state for update. The jump's own clock gives 0..1 in flight and null on
+   * the ground, then seconds since landing. On a moving floor, use speed relative to it. */
+  setMotionState(airPhase: number | null, landingAge: number, cameraDistance = Infinity, groundSpeed?: number): void {
+    this.airPhase = airPhase;
+    this.landingAge = airPhase === null ? landingAge : Infinity;
+    this.cameraDistance = cameraDistance;
+    this.relativeSpeed = groundSpeed;
+  }
+
   /**
-   * Poses the figure for this frame. Its ground speed is how far (x, z) moved, flat, since the last update, over `dt`
+   * Poses the figure for this frame. Without a speed relative to the floor, read flat travel since the last update over `dt`
    * (shown or not, so a frame after first person reads true; a `dt` of 0, a held view, keeps the last). Shown, it stands
    * at (x, y, z) facing `yaw` (the player's convention, figureYaw), playing the gait that speed and `crouched` give
    * (playerGait: the motion, crossfading FADE s from what it played, at the rate that keeps its planted foot still), a
@@ -336,8 +355,14 @@ export class PlayerFigure extends THREE.Group {
     if (dt > 0) {
       const dx = x - this.lastX, dz = z - this.lastZ;
       const speed = Number.isNaN(dx) ? 0 : Math.sqrt(dx * dx + dz * dz) / dt;
-      jumped = speed > JUMP_SPEED;
-      this.speed = jumped ? 0 : speed;
+      // A relocation during play cuts straight to the new support's own gait. Keep
+      // the scene rule below for authored tracks, which have no ground-speed signal.
+      if (this.relativeSpeed !== undefined && this.airPhase === null && speed > JUMP_SPEED && dx * dx + dz * dz > 1) {
+        this.hidden = true;
+        this.built?.pose?.reset();
+      }
+      jumped = this.relativeSpeed === undefined && this.airPhase === null && speed > JUMP_SPEED;
+      this.speed = jumped ? 0 : this.relativeSpeed ?? speed;
     }
     this.lastX = x;
     this.lastZ = z;
@@ -347,6 +372,7 @@ export class PlayerFigure extends THREE.Group {
     const b = this.built;
     if (b === null) return;
     if (!shown) {
+      b.pose?.reset();
       b.root.visible = false;
       this.faces.begin();
       this.faces.end();
@@ -355,9 +381,11 @@ export class PlayerFigure extends THREE.Group {
       return;
     }
     b.root.visible = true;
+    b.pose?.restore();
     b.root.position.set(x, y, z);
     b.root.rotation.y = figureYaw(yaw);
-    const doing = work !== null && this.speed < STILL_SPEED ? b.works[work] : null;
+    const onGround = this.airPhase === null;
+    const doing = onGround && work !== null && this.speed < STILL_SPEED ? b.works[work] : null;
     this.shownNow = true;
     this.workingNow = doing !== null ? work : null;
     if (this.hidden) {
@@ -368,25 +396,38 @@ export class PlayerFigure extends THREE.Group {
       if (doing !== null) this.cutTo(b, doing);
       else this.cutTo(b, b.actions[this.gait.motion]).timeScale = this.gait.rate;
     } else {
-      if (dt > 0 && !jumped) this.choose(crouched);
+      if (dt > 0 && !jumped && onGround) this.choose(crouched);
       if (doing !== null) this.fadeTo(b, doing);
       else this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
     }
     // The work's moment is the game's: put a step before it, the mixer's step lands on it.
     if (doing !== null) this.putWork(doing, workTime - dt, HELD_WORK.has(work!));
+    if (b.pose && b.action === b.actions.jog && this.speed > CONFIG.PLAYER.walk) {
+      this.gait.rate = runRate(this.speed, CONFIG.PLAYER.walk / CLIP_SPEED.jog);
+      b.action.timeScale = this.gait.rate;
+    }
     // Its feet (feet): the phase of the stride it plays now, the one fading in, before and after the step. A new one's is
     // read from its own start, so a change of clip passes no foot of the last.
-    const pace = doing === null && this.gait.motion !== 'idle' && this.speed >= STILL_SPEED ? this.gait.motion : null;
+    const pace = onGround && this.landingAge >= 0.08 && doing === null && this.gait.motion !== 'idle'
+      && this.speed >= STILL_SPEED ? this.gait.motion : null;
+    if (onGround && this.landingAge < 0.08) b.pose?.land(b.actions.jog, dt);
     if (pace !== null) this.paceFrom = phaseOf(b.action!);
-    b.mixer.update(dt);
+    // Keep the take-off stride under the jump pose. In flight the feet never cycle or signal steps.
+    b.mixer.update(onGround ? dt : 0);
     if (pace !== null) {
       this.pace = pace;
       this.paceTo = phaseOf(b.action!);
     }
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
+    if (!jumped && doing === null && (!crouched || !onGround || this.landingAge < 0.32)) {
+      b.pose?.apply(b.actions.jog, this.speed, yaw, dt, this.airPhase, this.landingAge);
+    } else b.pose?.reset();
+    const distance = THREE.MathUtils.clamp((this.cameraDistance - CONFIG.CHASE.bodyArm) / 0.8, 0, 1);
+    const fade = distance * distance * (3 - 2 * distance);
+    b.material.opacity = fade;
     this.faces.begin();
-    if (b.face !== null && !this.outlined) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), 1);
+    if (b.face !== null && !this.outlined) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), fade);
     this.faces.end();
     b.mesh.castShadow = !this.outlined && castsOn(this.toldTier, b.depth, this.castingFor);
   }
@@ -468,7 +509,7 @@ export class PlayerFigure extends THREE.Group {
 
   // ---- end of per call
 
-  /** The flat ground speed (m/s) the last update read: how far the body moved since the one before, over its `dt`. */
+  /** The last update's flat ground speed (m/s), relative to the support when known. */
   get groundSpeed(): number {
     return this.speed;
   }

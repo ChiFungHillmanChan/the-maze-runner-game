@@ -164,6 +164,30 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* During a sprint, keep the current step and its direction in the same place as the full card. */
+.hud-objective.minimized {
+  padding: 5px 10px 5px 12px;
+}
+
+.hud-objective.minimized :is(.hud-objective-label, .hud-objective-text, .hud-guide-how, .hud-guide-step:not(.now)) {
+  display: none;
+}
+
+.hud-objective.minimized .hud-guide-steps {
+  margin-top: 0;
+}
+
+.hud-objective.minimized .hud-guide-step.now .hud-guide-step-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.hud-objective.minimized .hud-guide-foot {
+  margin-top: 2px;
+}
+
 .hud-objective[hidden],
 .hud-items[hidden] {
   display: none;

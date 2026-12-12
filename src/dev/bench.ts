@@ -73,6 +73,7 @@ export interface PhaseReport {
   frames: number;
   avgMs: number;
   p95Ms: number;
+  p99Ms?: number;
   /** The longest frame of all, the by-design one a scene's mark names included. */
   worstMs: number;
   /** Only for a scene with a `markMs`: the time (ms) of the frame its by-design event landed in. */
@@ -87,13 +88,13 @@ export interface PhaseReport {
 
 const round2 = (x: number): number => Math.round(x * 100) / 100;
 
-/** The frame intervals (ms) of one scene: their mean, the 95th percentile by nearest rank, and the longest. */
+/** The frame intervals (ms) of one scene: mean, nearest-rank p95 and p99, and the longest. */
 export function summarise(name: string, intervalsMs: readonly number[]): PhaseReport {
   const n = intervalsMs.length;
-  if (n === 0) return { name, frames: 0, avgMs: 0, p95Ms: 0, worstMs: 0 };
+  if (n === 0) return { name, frames: 0, avgMs: 0, p95Ms: 0, p99Ms: 0, worstMs: 0 };
   const sorted = [...intervalsMs].sort((a, b) => a - b);
   const sum = sorted.reduce((a, b) => a + b, 0);
-  return { name, frames: n, avgMs: round2(sum / n), p95Ms: round2(sorted[Math.ceil((n * 95) / 100) - 1]), worstMs: round2(sorted[n - 1]) };
+  return { name, frames: n, avgMs: round2(sum / n), p95Ms: round2(sorted[Math.ceil((n * 95) / 100) - 1]), p99Ms: round2(sorted[Math.ceil(n * 0.99) - 1]), worstMs: round2(sorted[n - 1]) };
 }
 
 /**
@@ -1494,6 +1495,7 @@ export function benchLines(report: BenchReport): string[] {
       `${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${worst.toFixed(2).padStart(8)} ${fps.padStart(7)}${voided}` +
         `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'}, tris ${c.triangles.avg} avg ${c.triangles.max} max, packed ${c.packed.avg} avg ${c.packed.max} max | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
     );
+    if (p.p99Ms !== undefined) lines[lines.length - 1] += `, p99 ${p.p99Ms.toFixed(2)} ms`;
     if (p.markMs !== undefined) lines.push(`${name} ${p.name} jump ${p.markMs} ms (the near detail's full refill, by design: never a regression)`);
     if (p.line !== undefined) lines.push(`${name} ${p.name} ${p.line}`);
   });

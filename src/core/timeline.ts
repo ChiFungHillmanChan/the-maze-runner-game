@@ -21,7 +21,7 @@ export const DOOR_BLOCKS_ABOVE = CONFIG.DOORS.blockAbove / CONFIG.WALL_H;
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 const smoothstep = (u: number): number => u * u * (3 - 2 * u);
 
-/** Index into `layout.states` in force at `tp`. Walls step at a wave's start; the slide is cosmetic. */
+/** Index into `layout.states` in force at `tp`. The new state is known at take-off. Both edges block until lock. */
 export function stateIndexAt(tp: TimePoint): number {
   const before = (tp.day - 1) * WAVES;
   switch (tp.phase) {
@@ -29,29 +29,60 @@ export function stateIndexAt(tp: TimePoint): number {
     case 'dusk':
       return before;
     case 'night':
-      return before + CONFIG.WAVE_TIMES.filter((at) => at <= tp.t).length;
+      for (let i = WAVES - 1; i >= 0; --i) if (tp.t >= CONFIG.WAVE_TIMES[i]) return before + i + 1;
+      return before;
     case 'dawn':
       return tp.day * WAVES;
   }
 }
 
-/** Per shift wall, 0..1 from edges[0] to edges[1]. Walls a wave changes ease over SHIFT_DURATION. */
+/** Destination state of the current slide, including its first instant and excluding lock. */
+export function activeShift(tp: TimePoint): number {
+  if (tp.phase !== 'night') return -1;
+  const k = stateIndexAt(tp);
+  const i = k - (tp.day - 1) * WAVES - 1;
+  return i >= 0 && tp.t < CONFIG.WAVE_TIMES[i] + CONFIG.SHIFT_DURATION ? k : -1;
+}
+
+/** The map and paths must see the start AND the end of a wave, even between regular refreshes. */
+export function wallEpoch(tp: TimePoint, held = false): number {
+  return stateIndexAt(tp) * 4 + (activeShift(tp) > 0 ? 2 : 0) + Number(gatePoseAt(tp, held) >= 0.5);
+}
+
+const changes = new WeakMap<Layout, Map<number, readonly number[]>>();
+/** Planned states are append-only. Cache a small window, including the next wave's warning. */
+export function shiftingIds(layout: Layout, k: number): readonly number[] {
+  if (k < 1) return [];
+  let recent = changes.get(layout);
+  if (!recent) changes.set(layout, recent = new Map());
+  const known = recent.get(k);
+  if (known) return known;
+  planThrough(layout, Math.ceil(k / WAVES));
+  const from = layout.states[k - 1], to = layout.states[k], ids: number[] = [];
+  for (let i = 0; i < to.length; i++) if (from[i] !== to[i]) ids.push(i);
+  if (recent.size >= 6) recent.delete(recent.keys().next().value!);
+  recent.set(k, Object.freeze(ids));
+  return ids;
+}
+
+const snapshots = new WeakMap<Layout, { k: number; elapsed: number; pose: Float32Array }>();
+/**
+ * Read-only snapshot shared by collision, top support and rendering. Key by values because the
+ * clock can advance in place. Never recycle a previous buffer underneath a rider.
+ */
 export function shiftPoseAt(layout: Layout, tp: TimePoint): Float32Array {
   planThrough(layout, tp.day);
-  const k = stateIndexAt(tp);
-  const to = layout.states[k];
-  const pose = Float32Array.from(to);
-  const wave = tp.phase === 'night' ? k - (tp.day - 1) * WAVES : 0;
-  if (wave === 0) return pose;
-  const u = (tp.t - CONFIG.WAVE_TIMES[wave - 1]) / CONFIG.SHIFT_DURATION;
-  if (u >= 1) return pose;
-  const from = layout.states[k - 1];
-  const eased = smoothstep(clamp01(u));
-  // Only walls in shiftedSectors[k] can differ between k-1 and k, so every other wall holds its state.
-  for (const sw of layout.shiftWalls) {
-    const a = from[sw.id], b = to[sw.id];
-    if (a !== b) pose[sw.id] = a + (b - a) * eased;
+  const k = stateIndexAt(tp), active = activeShift(tp);
+  const elapsed = active < 0 ? -1 : tp.t - CONFIG.WAVE_TIMES[(active - 1) % WAVES];
+  const last = snapshots.get(layout);
+  if (last && last.k === k && last.elapsed === elapsed) return last.pose;
+  const to = layout.states[k], pose = new Float32Array(to);
+  if (active > 0) {
+    const eased = smoothstep(clamp01(elapsed / CONFIG.SHIFT_DURATION));
+    const from = layout.states[k - 1];
+    for (const id of shiftingIds(layout, k)) pose[id] = from[id] + (to[id] - from[id]) * eased;
   }
+  snapshots.set(layout, { k, elapsed, pose });
   return pose;
 }
 
@@ -273,9 +304,10 @@ export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>):
   const locks = blockingLocksAt(layout, tp);
   const opts = { gatesClosed: gatePoseAt(tp, run.gatesHeld) >= 0.5, openVaults, coreDoorOpen: run.coreDoorOpen, locks, edits: run.edits };
   const walls = wallsForState(layout, layout.states[stateIndexAt(tp)], opts);
-  const pose = shiftPoseAt(layout, tp);
-  for (const sw of layout.shiftWalls) {
-    if (pose[sw.id] > 0 && pose[sw.id] < 1) for (const e of sw.edges) walls[e] = 1;
+  // Pose rounds to a whole number at either end. Use time, never a Float32 equality, for passability.
+  const active = activeShift(tp);
+  if (active > 0) for (const id of shiftingIds(layout, active)) {
+    for (const e of layout.shiftWalls[id].edges) walls[e] = 1;
   }
   if (handOf(layout) >= 0.5) walls[layout.base.gateEdges.N] = 1; // beta 15d: the north gate shut by hand
   return applyEdits(walls, run.edits);

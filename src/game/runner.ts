@@ -374,7 +374,7 @@ export class RunnerSystem implements RunSystem {
       this.slams.reset();
       this.drop(f);
     }
-    const slam = this.slams.step(p.x, p.z, p.noisy, f.dt);
+    const slam = f.sprintImpact ?? this.slams.step(p.x, p.z, p.noisy, f.dt);
     if (slam) {
       const cell = worldToCell(p.x, p.z);
       this.onSlam(cell >= 0 && isYard(cell));

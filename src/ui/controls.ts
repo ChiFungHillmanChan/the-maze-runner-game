@@ -32,6 +32,11 @@ const TAB_STRIP = 'Tap a tab to turn to it: Map, Schedule, Pages, Code, People, 
 /** What holding the skip does, for Space or Esc and the Skip button alike. */
 const SKIPPING = 'Skip a short movie';
 
+const sprintMark = Math.round(CONFIG.PLAYER.sprintResume * 100);
+const SPRINTING = `Sprint while moving. If the bar runs dry, release Shift and wait for the ${sprintMark}% mark to sprint again.`;
+const TOUCH_MOVE = `Move by dragging on the left of the screen. Hold your thumb forward past the ring for ${CONFIG.TOUCH.sprintHold} s to sprint. If the bar runs dry, ease back inside the ring and wait for the ${sprintMark}% mark.`;
+const JUMPING = `Jump in the direction you move. From a wall top, you jump ${CONFIG.JUMP.walkCells} cells at a walk or ${CONFIG.JUMP.sprintCells} at a sprint with enough stamina.`;
+
 /** The delete tool (beta stage 10), for X and Raise, and a click and Delete, alike (S18 tool.keys). */
 const TOOL_RAISE = `${TOOL_UI.keys.raise}. You get it from the box by the Chart House door, and you can still walk with it raised`;
 const TOOL_FIRE = `${TOOL_UI.keys.fire}, with the tool up: one of its twenty shots, and that name is gone for good`;
@@ -42,7 +47,8 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Mouse', action: 'Look around' },
   { keys: 'Right mouse (hold)', action: 'In third person, stop and look round at yourself. Let go and the camera comes back behind you' },
   { keys: 'W A S D', action: 'Walk forward, left, back, right', short: 'move' },
-  { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
+  { keys: 'Shift (hold)', action: SPRINTING, short: 'sprint' },
+  { keys: 'Space', action: JUMPING },
   { keys: 'C', action: `${CROUCHING}. Shift stands you up and sprints` },
   { keys: 'E', action: 'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold', short: 'use' },
   { keys: 'E (hold)', action: 'Hold down for a duty step that asks you to hold, such as picking a crop: each one counts once held long enough, and keeping it held goes on to the next until the step is done' },
@@ -90,11 +96,9 @@ const actionOf = (list: readonly Control[], keys: string): string => list.find((
 
 /** Touch mode's controls, in GAME_CONTROLS's order: the thumbs and the buttons on the glass. */
 export const TOUCH_CONTROLS: readonly Control[] = [
-  {
-    keys: 'Left thumb',
-    action: 'Move: put a thumb down on the left of the screen and push the way to go. To sprint, push out past the ring and hold your thumb there a moment; it lasts while the stamina bar does. Once it runs dry, ease back inside the ring to get your breath back',
-  },
+  { keys: 'Left thumb', action: TOUCH_MOVE },
   { keys: 'Right thumb', action: 'Look around: drag anywhere on the right of the screen' },
+  { keys: 'Jump', action: JUMPING },
   { keys: 'Crouch', action: `${CROUCHING}. While you crouch the button says Stand, and only a tap on it gets you up: a push out past the ring creeps on` },
   { keys: 'Use', action: `${actionOf(GAME_CONTROLS, 'E')}. The button names what it will do` },
   { keys: 'Use (hold)', action: actionOf(GAME_CONTROLS, 'E (hold)') },
@@ -235,7 +239,8 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
         caps: ['Right mouse'], how: 'hold', title: 'Look round at yourself',
         detail: 'In third person you stop, and the camera circles round you. Let go of the button and it swings back behind you.', of: ['Right mouse (hold)'],
       },
-      { caps: ['Shift'], how: 'hold', title: 'Sprint', detail: 'While the stamina bar lasts. Once it runs dry, let go to get your breath back.', of: ['Shift (hold)'] },
+      { caps: ['Shift'], how: 'hold', title: 'Sprint', detail: SPRINTING, of: ['Shift (hold)'] },
+      { caps: ['Space'], how: 'tap', title: 'Jump', detail: JUMPING, of: ['Space'] },
       { caps: ['C'], title: 'Crouch or stand up', detail: `${CROUCHED} Shift stands you up and sprints.`, of: ['C'] },
       { caps: ['Click'], title: 'Take the mouse into the game', detail: 'Also resumes the game after a pause.', of: ['Click'] },
     ],
@@ -317,12 +322,9 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
   {
     title: 'Moving',
     rows: [
-      {
-        caps: ['Left thumb'], title: 'Move',
-        detail: 'Put a thumb down on the left of the screen and push the way to go. To sprint, push out past the ring and hold your thumb there a moment; it lasts while the stamina bar does. Once it runs dry, ease back inside the ring to get your breath back.',
-        of: ['Left thumb'],
-      },
+      { caps: ['Left thumb'], title: 'Move', detail: TOUCH_MOVE, of: ['Left thumb'] },
       { caps: ['Right thumb'], title: 'Look around', detail: 'Drag anywhere on the right of the screen.', of: ['Right thumb'] },
+      { caps: ['Jump'], how: 'tap', title: 'Jump', detail: JUMPING, of: ['Jump'] },
       { caps: ['Crouch'], title: 'Crouch or stand up', detail: `${CROUCHED} The button then says Stand, and only a tap on it gets you up.`, of: ['Crouch'] },
     ],
   },

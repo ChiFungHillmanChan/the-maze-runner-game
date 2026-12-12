@@ -110,7 +110,7 @@ export default defineConfig({
   // vitest's 5 s default: several heavy tests take 2 s here and past 5 s there. A test that sets its own timeout keeps it.
   test: {
     environment: 'node',
-    exclude: [...configDefaults.exclude, '.worktrees/**'],
+    exclude: [...configDefaults.exclude, '.worktrees/**', '.claude/worktrees/**'],
     testTimeout: process.env.CI ? 20_000 : 5_000,
   },
 });

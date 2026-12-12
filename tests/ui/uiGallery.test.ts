@@ -421,7 +421,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'title', 'title-first', 'title-armed', 'title-load', 'report', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'ending-card',
     'card-up', 'card-down', 'card-out', 'card-stay', 'card-dev', 'credits', // beta stage 13
     'title-v1', 'title-reinstalled', 'title-grass', 'title-empty', 'title-folder', 'title-book',
-    'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide', 'hud-clock',
+    'hud-day', 'hud-sprint', 'hud-winded', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide', 'hud-clock',
     'dialogue', 'cutscene',
     'dev-caption', 'dev-opening', 'patch-slip',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-log', 'journal-endings',
@@ -557,6 +557,9 @@ test('the screens show the long strings where they belong', () => {
   expect(text('settings-game')).toContain('Third person');
   expect(text('settings-sound')).toContain('Music volume');
   expect(text('hud-day')).toContain(TOASTS_JOINED);
+  expect(text('hud-sprint')).toContain('Jump · 3 cells');
+  expect(text('hud-winded')).toContain('release Shift');
+  expect(text('hud-winded', true)).toContain('inside the ring');
   // The dev's layer (beta stage 03): the longest line in the caption, the opening's line, the slip, the clock, the Log tab.
   expect(text('dev-caption')).toContain(LONG_DEV_LINE);
   expect(LONG_DEV_LINE.length).toBeGreaterThan(60); // two rows in the caption
@@ -600,6 +603,24 @@ test('the Sound tab: Music off disables the Music volume slider and says so thro
   music.fire(new FakeEvent('change'));
   expect(musicVolume.disabled).toBe(false);
   expect(heard.at(-1)?.musicOn).toBe(true);
+});
+
+test('the Game pane applies the camera motion choice immediately in both directions', () => {
+  const doc = new FakeDocument();
+  useDocument(doc);
+  const root = doc.createElement('div');
+  root.id = 'ui';
+  doc.body.append(root);
+  const heard: Settings[] = [];
+  mountSettings(root as unknown as HTMLElement, doc as unknown as Document, 'game', (s) => heard.push({ ...s }));
+  const row = root.querySelectorAll('label').find((l) => l.textContent.startsWith('Reduce camera motion'));
+  const motion = row?.querySelector('.menu-check');
+  expect(motion?.checked).toBe(false);
+  for (const checked of [true, false]) {
+    motion!.checked = checked;
+    motion!.fire(new FakeEvent('change'));
+    expect(heard.at(-1)).toMatchObject({ reducedMotion: checked, view: 'third' });
+  }
 });
 
 test("the Game pane's Third person box is there and ticked for the default view", () => {

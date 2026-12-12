@@ -684,12 +684,12 @@ test('legacy v1 save is noticed, not loaded or removed', () => {
 const DEFAULTS = {
   sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality,
   guideTrail: CONFIG.SETTINGS.guideTrail, musicOn: CONFIG.SETTINGS.musicOn, music: CONFIG.SETTINGS.music, devVoice: CONFIG.SETTINGS.devVoice, view: 'third' as const,
-  instantText: CONFIG.SETTINGS.instantText, language: 'en' as const,
+  reducedMotion: false, instantText: CONFIG.SETTINGS.instantText, language: 'en' as const,
 };
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, devVoice: 0.4, view: 'third', instantText: true, language: 'zh-Hant' };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, devVoice: 0.4, view: 'third', reducedMotion: true, instantText: true, language: 'zh-Hant' };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -726,10 +726,25 @@ test('graphics setting defaults to auto and round-trips', () => {
   }
   for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
-    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, devVoice: CONFIG.SETTINGS.devVoice, view: 'third', instantText: false, language: 'en' }); // only that field defaults
+    expect(loadSettings(kv)).toEqual({ ...DEFAULTS, sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto' }); // only that field defaults
   }
   kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
-  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, devVoice: CONFIG.SETTINGS.devVoice, view: 'third', instantText: false, language: 'en' });
+  expect(loadSettings(kv)).toEqual({ ...DEFAULTS, sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto' });
+});
+
+test('camera motion follows the system for new, old and malformed settings until a saved choice overrides it', () => {
+  const kv = mem();
+  expect(defaultSettings().reducedMotion).toBe(false);
+  expect(loadSettings(null, [], true).reducedMotion).toBe(true);
+  for (const reducedMotion of [undefined, null, 1, 'false', [false]]) {
+    kv.setItem(SETTINGS_KEY, JSON.stringify({ reducedMotion, view: 'first' }));
+    expect(loadSettings(kv, ['zh-TW'], true)).toMatchObject({ reducedMotion: true, view: 'first', language: 'zh-Hant' });
+    expect(loadSettings(kv, [], false).reducedMotion).toBe(false);
+  }
+  for (const reducedMotion of [true, false]) {
+    expect(saveSettings(kv, { ...DEFAULTS, reducedMotion })).toBe(true);
+    expect(loadSettings(kv, [], !reducedMotion).reducedMotion).toBe(reducedMotion);
+  }
 });
 
 test("instant text (beta §17.1) defaults to off and round-trips; anything not a boolean is off; older settings load it off", () => {

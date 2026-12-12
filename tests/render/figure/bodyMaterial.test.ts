@@ -8,6 +8,7 @@ import { BODY_IDS, type BodyId } from '../../../src/people/bodies';
 import { CAST, paletteFor } from '../../../src/people/cast';
 import { PART_ROLE, makePerson, type BodyTemplate, type CharacterKit } from '../../../src/render/characters';
 import * as bodyModule from '../../../src/render/figure/bodyMaterial';
+import { SCREEN_DOOR_GLSL } from '../../../src/render/figure/screenDoor';
 import {
   BODY_DEPTH_PROGRAM, BODY_PROGRAM, FACE_PARTS, ROLE_INDEX, ROLE_LOOK, TERMINATOR_K, bodyDepthMaterial, bodyFrame, bodyMaterial,
   disposeBodyMaterial, dressPerson, faceTable, roleTable, setFaceHidden, type RoleLook,
@@ -590,10 +591,15 @@ const BODY_TEXT_HASH = {
   fragment: 'e23025aa88b7260cc762da543474a3c6f1ccba4489b0daffa5a1b99b3e6ef967',
 } as const;
 
-test("the body program's vertex and fragment text is byte for byte what it was before the terminator's pieces were shared", () => {
+test("only the chase camera's screen door changed the body shader since the terminator was shared", () => {
   expect(THREE.REVISION).toBe('187');
   const s = compiled(bodyMaterial(kitBodies().get('Casual_Male')!, layeredStub()));
   const hash = (t: string): string => createHash('sha256').update(t).digest('hex');
   expect(hash(s.vertexShader)).toBe(BODY_TEXT_HASH.vertex);
-  expect(hash(s.fragmentShader)).toBe(BODY_TEXT_HASH.fragment);
+  const fade = `// Only a short chase arm fades the player. Keep the face's pixels and opaque depth.
+if ( opacity < 1.0 && opacity < faceDoor( gl_FragCoord.xy ) ) discard;
+`;
+  expect(s.fragmentShader).toContain(fade);
+  expect(s.fragmentShader).toContain(SCREEN_DOOR_GLSL);
+  expect(hash(s.fragmentShader.replace(SCREEN_DOOR_GLSL + '\n', '').replace(fade, ''))).toBe(BODY_TEXT_HASH.fragment);
 });

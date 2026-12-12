@@ -91,7 +91,7 @@ const randomSeed = (): number => crypto.getRandomValues(new Uint32Array(1))[0];
 const app = document.getElementById('app')!;
 const ui = document.getElementById('ui')!;
 const kv = storage();
-const settings = loadSettings(kv, navigator.languages ?? [navigator.language]);
+const settings = loadSettings(kv, navigator.languages ?? [navigator.language], window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 // The language: the page's text is translated as it lands (i18n/dom), and the catalog comes in its own chunk; anything
 // shown before it arrives is put into the language the moment it does.
 installDomTranslator(document);

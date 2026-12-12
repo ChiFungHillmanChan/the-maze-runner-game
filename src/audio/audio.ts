@@ -667,6 +667,25 @@ export class AudioEngine {
     this.grinding(g);
   }
 
+  /** The nearest sliding stone seating into its track. A short low knock under the last grains. */
+  wallLock(pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const to = panner(ctx, GRIND_FALLOFF, pos, g.master);
+    const body = gain(ctx, 0, to), grit = gain(ctx, 0, to);
+    const note = osc(ctx, 'sine', 92), dust = noise(ctx, g.brown);
+    note.frequency.setValueAtTime(92, t);
+    note.frequency.exponentialRampToValueAtTime(38, t + 0.16);
+    note.connect(body);
+    dust.connect(filter(ctx, 'lowpass', 650)).connect(grit);
+    pulse(body.gain, t, 0.24, 0.005, 0.075);
+    pulse(grit.gain, t, 0.18, 0.003, 0.048);
+    note.start(t);
+    note.stop(t + 0.5);
+    dust.start(t, 0, 0.35);
+  }
+
   grindStop(id: number): void {
     const g = this.g;
     if (!g) return;

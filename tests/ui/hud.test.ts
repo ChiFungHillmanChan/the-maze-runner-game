@@ -136,6 +136,49 @@ const nowGuide = (text: string, title = 'The rescue'): Guide =>
 const stepsShown = (root: El): string[] =>
   root.find('hud-guide-steps')!.kids.filter((k) => !k.hidden).map((k) => k.find('hud-guide-step-text')!.textContent);
 
+test('the sprint restart mark stays fixed as the bar drains and fills, even on a fed day', () => {
+  const { hud, root } = built();
+  const bar = root.find('hud-stamina')!;
+  const mark = bar.find('hud-stamina-tick');
+  expect(mark?.style.left).toBe('15%');
+  for (const stamina of [0.95, 0.1, 0, 0.3]) {
+    hud.update({ ...state(null), stamina, fed: true });
+    expect(bar.classes.has('fed')).toBe(true);
+    expect(bar.find('hud-meter-fill')!.style.transform).toBe(`scaleX(${stamina.toFixed(3)})`);
+    expect(mark!.style.left).toBe('15%');
+  }
+});
+
+test('exhaustion explains how to release sprint on each input even when the bar has refilled', () => {
+  const { hud, root } = built();
+  hud.update({ ...state(null), winded: true, stamina: 0 });
+  const hint = root.find('hud-movement');
+  expect(hint?.textContent).toMatch(/winded.*release shift/i);
+  expect(hint!.hidden).toBe(false);
+  hud.update({ ...state(null), winded: true, touch: true, stamina: 1 });
+  expect(hint!.textContent).toMatch(/winded.*ring/i);
+  expect(hint!.textContent).not.toMatch(/shift/i);
+  const bar = root.find('hud-stamina')!;
+  expect(bar.classes.has('full')).toBe(false);
+  expect(bar.find('hud-meter-fill')!.style.transform).toBe('scaleX(1.000)');
+  hud.update({ ...state(null), winded: false });
+  expect(hint!.hidden).toBe(true);
+  expect(bar.classes.has('full')).toBe(true);
+});
+
+test('the jump range follows the available wall-top jump, clearing on take-off or a stop', () => {
+  const { hud, root } = built();
+  const hint = root.find('hud-movement');
+  expect(hint?.hidden).toBe(true);
+  hud.update({ ...state(null), jumpCells: 2 });
+  expect(hint!.hidden).toBe(false);
+  expect(hint!.textContent).toMatch(/jump.*2 cells/i);
+  hud.update({ ...state(null), jumpCells: 3 });
+  expect(hint!.textContent).toMatch(/jump.*3 cells/i);
+  hud.update({ ...state(null), jumpCells: 0 });
+  expect(hint!.hidden).toBe(true);
+});
+
 test("the HUD's corner stacks hold their parts in order, and the task panel and mini map mount into theirs", () => {
   const { root } = built();
   // As GameUi builds them: the HUD first, then the mini map and the task panel.
@@ -148,7 +191,7 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
   expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-pin hud-chip', 'hud-glow hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
   expect(classes(tr)).toEqual(['hud-pages hud-chip', 'mini-map']);
   expect(classes(promptGroup)).toEqual(['hud-meter hud-story-meter', 'prompt']);
-  expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
+  expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-movement hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
   // The clock chip: the dial, then the day over the countdown. The Today card (ui/guideCard): its label, title, steps,
   // the task's bar, and the foot with the key and the where line.
   expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown', 'hud-build-bar']);
@@ -171,7 +214,7 @@ test("BS-2, R24: every part of the HUD is one a filming scene puts away, in eith
   const inAway = (cls: string): boolean => root.kids.some((part) => part.className.split(' ').some((c) => away.includes(c)) && part.find(cls) !== undefined);
   for (const piece of [
     'hud-story-meter', 'hud-day', 'hud-objective', 'hud-pin', 'hud-glow', 'hud-duty', 'task-hud', 'hud-compass', 'hud-pages', 'mini-map',
-    'gun-cross', 'gun-bullets', 'gun-aim', 'gun-hint', 'prompt', 'hud-hide', 'hud-crouch', 'hud-stamina', 'hud-items', 'toast',
+    'gun-cross', 'gun-bullets', 'gun-aim', 'gun-hint', 'prompt', 'hud-hide', 'hud-crouch', 'hud-movement', 'hud-stamina', 'hud-items', 'toast',
   ]) expect(inAway(piece), piece).toBe(true);
   expect(away).toContain('crosshair'); // GameUi's own, the dot the gun's ring stands in for
 });

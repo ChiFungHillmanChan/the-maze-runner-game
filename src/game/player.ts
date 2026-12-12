@@ -75,48 +75,63 @@ export function lookOnly(p: PlayerState, input: Pick<MoveInput, 'lookDX' | 'look
   p.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, p.pitch - input.lookDY * sensitivity));
 }
 
-/**
- * One step of the player: look, then the walk. A crouch press toggles the crouch first; a sprint press then stands them
- * up, so a crouched player walks at CROUCH.walk and never sprints, and one who presses Shift stands and sprints in the
- * same step. (The stick sends no sprint while crouched, so on touch only Stand gets them up: touchFrame, P2-R20.)
- */
-export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, dt: number, sensitivity = LOOK_RATE): void {
+/** New bursts need the start threshold. A running one can spend the last of the bar. */
+export function maySprint(p: PlayerState, running: boolean): boolean {
+  return p.sprintAllowed && !p.winded && (running ? p.stamina > 0 : p.stamina >= CONFIG.PLAYER.sprintResume);
+}
+
+/** Effort and hearing are independent. A long jump reserves its effort on departure. */
+export function effort(p: PlayerState, dt: number, sprint: boolean): void {
   const P = CONFIG.PLAYER;
-  if (input.crouch) p.crouched = !p.crouched;
-  if (input.sprint) p.crouched = false;
-  lookOnly(p, input, sensitivity);
-
-  // forward = (sin yaw, -cos yaw), right = (cos yaw, sin yaw); diagonals are not faster.
-  const len = Math.hypot(input.forward, input.strafe);
-  const moving = len > 0;
-  const scale = len > 1 ? 1 / len : 1;
-  const f = input.forward * scale, s = input.strafe * scale;
-  const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
-  const dirX = f * sin + s * cos;
-  const dirZ = -f * cos + s * sin;
-
-  if (!input.sprint) p.winded = false;
-  else if (p.stamina <= 0) p.winded = true;
-  // A sprint under way runs on to an empty bar; a new one needs sprintResume, so a tap on a near-empty bar is quiet.
-  const enough = p.noisy ? p.stamina > 0 : p.stamina >= P.sprintResume;
-  const sprinting = input.sprint && p.sprintAllowed && !p.winded && enough && moving;
-  const speed = (sprinting ? P.sprint : p.crouched ? CONFIG.CROUCH.walk : P.walk) * p.paceScale;
-  const dx = dirX * speed * dt, dz = dirZ * speed * dt;
-  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));
-  for (let i = 0; i < n; i++) {
-    const r = resolveCircle(p.x + dx / n, p.z + dz / n, P.radius, boxes(p.x, p.z));
-    p.x = r.x;
-    p.z = r.z;
-  }
-
-  if (sprinting) {
+  if (sprint) {
     p.stamina = Math.max(0, p.stamina - dt / (P.sprintSeconds * p.sprintScale));
+    if (p.stamina < 1e-10) {
+      p.stamina = 0;
+      p.winded = true;
+    }
     p.sinceSprint = 0;
   } else {
     p.sinceSprint += dt;
-    if (p.sinceSprint >= P.regenDelay) p.stamina = Math.min(1, p.stamina + dt / P.regenSeconds);
+    const allowed = Math.min(dt, Math.max(0, p.sinceSprint - P.regenDelay));
+    p.stamina = Math.min(1, p.stamina + allowed / P.regenSeconds);
   }
-  p.noisy = sprinting;
+}
+
+/** Optional inertial drive. A caller with no drive requests a constant-speed step. */
+export interface GroundDrive {
+  running: boolean;
+  advance(p: PlayerState, boxes: BoxSource, dt: number, vx: number, vz: number): boolean;
+}
+
+/** One grounded step. The drive reports whether the runner is pushing against a solid surface. */
+export function stepPlayer(p: PlayerState, input: MoveInput, boxes: BoxSource, dt: number, sensitivity = LOOK_RATE, drive?: GroundDrive): void {
+  const P = CONFIG.PLAYER;
+  if (input.crouch) p.crouched = !p.crouched;
+  if (input.sprint) p.crouched = false;
+  if (sensitivity) lookOnly(p, input, sensitivity);
+  if (!input.sprint) p.winded = false;
+  else if (p.stamina <= 0) p.winded = true;
+  const len = Math.hypot(input.forward, input.strafe);
+  const sprinting = input.sprint && len > 0 && maySprint(p, drive?.running ?? p.noisy);
+  const speed = (sprinting ? P.sprint : p.crouched ? CONFIG.CROUCH.walk : P.walk) * p.paceScale / Math.max(1, len);
+  const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
+  const vx = (input.forward * sin + input.strafe * cos) * speed;
+  const vz = (-input.forward * cos + input.strafe * sin) * speed;
+  let blocked = false;
+  if (drive) {
+    drive.running = sprinting;
+    blocked = drive.advance(p, boxes, dt, vx, vz);
+  } else {
+    const dx = vx * dt, dz = vz * dt;
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));
+    for (let i = 0; i < n; i++) {
+      const r = resolveCircle(p.x + dx / n, p.z + dz / n, P.radius, boxes(p.x, p.z));
+      p.x = r.x;
+      p.z = r.z;
+    }
+  }
+  if (!blocked || !sprinting) effort(p, dt, sprinting);
+  p.noisy = sprinting && !blocked;
 }
 
 /** Up from the bedroll at dawn (ruling P2-R21): standing where they lay, as a new run, a Continue and a reload start. */
