@@ -116,10 +116,10 @@ export function toolOf(pose: Pick<NpcPose, 'task' | 'action' | 'place'>): Tool |
  * Who is heard at work by a player at `player`: of everyone on stage, standing at a step of their work that sounds
  * (toolOf), the TOOL_VOICES nearest within TOOL_NEAR m, nearest first.
  */
-export function workingNear(poses: readonly NpcPose[], player: SoundPos): NpcPose[] {
+export function workingNear(poses: readonly NpcPose[], player: SoundPos, faceless?: ReadonlySet<NpcId>): NpcPose[] {
   const dist = (p: NpcPose): number => Math.hypot(p.x - player.x, p.z - player.z);
   return poses
-    .filter((p) => p.onStage && p.activity === 'work' && p.gait === 'still' && toolOf(p) !== null && dist(p) <= TOOL_NEAR)
+    .filter((p) => p.onStage && (!p.action || !faceless?.has(p.id)) && p.activity === 'work' && p.gait === 'still' && toolOf(p) !== null && dist(p) <= TOOL_NEAR)
     .sort((a, b) => dist(a) - dist(b))
     .slice(0, TOOL_VOICES);
 }
@@ -149,7 +149,7 @@ export interface BaseLifeHost {
   /** The stores, the meals, what the player carries and the trees felled (Game.people). */
   readonly people: PeopleState;
   /** The people (PeopleSystem): who works and who eats, and where. */
-  readonly crowd: { readonly poses?: readonly NpcPose[]; readonly sim: { readonly poses: readonly NpcPose[] } };
+  readonly crowd: { readonly poses?: readonly NpcPose[]; readonly view?: { faceless: ReadonlySet<NpcId> }; readonly sim: { readonly poses: readonly NpcPose[] } };
   /** The base (BaseProps): the bell to swing, and the forest, whose felled trees stand as stumps. */
   readonly base: { readonly bell: THREE.Object3D; setFelled(count: number): void };
   /** The clock's time now: a draw shows the crates and the bell as it says. */
@@ -329,7 +329,7 @@ export class BaseLife implements RunSystem {
   private tools(f: StepFrame): void {
     if (f.jumped) this.working.clear();
     const crowd = this.host.crowd;
-    const near = workingNear(crowd.poses ?? crowd.sim.poses, f.player);
+    const near = workingNear(crowd.poses ?? crowd.sim.poses, f.player, crowd.view?.faceless);
     for (const id of this.working.keys()) if (!near.some((p) => p.id === id)) this.working.delete(id);
     for (const p of near) {
       const since = p.since ?? 0, was = this.working.get(p.id);

@@ -1120,6 +1120,8 @@ export class Game {
         topSpeed: () => truckTop(this.betaLog.dev), // beta 15d: P11
       });
       this.systems.push(this.truck);
+      this.peopleSystem.view.truck = this.truck.pose;
+      this.peopleSystem.view.soilDust = this.footDust;
       // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
       // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
       // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).

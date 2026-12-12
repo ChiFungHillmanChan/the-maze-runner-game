@@ -9,6 +9,7 @@ import {
   FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { StationPose, type SoilDust } from './figure/stationPose';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
 import { feetOf, paceOf, phaseOf, putFeet, type Feet, type FootMotion, type FootRing } from './footfall';
@@ -193,6 +194,7 @@ interface LiveFigure extends Figure {
   readonly material: THREE.MeshPhysicalMaterial;
   /** The bones the proportions scale; null for a body with no Head bone. */
   readonly bones: ProportionBones | null;
+  readonly station: StationPose | null;
   /** Of those, the right Fist bone, which holds a tool (PersonHand); null for none. */
   readonly fist: THREE.Bone | null;
   /** Its Foot bones, where its steps fall (render/footfall feetOf). */
@@ -246,6 +248,10 @@ const nearer = (a: LiveFigure, b: LiveFigure): boolean => a.dist < b.dist || (a.
  * origin: the face layer is put by the heads' world matrices. A disposed view is done: nothing is called on it after.
  */
 export class PeopleView extends THREE.Group {
+  /** The actual vehicle and dust pool, when the game has attached them. */
+  truck: { readonly x: number; readonly z: number } | null = null;
+  soilDust?: SoilDust;
+  day = 1;
   /** Mixers stepped by the last update. */
   mixersStepped = 0;
   /** Every face, one instance each, CAST.length of them at most: kept from kit to kit, freed by dispose. */
@@ -332,7 +338,7 @@ export class PeopleView extends THREE.Group {
       );
       this.add(root);
       const f: LiveFigure = {
-        id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
+        id: def.id, root, mesh, station: StationPose.for(root), mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
         posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
         stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0, feet: feetOf(root), pace: null, paceFrom: 0, paceTo: 0,
       };
@@ -432,6 +438,10 @@ export class PeopleView extends THREE.Group {
       }
       const moved = pose.x !== f.x || pose.z !== f.z;
       const talking = talk !== null && talk.id === pose.id;
+      // Only the idle, meals and fires vary by person and day. Neither steps nor sounds use this clock.
+      const offset = ((f.index + 1) * 3.713 + this.day * 1.947) % 8.6;
+      const directed = talking || pose.motion !== undefined || pose.staged === true;
+      const unnamed = this.faceless.has(pose.id) && pose.action !== undefined;
       // Come on stage, put somewhere else, or placed by a scene: it faces its way at once. NaN (never posed) is put too.
       const dx = pose.x - f.x, dz = pose.z - f.z;
       const put = pose.staged === true || f.stagedAt !== this.frame - 1 || !(dx * dx + dz * dz <= PUT * PUT);
@@ -442,8 +452,9 @@ export class PeopleView extends THREE.Group {
       this.turn(f, talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw, put ? Infinity : TURN * dt);
       let motion: Motion, rate = 1, count = -1;
       if (talking || pose.motion !== undefined || pose.gait === 'still') {
-        motion = talking ? 'talk' : (pose.motion ?? motionFor(pose));
+        motion = talking ? 'talk' : (pose.motion ?? (unnamed ? 'idle' : motionFor(pose)));
         f.stride = 'idle';
+        if (!directed && motion === 'idle' && (pose.activity === 'idle' || pose.activity === 'eat')) count = this.seconds + offset;
         // At a step of their work the motion keeps the routine's own count of the step (NpcPose.since).
         if (!talking && pose.motion === undefined && pose.task !== undefined && pose.task !== 'rest' && pose.since !== undefined) count = pose.since;
       } else {
@@ -478,6 +489,7 @@ export class PeopleView extends THREE.Group {
         // before and after the step.
         const pace = how === 'full' && f.shown && f.action !== null && f.clip === this.kit?.clips.get(motion) ? paceOf(motion) : null;
         if (pace !== null) f.paceFrom = phaseOf(f.action!);
+        f.station?.restore();
         f.mixer.update(f.pending);
         f.pending = 0;
         if (pace !== null) {
@@ -487,13 +499,14 @@ export class PeopleView extends THREE.Group {
         this.mixersStepped++;
         // A step may write the bones' scale: the proportions go on after every one (ruling F6).
         if (f.bones) applyProportions(f.bones);
+        if (!directed && !unnamed) f.station?.apply(pose, poses, this.seconds, this.truck, how === 'full' ? this.soilDust : undefined, offset, this.faceless);
       }
       f.shown = true;
       // A tool shows only in a hand animated this frame, at the figure's own work (render/held).
       if (how === 'full') {
         const hand = this.hands[f.index];
         hand.fist = f.fist;
-        hand.pose = talking || pose.motion !== undefined ? null : pose;
+        hand.pose = directed || unnamed ? null : pose;
       }
       if (f.rankedAt !== this.frame) {
         f.rankedAt = this.frame;

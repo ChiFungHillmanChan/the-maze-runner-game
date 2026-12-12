@@ -549,6 +549,7 @@ export interface Moment {
   speed: number;
   task: Task | null;
   action?: WorkAction;
+  remaining?: number;
   since: number;
 }
 
@@ -561,6 +562,7 @@ export function momentAt(line: Timeline, t: number, pace: number, out: Moment): 
   while (i + 1 < stretches.length && t >= stretches[i].end) from = stretches[i++].end;
   const s = stretches[i];
   out.action = s.action;
+  out.remaining = s.action ? Math.max(0, s.end - t) : undefined;
   if (s.leg === null) {
     const at = s.at!;
     out.x = at.x;

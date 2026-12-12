@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import { roomItems } from '../core/houseRooms';
-import { heldByPerson, heldByPlayer } from '../people/held';
+import { WORK_LOOK, heldByPerson, heldByPlayer } from '../people/held';
 import type { TaskId } from '../people/tasks';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
@@ -158,6 +159,29 @@ export function ropeGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+/** In a two-handed grip the palm cups one side of the bowl, leaving its centre clear. */
+export const BOWL_SIDE = .088;
+export const PLANE_TILT = 2.02, PLANE_GRIP = .102;
+
+/** A little wooden smoothing plane with a sole, pitched iron, wedge, front knob and rear tote.
+ * Like the rope it is assembled once in the hand frame, sampling the atlas's plain brown swatch. */
+export function planeGeometry(): THREE.BufferGeometry {
+  const parts = [
+    new THREE.BoxGeometry(.085, .047, .258).translate(0, .0235, .035),
+    new THREE.BoxGeometry(.065, .069, .014).rotateX(-.67).translate(0, .061, .062),
+    new THREE.BoxGeometry(.044, .036, .024).rotateX(-.67).translate(0, .063, .084),
+    new THREE.CylinderGeometry(.018, .022, .037, 8).translate(0, .062, .13),
+    new THREE.SphereGeometry(.023, 8, 5).translate(0, .088, .13),
+    new THREE.BoxGeometry(.035, .087, .034).rotateX(-.26).translate(0, .084, -.013),
+    new THREE.BoxGeometry(.041, .024, .074).translate(0, .13, -.023),
+  ];
+  const g = mergeGeometries(parts)!;
+  for (const part of parts) part.dispose();
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (ROPE_CELL[0] + .5) / ATLAS_GRID, (ROPE_CELL[1] + .5) / ATLAS_GRID);
+  return g.translate(0, -PLANE_GRIP, 0).rotateX(-PLANE_TILT).translate(HAND.x, HAND.y, HAND.z);
+}
+
 /** The people's hands, as their view leaves them each frame (render/people PeopleView.hands). */
 export interface PeopleHands {
   readonly hands: readonly PersonHand[];
@@ -210,6 +234,7 @@ export class HeldThings {
   private armFist: THREE.Object3D | null = null;
   private upperArm: THREE.Object3D | null = null;
   /** The geometry each instance shows now, so a frame sets one only when it changes. */
+  private plane = -1;
   private slotGeometry = new Int32Array(0);
   private readonly playerSlot: number;
   /** The bell rope's instance. */
@@ -288,10 +313,11 @@ export class HeldThings {
    */
   arrive(props: Props, atlas: PropsAtlas): boolean {
     if (this.gone || this.batch !== null) return false;
-    const rope = ropeGeometry();
+    const rope = ropeGeometry(), plane = planeGeometry();
     let batch: THREE.BatchedMesh | null = null;
     try {
-      let verts = rope.getAttribute('position').count, indices = rope.getIndex()!.count;
+      let verts = rope.getAttribute('position').count + plane.getAttribute('position').count;
+      let indices = rope.getIndex()!.count + plane.getIndex()!.count;
       for (const [id, g] of props.geometry) {
         if (!isTool(id)) continue; // the file's other things (crops, food, furniture) are drawn by their own views
         verts += g.getAttribute('position').count;
@@ -304,8 +330,10 @@ export class HeldThings {
         if (!g || !isTool(id)) continue;
         this.geometryOf[id] = batch.addGeometry(g);
         gripMatrix(e, this.grips[id]);
+        if (id === 'bowl') this.grips.bowl.elements[12] -= BOWL_SIDE;
         carryMatrix(e, this.carries[id]);
       }
+      this.plane = batch.addGeometry(plane);
       const ropeId = batch.addGeometry(rope);
       this.slotGeometry = new Int32Array(slots).fill(ropeId);
       for (let i = 0; i < slots; i++) batch.setVisibleAt(batch.addInstance(ropeId), false);
@@ -318,6 +346,8 @@ export class HeldThings {
       if (!this.warned) console.warn(`[shiftwall] the tools in hand could not be built; hands stay empty: ${e instanceof Error ? e.message : String(e)}`);
       this.warned = true;
       return false;
+    } finally {
+      plane.dispose();
     }
     batch.name = 'heldThings';
     // Not culled whole: the batch's one sphere would be fitted once and go stale as people walk; nor per instance (R15:
@@ -386,7 +416,8 @@ export class HeldThings {
       const hand = hands[i];
       const fist = hand.fist, pose = fist === null ? null : hand.pose;
       const tool = pose === null ? null : heldByPerson(pose);
-      shown += this.place(i, tool !== null && this.devHold !== null ? this.devHold : tool, fist);
+      const block = pose?.activity === 'work' && pose.gait === 'still' && pose.action && WORK_LOOK[pose.action].plane;
+      shown += block ? this.put(i, this.plane, this.metres(fist!, this.m)) : this.place(i, tool !== null && this.devHold !== null ? this.devHold : tool, fist);
       if (pose !== null && !roped && pose.task === 'ring' && pose.gait === 'still') roped = this.placeRope(fist!);
     }
     // Yours: at work, the duty's tool (or nothing), over a meal held (R37); not at work, what you carry.
@@ -424,7 +455,12 @@ export class HeldThings {
       batch.setVisibleAt(slot, false);
       return 0;
     }
-    batch.setMatrixAt(slot, this.metres(fist!, this.m).multiply(this.grips[id!]));
+    return this.put(slot, g, this.metres(fist!, this.m).multiply(this.grips[id!]));
+  }
+
+  private put(slot: number, g: number, matrix: THREE.Matrix4): number {
+    const batch = this.batch!;
+    batch.setMatrixAt(slot, matrix);
     if (this.slotGeometry[slot] !== g) {
       batch.setGeometryIdAt(slot, g);
       this.slotGeometry[slot] = g;

@@ -18,6 +18,7 @@ export type CarriedId = 'bowl' | 'seedBag' | 'basket' | 'bucket' | 'wateringCan'
  * The station's task (or workMotion for a hoe) remains its clock, even when the stance differs. */
 interface WorkLook {
   stance: Task;
+  plane?: true;
   tool: HeldId | null;
   sound: 'till' | 'stir' | null;
 }
@@ -28,7 +29,7 @@ export const WORK_LOOK: Readonly<Record<WorkAction, Readonly<WorkLook>>> = Objec
   stir: { stance: 'bench', tool: 'ladle', sound: 'stir' },
   serve: { stance: 'bench', tool: 'bowl', sound: null },
   fit: { stance: 'bench', tool: null, sound: null },
-  saw: { stance: 'bench', tool: null, sound: null },
+  saw: { stance: 'bench', plane: true, tool: null, sound: null },
   wheel: { stance: 'bench', tool: null, sound: null },
   mix: { stance: 'bench', tool: null, sound: 'stir' },
   reachHerbs: { stance: 'bench', tool: null, sound: null },
@@ -40,7 +41,7 @@ export const WORK_LOOK: Readonly<Record<WorkAction, Readonly<WorkLook>>> = Objec
   inspect: { stance: 'bench', tool: null, sound: null },
   observe: { stance: 'scan', tool: null, sound: null },
   copy: { stance: 'rest', tool: null, sound: null },
-  soil: { stance: 'pound', tool: 'hoe', sound: 'till' },
+  soil: { stance: 'bench', tool: 'hoe', sound: 'till' },
 });
 
 /** The bench's tool by place: the workshop's fitting, the cookhouse's pot, the healer's herbs, the pen's feed. */

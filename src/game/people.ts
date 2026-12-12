@@ -455,6 +455,7 @@ export class PeopleSystem implements RunSystem {
     const tp = this.host.timePoint();
     if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
+    this.view.day = tp.day;
     this.view.update(this.poses, this.host.camera, this.frozen ? 0 : realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z }, this.host.chaseAt?.() ?? null);
   }
 

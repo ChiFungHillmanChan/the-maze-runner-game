@@ -64,6 +64,8 @@ export interface NpcPose {
   /** What their hands are at, standing at a step of their job (people/work); not there on the way or at no job. */
   task?: Task;
   action?: WorkAction;
+  /** Presentation only, seconds before leaving a station or meal. */
+  remaining?: number;
   /**
    * With a task of their job: the seconds they have been at it at this step. One go of a task is one loop of its
    * motion (work TASK_SECONDS), so this is where the figure's motion is in its loop, and when what it does is heard.
@@ -353,7 +355,10 @@ function atJob(def: NpcDef, at: At, job: Job, arrive: number, end: number, since
   };
   if (m.task !== null) {
     pose.task = m.task;
-    if (m.action) pose.action = m.action;
+    if (m.action) {
+      pose.action = m.action;
+      pose.remaining = m.remaining;
+    }
     pose.since = m.since;
   }
   return pose;
@@ -514,7 +519,11 @@ export function poseAt(def: NpcDef, tp: TimePoint, seed: number, cutAt: number |
   strideAt(total, pace, t - from, STRIDE, ends);
   if (STRIDE.d < total) return along(def.id, to, path, STRIDE.d, pace > RUN_FROM ? 'jog' : 'walk', STRIDE.speed);
   const job = JOBS.has(to.activity) ? jobFor(def, to) : null;
-  if (job === null) return standing(def.id, to);
+  if (job === null) {
+    const pose = standing(def.id, to);
+    if (to.activity === 'eat' && i + 1 < stops.length) pose.remaining = fromOf(stops, cut, cutAt, i + 1) - t;
+    return pose;
+  }
   const arrive = from + walkSeconds(total, pace, ends);
   return atJob(def, to, job, arrive, i + 1 < stops.length ? fromOf(stops, cut, cutAt, i + 1) : Infinity, t - arrive);
 }
