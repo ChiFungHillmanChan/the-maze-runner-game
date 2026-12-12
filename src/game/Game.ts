@@ -52,6 +52,8 @@ import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, sceneSky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
+import { LiftHand } from '../render/liftHand';
+import { LiftActions } from './liftActions';
 import { makeTextures } from '../render/textures';
 import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
@@ -397,6 +399,8 @@ export class Game {
   readonly husks: HuskSystem;
   /** The lift (beta stage 07, game/liftSystem): its run shared with the beats, the terminal and console, the car's door. */
   readonly lift: LiftSystem;
+  private readonly liftActions: LiftActions;
+  private readonly liftHand: LiftHand;
   /** S20: the set pieces' run (beats/setPieces): the piece in play and its live wall edits. */
   readonly pieceRun: PieceRun = newPieceRun();
   /** Beta 15e: the axe swung at a Husk (game/axeSwing). */
@@ -697,6 +701,8 @@ export class Game {
         timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.reachEnding('ship'),
       });
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
+      this.liftActions = new LiftActions(storyProps, this.audio, () => opts.settings.reducedMotion);
+      this.liftHand = new LiftHand(this.view.scene);
       this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
       this.view.scene.add(this.trail.root, this.beacons.group); // beta 15c: the grey's cubes seen from a top, hidden till then
       // Your figure, from the first compile too (its face layer's program with it), untransformed at the world's origin:
@@ -925,6 +931,7 @@ export class Game {
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
         runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view, voice: this.voice,
         props: { apply: showProps, dispose: () => storyProps.dispose() },
+        liftAction: event => this.liftActions.start(event),
         touch: () => this.control.touch,
         rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (id, site) => this.reachEnding(id, site), caught: () => this.act({ kind: 'catch' }),
@@ -1074,7 +1081,8 @@ export class Game {
         audio: this.audio, notify, journalOpen,
         roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
-        axe: () => this.lift.axe(), // beta stage 07: the player's axe, unseen
+        axe: () => this.lift.axe(), // unseen by the cast
+        toolStroke: () => this.liftActions.start({ action: 'work' }),
         inBase: (id) => this.cast.inBase(id), // beta 15a: Ewan mends only in the base
         strikesScale: (kind) => (kind === 'house' ? doorStrength(this.betaLog.dev) : 1), // beta 15d: P10
       });
@@ -1133,6 +1141,7 @@ export class Game {
       try {
         freeAll([
           () => this.input?.dispose(),
+          () => this.liftHand?.dispose(),
           () => this.control?.dispose(),
           () => this.peopleSystem?.dispose(),
           () => {
@@ -1215,6 +1224,7 @@ export class Game {
     freeAll([
       () => this.stop(),
       () => this.input.dispose(),
+      () => this.liftHand.dispose(),
       () => this.control.dispose(),
       ...[...this.systems].reverse().map((s) => () => s.dispose()),
       () => this.night.reset(),
@@ -2128,6 +2138,7 @@ export class Game {
     // you, or a talk from the side. A frame the rig cannot place (its arm under minArm, or a talk walled on both sides) is
     // drawn first person, the body hidden.
     const wanted = this.chaseWanted(), filming = shot !== null && shot.third !== null && wanted;
+    this.liftActions.update(dt);
     const written = shot !== null && !filming && wanted;
     const chase = !shot && wanted;
     if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
@@ -2227,6 +2238,16 @@ export class Game {
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
     // Something in your hand (the duty's carried, R8) changes nothing of your gait (R40): render/held hangs it in the fist.
     const bodyShown = third && this.rig.bodyShown && this.bodyIn;
+    const gesture = this.liftActions.event;
+    const rules = this.storySystem.rules();
+    // Only one prop per hand. During a pickup the carried item gives way, then returns at the end of the gesture.
+    const stowed = shot || truckCam || inGrey || this.peopleSystem.talkSpot || this.night.hiddenIn >= 0 ||
+      rules.armed || this.tool.raised || rules.perch || rules.top?.sit || (third && (!bodyShown || this.axe.swinging)) ||
+      (!gesture && (this.duties.carried || this.duties.working));
+    const held = stowed ? null : this.lift.axe();
+    const action = gesture?.action ?? (this.axe.swinging ? 'work' : null);
+    const seconds = !gesture && this.axe.swinging ? this.axe.swingTime : this.liftActions.seconds;
+    this.you.setLiftPose(third ? held : null, action, seconds);
     const flight = this.flight;
     this.you.setMotionState(shot || !flight ? null : flight.t / flight.duration, shot ? Infinity : this.motion.landingAge,
       third && chase && !this.talkFramed ? this.rig.arm : Infinity, shot ? undefined : this.motion.speed);
@@ -2237,10 +2258,10 @@ export class Game {
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
       // Sat on a wall top (beta stage 05), the body sits down and stays sat.
-      const rules = this.storySystem.rules(), sat = rules.top?.sit === true;
+      const sat = rules.top?.sit === true;
       this.satFor = sat ? this.satFor + realDt : 0;
       const swung = third && chase && this.axe.swinging; // beta 15e: the axe's swing, shown as the pound's stroke
-      const work = sat ? 'sit' : swung ? 'pound' : third && chase ? this.workShown : null;
+      const work = sat ? 'sit' : swung ? 'pound' : third && chase && !held ? this.workShown : null;
       this.you.update(p.x, liftOf(rules) + this.jumpH, p.z, this.rig.bodyYaw, p.crouched, bodyShown, realDt, work, sat ? this.satFor : swung ? this.axe.swingTime : this.duties.workTime); // a jump lifts your body too
     }
     // Your touch-downs, while your body is shown: the soundscape hears them. At a run only sprinting, as first person's
@@ -2260,7 +2281,9 @@ export class Game {
     this.footDust.update(dt, this.feet, this.dustFog.getHex()); // the frame's touch-downs, yours and theirs, kick up dust (dustFog: the fog just placed)
     // The tools in hand, at the fists as this frame's mixers and proportions left them: yours above, the people's in
     // their draw. None in first person (your body is not shown) nor in a hand that is not fully animated.
-    this.heldThings.update();
+    this.heldThings.update(held !== null);
+    const stride = Math.min(1, this.motion.speed / CONFIG.PLAYER.walk) * Math.sin(this.viewSeconds * 10);
+    this.liftHand.show(held, action, seconds, this.view.camera, third ? this.you : null, stride, this.opts.settings.reducedMotion);
     if (this.endFx?.frozen !== true) this.view.draw(); // beta stage 11: a frozen frame (Not Responding) draws nothing new
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
@@ -2316,16 +2339,17 @@ export class Game {
     const work = talk === null && !this.walking ? this.duties.working : null;
     this.workShown = work;
     const boxes = this.boxesAt(tp, p.x, p.z);
-    if (work === null) {
+    const target = !this.walking && !talk ? this.liftActions.target : null;
+    if (!target && work === null) {
       // As the feet brake, the shoulders can already turn back towards the camera heading.
       const steering = this.flight !== null || this.frameInput.forward !== 0 || this.frameInput.strafe !== 0;
       rig.face(this.walking && steering, this.walkYaw, p.yaw, dt);
     }
     else {
-      const at = this.duties.workSpot, dx = at.x - p.x, dz = at.z - p.z;
+      const at = target ?? this.duties.workSpot, dx = at.x - p.x, dz = at.z - p.z;
       let to = dx * dx + dz * dz > WORK_FACE_MIN * WORK_FACE_MIN ? Math.atan2(dx, -dz) : rig.bodyYaw;
       // A work that bends to the ground bends where the head goes into nothing: beside a wall you stand against, not into it.
-      if (work === 'tend' || work === 'gather') to = bendYaw(p.x, p.z, to, REACH.foot, boxes);
+      if (!target && (work === 'tend' || work === 'gather')) to = bendYaw(p.x, p.z, to, REACH.foot, boxes);
       rig.face(true, to, p.yaw, dt);
     }
     this.talkFramed = talk !== null;

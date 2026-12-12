@@ -31,6 +31,8 @@ export interface SoundPos {
 /** The tools the base is worked with, each with a sound of its own (AudioEngine.tool). */
 export const TOOLS = ['chop', 'till', 'hammer', 'saw', 'pour', 'stir'] as const;
 export type Tool = (typeof TOOLS)[number];
+/** Short, positional one-shots. The long chain grind and stone slide belong to the film tracks. */
+type LiftSound = 'take' | 'chain' | 'blocked' | 'release' | 'glass';
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 /** clamp01, with anything not a number taken as 0: an AudioParam refuses a non-finite value with a throw. */
@@ -1146,7 +1148,7 @@ export class AudioEngine {
    * One stroke of a tool at `pos`: an axe or a split log (chop), a spade in soil (till), a hammer on a nail, a saw's
    * push and pull, water or feed poured, a spoon round a pot (stir).
    */
-  tool(kind: Tool, pos: SoundPos): void {
+  tool(kind: Tool | LiftSound, pos: SoundPos): void {
     const g = this.live;
     if (!g) return;
     const { ctx } = g, t = ctx.currentTime;
@@ -1173,6 +1175,37 @@ export class AudioEngine {
       return { env, band };
     };
     switch (kind) {
+      case 'take':
+        pulse(hiss(g.brown, 'bandpass', 940, 1, 0.21).env.gain, t, 0.26, 0.04, 0.043);
+        knock(265, 172, 0.14, 0.025, t + 0.05);
+        knock(1130, 1110, 0.034, 0.023, t + 0.082);
+        return;
+      case 'glass':
+        pulse(hiss(g.white, 'highpass', 2300, 0.8, 0.31).env.gain, t, 0.22, 0.002, 0.048);
+        for (let i = 0; i < 9; i++) {
+          const f = r(1800, 5500);
+          knock(f, f * 0.99, i < 3 ? 0.055 : 0.029, 0.035, t + i * i * 0.008);
+        }
+        return;
+      case 'chain':
+      case 'blocked':
+      case 'release': {
+        const dull = kind === 'blocked';
+        knock(dull ? 155 : 300, 92, 0.22, 0.036);
+        pulse(hiss(g.white, 'bandpass', 2350, 2, 0.16).env.gain, t, 0.19, 0.001, 0.019);
+        for (const pitch of [1230, 2210, 3520]) {
+          const f = pitch * r(0.97, 1.03);
+          knock(f, f, dull ? 0.035 : 0.067, dull ? 0.024 : 0.064);
+        }
+        if (kind === 'release') {
+          for (const delay of [0.085, 0.2, 0.32, 0.36, 0.42, 0.51]) {
+            const f = r(980, 2800);
+            knock(f, f * 0.98, 0.051, 0.033, t + delay);
+          }
+          knock(202, 107, 0.18, 0.053, t + 0.32);
+        }
+        return;
+      }
       case 'chop': {
         knock(r(130, 150), 55, 0.32, 0.04);
         pulse(hiss(g.white, 'bandpass', r(1000, 1300), 1.5, 0.3).env.gain, t, 0.3, 0.001, 0.025);

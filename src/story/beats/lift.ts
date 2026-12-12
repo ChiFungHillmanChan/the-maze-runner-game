@@ -161,12 +161,14 @@ export function liftBeat(run: LiftRun): Beat {
       out.push({ kind: 'toast', text: LIFT_TOAST.chained });
       return;
     }
-    out.push({ kind: 'sound', id: 'chains', at: CHAIN_AT });
+    const thick = lift.chain === 'thick';
     if (!axeCuts(axe, lift.chain)) {
+      out.push({ kind: 'liftAction', event: { action: 'blocked', thick } });
       out.push({ kind: 'toast', text: LIFT_TOAST.thick });
       return;
     }
     run.strikes++;
+    out.push({ kind: 'liftAction', event: { action: run.strikes < LIFT.strikes ? 'chain' : 'release', thick } });
     if (run.strikes < LIFT.strikes) return;
     run.strikes = 0;
     if (lift.chain === 'thin') {
@@ -190,11 +192,12 @@ export function liftBeat(run: LiftRun): Beat {
         if (lift.axes.includes('bram')) return;
         lift.axes.push('bram');
         out.push({ kind: 'log', log: 'axe', subject: 'bram' }, { kind: 'learn', source: 'bram.axe' });
+        out.push({ kind: 'liftAction', event: { action: 'take', item: 'bram' } });
         return;
       case 'glassBreak':
         if (lift.glassBroken || heldAxe(lift) === null) return;
         lift.glassBroken = true;
-        out.push({ kind: 'sound', id: 'slab', at: CASE_SPOT }, { kind: 'log', log: 'glass' });
+        out.push({ kind: 'liftAction', event: { action: 'glass' } }, { kind: 'log', log: 'glass' });
         if (isAlive(c.people, 'tamsin')) {
           applyTrust(c.people, 'tamsin', 'smash', c.tp.day);
           out.push({ kind: 'say', who: 'tamsin', text: S9['tamsin.glass'] });
@@ -204,6 +207,7 @@ export function liftBeat(run: LiftRun): Beat {
         if (lift.axes.includes('cass')) return;
         lift.axes.push('cass');
         out.push({ kind: 'log', log: 'axe', subject: 'cass' });
+        out.push({ kind: 'liftAction', event: { action: 'take', item: 'cass' } });
         return;
       case 'chainCut':
         strikeChain(c, out);
@@ -222,6 +226,7 @@ export function liftBeat(run: LiftRun): Beat {
       case 'treeFell': {
         if (nextTree(c.people.felled) === null) return;
         c.people.felled++;
+        out.push({ kind: 'liftAction', event: { action: 'work' } });
         c.people.stores.logs = Math.min(MAX_STORE, c.people.stores.logs + LOGS_A_TREE);
         out.push({ kind: 'sound', id: 'timber' }, { kind: 'toast', text: LIFT_TOAST.logs });
         return;
@@ -271,7 +276,7 @@ export function liftBeat(run: LiftRun): Beat {
   function props(c: StoryCtx): readonly PropView[] {
     if (isBelow(c.player.x, c.player.z)) return NONE;
     const lift = c.story.lift, out: PropView[] = [];
-    if (!lift.axes.includes('bram')) out.push({ id: 'axe', state: 'block', x: AXE_SPOT.x, z: AXE_SPOT.z, yaw: 0 });
+    out.push({ id: 'axe', state: lift.axes.includes('bram') ? 'empty' : 'block', x: AXE_SPOT.x, z: AXE_SPOT.z, yaw: 0 });
     const glass = glassWhole(lift, c.dev, c.tp) ? 'whole' : 'broken', axe = lift.axes.includes('cass') ? 'empty' : 'axe';
     out.push({ id: 'fireCase', state: `${glass}.${axe}`, x: CASE_SPOT.x, z: CASE_SPOT.z, yaw: Math.PI }); // on the cookhouse's north wall, facing out
     if (lift.chain !== 'none' && !doorOpen(lift, c.dev, c.tp)) out.push({ id: 'chain', state: lift.chain, x: CHAIN_AT.x, z: CHAIN_AT.z, yaw: 0 });

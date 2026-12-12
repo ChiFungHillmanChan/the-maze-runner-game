@@ -55,6 +55,10 @@ test('the four cabinet states keep a faded trim, differing in contents and refle
   const block = LIFT_LOOKS.axe.block;
   expect(block.parts().map(p => p.color)).toEqual(expect.arrayContaining([0xff5cb4, 0x111114, 0x825936]));
   expect(triangles(block)).toBeLessThanOrEqual(200);
+  const stump = LIFT_LOOKS.axe.empty;
+  expect(stump.parts().map(p => p.color)).toContain(0x825936);
+  expect(stump.parts().map(p => p.color)).not.toContain(0xff5cb4);
+  expect(bounds(stump).max.y).toBeCloseTo(0.467, 2);
 });
 /** `v` to the centimetre, as a key: a point a hair under zero reads as zero. */
 const cm = (v: number): string => (Math.round(v * 100) / 100 + 0).toFixed(2);
@@ -71,7 +75,7 @@ describe('the deep props', () => {
       'route raised', ...Array.from({ length: 13 }, (_, i) => `route rnext${i + 1}`),
       ...Array.from({ length: 50 }, (_, i) => `stack n${i + 1}`), 'bench *',
       // Beta stage 07 (render/liftProps): Bram's axe in its block, the fire-axe case, the chain, and `_cut/`'s things.
-      'axe block', 'fireCase whole.axe', 'fireCase broken.axe', 'fireCase whole.empty', 'fireCase broken.empty', 'chain thin', 'chain thick',
+      'axe block', 'axe empty', 'fireCase whole.axe', 'fireCase broken.axe', 'fireCase whole.empty', 'fireCase broken.empty', 'chain thin', 'chain thick',
       'bed made', 'bed shirt', 'bed square', 'sign *', 'terminal *', 'console *', 'follower *',
       // Beta stage 11 (render/endingLooks): Recycle Bin's grey squares (above) and Keep Them Company's second sitter.
       'sitter *',

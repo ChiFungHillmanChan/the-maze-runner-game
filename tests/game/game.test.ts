@@ -60,7 +60,8 @@ import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
-import { newLiftRun } from '../../src/story/lift';
+import { CHAIN_AT, LIFT, newLiftRun } from '../../src/story/lift';
+import { AXE_SPOT, liftBeat } from '../../src/story/beats/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { shiftPoseAt } from '../../src/core/timeline';
 import { gapSite, nowhereSite } from '../story/jumpSites';
@@ -6981,6 +6982,44 @@ describe('beta stage 11: the Up, Down and Out endings, from their cues to their 
     r.tick();
     expect(draw).toHaveBeenCalled(); // the effect went with the scene
   });
+});
+
+test('Use keeps the item visible in first person and releases the chain on contact', () => {
+  const run = newLiftRun();
+  fakes.story.make = () => [liftBeat(run)];
+  const r = rig(), g = r.game;
+  const say = vi.spyOn(g.cutscene, 'say').mockImplementation(() => {}); // the DOM caption is outside this rig
+  r.tick(0);
+  g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+  r.tick();
+  const hand = g.view.scene.getObjectByName('liftHand')!;
+  const use = (at: {x: number; z: number}) => {
+    Object.assign(g.player, { x: at.x, z: at.z + 1, yaw: 0 });
+    r.tick();
+    r.input.next = { interact: true };
+    r.tick();
+  };
+  expect(hand.visible).toBe(false);
+  use(AXE_SPOT);
+  expect(g.story.lift.axes).toEqual(['bram']);
+  expect(hand.visible).toBe(true);
+  for (let i = 0; i < 8; i++) r.tick(100);
+  expect(hand.visible).toBe(true);
+  for (let i = 0; i < LIFT.strikes; i++) {
+    use(CHAIN_AT);
+    expect(run.strikes).toBe((i + 1) % LIFT.strikes);
+    if (i === LIFT.strikes - 1) break;
+    for (let j = 0; j < 8; j++) r.tick(100);
+  }
+  expect(g.story.lift.chain).toBe('none');
+  expect(say).toHaveBeenCalledWith('rook', expect.any(String));
+  expect(g.view.scene.getObjectByName('liftDebris')!.visible).toBe(false);
+  for (let i = 0; i < 3; i++) r.tick(100);
+  expect(g.view.scene.getObjectByName('liftDebris')!.visible).toBe(true);
+  expect(hand.visible).toBe(true);
+  g.people.hands = 'meal';
+  for (let i = 0; i < 8; i++) r.tick(100);
+  expect(hand.visible).toBe(false);
 });
 
 describe('beta 15e: the axe on a Husk wired in (§8.2)', () => {

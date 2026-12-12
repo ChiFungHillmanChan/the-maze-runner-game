@@ -407,7 +407,7 @@ export class HeldThings {
    * tools shown it is out of it. It casts only where the people do (tierCasts) and once its depth is warmed. Before the
    * props arrive, and while held (holdUntil), it does nothing. It makes nothing: it runs every frame.
    */
-  update(): void {
+  update(playerHandBusy = false): void {
     const batch = this.batch;
     if (batch === null || this.held) return;
     const hands = this.people.hands;
@@ -422,7 +422,8 @@ export class HeldThings {
     }
     // Yours: at work, the duty's tool (or nothing), over a meal held (R37); not at work, what you carry.
     const p = this.player, carried = this.duty.carried !== null && this.devCarry !== null ? this.devCarry : this.duty.carried;
-    shown += carried !== null && p.working === null ? this.carry(carried, p.fist, p.figure)
+    if (playerHandBusy) batch.setVisibleAt(this.playerSlot, false);
+    else shown += carried !== null && p.working === null ? this.carry(carried, p.fist, p.figure)
       : this.axeSwing?.swinging === true && p.working === 'pound' ? this.place(this.playerSlot, 'axe', p.fist)
       : this.place(this.playerSlot, heldByPlayer(this.duty.workTask, this.duty.workStep, p.working === 'sit' ? null : p.working), p.fist); // sat on a wall top: no duty's work
     if (roped) shown++;

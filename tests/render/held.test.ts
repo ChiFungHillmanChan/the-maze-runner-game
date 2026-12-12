@@ -890,7 +890,7 @@ test("the run makes the held things, adds them to the scene only once they are a
   // The frame: your figure, then the systems' draws (the people's mixers), then the held things, then the draw.
   const you = game.indexOf('this.you.update(p.x');
   const systems = game.indexOf('s.draw?.(dt, realDt)');
-  const update = game.indexOf('this.heldThings.update()');
+  const update = game.indexOf('this.heldThings.update(held !== null)');
   const draw = game.indexOf('this.view.draw()');
   expect(you).toBeGreaterThan(0);
   expect(systems).toBeGreaterThan(you);
@@ -898,6 +898,19 @@ test("the run makes the held things, adds them to the scene only once they are a
   expect(draw).toBeGreaterThan(update);
   // Out of the scene before the scene is freed (it would free the shared atlas), in dispose.
   expect(game).toMatch(/this\.heldThings\.root\.removeFromParent\(\);\s*this\.heldThings\.dispose\(\);/);
+});
+
+test("a gesture occupies the hand temporarily, without clearing the carried item", () => {
+  const { held, mesh, you, duty } = built();
+  const { figure, fist } = figureWithArm(0.3, [2, 0, 1]);
+  Object.assign(you, { fist, figure, working: null });
+  Object.assign(duty, { carried: 'bowl' });
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
+  held.update(true);
+  expect(mesh.getVisibleAt(PLAYER)).toBe(false);
+  held.update();
+  expect(mesh.getVisibleAt(PLAYER)).toBe(true);
 });
 
 test("the axe you swing at a Husk (beta 15e) is in your fist while it swings and your body plays its stroke; not otherwise", () => {

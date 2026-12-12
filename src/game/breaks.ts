@@ -98,6 +98,8 @@ export interface BreakHost {
    * gate or a wreck sooner, and people cannot see it (§8.2): no witnesses and no trust charged for what it breaks.
    */
   axe?(): AxeId | null;
+  /** One accepted tool interaction, after the strike debounce. */
+  toolStroke?(): void;
   /** Beta 15d, P10's patch ("Doors too weak"): how many times as many strikes a piece of `kind` takes now. None: 1. */
   strikesScale?(kind: BreakKind): number;
 }
@@ -379,6 +381,7 @@ export class BreakSystem implements RunSystem {
     const done = strike(s, t.id, this.now, this.strikesFor(t.kind));
     const counted = done || s.id !== before.id || s.hits !== before.hits || s.at !== before.at;
     if (!counted) return;
+    if (this.axeOn(t.kind)) this.host.toolStroke?.();
     this.host.audio.tool('chop', t.at);
     this.debris.burst(t.at.x, CHIP_Y, t.at.z, CHIPS.strike);
     if (done) this.breakIt(t, 'you', day, player, null, this.axeOn(t.kind));

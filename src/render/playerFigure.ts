@@ -4,10 +4,12 @@ import type { PlayerBody } from '../core/save';
 import { hashKey } from '../core/rng';
 import type { BodyId, Palette } from '../people/bodies';
 import { blinkAmount } from '../people/faces';
+import type { AxeId, LiftAction } from '../story/lift';
 import { TASK_STROKES, type StrokeTask } from '../people/work';
 import { applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit } from './characters';
 import { roundClip } from './clips';
 import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { LiftPose } from './figure/liftPose';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type DressedFigure } from './figure/person';
 import { feetOf, phaseOf, putFeet, type Feet, type FootMotion, type FootRing } from './footfall';
@@ -147,6 +149,7 @@ function makeHull(body: THREE.SkinnedMesh): THREE.SkinnedMesh {
 /** The figure setKit built (buildFigure's), with the mixer and actions that move it. */
 interface Built extends DressedFigure {
   readonly pose: PlayerPose | null;
+  readonly lift: LiftPose | null;
   readonly mixer: THREE.AnimationMixer;
   /** One action per motion, made once here, so a frame's change of motion makes none. */
   readonly actions: Readonly<Record<PlayerMotion, THREE.AnimationAction>>;
@@ -203,6 +206,9 @@ export class PlayerFigure extends THREE.Group {
   /** What the last update showed, for the tool in hand (render/held): the body, and the work it played (null: none). */
   private shownNow = false;
   private workingNow: PlayerWork | null = null;
+  private liftHeld: AxeId | null = null;
+  private liftAction: LiftAction | null = null;
+  private liftSeconds = 0;
   /** The stride the last update stepped, shown and moving (null: none), and its clip's phase before and after its step (feet). */
   private pace: FootMotion | null = null;
   private paceFrom = 0;
@@ -274,7 +280,7 @@ export class PlayerFigure extends THREE.Group {
     const all = [...new Set([...Object.values(actions), ...Object.values(works)])].filter((a): a is THREE.AnimationAction => a !== null);
     this.built = {
       ...dressed, mixer, actions, works, action: null, all, fist: rightFist(dressed.bones),
-      feet: feetOf(dressed.root), pose: PlayerPose.build(dressed.root, idle),
+      feet: feetOf(dressed.root), pose: PlayerPose.build(dressed.root, idle), lift: LiftPose.build(dressed.root),
     };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
     if (this.outlined) this.applyOutline(this.built);
@@ -324,6 +330,18 @@ export class PlayerFigure extends THREE.Group {
     this.relativeSpeed = groundSpeed;
   }
 
+  /** Lift story presentation only. The caller owns the action clock and visibility. */
+  setLiftPose(held: AxeId | null, action: LiftAction | null, seconds: number): void {
+    this.liftHeld = held;
+    this.liftAction = action;
+    this.liftSeconds = seconds;
+  }
+
+  /** The prop's world transform at the palm in the last drawn pose, in metres. */
+  liftMatrix(out: THREE.Matrix4): boolean {
+    return this.shownNow && (this.built?.lift?.matrix(out) ?? false);
+  }
+
   /**
    * Poses the figure for this frame. Without a speed relative to the floor, read flat travel since the last update over `dt`
    * (shown or not, so a frame after first person reads true; a `dt` of 0, a held view, keeps the last). Shown, it stands
@@ -371,6 +389,7 @@ export class PlayerFigure extends THREE.Group {
     this.pace = null;
     const b = this.built;
     if (b === null) return;
+    b.lift?.restore();
     if (!shown) {
       b.pose?.reset();
       b.root.visible = false;
@@ -423,6 +442,7 @@ export class PlayerFigure extends THREE.Group {
     if (!jumped && doing === null && (!crouched || !onGround || this.landingAge < 0.32)) {
       b.pose?.apply(b.actions.jog, this.speed, yaw, dt, this.airPhase, this.landingAge);
     } else b.pose?.reset();
+    if (work === null) b.lift?.apply(this.liftHeld, this.liftAction, this.liftSeconds);
     const distance = THREE.MathUtils.clamp((this.cameraDistance - CONFIG.CHASE.bodyArm) / 0.8, 0, 1);
     const fade = distance * distance * (3 - 2 * distance);
     b.material.opacity = fade;

@@ -65,8 +65,13 @@ describe('the axes (§8.2, §8.3)', () => {
     const r = rig();
     r.at = { ...AXE_SPOT };
     expect(r.step().uses.map((u) => u.use)).toContain('axeTake');
-    expect(r.step(0.1, use('axeTake')).cues).toEqual([{ kind: 'log', log: 'axe', subject: 'bram' }, { kind: 'learn', source: 'bram.axe' }]);
+    expect(r.step(0.1, use('axeTake')).cues).toEqual([
+      { kind: 'log', log: 'axe', subject: 'bram' }, { kind: 'learn', source: 'bram.axe' },
+      { kind: 'liftAction', event: { action: 'take', item: 'bram' } },
+    ]);
+    expect(r.step(0.1, use('axeTake')).cues).toEqual([]);
     const out = r.step();
+    expect(out.props.find(p => p.id === 'axe')?.state).toBe('empty');
     expect(out.uses.map((u) => u.use)).not.toContain('axeTake');
     expect(out.hud).toEqual({ items: HUD_AXE.bram });
     expect(r.story.lift.axes).toEqual(['bram']);
@@ -79,11 +84,14 @@ describe('the axes (§8.2, §8.3)', () => {
     r.story.lift.axes = ['bram'];
     const before = r.people.trust.tamsin;
     const cues = r.step(0.1, use('glassBreak')).cues;
+    expect(cues).toContainEqual({ kind: 'liftAction', event: { action: 'glass' } });
     expect(cues).toContainEqual({ kind: 'log', log: 'glass' });
     expect(cues).toContainEqual({ kind: 'say', who: 'tamsin', text: S9['tamsin.glass'] });
     expect(r.people.trust.tamsin).toBe(before - 8);
     expect(r.step().uses.map((u) => u.use)).toContain('fireAxeTake');
-    expect(r.step(0.1, use('fireAxeTake')).cues).toEqual([{ kind: 'log', log: 'axe', subject: 'cass' }]);
+    expect(r.step(0.1, use('fireAxeTake')).cues).toEqual([
+      { kind: 'log', log: 'axe', subject: 'cass' }, { kind: 'liftAction', event: { action: 'take', item: 'cass' } },
+    ]);
     expect(r.step().hud).toEqual({ items: HUD_AXE.cass });
   });
 
@@ -105,9 +113,12 @@ describe('the chain (§8.2, §8.3)', () => {
     expect(r.step(0.1, use('chainCut')).cues).toEqual([{ kind: 'toast', text: LIFT_TOAST.chained }]);
     r.story.lift.axes = ['bram'];
     const rook = r.people.trust.rook;
-    for (let i = 1; i < LIFT.strikes; i++) r.step(0.1, use('chainCut'));
+    for (let i = 1; i < LIFT.strikes; i++) {
+      expect(r.step(0.1, use('chainCut')).cues).toEqual([{ kind: 'liftAction', event: { action: 'chain', thick: false } }]);
+    }
     expect(r.step().uses.find((u) => u.use === 'chainCut')?.prompt).toBe(`Cut the chain (${LIFT.strikes - 1}/${LIFT.strikes})`);
     const cut = r.step(0.1, use('chainCut')).cues;
+    expect(cut).toContainEqual({ kind: 'liftAction', event: { action: 'release', thick: false } });
     expect(cut).toContainEqual({ kind: 'log', log: 'chain1' });
     expect(cut).toContainEqual({ kind: 'say', who: 'rook', text: S9['rook.chain'] });
     expect(r.people.trust.rook).toBe(rook - 8);
@@ -120,11 +131,15 @@ describe('the chain (§8.2, §8.3)', () => {
     r.at = { ...CHAIN_AT };
     r.story.lift.chain = 'thick';
     r.story.lift.axes = ['bram'];
-    expect(r.step(0.1, use('chainCut')).cues).toContainEqual({ kind: 'toast', text: LIFT_TOAST.thick });
+    const blocked = r.step(0.1, use('chainCut')).cues;
+    expect(blocked).toContainEqual({ kind: 'toast', text: LIFT_TOAST.thick });
+    expect(blocked).toContainEqual({ kind: 'liftAction', event: { action: 'blocked', thick: true } });
+    expect(r.lift.strikes).toBe(0);
     r.story.lift.axes = ['bram', 'cass'];
     let cues: StoryCue[] = [];
     for (let i = 0; i < LIFT.strikes; i++) cues = r.step(0.1, use('chainCut')).cues;
     expect(cues).toContainEqual({ kind: 'log', log: 'chain2' });
+    expect(cues).toContainEqual({ kind: 'liftAction', event: { action: 'release', thick: true } });
     expect(r.story.lift).toMatchObject({ chain: 'none', thickCut: true });
   });
 });
