@@ -132,7 +132,11 @@ export function lockLabels(world: Layout, edges: Iterable<number>): Map<number, 
       }
       const fromWest = spread(side, 'x') >= spread(side, 'y');
       const along = [...side].sort((p, q) => (fromWest ? p.x - q.x || p.y - q.y : p.y - q.y || p.x - q.x) || p.edge - q.edge);
-      along.forEach((n, i) => names.set(n.edge, `${where}, ${ordinal(i)} from the ${fromWest ? 'west' : 'north'}`));
+      const end = fromWest ? 'west' : 'north';
+      // One sentence, not `where` with a count glued on: a translation then sees it whole, and "the fallen statue,
+      // second from the north" is never taken for a landmark's name.
+      const { letters, landmark } = side[0];
+      along.forEach((n, i) => names.set(n.edge, `the ${letters} passage ${sideOf(n)} of the ${landmark.name}, ${ordinal(i)} from the ${end}`));
     }
   }
   return names;

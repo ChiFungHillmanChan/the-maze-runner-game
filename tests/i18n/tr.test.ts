@@ -187,12 +187,18 @@ test('each language glues pieces its own way: lists, quotes, counts, full stops,
   const seen = (l: Lang) => {
     setCatalog(l, cat);
     useLang(l);
-    return [listOf(['A', 'B', 'C']), tr('"This map\'s wrong…"'), tr('Cut the chain (2/5)'), tr('Bram. Get out.'), punct().colon];
+    return [listOf(['A', 'B', 'C']), tr('"This map\'s wrong…"'), tr('Cut the chain (2/5)'), tr('Bram. Get out.'), punct().colon, punct().stop];
   };
-  expect(seen('de')).toEqual(['A, B und C', '„X“', 'Y (2/5)', 'Bram. Z.', ': ']);
-  expect(seen('fr')).toEqual(['A, B et C', '« X »', 'Y (2/5)', 'Bram. Z.', ' : ']);
-  expect(seen('ja')).toEqual(['A、BとC', '「X」', 'Y（2/5）', 'Bram. Z。', '：']);
-  expect(seen('ko')).toEqual(['A, B, C', '“X”', 'Y (2/5)', 'Bram. Z.', ': ']);
+  expect(seen('de')).toEqual(['A, B und C', '„X“', 'Y (2/5)', 'Bram. Z.', ': ', '.']);
+  expect(seen('fr')).toEqual(['A, B et C', '« X »', 'Y (2/5)', 'Bram. Z.', ' : ', '.']);
+  expect(seen('ja')).toEqual(['A、BとC', '「X」', 'Y（2/5）', 'Bram. Z。', '：', '。']);
+  expect(seen('ko')).toEqual(['A, B, C', '“X”', 'Y (2/5)', 'Bram. Z.', ': ', '.']);
+  // Thai ends a sentence with no stop and lists with spaces; each language its own quotes.
+  expect(seen('th')).toEqual(['A B และ C', '“X”', 'Y (2/5)', 'Bram. Z', ': ', '']);
+  expect(seen('es')).toEqual(['A, B y C', '«X»', 'Y (2/5)', 'Bram. Z.', ': ', '.']);
+  expect(seen('ru')).toEqual(['A, B и C', '«X»', 'Y (2/5)', 'Bram. Z.', ': ', '.']);
+  expect(seen('pl')).toEqual(['A, B i C', '„X”', 'Y (2/5)', 'Bram. Z.', ': ', '.']);
+  expect(seen('zh-Hant')).toEqual(['A、B和C', '「X」', 'Y（2/5）', 'Bram. Z。', '：', '。']);
   // Korean and Thai keep the spaces between their words; Japanese, like Chinese, loses them.
   useLang('ko');
   expect(tidy('수리 완료. 좋아')).toBe('수리 완료. 좋아');

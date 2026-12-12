@@ -868,7 +868,8 @@ export class Journal {
     if (key === this.scheduleKey) return;
     this.scheduleKey = key;
     const into = this.panes.schedule;
-    if (pane.kind === 'board') into.replaceChildren(...pane.lines.map((l) => div(doc, 'journal-schedule-line', l)));
+    // The board's lines are made in the language on (chartBoard.ts): the page translator leaves them be.
+    if (pane.kind === 'board') into.replaceChildren(...pane.lines.map((l) => Object.assign(div(doc, 'journal-schedule-line', l), { translate: false })));
     else into.replaceChildren(div(doc, pane.kind === 'locked' ? 'journal-empty journal-no-map' : 'journal-empty', pane.line));
   }
 

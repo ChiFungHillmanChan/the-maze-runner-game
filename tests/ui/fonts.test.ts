@@ -35,6 +35,24 @@ test('every @font-face points at a file that exists and swaps', () => {
   }
 });
 
+test("a family's faces of one style share their weight range, so the browser joins them by unicode-range", () => {
+  // Chrome joins a family's faces into one only where weight, style and stretch match exactly; a Latin Extended face
+  // with a wider weight range than the Latin one is a face of its own, and plain English then gets no Figtree at all.
+  const faces = (CSS.match(/@font-face\s*\{[^}]*\}/g) ?? []).map((f) => ({
+    key: `${/font-family: '([^']+)'/.exec(f)?.[1]} ${/font-style: (\w+)/.exec(f)?.[1]}`,
+    weight: /font-weight: ([^;]+);/.exec(f)?.[1],
+    stretch: /font-stretch: ([^;]+);/.exec(f)?.[1] ?? 'normal',
+  }));
+  const seen = new Map<string, string>();
+  for (const f of faces) {
+    expect(f.weight, f.key).toBeTruthy();
+    const both = `${f.weight} / ${f.stretch}`;
+    expect(seen.get(f.key) ?? both, f.key).toBe(both);
+    seen.set(f.key, both);
+  }
+  expect(seen.size).toBe(4); // EB Garamond normal and italic, Figtree, JetBrains Mono
+});
+
 test('a global [hidden] rule wins over any display', () => {
   const css = readFileSync(new URL('../../src/ui/styles/00-hidden.css', import.meta.url), 'utf8');
   expect(css).toMatch(/^\[hidden\] \{\n {2}display: none !important;\n\}/m);

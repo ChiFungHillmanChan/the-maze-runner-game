@@ -1,4 +1,4 @@
-import { listOf } from '../../core/i18n';
+import { listOf, tr } from '../../core/i18n';
 import { cellCenter } from '../../core/grid';
 import { SECTORS } from '../../core/sectors';
 import { FIT_POINT, TRUCK_HOME } from '../../core/truck';
@@ -108,8 +108,9 @@ function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void
 /** A part as a prompt names it. */
 const PART_NAME: Readonly<Record<PartId, string>> = { wheel: 'the wheel', battery: 'the battery' };
 
+/** The parts are named in the language on before listOf joins them in it, so the list is that language's throughout. */
 function fitPrompt(carried: readonly PartId[]): string {
-  return `Fit ${listOf(carried.map((p) => PART_NAME[p]))} to the truck`;
+  return `Fit ${listOf(carried.map((p) => tr(PART_NAME[p])))} to the truck`;
 }
 
 function uses(c: StoryCtx): readonly StoryUse[] {

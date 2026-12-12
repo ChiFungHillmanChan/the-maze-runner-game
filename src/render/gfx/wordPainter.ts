@@ -11,6 +11,9 @@ import { SET_ANISOTROPY } from './surfaces';
  *    one of them ends the wait, a paint draws the papers only, because words drawn in a face that is not in yet would be
  *    drawn in the fallback and stay wrong. A face that fails, or a wait that runs out, paints the words in the fallback
  *    (Georgia, serif) so the board is never blank; a face that lands after that paints them again in EB Garamond.
+ *  - A page's own letters: the wait above is for the Latin faces. Polish, Turkish or Russian words need the Latin
+ *    Extended or Cyrillic subset, fetched only for their letters (`env.forText`): a page whose letters were not in yet
+ *    is painted again once, when they are.
  *  - Nothing here runs per frame: a page is painted when `show` is given a page that differs from the last, when the font
  *    state changes, or when the canvas is resized, a few times a session. A paint allocates freely; a frame never calls it.
  *  - Cost: one canvas texture, 1024 x 512 (512 x 256 when Texture quality is low, by `setScale`).
@@ -99,6 +102,8 @@ export interface WordsEnv {
   canvas(w: number, h: number): HTMLCanvasElement | null;
   /** Settles when the faces are loaded, rejects when one cannot be. */
   fonts(): Promise<unknown>;
+  /** Loads the faces `text`'s own letters need, if any are not in yet: true once some had to be (null: no fonts). */
+  forText?(text: string): Promise<boolean>;
   /** Calls `fn` once, `ms` from now. */
   after(ms: number, fn: () => void): void;
 }
@@ -121,6 +126,10 @@ export function domEnv(): WordsEnv | null {
       return canvas;
     },
     fonts: () => Promise.all(FONT_FACES.map((face) => document.fonts.load(face))),
+    forText: (text) => {
+      const need = FONT_FACES.filter((face) => !document.fonts.check(face, text));
+      return need.length === 0 ? Promise.resolve(false) : Promise.all(need.map((face) => document.fonts.load(face, text))).then(() => true);
+    },
     after: (ms, fn) => void setTimeout(fn, ms),
   };
 }
@@ -155,6 +164,8 @@ export class WordPainter {
   private words: readonly string[] = [];
   private count = 0;
   private gone = false;
+  /** The page and its painted words whose letters were last asked for: each is asked for once, so a repaint never loops. */
+  private askedFor = '';
   /** Stops repainting at a change of language. */
   private readonly offLang: () => void;
 
@@ -280,6 +291,24 @@ export class WordPainter {
     if (!withWords) return;
     this.words = [...page.sheets.flatMap((s) => s.lines.map((l) => l.text)), ...(page.marks ?? []).map((m) => m.text)];
     this.count++;
+    this.askForLetters();
+  }
+
+  /** Asks for the faces this page's letters need (the words as painted, in the language on) and paints again if any were missing. */
+  private askForLetters(): void {
+    const forText = this.env.forText;
+    if (!forText || !this.canvas) return;
+    // Keyed by the words as painted, so a new language asks again for its own letters.
+    const text = this.words.map((w) => tr(w)).join(' ');
+    const key = `${this.json}\n${text}`;
+    if (key === this.askedFor) return;
+    this.askedFor = key;
+    forText(text).then(
+      (loaded) => {
+        if (loaded && !this.gone && this.askedFor === key) this.paint();
+      },
+      () => {},
+    );
   }
 }
 

@@ -1,7 +1,7 @@
 // Every key the game answers to, in one place: the Settings panel lists them all, the menus' one-line reminder is
 // built from the same list, and the debug overlay takes its labels from here.
 
-import { hasWide, tr } from '../core/i18n';
+import { punct, tr } from '../core/i18n';
 import { CONFIG } from '../config';
 import { TOOL_UI } from '../story/script/s18tools';
 
@@ -113,7 +113,12 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. The +, − and Centre buttons beside the map work too' },
   { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
   { keys: 'Skip (hold)', action: SKIPPING },
-  { keys: `${TOOL_UI.raise.touch} / ${TOOL_UI.lower.touch}`, action: `${TOOL_RAISE}. The button sits above Crouch` },
+  // One sentence run, not TOOL_RAISE with a sentence glued on: a translation reads a key whole, and a slot never holds
+  // two sentences.
+  {
+    keys: `${TOOL_UI.raise.touch} / ${TOOL_UI.lower.touch}`,
+    action: `${TOOL_UI.keys.raise}. You get it from the box by the Chart House door, and you can still walk with it raised. The button sits above Crouch`,
+  },
   { keys: TOOL_UI.fire.touch, action: `${TOOL_FIRE}. It takes Crouch's place while the tool is up, and Crouch and Lantern are put away` },
 ];
 
@@ -413,7 +418,7 @@ export function groupOf(title: string, list: readonly Control[]): KeyGroup {
       const cut = /[:.] |[：。](?=.)/.exec(action);
       const title = cut ? action.slice(0, cut.index) : action;
       const rest = cut ? action.slice(cut.index + cut[0].length) : '';
-      const detail = rest && `${rest[0]!.toUpperCase()}${rest.slice(1)}${/[.!?。！？]$/.test(rest) ? '' : hasWide(rest) ? '。' : '.'}`;
+      const detail = rest && `${rest[0]!.toUpperCase()}${rest.slice(1)}${/[.!?。！？]$/.test(rest) ? '' : punct().stop}`;
       return {
         caps, title: `${title[0].toUpperCase()}${title.slice(1)}`, of: [c.keys],
         ...(caps.length > 1 ? { join: plus ? '+' : 'or' } : {}), ...(how ? { how: tr(how) } : {}), ...(detail ? { detail } : {}),

@@ -94,6 +94,27 @@ describe('WordPainter', () => {
     expect(g.texts.length).toBeGreaterThan(0);
   });
 
+  it("a page whose own letters were not in (Polish, Russian…) is painted again once they are, and only once", async () => {
+    const f = fakeEnv();
+    const asked: string[] = [];
+    let missing = true;
+    const env: WordsEnv = { ...f.env, forText: (text) => (asked.push(text), Promise.resolve(missing && !(missing = false))) };
+    const p = new WordPainter(1, env);
+    p.show(page());
+    f.fontsIn();
+    await settle();
+    expect(p.paints).toBe(2); // the paint with words, then again once the letters' faces were in
+    expect(asked).toEqual(['a b c M']); // the repaint does not ask again: no loop
+    await settle();
+    expect(p.paints).toBe(2);
+    p.show(page());
+    expect(p.paints).toBe(2);
+    p.show(page('ł'));
+    await settle();
+    expect(asked).toEqual(['a b c M', 'a ł c M']);
+    expect(p.paints).toBe(3); // its letters were in by then: one paint, no repaint
+  });
+
   it('a font call that throws at once is a font that failed: the painter builds and paints in the fallback face', async () => {
     const f = fakeEnv();
     const env: WordsEnv = { ...f.env, fonts: () => { throw new Error('no document.fonts'); } };
