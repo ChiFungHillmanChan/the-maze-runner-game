@@ -5,6 +5,7 @@
 // and spends nothing.
 //
 //   node scripts/dev-voice.mjs --count
+//   node scripts/dev-voice.mjs --max-chars=4000  # abort before contacting the service if over budget
 //   node scripts/dev-voice.mjs --stale      # the clips no line says any more; --manifest rewrites manifest.json
 //   node scripts/dev-voice.mjs            # needs ELEVENLABS_API_KEY_2 (or ELEVENLABS_API_KEY) in the environment or .env
 //
@@ -75,6 +76,15 @@ if (process.argv.includes('--manifest')) {
   process.exit(0);
 }
 if (process.argv.includes('--count')) process.exit(0);
+
+const [limit, extra] = process.argv.slice(2);
+if (extra !== undefined || (limit !== undefined && !/^--max-chars=\d+$/.test(limit))) {
+  throw new Error('Expected --max-chars=N, --count, --manifest or --stale');
+}
+if (limit) {
+  const max = Number(limit.split('=')[1]);
+  if (!Number.isSafeInteger(max) || max < 0 || chars > max) throw new Error(`Refusing ${chars} characters with ${limit}`);
+}
 
 function apiKey() {
   const env = process.env.ELEVENLABS_API_KEY_2 ?? process.env.ELEVENLABS_API_KEY;

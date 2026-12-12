@@ -1,6 +1,8 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { toGrid } from '../core/grid';
+import { tr } from '../core/i18n';
+import { pinAt, type MapPin, type SurveyChart, type SurveyInput } from './mapSurvey';
 import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
@@ -23,6 +25,7 @@ import type { LogRow } from '../story/devLines';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { S14 } from '../story/script/s14';
 import { S18V } from '../story/script/s18v';
+import type { RouteStatus } from '../story/routeProgress';
 import { BookPager } from './bookPager';
 import type { BookPage } from '../story/endingsBook';
 import type { HuskOwner } from '../people/husks';
@@ -30,6 +33,9 @@ import type { TodoCard } from '../story/todos';
 import { markableIds, missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
 import { logHtml } from './logTab';
+
+import type { FieldReport } from '../game/fieldGuide';
+import { fieldNotes } from './fieldNotes';
 
 export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people' | 'missions' | 'log' | 'endings';
 export const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions', 'log', 'endings'];
@@ -95,9 +101,9 @@ const NO_BOARD_YET = 'Nothing from the Chart House board yet.';
 export type SchedulePane = { kind: 'locked' | 'noBoard'; line: string } | { kind: 'board'; lines: string[] };
 
 /** The Schedule tab at map stage `stage` with `board` (or none) at `tp`: locked before the map, as the Map tab is. */
-export function schedulePane(stage: MapStage, board: BoardView | null, tp: TimePoint, world: Layout): SchedulePane {
+export function schedulePane(stage: MapStage, board: BoardView | null, tp: TimePoint, world: Layout, surveyVaults?: readonly string[]): SchedulePane {
   if (lockedTabs(stage).has('schedule')) return { kind: 'locked', line: NO_MAP_YET };
-  return board ? { kind: 'board', lines: boardLines(board, tp, world) } : { kind: 'noBoard', line: NO_BOARD_YET };
+  return board ? { kind: 'board', lines: boardLines(board, tp, world, surveyVaults) } : { kind: 'noBoard', line: NO_BOARD_YET };
 }
 
 /** Page hint text size range in CSS px: it starts large and shrinks in steps until every held page fits. */
@@ -239,6 +245,16 @@ export class Journal {
   private readonly map = new MapGestures(this.pen);
   /** The canvas's box, and the zoom buttons' row beside the map (never over it): the wheel zooms over either. */
   private readonly mapWrap: HTMLElement;
+  survey?: () => SurveyInput;
+  chart?: SurveyChart;
+  mapPin: MapPin | null = null;
+  private mapPick = false;
+  private chartIndex = 0;
+  private chartPanel?: HTMLElement;
+  private chartText?: HTMLElement;
+  private chartToggle?: HTMLButtonElement;
+  private chartPick?: HTMLButtonElement;
+  private chartClear?: HTMLButtonElement;
   private readonly zoomRow: HTMLElement;
   private readonly zoomButtons: Record<'in' | 'out' | 'centre', HTMLButtonElement>;
   /** The journal opened: the next map drawn goes back to the nearest zoom, centred on the player. */
@@ -260,6 +276,7 @@ export class Journal {
   private pageSeven: readonly string[] | null = null;
   /** The People tab's rows as last drawn. */
   private peopleKey = '';
+  fieldReport?: () => FieldReport;
   /** The Missions tab's view as last drawn, with its mark; and that view, with the pane size, as last fitted. */
   private missionsKey = '';
   private missionsFitKey = '';
@@ -283,7 +300,7 @@ export class Journal {
   /** The Endings tab's book, page by page (beta stage 13: ui/bookPager). */
   private readonly bookPager: BookPager;
   /** The names book's ids and this run's deletions, for the book's names page (Game sets it; none: no names, none deleted). */
-  bookExtras: (() => { names: readonly string[]; deleted: readonly HuskOwner[] }) | null = null;
+  bookExtras: (() => { names: readonly string[]; deleted: readonly HuskOwner[]; progress?: RouteStatus }) | null = null;
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
   /** People and pane size the People tab's cards were last fitted to. */
@@ -414,6 +431,7 @@ export class Journal {
   }
 
   close(): void {
+    this.mapPick = false;
     this.closePen();
     this.isOpen = false;
     this.root.hidden = true;
@@ -479,6 +497,83 @@ export class Journal {
     this.sketchStale = true;
   }
 
+  /** Also called while the journal is shut. Refresh a named pin when a door opens or an objective moves. */
+  setChart(chart: SurveyChart): void {
+    const focus = this.chart?.focus?.id;
+    this.chartIndex = Math.max(0, chart.marks.findIndex((m) => m.id === focus));
+    chart.focus = chart.marks[this.chartIndex];
+    const id = this.mapPin?.id;
+    if (id) {
+      this.mapPin = chart.marks.find((m) => m.id === id) ?? null;
+    }
+    chart.pin = this.mapPin;
+    this.chart = chart;
+    if (this.args) this.args.chart = chart;
+    if (!this.chartPanel) this.buildChart();
+  }
+
+  private buildChart(): void {
+    const doc = this.doc;
+    this.panes.map.classList.toggle('survey', true);
+    const panel = this.chartPanel = this.panes.map.appendChild(div(doc, 'journal-survey'));
+    const row = panel.appendChild(div(doc, 'journal-survey-row'));
+    const button = (parent: HTMLElement, label: string, act: () => void): HTMLButtonElement => {
+      const b = Object.assign(doc.createElement('button'), { type: 'button', textContent: label });
+      b.addEventListener('click', () => { act(); b.blur(); });
+      parent.append(b);
+      return b;
+    };
+    button(row, '←', () => this.browse(-1));
+    this.chartToggle = button(row, 'Pin', () => this.choose(this.chart?.focus));
+    button(row, '→', () => this.browse(1));
+    this.chartText = panel.appendChild(div(doc, 'journal-survey-text'));
+    this.chartText.translate = false;
+    this.chartPick = button(panel, 'Pin on map', () => { this.mapPick = !this.mapPick; this.draw(); });
+    this.chartClear = button(panel, 'Clear pin', () => this.choose(null));
+  }
+
+  private choose(point?: MapPin | null): void {
+    if (!this.chart) return;
+    this.mapPick = false;
+    this.chart.pin = this.mapPin = point && point.cell !== this.mapPin?.cell ? point : null;
+    if (point?.id) {
+      this.chartIndex = this.chart.marks.findIndex((m) => m.id === point.id);
+      this.chart.focus = this.chart.marks[this.chartIndex];
+    }
+    this.sketchStale = true;
+    this.draw();
+  }
+
+  private browse(d: number): void {
+    const c = this.chart;
+    if (!c || !c.marks.length) return;
+    this.chartIndex = (this.chartIndex + d + c.marks.length) % c.marks.length;
+    const focus = c.focus = c.marks[this.chartIndex]!;
+    this.map.centreOn(toGrid(focus.x), toGrid(focus.z));
+    this.sketchStale = true;
+    this.draw();
+  }
+
+  private drawChart(): void {
+    const chart = this.chart, f = chart?.focus;
+    if (!chart || !f || !this.chartText) return;
+    const z = chart.zones[f.zone];
+    const tick = (v: boolean): string => v ? '✓ ' : '○ ';
+    const lines = [f.symbol + '  ' + f.label, f.detail];
+    if (z) {
+      lines.push(tick(z.landmarks > 0) + tr('Landmarks') + ' ' + z.landmarks + '/3',
+        tick(z.memory) + tr('Put the memento back'), tick(z.investigated) + tr('Anomaly'), tick(z.secret) + tr('Developer secret'));
+    }
+    if (this.mapPin) lines.push('◆ ' + this.mapPin.label);
+    if (!this.touch) lines.push(['← →', 'T', tr('Pin')].join('  '));
+    const text = lines.filter(Boolean).join('\n');
+    if (this.chartText.textContent !== text) this.chartText.textContent = text;
+    this.chartClear!.hidden = !this.mapPin;
+    this.chartToggle!.textContent = tr(this.mapPin?.cell === f.cell ? 'Pinned' : 'Pin');
+    this.chartPick!.classList.toggle('active', this.mapPick);
+    this.mapWrap.classList.toggle('picking', this.mapPick);
+  }
+
   /** The glow now, or null: the map draws its footprints at the next drawing. The journal holds time still, so they keep still. */
   setGlow(v: GlowView | null): void {
     this.glow = v;
@@ -519,7 +614,7 @@ export class Journal {
     world: World, memory: MapMemory, run: RunState, player: PlayerState, stateIndex: number, people: readonly PeopleRow[], tp: TimePoint,
     own?: MapMemory, story: JournalStory = NO_STORY,
   ): void {
-    this.args = { world, memory, own, run, player, stateIndex, people, tp, story, locks: this.boardMarks };
+    this.args = { world, memory, own, run, player, stateIndex, people, tp, story, locks: this.boardMarks, chart: this.chart };
     this.sketchStale = true;
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
@@ -550,6 +645,14 @@ export class Journal {
    */
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (!this.isOpen || this.arrowKey(e) || e.repeat) return;
+    if (this.tab === 'map' && this.chart && !e.altKey && !e.ctrlKey && !e.metaKey && this.ours(e)) {
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        return this.browse(e.code === 'ArrowLeft' ? -1 : 1);
+      }
+      if (e.code === 'KeyT') return this.choose(this.chart.focus);
+      if (e.code === 'Delete' || e.code === 'Backspace') return this.choose(null);
+    }
     if (e.code === 'KeyR' && this.tab === 'map') {
       this.centre();
       return;
@@ -655,6 +758,11 @@ export class Journal {
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (e.button > 2) return; // the back and forward buttons
     e.preventDefault();
+    if (this.chart && this.mapPick && e.button === 0) {
+      const point = pinAt(e.offsetX, e.offsetY, this.size(), this.map.view, this.chart);
+      if (point) this.choose(point);
+      return;
+    }
     if (this.map.down(e.pointerId, e.offsetX, e.offsetY, this.size(), e.button, performance.now())) this.marksChanged();
     if (!this.map.pressing.includes(e.pointerId)) return;
     this.canvas.setPointerCapture(e.pointerId);
@@ -698,7 +806,7 @@ export class Journal {
    * scrolls the book (scrollPane), and on the Missions tab it moves the mark and scrolls (wheelMissions).
    */
   private readonly onWheel = (e: WheelEvent): void => {
-    if (this.isOpen && (this.tab === 'endings' || this.tab === 'log')) return this.scrollPane(this.panes[this.tab], e);
+    if (this.isOpen && (this.tab === 'endings' || this.tab === 'people' || this.tab === 'log')) return this.scrollPane(this.panes[this.tab], e);
     if (this.isOpen && this.tab === 'missions') return this.wheelMissions(e);
     if (!this.isOpen || this.tab !== 'map' || this.locked.has('map')) return;
     const onMap = this.mapWrap.contains(e.target as Node | null) || this.zoomRow.contains(e.target as Node | null);
@@ -739,6 +847,8 @@ export class Journal {
       this.panes[t].hidden = t !== tab;
     }
     this.draw();
+    // A live test offers its route tracker first. A standalone book opens on the link map.
+    if (tab === 'endings' && this.bookExtras) this.bookPager.showTracker();
   }
 
   private draw(): void {
@@ -751,7 +861,7 @@ export class Journal {
     else if (this.tab === 'log') this.drawLog();
     else this.drawPages(this.args);
     if (this.tab === 'pages') this.fitPages();
-    if (this.tab === 'people') this.fitPeople();
+    if (this.tab === 'people' && !this.fieldReport) this.fitPeople();
     if (this.tab === 'schedule') this.fitSchedule();
     if (this.tab === 'endings') this.fitEndings();
     if (this.tab === 'missions') this.fitMissions();
@@ -774,7 +884,7 @@ export class Journal {
   /** The Endings tab: the book, page by page (ui/bookPager), written only when the page or the book changes. */
   private drawEndings(): void {
     const extras = this.bookExtras?.();
-    this.bookPager.set({ book: this.book, names: extras?.names ?? [], deleted: extras?.deleted ?? [] });
+    this.bookPager.set({ book: this.book, names: extras?.names ?? [], deleted: extras?.deleted ?? [], progress: extras?.progress });
     this.endingsKey = this.bookPager.key;
   }
 
@@ -847,7 +957,8 @@ export class Journal {
    */
   private arrowKey(e: KeyboardEvent): boolean {
     const dir = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0;
-    if (dir === 0 || e.altKey || e.ctrlKey || e.metaKey || (this.tab !== 'missions' && this.tab !== 'endings' && this.tab !== 'log') || !this.ours(e)) return false;
+    if (dir === 0 || e.altKey || e.ctrlKey || e.metaKey || (this.tab !== 'missions' && this.tab !== 'endings' && this.tab !== 'people' && this.tab !== 'log') || !this.ours(e)) return false;
+    if (this.tab === 'endings' && this.bookPager.select(e)) return true;
     const pane = this.panes[this.tab];
     if (this.tab !== 'missions' || this.touch || !this.stepMark(dir)) {
       if (pane.scrollHeight <= pane.clientHeight) return false;
@@ -863,7 +974,7 @@ export class Journal {
    */
   private drawSchedule({ world, tp }: JournalArgs): void {
     const doc = this.doc;
-    const pane = schedulePane(this.mapStage, this.board, tp, world);
+    const pane = schedulePane(this.mapStage, this.board, tp, world, this.chart?.vaults);
     const key = pane.kind === 'board' ? pane.lines.join('\n') : pane.line;
     if (key === this.scheduleKey) return;
     this.scheduleKey = key;
@@ -895,10 +1006,15 @@ export class Journal {
    */
   private drawPeople(rows: readonly PeopleRow[]): void {
     const freed = this.book.freed ?? [];
-    const key = JSON.stringify([rows, freed]);
+    const report = this.fieldReport?.();
+    const key = JSON.stringify([rows, freed, report]);
     if (key === this.peopleKey) return;
     this.peopleKey = key;
-    this.panes.people.replaceChildren(...peopleCards(this.doc, rows, freed));
+    const pane = this.panes.people;
+    pane.classList.toggle('field-open', !!report);
+    const top = pane.scrollTop;
+    pane.replaceChildren(...(report ? [fieldNotes(this.doc, report, this.touch)] : []), ...peopleCards(this.doc, rows, freed, report));
+    pane.scrollTop = top;
   }
 
   /**
@@ -1093,9 +1209,10 @@ export class Journal {
   private drawMap(args: JournalArgs): void {
     const size = this.size();
     if (size === 0 || this.locked.has('map')) return;
+    this.drawChart();
     if (this.recentre) {
       this.recentre = false;
-      this.map.view = clampView({ cx: toGrid(args.player.x), cy: toGrid(args.player.z), span: MAP_SPANS[0] });
+      this.map.view = clampView({ cx: toGrid(args.player.x), cy: toGrid(args.player.z), span: this.chart ? MAP_SPANS[2] : MAP_SPANS[0] });
     }
     const view = this.map.view;
     const dpr = this.doc.defaultView?.devicePixelRatio ?? 1;

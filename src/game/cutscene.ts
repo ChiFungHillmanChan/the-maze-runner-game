@@ -16,6 +16,7 @@ import { VIEW_FOV, type SceneKit } from '../render/scene';
 import { createShaft } from '../render/shaft';
 import { LiftCabin } from '../render/cutscene/liftCabin';
 import { speakerName, type CutsceneOverlay, type OverlayLine } from '../ui/cutscene';
+import { replay } from './replay';
 import type { InputFrame } from './input';
 import type { StageLayer, StagePose } from './people';
 import type { PlayerState } from './player';
@@ -318,7 +319,7 @@ export class CutscenePlayer implements RunSystem {
     if (this.black > 0) this.black = Math.max(0, this.black - Math.max(0, realDt) / HANDBACK_FADE);
     const p = this.playing;
     if (!p) return null;
-    const { t, done } = cutsceneStep(p.t, realDt, p.scene.length, skipped, this.host.gate().tabHidden);
+    const { t, done } = cutsceneStep(p.t, realDt, p.scene.length, skipped || replay.skip(p.scene.id), this.host.gate().tabHidden);
     let f: SceneFrame | null = null;
     try {
       // Only the placing is guarded: the frame, the sounds' spots and the actors.
@@ -484,6 +485,7 @@ export class CutscenePlayer implements RunSystem {
     if (black > this.black) [this.black, this.clearing] = [black, true];
     this.playing = this.shot = null;
     this.skippedLast = skipped;
+    if (!skipped) replay.watched(p.scene.id);
     let ended: SceneFrame['actors'] = [];
     try {
       ended = sceneFrame(p.scene, p.scene.length, p.anchors).actors; // where its last frame stands them, watched or skipped

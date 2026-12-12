@@ -92,7 +92,7 @@ test('long strings stay inside their boxes: a 16-letter name, a long job, a long
 });
 
 test('in touch mode at full size the replies and the close control are 44 px, and the gutter still clears the control', () => {
-  const at = css.indexOf('@media (min-height: 501px)');
+  const at = css.search(/@media \(min-height: 501px\) \{\s*\.dialogue\.dialogue-touch /);
   expect(at).toBeGreaterThan(-1);
   const block = css.slice(at, css.indexOf('\n}', at));
   const decl = (sel: string, prop: string): number => {

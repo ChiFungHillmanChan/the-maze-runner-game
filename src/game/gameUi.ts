@@ -28,6 +28,7 @@ import { GunHud } from '../ui/gunHud';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
 import { penRefusal, type SketchArgs } from '../ui/mapSketch';
+import { surveyChart } from '../ui/mapSurvey';
 import { MiniMap, miniMapShown } from '../ui/miniMap';
 import { DutyBoardPanel } from '../ui/dutyBoard';
 import type { BoardTab, DutyBoardView } from '../story/dutyBoard';
@@ -191,6 +192,7 @@ export interface HudPin {
  * story's HUD. In a beta run the old mission board's pin never shows (the missions graph is gone, spec §1).
  */
 export interface BetaHud {
+  coach?(g: Guide, tp: TimePoint, touch: boolean, below: boolean, checklist: TodoCard | null): Guide;
   /** Today's first TODO line not done (story/todos nextTodo), or null with none: the Today card's free time and night. */
   todo(day: number): string | null;
   checklist?(tp: TimePoint): TodoCard | null;
@@ -440,11 +442,11 @@ export class GameUi {
   }
 
   /** Tab opens the journal on its last tab or closes it. The board is put away, as it is when the journal opens. Time runs on either way. */
-  toggleJournal(): void {
-    if (this.journal.isOpen) this.journal.close();
+  toggleJournal(hints = false): void {
+    if (this.journal.isOpen && (!hints || this.journal.tab === 'endings')) this.journal.close();
     else {
       this.board.close();
-      this.journal.open(this.journal.tab);
+      this.journal.open(hints ? 'endings' : this.journal.tab);
     }
     this.mapTick.reset(); // draw it, or the mini map back in its place, this frame
   }
@@ -515,6 +517,8 @@ export class GameUi {
     // A vault is marked from the player's own sight alone (P3-X33): what markSeen writes, or the whole map under the reveal.
     const own = this.mapReveal ? seen : memory;
     this.journal.setGlow(this.glow);
+    const survey = this.journal.survey?.();
+    if (survey) this.journal.setChart(surveyChart(world, memory, run, tp, survey, worldToCell(player.x, player.z), this.journal.mapPin));
     if (this.journal.isOpen) {
       const view = this.beta ? { ...this.storyView, checklist: this.beta.checklist?.(tp) ?? null } : this.storyView;
       this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, view);
@@ -529,6 +533,7 @@ export class GameUi {
       a.tp = tp;
       a.locks = known.board ? boardLocks(known.board) : undefined;
       a.glow = this.glow;
+      a.chart = this.journal.chart;
       this.miniMap.render(a, known.stage === 3);
     }
   }
@@ -609,7 +614,8 @@ export class GameUi {
         && (this.guide === NO_CARD) === (below.lift.riding !== null)) return this.guide;
       this.guideIn = GUIDE_TICK;
       Object.assign(k, { below: true, stirring, lit, crouched, canRide, touch: this.touch, phase: tp.phase, day: tp.day });
-      return (this.guide = undergroundGuide(below, tp, people.story.flags, k));
+      const g = undergroundGuide(below, tp, people.story.flags, k);
+      return (this.guide = this.beta?.coach?.(g, tp, this.touch, true, null) ?? g);
     }
     const task = this.r.duties?.runner.run ?? null, objective = story?.objective ?? null, target = story?.target?.label ?? null;
     const pin = this.storyView.board.pinned, held = this.storyHolds();
@@ -629,11 +635,13 @@ export class GameUi {
     k.touch = this.touch;
     k.pin = pin;
     k.held = held;
-    return (this.guide = guideFor({
+    const checklist = this.beta?.checklist?.(tp) ?? null;
+    const g = guideFor({
       tp, player, story, held, duties: this.r.duties?.guideView(tp, player) ?? null,
       runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
-      beta: this.beta ? { todo: this.beta.todo(tp.day), checklist: this.beta.checklist?.(tp) } : null,
-    }));
+      beta: this.beta ? { todo: this.beta.todo(tp.day), checklist } : null,
+    });
+    return (this.guide = this.beta?.coach?.(g, tp, this.touch, false, checklist) ?? g);
   }
 
   /** The story holds the night or the gates: the exit night from its dusk, the stolen gun's line, below the roots. The day's routine is over. */

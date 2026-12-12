@@ -151,11 +151,11 @@ test("Import merges what a file kept into the browser's: names and keepsakes nev
   expect(mergeKeep(refusing(), file)).toBe(false);
 });
 
-test('main.ts: a New Game begins a test, an ending goes in the book with its test and notes itself, Export and Import carry the rest, and the time played is kept', async () => {
+test('main.ts: a New Game begins a test, an ending updates the book, replay and keepsakes, Export and Import carry the rest, and the time played is kept', async () => {
   const { readFileSync } = await import('node:fs');
   const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
   expect(main).toContain('if (save === null && reload === null) saveTest(kv, beginTest(loadTest(kv)));');
-  expect(main).toMatch(/onEnding: \(id, day\) => \{\s+const first = book\.record\(id, day, test\);\s+noteEnding\(kv, id, first\);\s+return first;/);
+  expect(main).toMatch(/onEnding: \(id, day\) => \{\s+const first = book\.record\(id, day, test\);\s+replay\.reached\(seed, id\);\s+noteEnding\(kv, id, first\);\s+return first;/);
   expect(main).toContain('exportText(save, game.ui.journal.marks, book.refresh(), loadKeep(kv))');
   expect(main).toContain('if (got.keep) mergeKeep(kv, got.keep);');
   expect(main.match(/savePlayed\(kv, Date\.now\(\)\)/g)).toHaveLength(2); // a run's start, and the page put away mid-run

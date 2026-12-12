@@ -4,12 +4,11 @@ import type { Dir, Walls } from './grid';
 import { planThrough, type Layout } from './layout';
 import { vaultOpensOn } from './rules';
 import { wallsForState, type RunWalls } from './shiftWalls';
-import type { Vault } from './vaults';
+import { vaultStart, type Vault } from './vaults';
 import { applyEdits } from './wallEdits';
 
 const WAVES = CONFIG.WAVE_TIMES.length;
 /** Vault doors open with wave 2 and close with wave 3. */
-const VAULT_OPEN_AT = CONFIG.WAVE_TIMES[1];
 const VAULT_CLOSE_AT = CONFIG.WAVE_TIMES[2];
 
 /**
@@ -124,7 +123,7 @@ const isVaultNight = (vault: Vault, tp: TimePoint): boolean => tp.phase === 'nig
  */
 export function vaultDoorPoseAt(vault: Vault, tp: TimePoint): number {
   if (!isVaultNight(vault, tp)) return 1;
-  const openAt = vault.window === undefined ? VAULT_OPEN_AT : VAULT_CLOSE_AT - (VAULT_CLOSE_AT - VAULT_OPEN_AT) * clamp01(vault.window);
+  const openAt = vaultStart(vault);
   if (tp.t < VAULT_CLOSE_AT) return 1 - clamp01((tp.t - openAt) / CONFIG.VAULT_DOOR_TIME);
   return clamp01((tp.t - VAULT_CLOSE_AT) / CONFIG.VAULT_DOOR_TIME);
 }

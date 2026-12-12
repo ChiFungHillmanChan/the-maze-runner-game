@@ -45,12 +45,12 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   climbStart: {
     1: {
       b: [
-        'The bot looked up at the wall, and thought, as bots do, of nothing at all.{next}…It\'s climbing. Of course it\'s climbing. There is no climb button.{next}I built that wall over a whole weekend in April. It\'s a very good wall.',
-        'Our hero, a humble test bot, kept to the path laid out for it.{next}…It is not on the path. It is on the wall. Going up.{next}Fine. Bug four hundred and twelve: the bot has ambition.',
+        "Ah. The bot has mistaken my wall for a very steep path.",
+        "That wall took me all weekend.{p} At least one of us is getting over it.",
       ],
       o: ["It's climbing again. Always the same wall.{next}Bots pick at random. I wrote the random. This isn't random."],
       s: ["It's climbing again. It wants to see over.{p} …You want to see over.{next}I take the office stairs at lunch sometimes, just to see the harbour. Same thing."],
-      k: ["Careful up there. I never wrote fall damage properly.{next}It's on the TODO list. Everything's on the TODO list."],
+      k: ["Careful. Fall damage is still on my TODO list."],
     },
     2: {
       b: [
@@ -67,8 +67,8 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   climbTop: {
     1: {
       b: [
-        'At last the bot stood atop the great maze, and beheld the world below.{next}…The world below is grey. I never textured up there.{next}Please don\'t look at the grey. Nobody was ever meant to see the grey.',
-        'From the top of the maze, the bot could see everything.{next}Including the bits I haven\'t built. That\'s most of the back half.{next}It\'s a demo. Demos are allowed a back half.',
+        "Lovely view. See that grey bit?{p} That's where I ran out of Sunday.",
+        "The top of the wall is now the floor.{p} I'll have to pay it twice.",
       ],
       k: ["You made it. What's it like up there?{next}I never went up. I built it all from above and never once stood on it."],
     },
@@ -99,8 +99,7 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   jump: {
     1: {
       b: [
-        'The bot, who had never been taught to jump, jumped.{next}…Did it just jump? I never gave it a jump.{next}I should read my own code. I wrote most of it on the MTR, standing up.',
-        "And the bot hopped, lightly, like something with somewhere to be.{next}I don't remember adding jumping. I don't remember most of March.",
+        "There goes the bot.{p} Briefly, a bird.",
       ],
       k: ['You can jump? Huh. Nobody tells me anything.{next}…That\'s not true. You\'re telling me now.'],
     },
@@ -110,12 +109,7 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
         "Jumping. Bots love jumping, I'm learning.",
       ],
     },
-    3: {
-      b: [
-        "Every gap. It jumps every single gap. I've stopped flinching.",
-        'The bot jumped again. The developer sipped a lemon tea and said nothing.',
-      ],
-    },
+    3: { b: ['The bot jumped again. The developer sipped a lemon tea and said nothing.'] },
   },
   jumpgap: {
     1: {
@@ -126,13 +120,18 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
       k: ["Nice jump.{p} Don't tell anyone I said that. I'm meant to be fixing it."],
     },
     2: { b: ["It's running along the tops now. I've made a parkour game by accident. It's better than the one I meant."] },
-    3: { b: ["Fine. The rooftops are a level now. I'll call it a feature and pretend it was my idea."] },
+    3: {
+      b: [
+        "Fine. The rooftops are a level now. I'll call it a feature and pretend it was my idea.",
+        "Every gap. It jumps every single gap. I've stopped flinching.",
+      ],
+    },
   },
   maze: {
     1: {
       b: [
-        'Leaving the safety of the base, the bot set out into the maze, alone and unafraid.{next}…That\'s the maze. In daylight. It just walked out.{next}It takes me twenty minutes to leave the flat in the morning. Look at it go.',
-        'And the bot went out into the maze, to see what the developer had made.{next}Mostly corridors. Long grey corridors. I made those on the MTR. It shows.',
+        "And the bot set off alone.{p} Well, with me.{p} For insurance purposes, alone.",
+        "First rule of my maze. Keep one hand on the wall.{p} Second rule. The walls move.",
       ],
       o: ["It went out again. Nobody told it to.{next}Bots don't go for walks. Bots go where they're sent."],
       k: ['Be careful out there. I mean it.{next}The maze is mine and I still get lost.'],
@@ -143,8 +142,8 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   duty: {
     1: {
       b: [
-        'And the bot set to work beside {person}, as good bots do.{next}…Nobody asked it to. It just picked up the job.{next}That\'s more than I did in today\'s meeting.',
-        "The bot worked with {person}, and the work went well.{next}Suspiciously well. I don't trust a bot that helps without a ticket.",
+        "The bot helped {person}.{p} I put that job off for three builds. Took two people.",
+        "Oh, good. {person} has company.{p} I used to leave the editor open for that.",
       ],
       s: ['It helps {person} a lot.{p} You help… it helps.{next}Nobody asked it to. I would like to know why.'],
       k: ['{person} likes working with you. You can tell from the log.{next}Well. I can tell. I read the log at lunch.'],
@@ -165,13 +164,13 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   talk: {
     1: {
       b: [
-        'The bot said hello to {person}, exactly as the dialogue test intended.{next}Good. Lovely. Now say something normal. Please be normal.',
-        'And the bot stopped to talk with {person}, because that is what the button does.{next}I wrote those lines on my lunch break. I hope they hold up.',
+        "One hello for {person}.{p} I spent longer writing the awkward pause.",
+        "Hello, {person}.{p} I do hope I remembered to write a goodbye.",
       ],
       k: ["Say hi to {person} for me.{next}I made them. I've never actually said hi."],
     },
-    2: { b: ['{person} again. The bot was testing the same lines twice, as thorough bots do. Fine.'] },
-    3: { b: ["It really likes {person}. That's not in the data. I'd know. I am the data."] },
+    2: { b: ["Back to {person}.{p} How do people end a conversation?"] },
+    3: { b: ["I can count visits to {person}.{p} I can't tell which one made them friends."] },
   },
   breakdoor: {
     1: {
@@ -241,7 +240,7 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
     1: {
       b: [
         'The bot turned, with great resolve, and walked back the way it came.{next}Forgot something? I do that. Keys, phone, lemon tea, the reason I came in.',
-        'And the bot went the wrong way.{p} No. It meant that.{p} Did it mean that?',
+        "Wrong way.{p} Sorry. I was reading my own map upside down.",
       ],
     },
     2: { b: ["Back and forth. Thinking, perhaps. Bots don't think. I keep saying that."] },
@@ -250,8 +249,8 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   still: {
     1: {
       b: [
-        "And the bot stood quite still, as if listening for something.{next}…Bot?{p} Hello?{next}Did it crash? Did I crash? I've been staring at this for ten minutes.",
-        "The bot stopped. And the developer, out of habit, stopped too.{next}It's not moving. I'm not moving. We're both just here.",
+        "The bot paused for dramatic effect.{p2} Oh, good. A speaking part for me.",
+        "I can wait.{p2} That's a lie. I just checked if the clock was broken.",
       ],
       o: ["It stopped. It's just standing there, like it's thinking.{next}I never gave it anything to think with."],
       k: ["Taking a break? Good. Take a long one.{next}I'll still be here."],
@@ -272,7 +271,7 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   journal: {
     1: {
       b: [
-        'And at the end of each small adventure, the bot wrote in its journal.{next}…It writes things down? What does a bot write?{next}I keep a list too. It\'s mostly TODOs. Some of them are from March.',
+        "A journal? Mine's mostly TODOs.{p} First one says ‘Buy a journal’.",
         "The bot opened its journal, and the developer leaned in to read it.{next}I can't. I never added a way to read it. That felt polite at the time.",
       ],
       o: ["It's writing again. I never gave it anything to write about.{next}So what's it writing?"],
@@ -315,8 +314,8 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   cutdown: {
     1: {
       b: [
-        "The bot found a stair that went down, and the developer said, very calmly, no.{next}…Don't go down there.{p} That folder isn't for testing.{next}That's where I put the ones I cut. I don't go down there either.",
-        'Beneath the maze lay a quiet place, and the bot, being curious, went down.{next}Wait. Not there. Please. Come back up.',
+        "Those are the people I cut.{p2} Who tucked them in?",
+        "I took their names off the roster.{p} I still count the beds.",
       ],
       s: ["It found _cut/. You found it.{p} I'm sorry.{next}I should have deleted it. I couldn't. They were finished. I just didn't use them."],
     },
@@ -351,7 +350,7 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
   offscript: {
     1: {
       b: [
-        "And the bot did exactly as it was asked.{p2} …No. It didn't. Not even slightly.{next}I gave it a TODO. A very clear TODO. With a number on it.",
+        "I gave it a TODO.{p} It's taken that as a suggestion.",
         'The bot followed the plan, step by step, as written.{next}That\'s what my design document says. The document is lying.',
         "Nobody prompted that. I'd remember prompting that. I'd be proud of it.",
       ],
@@ -434,13 +433,15 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        'And the bot read its very first task, which was to say hello to everyone, once.{next}A dialogue test. Every person, one hello. Easy. Even I could manage that.',
-        "Task one. The bot was to speak to every character, once each.{next}Just once. That's all I ask. That's all anyone asks.",
+        "One hello each, bot. No making friends on company time.",
+        "Say hello to everyone once.{p} If it gets awkward, blame me. I wrote both sides.",
       ],
     },
-    again: { b: ["Talk. To. Everyone. Once.{p} Please. It's the only task today."] },
+    again: { b: ["Everyone gets a hello. The quiet ones count too."] },
     rephrase: { b: ['Let me put it nicely. Walk up to a person. Press talk. Then the next person.'] },
-    lower: { b: ["OK. Not everyone. Anyone. One hello. I'd count one hello."] },
+    lower: { b: ["One hello can keep a name on the roster."] },
+    done: { b: ["Everyone got a hello.{p} No zeroes left in the log."] },
+    late: { b: ["Even the quiet ones.{p} Thank you."] },
     request: "If you want, could you say hi to everyone? No pressure.{next}They've been waiting a while. So have I, a bit.",
   },
   'todo.1.b': {
@@ -470,12 +471,11 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        'And when the build began, the bot was to stand in the middle of the base, very still.{next}I want to see the build from there. I\'ve never seen it from the inside.',
-        'At nine, the build. The bot, in the centre of the base. Not moving. Like a statue.',
+        "Centre of the base at nine. Stand still for eight seconds.{p} I'll move everything else.",
       ],
     },
-    rephrase: { b: ['Middle of the base. At nine. Just stand. I do it on MTR platforms every day.'] },
-    request: 'At nine, would you stand in the middle? I want to see the build from where you are.',
+    rephrase: { b: ["Centre of the base. Nine. Eight seconds."] },
+    request: 'Could you stand still in the centre of the base at nine? Just eight seconds.',
   },
   'todo.3.a': {
     ...LADDER,
@@ -516,10 +516,12 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        "And the bot was given a hard task, which was to cut one character from the game.{next}Pick one. Remove them. We're testing the remove feature.{next}It's just a feature. It's a feature.",
+        "One name off the roster. Easier when they were numbers.",
         "Task six. The roster is too long for the demo, and the bot is to choose who goes.{next}I couldn't choose. So I made it a task. I'm not proud of that.",
       ],
     },
+    done: { b: ["I thought if the bot picked, it wouldn't be me doing it.{p2} It was."] },
+    late: { b: ["I kept asking until someone disappeared."] },
     again: { b: ["The roster. One name. Cut.{p} …Please. I can't do it either."] },
     rephrase: { b: ["The board. The roster. Pick a name. Any name. I won't watch."] },
     giveUp: {
@@ -616,7 +618,7 @@ export const FIX_LINES: Readonly<Record<string, LiveLine>> = {
   P4: { b: 'Writing more lines for someone. The bot keeps talking to them. They deserve better lines.' },
   P5: { b: "Cutting someone nobody talked to.{p} It's the rule. I wrote the rule. That's the worst part.", k: "I'm cutting someone tonight. I hate this part. I always hate this part." },
   P6: { b: "Husks, ten percent faster. It hit one. That's the rule. I don't make the rules. I do, actually." },
-  P7: { b: "New TODO: get up. It slept all day. I'd like to do that one day. Just once." },
+  P7: { b: "New TODO: get up.{p} That one's on my list too." },
   P8: { b: "Removing the door it made. It wasn't a bad door. It just wasn't my door." },
   P9: { b: "Shorter vault windows. It got in. I'd be impressed if I weren't the one fixing it." },
   P10: { b: "Stronger doors. It broke one. The owner isn't happy. I don't blame them." },
@@ -630,7 +632,7 @@ export const FIX_LINES: Readonly<Record<string, LiveLine>> = {
   P18: { b: 'Removing a name. Everywhere.{p} …Everywhere. Even from my notes.' },
   P19: { b: 'Not fixing the sunset spot. Leaving it. Some things should be left alone.' },
   P20: { b: "Not fixing the pile. I'm watching it. I want to see how high it goes." },
-  P21: { b: "Retraining. The bot ignores its TODOs, so tonight it learns to listen.", s: 'Retraining. Or maybe I just write bad TODOs. My feedback form says I\'m "unclear".' },
+  P21: { b: "Retraining. Apparently my TODOs are optional.", s: "Maybe I just write bad TODOs." },
   // S20, the set pieces.
   P22: { b: 'Removing the second door. Choice was a mistake. One door is plenty.', k: "Taking a door away. I know. I know. I'm sorry." },
   P23: { b: "Deleting the button. It was asking to be pressed. That's on me, really." },
@@ -663,3 +665,25 @@ export const DOUBT: LivePools = {
     'Sorry I called you bot.{p} …Bot. Sorry. Habit.',
   ],
 };
+
+/** One-off replies. IDs name the actual branch so a reload or the journal never has to infer the answer again. */
+export const REPLIES = {
+  'live.jump.listen': "Bot, jump twice if you can hear me.{p} Oh, I feel ridiculous.",
+  'signal.none': "Good. It can't hear me.{p2} …Hello?",
+  'signal.once': "One jump.{p} Brilliant. I've invented “maybe”.",
+  'signal.twice': "Hello.{p2} Sorry. I only rehearsed the bit where you didn't answer.",
+  'signal.many': "Two was hello. I haven't done the alphabet yet.",
+  'nightlife.notAsleep.window': "Someone just knocked twice on my window.{p2} I'm on the eighteenth floor.",
+  'nightlife.stillUp.answer': "I left the curtains shut.{p} I knocked back.",
+  'nightlife.goodnight.wall': "Mum used to knock twice through the wall at bedtime.{p} It meant “still here”.",
+  'live.sunset.here': "Still here.{p2} Mind if I watch with you?",
+  'live.maze.rollCall': "Off to say hello to everyone, starting with the walls.{p} Very sociable walls.",
+  'live.walkback.rollCall': "Changed its mind.{p} Was it something the wall said?",
+  'live.talk.return': "Back to {person}.{p} I asked for one hello. That one's yours.",
+  'live.callright.name': "{person}.{p} I haven't said that name since I put the teeth in.",
+  'live.callwrong.name': "Wrong name. They get faster when you do that.",
+  'live.cutdown.wall': "Please don't knock twice down here.{p2} There are too many beds.",
+  'live.fell.worry': "It's just a reset.{p} Why are my hands shaking?",
+  'prompt.refuse.6a.0': "I put “Don't” there to test the button.{p2} Thank God it works.",
+} as const;
+export type ReplyId = keyof typeof REPLIES;

@@ -195,7 +195,10 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
   // The clock chip: the dial, then the day over the countdown. The Today card (ui/guideCard): its label, title, steps,
   // the task's bar, and the foot with the key and the where line.
   expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown', 'hud-build-bar']);
-  expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text', 'hud-guide-steps', 'hud-guide-bar', 'hud-guide-foot']);
+  expect(classes(root.find('hud-objective')!)).toEqual([
+    'hud-field-tip', 'hud-objective-label', 'hud-objective-text', 'hud-guide-steps', 'hud-guide-bar', 'hud-guide-foot',
+    'hud-field-lead', 'hud-field-mystery',
+  ]);
   expect(classes(root.find('hud-guide-foot')!)).toEqual(['hud-guide-how', 'hud-guide-where']);
   expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
 });

@@ -52,8 +52,9 @@ const NEAR = 6;
 
 /** The six worlds' ids: the five abandoned games, then the first game. */
 export type GreyWorldId = 'jump' | 'rally' | 'pal' | 'signal' | 'untitled' | 'maze';
+export type GreyGameId = Exclude<GreyWorldId, 'maze'>;
 /** The five that wait, in the order they stand, west to east. */
-export const FIVE: readonly GreyWorldId[] = Object.freeze(['jump', 'rally', 'pal', 'signal', 'untitled']);
+export const FIVE: readonly GreyGameId[] = Object.freeze(['jump', 'rally', 'pal', 'signal', 'untitled']);
 
 /** A box on the ground, local to a world's centre: [minX, maxX, minZ, maxZ] in metres. */
 export type LocalBox = readonly [number, number, number, number];

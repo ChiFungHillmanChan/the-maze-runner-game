@@ -1623,6 +1623,33 @@ export class AudioEngine {
     typeClick(g.ctx, g.master, g.white, kind, g.ctx.currentTime + Math.max(0, ahead), Math.random());
   }
 
+  /** Two hollow taps close to the listener, answering the player's signal. */
+  devKnock(): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g;
+    const start = ctx.currentTime;
+    for (const offset of [0, 0.32]) {
+      const at = start + offset, weight = offset ? 0.84 : 1;
+      // A knuckle hitting the pane, then the brief resonance of the glass and frame.
+      const hit = noise(ctx, g.white, offset ? 0.92 : 1);
+      const strike = gain(ctx, 0, g.master);
+      hit.connect(filter(ctx, 'lowpass', 2600, 0.9)).connect(strike);
+      pulse(strike.gain, at, 0.36 * weight, 0.0008, 0.009);
+      hit.start(at, offset, 0.09);
+      for (const [hz, end, level, decay] of [[181, 98, 0.18, 0.029], [447, 409, 0.066, 0.022], [1316, 1316, 0.018, 0.04]] as const) {
+        const tone = osc(ctx, 'sine', hz);
+        tone.frequency.setValueAtTime(hz, at);
+        tone.frequency.exponentialRampToValueAtTime(end, at + 0.055);
+        const body = gain(ctx, 0, g.master);
+        tone.connect(body);
+        pulse(body.gain, at, level * weight, 0.002, decay);
+        tone.start(at);
+        tone.stop(at + 0.3);
+      }
+    }
+  }
+
   /** A wrong code on the exit panel: a short, low, beating buzz. */
   buzz(): void {
     const g = this.live;

@@ -214,6 +214,8 @@ const awayFromCourse = (p: PlayerState): boolean =>
 
 /** What the runner test, and the runners' days after it (Task 12), need of a run (Game). */
 export interface RunnerHost {
+  /** In the seven-day build the old wayfinder course is retired. Chart access never enrolls the player in its rota. */
+  betaMap?: boolean;
   readonly seed: number;
   readonly world: World;
   /** The player's own sight (Game.memory). */
@@ -341,8 +343,10 @@ export class RunnerSystem implements RunSystem {
    * those changes.
    */
   knowledge(tp: TimePoint): RunnerKnowledge {
-    const stage = mapStage(this.host.runner, this.host.run.coreDoorOpen);
-    return { stage, memory: stage === 0 ? this.host.memory : this.charted(tp), board: this.boardAt(tp, stage) };
+    const { betaMap, runner, run } = this.host;
+    const stage = betaMap ? (run.coreDoorOpen ? 3 : tp.day >= 2 || runner.forecast > 0 ? 2 : 1) : mapStage(runner, run.coreDoorOpen);
+    // The beta's sleepers cannot chart the maze. Only reveal corridors the player has walked or seen.
+    return { stage, memory: betaMap || stage === 0 ? this.host.memory : this.charted(tp), board: this.boardAt(tp, stage) };
   }
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
@@ -419,6 +423,11 @@ export class RunnerSystem implements RunSystem {
 
   /** The work of day `day`'s start: Pell hands over her forecast once it is due (pellForecastDue). */
   private dawnWork(day: number): void {
+    if (this.host.betaMap && day >= 2 && this.host.runner.forecast < CONFIG.MAP.forecast.pell) {
+      grantForecast(this.host.runner, 'pell');
+      if (day === 2) this.say('Pell · Check the Schedule. Hatched paths may have changed. Pin a destination on the map.');
+      return;
+    }
     const { runner, people } = this.host;
     if (!pellForecastDue(runner, people, day)) return;
     grantForecast(runner, 'pell');

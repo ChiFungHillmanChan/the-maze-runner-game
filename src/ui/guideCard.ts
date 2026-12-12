@@ -33,6 +33,9 @@ export class GuideCard {
   readonly root: HTMLElement;
   private readonly label: HTMLElement;
   private readonly title: HTMLElement;
+  private readonly tip: HTMLElement;
+  private readonly lead: HTMLElement;
+  private readonly mystery: HTMLElement;
   private readonly rows: Row[] = [];
   private readonly bar: HTMLElement;
   private readonly fill: HTMLElement;
@@ -54,6 +57,7 @@ export class GuideCard {
   constructor(doc: Document) {
     this.root = div(doc, 'hud-objective hud-chip');
     this.root.hidden = true;
+    this.tip = this.root.appendChild(div(doc, 'hud-field-tip'));
     this.label = this.root.appendChild(div(doc, 'hud-objective-label'));
     this.title = this.root.appendChild(div(doc, 'hud-objective-text'));
     this.title.hidden = true; // as shown.title '' says
@@ -80,6 +84,9 @@ export class GuideCard {
     this.howEl.hidden = true;
     this.whereEl = this.foot.appendChild(div(doc, 'hud-guide-where'));
     this.whereEl.hidden = true;
+    this.lead = this.root.appendChild(div(doc, 'hud-field-lead'));
+    this.mystery = this.root.appendChild(div(doc, 'hud-field-mystery'));
+    this.tip.hidden = this.lead.hidden = this.mystery.hidden = true;
   }
 
   /**
@@ -94,6 +101,9 @@ export class GuideCard {
     if (guide !== this.guide) {
       const split = (g: Guide | null): boolean => g?.source === 'todo' && g.steps.some((s) => s.state === 'todo' && s.count !== undefined);
       if (split(guide) !== split(this.guide)) this.root.classList.toggle('checklist', split(guide));
+      if (guide?.tip !== this.guide?.tip) this.note(this.tip, guide?.tip);
+      if (guide?.lead !== this.guide?.lead) this.note(this.lead, guide?.lead);
+      if (guide?.mystery !== this.guide?.mystery) this.note(this.mystery, guide?.mystery);
       this.guide = guide;
       this.draw(guide);
     }
@@ -106,6 +116,11 @@ export class GuideCard {
     const foot = guide !== null && (shown.how !== null || w !== null);
     if (foot !== shown.foot) this.foot.hidden = !(shown.foot = foot);
     this.live(guide?.source === 'task' ? task : null);
+  }
+
+  private note(el: HTMLElement, text?: string): void {
+    el.hidden = !text;
+    el.textContent = text ?? '';
   }
 
   private draw(g: Guide | null): void {

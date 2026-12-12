@@ -781,3 +781,205 @@ html.touch-input .keepsake-closeup-keys {
     font-size: 11px;
   }
 }
+
+/* The route list shares the book’s ink on both the journal and the title. */
+.route-bar,
+.route-controls,
+.replay-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45em;
+}
+
+.route-bar {
+  margin: 0.3em 0 0.65em;
+}
+
+.route-bar button,
+.route-select,
+.route-controls button {
+  appearance: none;
+  pointer-events: auto;
+  cursor: pointer;
+  border: 1px solid currentColor;
+  border-radius: 0.4em;
+  background: none;
+  color: inherit;
+  font: 500 0.88em/1.3 var(--font-ui);
+  padding: 0.4em 0.7em;
+  overflow-wrap: anywhere;
+}
+
+.route-select:hover,
+.route-row.selected,
+.route-controls button:hover,
+.route-bar button:hover,
+.route-controls button[aria-pressed="true"],
+.route-bar button[aria-pressed="true"] {
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.route-controls button[aria-pressed="true"],
+.route-bar button[aria-pressed="true"] {
+  font-weight: 700;
+  box-shadow: inset 0 -3px var(--g, currentColor);
+}
+
+.route-group {
+  border-inline-start: 3px solid var(--g);
+  padding-inline-start: 0.55em;
+  margin: 0.9em 0;
+}
+
+.route-group h4 {
+  margin: 0 0 0.32em;
+}
+
+.route-keys,
+.route-select small,
+.route-select em {
+  opacity: 0.76;
+  font: 500 0.83em/1.35 var(--font-ui);
+}
+
+.route-select {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  text-align: start;
+  border: 0;
+  gap: 0.65em;
+  padding: 0.42em 0.55em;
+}
+
+.route-select b {
+  flex: 0 0 1.2em;
+}
+
+.route-select span {
+  flex: 1;
+}
+
+.route-select small {
+  max-width: 34%;
+  text-align: end;
+}
+
+.route-detail {
+  padding: 0 0.55em 0.65em;
+  font: 400 0.93em/1.42 var(--font-ui);
+}
+
+.route-detail p {
+  margin: 0 0 0.45em;
+}
+
+.route-detail b {
+  display: inline-block;
+  font-family: var(--font-dev);
+  min-width: 1.35em;
+}
+
+.route-blocked {
+  font-style: italic;
+}
+
+.route-controls strong {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-node.unfound[data-route] {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.book-memories {
+  margin-top: 1.4em;
+}
+
+.book-memories .book-keep-name {
+  margin-top: 0.6em;
+  font-weight: 600;
+}
+
+.replay-panel:not([hidden]) {
+  display: grid;
+  gap: 0.65em;
+  margin: 0.3em 0 0.8em;
+  text-align: start;
+}
+
+.replay-toggle {
+  cursor: pointer;
+  flex-wrap: nowrap;
+  font: 500 14px/1.3 var(--font-ui);
+}
+
+.replay-check {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--c-accent);
+}
+
+.touch-mode :is(.route-select, .route-controls button, .route-bar button, .replay-toggle) {
+  min-height: 44px;
+}
+
+/* Leave room for the slot buttons alongside the new replay options. */
+.menu-title[data-pane="new"]:has(.replay-panel:not([hidden])) {
+  --title-top: clamp(0px, 100vh - 840px, 120px);
+}
+
+@media (min-width: 761px) and (max-width: 1100px) and (min-height: 501px) {
+  .menu-title[data-pane="new"]:has(.replay-panel:not([hidden])) .title-scenes {
+    display: none;
+  }
+}
+
+@media (max-height: 760px) {
+  .menu-title[data-pane="new"]:has(.replay-panel:not([hidden])) :is(.menu-logo, .menu-tag) {
+    display: none;
+  }
+}
+
+@media (max-height: 500px) and (min-width: 540px) {
+  .menu-title[data-pane="new"]:has(.replay-panel:not([hidden])) {
+    --title-column: 100%;
+    grid-template-columns: 1fr;
+    grid-template-areas: 'column';
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .menu-title[data-pane="new"]:has(.replay-panel:not([hidden])) :is(.title-scenes, .title-foot) {
+    display: none;
+  }
+  .title-new:has(.replay-panel:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 1em;
+    align-items: start;
+  }
+  .title-new:has(.replay-panel:not([hidden])) .title-back {
+    justify-self: end;
+  }
+  .title-new .replay-panel:not([hidden]) {
+    grid-area: 2 / 1 / 4 / 2;
+    gap: 0.45em;
+    margin: 0;
+    font-size: 14px;
+  }
+  .title-new .replay-panel:not([hidden]) .route-controls {
+    gap: 0.3em;
+  }
+  .title-new .replay-panel:not([hidden]) ~ .menu-slots {
+    grid-area: 2 / 2;
+  }
+  .title-new .replay-panel:not([hidden]) ~ .menu-seed-row {
+    grid-area: 3 / 2;
+    min-width: 0;
+  }
+  .title-new .replay-panel:not([hidden]) ~ .menu-seed-row input {
+    min-width: 0;
+    width: 100%;
+  }
+}

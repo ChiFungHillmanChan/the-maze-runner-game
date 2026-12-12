@@ -1,3 +1,4 @@
+import { humanityOf } from '../../src/story/humanity';
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { cellCenter, edgeCells, worldToCell } from '../../src/core/grid';
@@ -125,6 +126,19 @@ describe('the Two Doors', () => {
 });
 
 describe('the Button', () => {
+  test('the fifth press becomes a hello, heard once and remembered when asked to speak', () => {
+    const r = rig(), s = site('promptMark');
+    r.at(...toward(site('button'), 1));
+    for (let i = 0; i < 7; i++) r.wait(0.3, [use('pieceButton')]);
+    expect(r.said.filter((id) => id.includes('.press5.'))).toHaveLength(1);
+    expect(r.logs.filter((l) => l === 'button press')).toHaveLength(7);
+    r.at(s.x, s.z, 0);
+    r.wait(0.6);
+    r.step(0.1, [{ kind: 'jump' }]);
+    r.wait(17);
+    expect(r.said).toContain('piece.promptMark.heard.0');
+    expect(r.said.some((id) => id.includes('.noMic.'))).toBe(false);
+  });
   test('presses climb, each logged', () => {
     const s = site('button'), r = rig();
     r.at(...toward(s, 1));
@@ -268,6 +282,8 @@ describe('every piece', () => {
     again.at(...toward(s, 1));
     again.wait(0.5);
     expect(again.said.at(-1)).toMatch(/^piece\.button\.lastTime\./);
+    again.wait(0.5, [use('pieceButton')]);
+    expect(again.said.at(-1)).toBe('piece.button.pressAgain.0');
   });
 
   test("last time names only what was done: the left door last pass is no 'you took the right door'", () => {
@@ -280,4 +296,40 @@ describe('every piece', () => {
     r.wait(0.5);
     expect(r.said.at(-1)).toMatch(/^piece\.doors\.predict\./);
   });
+});
+
+test('B opens its wall on press three. D unlocks a nearby shortcut on landing. Both stand through the day.', () => {
+  const r = rig(), b = site('button');
+  r.at(...toward(b, 1));
+  for (let i = 0; i < 3; i++) {
+    r.wait(0.3, [use('pieceButton')]);
+    expect(r.beat.props!(r.ctx(0)).filter((p) => p.key?.startsWith('survey.button'))).toHaveLength(i + 1);
+    expect(r.run.open).toEqual(i === 2 ? [b.passage] : []);
+  }
+  const s = site('floatWall');
+  r.at(s.x, s.z);
+  r.st.up = { y: s.pad!.y };
+  r.wait(0.2);
+  expect(r.run.open).toContain(s.passage);
+  expect(r.cues).toContainEqual(expect.objectContaining({ kind: 'toast', text: expect.stringContaining('Fen') }));
+  r.st.up = null;
+  r.at(0, 0);
+  r.st.tp = day(3);
+  r.wait(0.2);
+  expect(r.run.open).toEqual([]);
+});
+
+test('E rewards a deliberate jump during the stillness prompt, never accidental abandonment or farming', () => {
+  const dev = newDev();
+  for (const n of [2, 3]) {
+    const s = site('promptMark'), r = rig(dev, n);
+    r.at(s.x, s.z, 0);
+    r.wait(0.5);
+    r.wait(0.3, [{ kind: 'jump' }]);
+    expect(r.run.prompt).toBe('still');
+    r.wait(0.3, [{ kind: 'jump' }]);
+    expect(r.logs).toContain('defy promptMark');
+    expect(r.said.at(-1)).toBe('piece.promptMark.defy.0');
+    expect(humanityOf(r.dev).n).toBe(1);
+  }
 });

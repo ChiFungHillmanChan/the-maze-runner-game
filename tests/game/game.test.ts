@@ -1717,12 +1717,12 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
     expect(words.painter.painted).toContain(`Day ${g.clock.timePoint().day}.`);
   });
 
-  test('the map knows what the runners know (UiRun.knowledge), with the same board between ticks until what it shows changes', () => {
+  test('the beta map starts with personal sight (UiRun.knowledge), with the same board between ticks until what it shows changes', () => {
     const r = rig(), g = r.game;
     r.tick(0);
     r.tick();
     const know = r.ui.run.knowledge!, at = () => g.clock.timePoint();
-    expect(know(at())).toMatchObject({ stage: 0, memory: g.memory }); // no map before the test: own sight only
+    expect(know(at())).toMatchObject({ stage: 1, memory: g.memory }); // day one, before the test: own sight only
     becomeRunner(g.runner, 1, CONFIG.RUNNER_TEST.limit);
     const k1 = know(at());
     expect(k1.stage).toBe(1);

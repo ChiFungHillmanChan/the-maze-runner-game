@@ -1,5 +1,6 @@
 import { listOf, punct, tidy, trf } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
+import { RUN_DAYS } from '../core/hours';
 import type { Layout } from '../core/layout';
 import { lockLabels, type NightView } from '../core/schedule';
 import type { BoardView } from '../people/board';
@@ -95,7 +96,7 @@ export function boardLockNames(v: BoardView, world: Layout): LockNames {
  * next nights, today's runners and the unrun zones, the last dusk's charting when there is one, then a line for each
  * forecast night, each against the night before it.
  */
-export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[] {
+export function boardLines(v: BoardView, tp: TimePoint, world: Layout, surveyVaults?: readonly string[]): string[] {
   const { next } = v;
   const tonight = (tp.phase === 'day' || tp.phase === 'dusk') && next.night === tp.day;
   const { fresh, held } = lockSplit(next.locks, v.lockedNow);
@@ -106,18 +107,23 @@ export function boardLines(v: BoardView, tp: TimePoint, world: Layout): string[]
   ];
   if (held.length > 0) lines.push(trf('Still locked at nightfall: {locks}.', { locks: lockNames(names, held) }));
   if (next.unlocks.length > 0) lines.push(trf('Unlocks at nightfall: {locks}.', { locks: lockNames(names, next.unlocks) }));
+  if (surveyVaults && next.night > RUN_DAYS) lines.length = 0;
   lines.push(v.lockedNow.length > 0 ? trf('Locked now: {locks}.', { locks: lockNames(names, v.lockedNow) }) : trf('Nothing is locked now.', {}));
-  if (v.vaults.length > 0) {
+  // The beta has no wayfinders. Replace their rota and the old open-ended vault forecast with actual door times.
+  if (surveyVaults) lines.unshift(...surveyVaults);
+  else if (v.vaults.length > 0) {
     const vaults = v.vaults.map((x, i) =>
       trf(i === 0 ? "zone {letter}'s opens on {nights}" : "zone {letter}'s on {nights}", { letter: zoneLetter(x.zone), nights: nightsNamed(x.nights) }));
     lines.push(trf('Vaults: {vaults}.', { vaults: vaults.join(semi()) }));
   }
-  lines.push(runnersLine(v.rota.entries, v.rota.unrun));
-  if (v.charted) {
+  if (!surveyVaults) lines.push(runnersLine(v.rota.entries, v.rota.unrun));
+  if (v.charted && !surveyVaults) {
     const { day, zones } = v.charted;
     lines.push(zones.length > 0 ? trf('Charted at dusk on day {day}: {zones}.', { day, zones: zonesNamed(zones) }) : trf('Nothing was charted at dusk on day {day}.', { day }));
   }
-  v.forecast.forEach((n, i) => lines.push(forecastLine(names, n, i === 0 ? next.locks : v.forecast[i - 1].locks)));
+  v.forecast.forEach((n, i) => {
+    if (!surveyVaults || n.night <= RUN_DAYS) lines.push(forecastLine(names, n, i === 0 ? next.locks : v.forecast[i - 1].locks));
+  });
   return lines;
 }
 

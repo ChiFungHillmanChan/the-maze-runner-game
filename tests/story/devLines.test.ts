@@ -161,6 +161,35 @@ describe('the dev remembers (S6)', () => {
 });
 
 describe('the Log tab (§17.1)', () => {
+  test('a continued save keeps the original words and names beside rewritten lines with the same id', () => {
+    const d = newDev(), tp = tpAt(2, '12:00');
+    const id = 'live.talk.2.0', text = lineTemplate(id, 's')!;
+    log(d, tp, 'said', id, 's:Kit');
+    say(d, tp, { id, text, stage: 's', fills: { person: 'Kit' }, glyph: null });
+    expect(d.log[1]).toMatchObject({ subject: id, place: 's2:Kit' });
+    expect(devHistory(d).map((r) => r.text)).toEqual([
+      'Kit again. The bot was testing the same lines twice, as thorough bots do. Fine.',
+      finalText(text, { person: 'Kit' }),
+    ]);
+  });
+
+  test('retired pool indices and old stage overrides survive without changing unaffected entries', () => {
+    const d = newDev(), tp = tpAt(2, '12:00');
+    log(d, tp, 'said', 'piece.button.press1.1', 'o');
+    log(d, tp, 'said', 'piece.button.near.0', 's');
+    log(d, tp, 'said', 'piece.button.press2.0', 'k');
+    log(d, tp, 'said', 'piece.button.press1.1', 'k'); // never a valid choice at this stage
+    for (const stage of ['k', 'b'] as const) {
+      const id = 'piece.button.press1.0';
+      say(d, tp, { id, stage, text: lineTemplate(id, stage)!, fills: {}, glyph: null });
+    }
+    expect(d.log.slice(-2).map((e) => e.place)).toEqual(['k', 'b2']);
+    expect(devHistory(d).map((r) => r.text)).toEqual([
+      "Please don't.", "A button. It'll leave it. It's a bot. Bots don't wonder about things. Do they.",
+      'Two.', 'OK. One press. Fair.', 'An hour.',
+    ]);
+  });
+
   test('every line said reads back from its `said` entry: day, clock, words, glyph', () => {
     const d = newDev();
     log(d, tpAt(2, '08:00'), 'talk', 'kit', undefined, 12);

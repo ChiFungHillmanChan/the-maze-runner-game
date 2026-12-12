@@ -52,6 +52,12 @@ export interface GuideTarget {
 export interface Guide {
   title: string;
   label: GuideLabel;
+  /** A lead from the notebook. Deliberately separate from required steps. */
+  lead?: string;
+  mystery?: string;
+  tip?: string;
+  /** An explicit map destination also permits a trail back into the Yard. */
+  mapPin?: boolean;
   steps: GuideStep[];
   /** The now step's key (`E`, `Hold E`, `E to the beat`; on touch the Use button's verb), or null. */
   how: string | null;
@@ -259,7 +265,9 @@ function fromHome(i: GuideInput): Guide | null {
   const cell = worldToCell(i.player.x, i.player.z);
   if (i.held || cell < 0 || isYard(cell)) return null;
   const { phase, t } = i.tp;
-  if (phase === 'night' && i.tp.day === 3 && i.beta?.todo === todoText('todo.3.a')) return null;
+  // The tests on nights three and seven require being outside when the gates close.
+  if ((i.tp.day === 3 && i.beta?.todo === todoText('todo.3.a'))
+    || (i.tp.day === 7 && i.beta?.todo === todoText('todo.7.a'))) return null;
   if (phase === 'night') return { title: HOME_TITLE, label: 'Now', steps: one(NIGHT_STEP), how: null, target: null, source: 'home', mission: null };
   if (phase !== 'dusk' && !(phase === 'day' && t >= CONFIG.DAY - HOME_WARN)) return null;
   return { title: HOME_TITLE, label: 'Now', steps: one(HOME_STEP), how: null, target: plain(homeTarget(cell)), source: 'home', mission: null };
@@ -386,14 +394,14 @@ function freeTime(i: GuideInput): Guide {
 
 /**
  * Whether the trail leads to `g`'s target (§2), for a player `inMaze` (out of the Yard) or not. In the Yard, always. Out
- * in the maze, only to the places the story has shown or named (StoryHud.target: the story's own targets, and a
+ * in the maze, only to known destinations (the player's pins, the day's checklist, the story's own targets, and a
  * mission's, which is only ever the story's) and to the way home: a Yard target (a duty task's station, the duty board, a
  * duty's start) gets the card's arrow and distance alone there, as the crow flies, for the true route to it would lead
  * through cells the player may never have seen. So does a story or mission target that stands in the Yard (Rook, Mara,
  * Ewan): out in the maze the trail leads only to places out there, and home to the gates (guide review 2, M5).
  */
 export const trailLeads = (g: Guide, inMaze: boolean): boolean =>
-  !inMaze || g.source === 'home' || ((g.source === 'story' || g.source === 'mission') && g.target !== null && !inYard(g.target));
+  !inMaze || g.source === 'home' || g.mapPin === true || ((g.source === 'story' || g.source === 'mission' || g.source === 'todo') && g.target !== null && !inYard(g.target));
 
 /** Whether a point stands in the Yard's cells (off the grid is not). */
 function inYard(p: { readonly x: number; readonly z: number }): boolean {

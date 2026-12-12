@@ -217,7 +217,7 @@ export class DutyBoardPanel {
           this.onDont();
         }),
       );
-      parts.push(confirm);
+      parts.push(div(doc, 'duty-pick-hint', 'You can refuse. A cut rules out Everyone.'), confirm);
     }
     const grid = div(doc, 'duty-roster');
     grid.append(...r.cards.map((c) => this.card(doc, view, c, choosing)));
@@ -253,6 +253,7 @@ export class DutyBoardPanel {
     list.append(...m.slips.map((s) => {
       const b = button(doc, 'duty-button duty-msg-pick', s.text, () => this.onMessage(s.id));
       b.disabled = !m.canLeave;
+      if (m.canLeave && m.risky?.includes(s.id)) b.className += ' duty-msg-risk';
       b.setAttribute('data-msg', s.id);
       return b;
     }));
@@ -262,7 +263,9 @@ export class DutyBoardPanel {
       if (p.reply !== null) el.append(div(doc, 'duty-reply', p.reply));
       return el;
     });
-    return [list, ...pinned];
+    const warning = m.canLeave && m.risky?.length
+      ? [div(doc, 'duty-pick-hint duty-msg-warning', '⚠ These messages could end the test at 21:00.')] : [];
+    return [...warning, list, ...pinned];
   }
 
   private question(doc: Document, q: NightSixView, waiting: string | null): HTMLElement {

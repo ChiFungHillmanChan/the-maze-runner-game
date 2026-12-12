@@ -17,6 +17,7 @@ import { COOP_CAP, S5 } from './script/s5';
 import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, lastNightLine } from './script/s7night';
 import { fillMarks, finalText, type Fills } from './typer';
 import { liveTemplate } from './liveIds';
+import { oldDevLine } from './script/oldDevLines';
 
 // What the dev says, and when (beta spec §15, §16, §17.1, §17.15; script S2, S3, S4, S6, S16): the composer. It picks
 // the lines of each moment from the dev log (story/devlog) and Humanity's stage, by the script's tables: lunch (S3), dusk
@@ -284,10 +285,11 @@ const GLYPH_OF: readonly [RegExp, Glyph][] = [[/^lunch\.|^open\.(wake|moved|move
 /** A log label's printable ASCII: anything else becomes `?`, and `|` (the fills' joint) a `/`. */
 const labelText = (s: string): string => s.replace(/[^\x20-\x7e]/g, '?').replace(/\|/g, '/');
 
-/** The `said` entry of a line: its id as the subject; its stage and its fills' values (in the order they come) as the place, `s:Kit|12`. */
+/** Keep the id for reaction counts. Only a rewritten slot marks the stage with a 2, e.g. `s2:Kit`. */
 export function saidEntry(l: Pick<DevLine, 'id' | 'text' | 'fills' | 'stage'>): { subject: string; place: string } {
   const values = fillMarks(l.text).map((k) => (Object.hasOwn(l.fills, k) ? labelText(String(l.fills[k])) : `{${k}}`));
-  const place = values.length > 0 ? `${l.stage}:${values.join('|')}` : l.stage;
+  const stage = oldDevLine(l.id, l.stage) === undefined ? l.stage : `${l.stage}2`;
+  const place = values.length > 0 ? `${stage}:${values.join('|')}` : stage;
   return { subject: l.id.slice(0, 40), place: place.slice(0, 40) };
 }
 
@@ -310,8 +312,10 @@ function tpOf(day: number, ct: number): TimePoint {
 function rowOf(e: LogEntry): LogRow | null {
   if (e.kind !== 'said' || e.subject === undefined) return null;
   const [st, values = ''] = (e.place ?? 'b').split(/:(.*)/s);
-  const stage = (STAGE_ORDER as readonly string[]).includes(st!) ? (st as HumanityStage) : 'b';
-  const template = lineTemplate(e.subject, stage);
+  const tag = /^([bosk])(2)?$/.exec(st!);
+  const stage = (tag?.[1] ?? 'b') as HumanityStage;
+  const original = tag?.[2] ? undefined : oldDevLine(e.subject, stage);
+  const template = original ?? lineTemplate(e.subject, stage);
   if (template === null) return null;
   const fills: Record<string, string> = {};
   const parts = values === '' ? [] : values.split('|');

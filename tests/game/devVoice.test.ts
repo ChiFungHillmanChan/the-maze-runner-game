@@ -72,6 +72,30 @@ function rig(o: RigOpts = {}) {
 }
 
 describe("day 1's lines (S2)", () => {
+  test('on an immediate start, the waking comes before the reply to getting up', () => {
+    const r = rig();
+    r.st.waited = 0;
+    r.step(tpAt(1, '12:00'));
+    r.voice.sayCue('open.wake', S2['open.wake']);
+    r.run(10);
+    expect(r.said()).toEqual(['open.wake', 'open.moved']);
+  });
+
+  test('a board hint waits for the jump exchange, and is cancelled if the player reads the board', () => {
+    for (const read of [false, true]) {
+      const r = rig();
+      r.voice.awaitingAnswer = () => true;
+      r.step(tpAt(1, '12:00'));
+      r.step(tpAt(1, '12:16'));
+      expect(r.voice.pending).toBe(0);
+      if (read) r.voice.noteBoard();
+      r.voice.awaitingAnswer = () => false;
+      r.voice.sayCue('signal.twice', 'Hello.');
+      r.step(tpAt(1, '12:17'));
+      r.run(15);
+      expect(r.said()).toEqual(read ? ['signal.twice'] : ['signal.twice', 'open.board_hint']);
+    }
+  });
   test('12:15 the board hint (not once the board is read), 12:30 back to work, 18:00 dusk, 20:59 the first build', () => {
     const r = rig();
     r.step(tpAt(1, '12:00')); // the first step only sets the time
@@ -137,6 +161,30 @@ test("lunch on day 2 and dusk's reactions read the log; the night's lines come b
 });
 
 describe('the caption', () => {
+  test('a rapid sequence of presses keeps the reveal, with a single pair of taps before it', () => {
+    const r = rig();
+    let knocks = 0;
+    r.host.audio!.devKnock = () => { knocks++; };
+    r.voice.sayCue('piece.button.press1.0', 'First.');
+    r.voice.sayCue('piece.button.press2.0', 'Second.');
+    r.voice.sayCue('piece.button.press3.0', 'Third.');
+    r.run(0.6);
+    expect([knocks, r.said()]).toEqual([1, []]);
+    r.run(0.5);
+    expect(r.said()).toEqual(['piece.button.press3.0']);
+    r.run(5);
+    expect(knocks).toBe(1);
+  });
+
+  test('the next prompt replaces unsaid instructions, without losing a story cue or the act of refusal', () => {
+    const r = rig();
+    r.voice.sayCue('open.wake', S2['open.wake']);
+    for (const id of ['mark', 'good', 'north', 'good', 'jump', 'good', 'still', 'defy']) {
+      r.voice.sayCue(`piece.promptMark.${id}.0`, id);
+    }
+    r.run(15);
+    expect(r.said()).toEqual(['open.wake', 'piece.promptMark.defy.0']);
+  });
   test('types a line with its clicks, holds it, hides it, and only then begins the next', () => {
     const r = rig();
     r.voice.sayCue('open.wake', S2['open.wake'], { n: '003' });

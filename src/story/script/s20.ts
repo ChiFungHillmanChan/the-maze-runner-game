@@ -41,7 +41,7 @@ export const S20: Readonly<Record<PieceId, Readonly<Record<string, LivePools>>>>
     },
     seal: {
       b: [
-        'And behind the bot, the other door quietly… was never there.{next}Patched live. Nobody saw that.',
+        "There. Right door sealed.{p} Now the footage agrees with the script.",
         'There. One door.{p} There was only ever one door.{next}That\'s how we fix things at work too.',
       ],
       k: ['I closed it. Habit.{next}When something goes off-script I patch it. Sorry. I\'m working on that.'],
@@ -63,44 +63,18 @@ export const S20: Readonly<Record<PieceId, Readonly<Record<string, LivePools>>>>
   },
   button: {
     near: {
-      b: [
-        'Here the bot will find the Button.{next}Every good game has one button that does nothing. The wise bot reads the sign and walks on.',
-        'This is the Button.{p} It says DO NOT PRESS on it.{next}In the story, the bot respects the sign.',
-      ],
-      o: ['A button. It\'ll leave it.{p} It\'s a bot.{next}Bots don\'t wonder about things.{p} Do they.'],
-      k: ['There\'s a button. It does nothing.{next}I\'m telling you so you don\'t waste your afternoon. Like I did building it.'],
+      b: ["Do not press.{p} I spent an hour centring the word “not”."],
     },
-    press1: { b: ['And the bot pressed it.{p} …Once. Fine. Curiosity.', 'Please don\'t.'], k: ['OK. One press. Fair.'] },
-    press2: { b: ['Twice. It\'s still the button that does nothing.', 'Two. I\'m not counting.{p} Two.'], k: ['Two.'] },
-    press3: {
-      b: [
-        'Three presses.{p} You know, there is a button like this at my day job.{next}It\'s called "feedback".{p} Nothing happens when you press that one either.',
-        'Three.{p} Is this a bug or a personality?{next}At work they\'d call it "engagement".',
-      ],
-    },
-    press4: { b: ['OK.{p} What do you think it does?', 'Four.{p} Maybe it does do something.{p} I built it at midnight. Anything\'s possible.'] },
-    press5: {
-      b: [
-        'It does nothing.{p} I made it do nothing.{next}I just wanted one thing in here that didn\'t need fixing.',
-        'Five. Still nothing.{next}Like a lot of my work, honestly.{p} You keep pressing anyway.',
-      ],
-      k: ['It does nothing.{p} I think you knew that.{next}I think you just liked that I answered.'],
-    },
-    thanks: {
-      b: ['And the bot read the sign, and walked on.{p} …Huh.{next}Thank you. Nobody ever does that.', '…You left it alone.{p} Thank you.'],
-      k: ['Thanks.{p} Really.'],
-    },
-    again: { b: ['The Button, again.{p} It still does nothing.{p} It\'s very good at it.', 'The bot met its old friend, the Button.'], k: ['The button. Hi, button.'] },
-    lastTime: {
-      b: [
-        'Last time the bot pressed this a lot.{next}I put it in the patch notes. My manager would be proud.',
-        'This button and the bot have history.',
-      ],
-    },
-    removed: {
-      b: ['There is nothing there.{p} There was never a button.', 'A post.{p} Just a post.{next}Buttons are a privilege. The bot abused it.'],
-      k: ['I took the button away.{p} I miss it too.'],
-    },
+    press1: { b: ["An hour."], k: ["OK. One press. Fair."] },
+    pressAgain: { b: ["OK. One press. Fair."] },
+    press2: { b: ["Twice.{p} Is it knocking?"] },
+    press3: { b: ["The wall opened.{p2} Something knocked back."] },
+    press4: { b: ["It's open. Who was that one for?"] },
+    press5: { b: ["Oh.{p2} Me.{p} Hello."] },
+    thanks: { b: ["Twenty seconds.{p} Now I want to press it."] },
+    again: { b: ["The bot met its old friend, the Button."], k: ["The button. Hi, button."] },
+    lastTime: { b: ["This button and the bot have history."] },
+    removed: { b: ["I took the button out.{p2} I still listen for it."] },
   },
   corridor: {
     enter: {
@@ -119,8 +93,8 @@ export const S20: Readonly<Record<PieceId, Readonly<Record<string, LivePools>>>>
     },
     lap3: {
       b: [
-        'Third lap.{p} OK. Confession.{next}I built this on a Tuesday and never noticed it was a loop.{next}Office, MTR, desk, bed, office.{p} I think I\'d stopped noticing loops.',
-        'Fine. It\'s a loop.{p} I\'ll put it in the patch notes.{next}Funny. I go round one every day and nobody patches that.',
+        "Third lap.{p} You're gaining on yourself.",
+        "It's a loop. Office, MTR, desk, bed. I built it from memory.",
       ],
       k: ['Third time round.{p} Keep going if you like it.{next}Some days that\'s all I do too.'],
     },
@@ -128,7 +102,7 @@ export const S20: Readonly<Record<PieceId, Readonly<Record<string, LivePools>>>>
       b: ['And the bot left the corridor, which was a choice the corridor never offered me.', 'You left.{p} The corridor will cope.'],
     },
     again: { b: ['The bot returned to the corridor.{p} Still normal. Still long.', 'Back in the corridor.{p} Same length. Same Tuesday.'] },
-    lastTime: { b: ['Last time the bot walked this loop three times.{next}So did I, this week. Office, MTR, desk, bed.'] },
+    lastTime: { b: ['Three laps last time. I know the feeling.'] },
     fixed: {
       b: ['Fixed. It\'s a dead end now.{next}Look at that wall. That is a lovely, finished wall.', 'No more loop.{p} The corridor ends.{next}I wish mine did.'],
       k: ['I closed the loop.{p} It\'s worse now, isn\'t it.{next}Walls usually are.'],
@@ -137,21 +111,21 @@ export const S20: Readonly<Record<PieceId, Readonly<Record<string, LivePools>>>>
   floatWall: {
     landed: {
       b: [
-        'And the bot found itself on a wall that wasn\'t finished.{next}Because it isn\'t. Please don\'t stand on unfinished things.',
-        'How.{p} That wall is a placeholder.{next}It\'s held up by a TODO and good intentions.',
+        "That wall was temporary.{p} So's the shortcut it just opened.",
+        "A shortcut!{p} I think I've just finished that wall by accident.",
       ],
       o: ['It jumped to the unfinished wall.{p} On purpose?{next}Why does it go where I didn\'t finish?'],
       k: ['You found my unfinished wall.{next}Don\'t look too close. Nothing up here is done.'],
     },
     note: {
       b: [
-        'Do not read the note. The note is not part of the story.{next}"TODO: art." Since March.{p} There\'s a lot of TODO in my life, honestly.{next}This one\'s just the only one you can stand on.',
+        "TODO. Art.{p} Since March. I've had shorter jobs.",
         'That note isn\'t for you.{p} It\'s for me. Later me.{next}Later me is very busy. Later me is me, tired.',
       ],
-      k: ['TODO: art.{p} Yeah.{next}I have a list like that for everything. Laundry. Mum. This.'],
+      k: ["TODO: art.{p} I should add a date. Maybe a year."],
     },
     again: { b: ['The bot returned to the unfinished wall.{p} It remained unfinished.', 'You again.{p} On my placeholder.'] },
-    lastTime: { b: ['Last time the bot found this too.{next}And I still didn\'t finish it. Some TODOs just… stay.'] },
+    lastTime: { b: ["Same wall. Same TODO."] },
     fixed: {
       b: ['There was never a wall there.{p} Nothing in the sky.{p} Nothing ever was.', 'And the sky was clear, and complete,{p} and had no unfinished work in it at all.'],
       k: ['I deleted that wall.{p} Easier than finishing it.{next}That\'s my secret for most things.'],
@@ -166,6 +140,8 @@ export const S20: Readonly<Record<PieceId, Readonly<Record<string, LivePools>>>>
     noMic: {
       b: ['…Right.{p} It has no mic.{next}I gave it no way to talk and asked it to talk. That\'s a meeting I\'ve been in.', 'It can\'t talk.{p} I knew that.{p} I knew that.'],
     },
+    defy: { b: ["Same jump.{p} Last time it meant yes.{p2} That one meant no."] },
+    heard: { b: ["Wait. Five presses.{p} That was hello, wasn't it?"] },
     leave: { b: ['Last prompt. The bot will leave.', 'Final prompt.{p} Leave.'] },
     good: { b: ['Good.', 'Done.', 'Correct.'], k: ['Thanks.', 'Nice.'] },
     nudge: {

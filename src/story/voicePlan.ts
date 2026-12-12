@@ -31,6 +31,9 @@ export function spokenText(s: string): string {
     .replace(/\{p2?\}/g, ' ')
     .replace(/#/g, 'number ')
     .replace(/_cut\//g, 'cut')
+    .replace(/\bTODO(s?)\b/g, 'to-do$1')
+    .replace(/\bMTR\b/g, 'M T R')
+    .replace(/\bMAZE!!/g, 'Maze!')
     .replace(/\s+/g, ' ')
     .trim();
 }

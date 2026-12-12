@@ -293,3 +293,20 @@ describe('set pieces: where they stand (story/setPieces)', () => {
     expect(pieceOpen(tp(6), fifth, { nowallPass: fifth.pass })).toBe(true); // No Walls answered this pass
   });
 });
+
+test('both aerial sites have a fixed takeoff within a walking jump, and both passages have a way around', () => {
+  for (const seed of SEEDS) {
+    const w = worldOf(seed);
+    for (const id of ['floatWall', 'desk'] as const) {
+      const s = site(w, id), at = s.launch!;
+      expect(w.fixed[at.edge]).toBe(1);
+      const r = Math.hypot(at.x - s.x, at.z - s.z);
+      expect(Math.abs(r - CONFIG.JUMP.walkCells * CONFIG.CELL), String(seed)).toBeLessThanOrEqual(s.pad!.half);
+    }
+    for (const id of ['button', 'floatWall'] as const) {
+      const e = site(w, id).passage!;
+      expect(w.fixed[e]).toBe(1);
+      expect(joinedRound(w, ...edgeCells(e), e)).toBe(true);
+    }
+  }
+});

@@ -10,6 +10,7 @@ import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { MapStage } from '../people/runnerTypes';
 import type { GlowView } from './glowMarks';
+import type { SurveyChart } from './mapSurvey';
 import { PAPER_INKS } from './glyphs';
 import { PAD, mapScale, viewCells, type MapView } from './pen';
 
@@ -69,6 +70,7 @@ const clampCentre = (c: number, span: number): number => (span >= N ? N / 2 : Ma
 
 /** What the sketch draws from: the run's world, what the map knows, and the player. */
 export interface SketchArgs {
+  chart?: SurveyChart;
   world: World;
   memory: MapMemory;
   run: RunState;
@@ -147,7 +149,7 @@ export function clipToWindow(g: CanvasRenderingContext2D, size: number, pad = PA
  * and the vaults' edgeCells make one pair each).
  */
 export function sketchMap(
-  g: CanvasRenderingContext2D, { world, memory, own, run, player, stateIndex, tp, locks }: SketchArgs, view: MapView,
+  g: CanvasRenderingContext2D, { world, memory, own, run, player, stateIndex, tp, locks, chart }: SketchArgs, view: MapView,
   { size, dpr, mini, sealedShown }: SketchStyle,
 ): void {
   const backing = g.canvas.width;
@@ -189,13 +191,21 @@ export function sketchMap(
   // The zone letters, large and faint, under the walls: they read through a fully charted maze without hiding it
   // (the journal's map only).
   if (!mini) {
-    g.font = ZONE_LETTER_FONT;
+    // Leave space between neighbouring destinations on a phone's overview.
+    const small = chart && size < 410 && cell < 4;
+    const letter = small ? Math.round(size / 10) : ZONE_LETTER_PX;
+    g.font = small ? `bold ${letter}px Georgia, serif` : ZONE_LETTER_FONT;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillStyle = ZONE_LETTER_INK;
     for (const s of SECTORS) {
       const p = zoneLabelPoint(s.id);
       g.fillText(s.letter, ox + p.x * cell, oy + p.y * cell);
+      if (chart && !small) {
+        g.save();
+        label(g, chart.zones[s.id]!.total + '/4', ox + p.x * cell, oy + p.y * cell + ZONE_LETTER_PX / 2, 13, BASE_LABEL);
+        g.restore();
+      }
     }
   }
 
@@ -207,10 +217,10 @@ export function sketchMap(
   g.lineWidth = line;
   g.strokeRect(yardX - 3, yardY - 3, yardW + 6, yardW + 6);
   g.setLineDash(NO_DASH);
-  if (!mini) label(g, 'the base', yardX + yardW / 2, yardY + Math.max(10, cell * 0.6), 13, BASE_LABEL);
+  if (!mini && (!chart || yardW > 75)) label(g, 'the base', yardX + yardW / 2, yardY + Math.max(10, cell * 0.6), 13, BASE_LABEL);
 
   // Stage 3: the sealed block's outline, and its name, though nothing inside it is charted.
-  if (sealedShown) {
+  if (sealedShown || chart?.sealed) {
     const s = world.base.sealed;
     const sx = ox + s.x0 * cell, sy = oy + s.y0 * cell;
     const sw = (s.x1 + 1 - s.x0) * cell, sh = (s.y1 + 1 - s.y0) * cell;
@@ -294,9 +304,10 @@ export function sketchMap(
     g.beginPath();
     g.arc(x, y, 1.6, 0, Math.PI * 2);
     g.fill();
-    if (!mini) markLabel(g, name, x, y, Math.max(12, cell * 0.8), 11, PENCIL, size);
+    if (!mini && (!chart || cell >= 6)) markLabel(g, name, x, y, Math.max(12, cell * 0.8), 11, PENCIL, size);
   }
   for (const v of world.vaults) {
+    if (chart) continue; // the survey gives each door its own number
     // The door is a wall of the cell in front of it, so seeing that cell is seeing the vault.
     const [a, b] = edgeCells(v.door);
     if ((sight[a] < 0 && sight[b] < 0) || !(inArea(area, a) || inArea(area, b))) continue;
@@ -317,6 +328,42 @@ export function sketchMap(
       const [ix, iy] = EXIT_LABEL_AT[exitSide];
       markLabel(g, 'way out', ex + (0.5 + ix) * cell, ey + (0.5 + iy) * cell, 0, 11, RED_PENCIL, size);
     }
+  }
+
+  // An outlined pin stays distinct from the red player arrow, even in the fog.
+  if (chart) {
+    g.save();
+    for (const mark of chart.marks) {
+      if (!inArea(area, mark.cell)) continue;
+      // At the widest view keep the selected symbol, its pin, vaults and mysteries.
+      // Their smaller landmarks and approach spots become distinct on zoom.
+      if (!mini && size < 410 && cell < 4 && mark !== chart.focus && mark !== chart.pin &&
+          (mark.id === 'base' || /^(pad|memory|land)/.test(mark.id))) continue;
+      const x = ox + toGrid(mark.x) * cell, y = oy + toGrid(mark.z) * cell;
+      const zoomed = !mini && cell >= 6;
+      const r = mini ? 2.7 : zoomed ? 7 : 5.5;
+      g.fillStyle = mark.symbol === '!' || mark.id === 'pink' ? RED_PENCIL : PAPER_INKS.ink;
+      g.beginPath();
+      g.arc(x, y, r, 0, 2 * Math.PI);
+      g.fill();
+      if (!mini) {
+        g.font = 'bold ' + (zoomed ? 11 : 9) + 'px sans-serif';
+        g.textBaseline = 'middle';
+        g.textAlign = 'center';
+        g.fillStyle = '#fff3d6';
+        g.fillText(mark.symbol, x, y);
+      }
+    }
+    for (const point of [mini ? null : chart.focus, chart.pin]) {
+      if (!point) continue;
+      const x = ox + toGrid(point.x) * cell, y = oy + toGrid(point.z) * cell;
+      g.strokeStyle = point === chart.pin ? PAPER_INKS.pen : RED_PENCIL;
+      g.lineWidth = mini ? 1.5 : 2.3;
+      g.beginPath();
+      g.arc(x, y, mini ? 5 : point === chart.pin ? 13 : 9, 0, 2 * Math.PI);
+      g.stroke();
+    }
+    g.restore();
   }
 
   // The player: an arrow along their facing. World metres to map px; north (-z) is up.

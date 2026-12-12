@@ -1,4 +1,4 @@
-import { hasFlag } from '../../people/state';
+import { hasFlag, setFlag } from '../../people/state';
 import type { Beat, PropView, StoryUse } from '../beat';
 import { learnedFlag, sourceOwner } from '../huskNames';
 import { KEEPSAKE_PRIORITY } from '../memories';
@@ -46,6 +46,7 @@ export function mementosBeat(): Beat {
           if (source !== null && !hasFlag(c.people, learnedFlag(sourceOwner(source)))) out.push({ kind: 'learn', source });
         } else if (input.use === 'mementoPut' && run.carried !== null && canPutBack(run, spots, c.player.x, c.player.z)) {
           run.back[run.carried] = true;
+          setFlag(c.people, `survey.memory.${run.carried}`, c.tp.day);
           run.carried = null;
           if (c.tp.day === 4 && mementosBack(run) === MEMENTOS_BACK && (c.dev === undefined || !doneOn(c.dev, 'todo.4.a', 4))) {
             out.push({ kind: 'log', log: 'todo', subject: 'todo.4.a' });
@@ -55,7 +56,23 @@ export function mementosBeat(): Beat {
       }
     },
     hud(c) {
+      let mementoTarget: { x: number; z: number; returning: boolean } | undefined;
+      if (c.tp.day === 4 && mementosBack(run) < MEMENTOS_BACK) {
+        const spots = mementoSpots(c.world);
+        if (run.carried !== null) mementoTarget = { ...spots[run.carried].place, returning: true };
+        else {
+          let best = Infinity;
+          spots.forEach(({ lies }, i) => {
+            const distance = Math.hypot(c.player.x - lies.x, c.player.z - lies.z);
+            if (!run.back[i] && distance < best) {
+              best = distance;
+              mementoTarget = { ...lies, returning: false };
+            }
+          });
+        }
+      }
       return {
+        ...(mementoTarget ? { mementoTarget } : {}),
         ...(run.carried === null ? {} : { items: mementoItem(run.carried) }),
         ...(c.tp.day === 4 ? { testCount: { id: 'todo.4.a', current: mementosBack(run), total: MEMENTOS_BACK } } : {}),
       };

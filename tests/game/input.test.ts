@@ -34,6 +34,11 @@ beforeEach(() => {
 });
 
 describe('Input', () => {
+  test('H opens hints once per press, even with touch controls available', () => {
+    key('keydown', 'KeyH');
+    expect(input.poll().hints).toBe(true);
+    expect(input.poll().hints).toBeFalsy();
+  });
   test('WASD and Shift work without pointer lock', () => {
     key('keydown', 'KeyW');
     key('keydown', 'KeyD');

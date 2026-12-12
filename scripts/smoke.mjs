@@ -819,7 +819,10 @@ function player(S) {
         if (onWho) await onWho();
         await S.press('button', 'Start', true);
       }
-      await S.wait(`!!window.game && game.run.status === 'playing' && __smoke.locked`, 180, 'the run, with the pointer held');
+      const started = `!!window.game && game.run.status === 'playing' && __smoke.locked`;
+      await S.wait(`(${started}) || !!__smoke.find('button', 'Resume', true)`, 180, 'the run or its resume button');
+      if (await S.has('button', 'Resume', true)) await S.press('button', 'Resume', true);
+      await S.wait(started, 15, 'the run, with the pointer held');
       await sleep(600);
     },
     /** Holds Space until the scene playing is skipped. */
@@ -1269,10 +1272,37 @@ function steps(S, G) {
       G.check(await S.eval(`game.betaLog.dev.notes.some((n) => n.lines.some((l) => l.rule === 'P13'))`), "and the build's notes hold P13's line");
     },
 
-    /** 6. Step 1 of the ladder: Kit's chalked route climbed to the top, a walk on it, down again, and the 21:00 build's fix. */
+    /** An unscripted jump in camp, then two jumps after hearing the dev's question. */
+    signal: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      const heard = (id) => `game.betaLog.dev.log.some(e => e.kind === 'said' && e.subject === ${q(id)})`;
+      await S.wait(`${heard('open.moved')} && !game.voice.pending`, 35, 'the wake lines');
+      await S.key('Space');
+      await S.wait(heard('live.jump.listen'), 20, 'the invitation to jump twice');
+      await sleep(2200);
+      await S.key('Space');
+      await sleep(1150);
+      await S.key('Space');
+      const hello = await S.maybe(heard('signal.twice'), 20);
+      if (!hello) throw new Error(`No hello. Events: ${JSON.stringify(await S.eval("game.betaLog.dev.log.filter(e => e.kind === 'said' || e.kind === 'jump')"))}`);
+      const spoke = await S.eval(`import('/src/story/script/s19live.ts').then(({ REPLIES }) =>
+        ['live.jump.listen', 'signal.twice'].every(id => window.__devVoice.said.includes(REPLIES[id])))`);
+      G.check(spoke, 'the dev asks for two jumps and answers them aloud');
+      await sleep(3000);
+      await G.both('signal-hello');
+      await G.jump(1, '22:30');
+      await S.wait(heard('nightlife.notAsleep.window'), 60, 'the two knocks at night');
+      const windowReply = await S.eval(`import('/src/story/script/s19live.ts').then(({ REPLIES }) =>
+        window.__devVoice.said.includes(REPLIES['nightlife.notAsleep.window']))`);
+      G.check(windowReply, 'the two jumps return as two knocks at the window');
+      await sleep(3000);
+      await G.both('signal-window');
+    },
     pieces: async () => {
       // S20 (the spoken dev's test branch): day 2, the Button in zone B: walked up to, pressed three times, each press
-      // logged and answered by the dev aloud.
+      // logged. Let the first joke land, then hurry through the last two.
       await S.load('', fresh());
       await G.start();
       await G.begin();
@@ -1284,16 +1314,19 @@ function steps(S, G) {
       await S.wait(`game.ui.use && game.ui.use.use === 'pieceButton'`, 8, 'Press the button');
       G.did('at the Button in zone B the use is Press');
       await G.both('piece-button');
-      for (let i = 0; i < 3; i++) {
-        await S.key('KeyE');
-        await sleep(2500);
-      }
+      await S.key('KeyE');
+      await S.wait(`game.betaLog.dev.log.some(e => e.kind === 'said' && e.subject?.startsWith('piece.button.press1.'))`, 40, 'the first press');
+      await S.key('KeyE');
+      await sleep(700);
+      await S.key('KeyE');
+      await sleep(500);
       const presses = await S.eval(`game.betaLog.dev.log.filter((e) => e.kind === 'setpiece' && e.subject === 'button').length`);
       // The dev's lines queue: the third press's answer begins once the lines before it are said.
       const said = await S.wait(`(() => { const ids = game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^piece\\.button\\./.test(e.subject ?? '')).map((e) => e.subject); return ids.some((i) => /press3/.test(i)) ? ids.join(', ') : null; })()`, 60, "the dev's answer to the third press");
       G.check(presses === 3 && /press1/.test(said) && /press3/.test(said), `three presses logged (${presses}), the dev answered: ${said}`);
-      const voiced = await S.wait(`(window.__devVoice?.said ?? []).some((t) => /button|Please|logged|Three/i.test(t)) || null`, 30, 'a button line said aloud');
-      G.check(voiced === true, 'a button line is said aloud');
+      const voiced = await S.eval(`import('/src/story/script/s20.ts').then(({ S20 }) =>
+        [S20.button.press1, S20.button.press3].every(p => p.b.some(t => window.__devVoice.said.includes(t))))`);
+      G.check(voiced, 'the dev reacts aloud to the passage opening');
       await G.both('piece-pressed');
     },
     climb: async () => {

@@ -39,7 +39,7 @@ export function devTemplates(): string[] {
     ...strings(AFTER_CHOICE), AFTER_COOP_FIRST, ...strings(LAST_NIGHT), LAST_NIGHT_KNOWS,
     ...NIGHT_TALK.flatMap((t) => [t.dev, ...t.answers]),
     ...strings(REPLIES), ...strings(META_LINES), TOOL_UI.wrong,
-    ...strings(S19.LIVE), ...strings(S19.PROMPTS), ...strings(S19.NIGHT_LIFE), ...strings(S19.FIX_LINES), ...strings(S19.DOUBT), ...strings(S20.S20),
+    ...strings(S19.LIVE), ...strings(S19.PROMPTS), ...strings(S19.NIGHT_LIFE), ...strings(S19.FIX_LINES), ...strings(S19.DOUBT), ...strings(S19.REPLIES), ...strings(S20.S20),
   ];
   return [...new Set(all)];
 }

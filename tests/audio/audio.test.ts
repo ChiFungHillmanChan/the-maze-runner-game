@@ -39,6 +39,7 @@ function playEverything(a: AudioEngine): void {
   a.keyClick('key');
   a.keyClick('space', 0.01);
   a.keyClick('back');
+  a.devKnock();
   a.buzz();
   a.doorOpen();
   a.setListener(2, 3, 1);
@@ -60,6 +61,17 @@ function playBase(a: AudioEngine): void {
   a.cookhouse(0.8);
   a.cookhouse(0);
 }
+
+test('the window answers with two taps a third of a second apart', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  lastCtx.currentTime = 4;
+  const from = made.length;
+  a.devKnock();
+  const starts = made.slice(from).flatMap((node) => node.calls.filter(([fn]) => fn === 'start').map(([, args]) => args[0]));
+  expect([...new Set(starts)]).toEqual([4, 4.32]);
+});
 
 test('without an AudioContext, unlock and every sound do nothing and never throw', () => {
   expect(globalThis.AudioContext).toBeUndefined(); // Node has none

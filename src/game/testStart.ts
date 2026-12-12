@@ -14,7 +14,7 @@ export type TestStep = 'wait' | 'run' | 'idle';
 /** Whether a frame's input is any input of the player's: a move, a look, a press or a hold. */
 export function touched(i: InputFrame): boolean {
   return i.forward !== 0 || i.strafe !== 0 || i.lookDX !== 0 || i.lookDY !== 0 || i.sprint || i.crouch || i.interact || i.useHeld
-    || i.lantern || i.journal || i.pen || i.fire === true || i.orbitHeld === true || i.jump === true;
+    || i.lantern || i.hints === true || i.journal || i.pen || i.fire === true || i.orbitHeld === true || i.jump === true;
 }
 
 export class TestStart {

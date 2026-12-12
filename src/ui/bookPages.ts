@@ -1,3 +1,6 @@
+import type { RouteStatus } from '../story/routeProgress';
+import { replay } from '../game/replay';
+import { S14 } from '../story/script/s14';
 import { tr } from '../core/i18n';
 import type { HuskOwner } from '../people/husks';
 import { reachedCount, type EndingsBook } from '../story/book';
@@ -19,6 +22,7 @@ export interface BookView {
   book: EndingsBook;
   names: readonly string[];
   deleted: readonly HuskOwner[];
+  progress?: RouteStatus;
 }
 
 /**
@@ -79,7 +83,8 @@ export function pageHtml(p: BookPage, v: BookView, named: string | null = null):
     case 'ending':
       return endingHtml(rowOf(v.book, p.id), false);
     case 'names':
-      return namesHtml(v);
+      return namesHtml(v) + (replay.pages.length ? '<div class="book-memories">' + div('book-title', 'Script pages') +
+        replay.pages.map((n) => div('book-keep-name', S14[n - 1].title) + div('book-fact', S14[n - 1].text)).join('') + '</div>' : '');
     case 'games':
       return gamesHtml(v.book);
     case 'secret':
@@ -107,7 +112,7 @@ export function mapHtml(book: EndingsBook, named: string | null = null): string 
     // The lines step in ems from just under the node (beta 15b), so a phone's bigger label keeps them apart.
     const text = n.label.map((line, i) => (i === 0 ? `<tspan x="${n.x}" y="${n.y + r + 3}" dy="0.8em">` : `<tspan x="${n.x}" dy="1.1em">`) + `${esc(line)}</tspan>`).join('');
     const cls = `book-node ${n.found ? 'found' : 'unfound'} book-g-${n.group}${n.end ? ' end' : ''}${n.found && n.id === named ? ' named' : ''}`;
-    const page = n.found ? ` data-page="ending:${n.id}" data-name="${esc(n.label.join(' '))}"` : '';
+    const page = n.found ? ` data-page="ending:${n.id}" data-name="${esc(n.label.join(' '))}"` : ` data-route="${n.id}"`;
     return `<g class="${cls}"${page}><circle cx="${n.x}" cy="${n.y}" r="${r}"/><text class="book-label">${text}</text></g>`;
   });
   const head = `<div class="book-head"><span class="book-title">${esc(BOOK_UI.map)}</span>` +

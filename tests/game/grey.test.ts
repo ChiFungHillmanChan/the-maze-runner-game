@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { GreySystem, type GreyDeps, type GreyLook } from '../../src/game/grey';
 import type { InputFrame } from '../../src/game/input';
-import type { Interaction } from '../../src/game/interact';
+import { newRun } from '../../src/core/rules';
+import { createWorld } from '../../src/core/world';
+import { findInteraction, type Interaction } from '../../src/game/interact';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import type { SceneSite } from '../../src/story/beat';
@@ -26,7 +28,7 @@ interface Rig {
   use(t: Interaction): boolean;
 }
 
-function rig(): Rig {
+function rig(extra: Partial<GreyDeps> = {}): Rig {
   const player = newPlayer(0);
   const story = newStory();
   const logs: Rig['logs'] = [], endings: Rig['endings'] = [], shapes: GreyShape[] = [];
@@ -34,7 +36,7 @@ function rig(): Rig {
   const look: GreyLook = { update: (_eye, shape) => void shapes.push({ ...shape }), dispose() {} };
   const deps: GreyDeps = {
     player, story, timePoint: () => tp.now, log: (k, s, p) => void logs.push([k, s, p]), reachEnding: (id, site) => void endings.push([id, site]),
-    eye: () => ({ x: player.x, y: 1.7, z: player.z }), look,
+    eye: () => ({ x: player.x, y: 1.7, z: player.z }), look, ...extra,
   };
   const sys = new GreySystem(deps);
   const frame = (): StepFrame => ({ dt: 1 / 60, tp: tp.now, jumped: false, input: {} as InputFrame, player, target: null });
@@ -48,7 +50,7 @@ function rig(): Rig {
   };
 }
 
-const SIT: Interaction = { kind: 'story', use: 'greySit', prompt: 'Sit', verb: 'Sit' };
+const SIT: Interaction = { kind: 'story', use: 'greySit', prompt: 'Stay with them', verb: 'Stay' };
 
 describe('out through the wall (enterGrey: stage 08\'s call)', () => {
   test('you stand on the grey 4.5 m from the wall facing away, and the trip begins', () => {
@@ -209,4 +211,82 @@ describe('the look and the collision', () => {
     expect(r.sys.boxes(GREY_ORIGIN.x, GREY_ORIGIN.z - 1).length).toBe(open + 1);
     expect(isGray(GREY_ORIGIN.x, GREY_ORIGIN.z - 300)).toBe(true);
   });
+});
+
+test('each visit chimes once with a count, the fifth reveals a direction even without playing', () => {
+  const notes: string[] = [];
+  const r = rig({ notify: (note) => notes.push(note) });
+  r.sys.enterGrey(FROM);
+  for (const id of FIVE) {
+    r.step(greyWorld(id));
+    r.step();
+  }
+  expect(notes).toHaveLength(5);
+  expect(notes[0]).toContain('Jump Bun');
+  expect(notes[0]).toContain('1/5');
+  expect(notes[4]).toContain('5/5');
+  expect(notes[4]).toContain('Pocket Pal');
+  expect(r.sys.shape().sixth).toBe(true);
+  expect(r.story.grey.memories).toBeUndefined();
+});
+
+test('warning as the way back closes, including if it shuts far away, without ending the trip early', () => {
+  const notes: string[] = [];
+  const r = rig({ notify: (note) => notes.push(note) });
+  r.sys.enterGrey(FROM, night(1, 134));
+  r.step();
+  r.step();
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toContain('more than 30 m');
+  r.tp.now = night(1, 134);
+  r.step(greyWorld('jump'));
+  expect(notes.at(-1)).toContain('shut');
+  expect(r.endings).toEqual([]);
+});
+
+test('Play is offered on entry. Leaving is free, winning once keeps a memory and never sits', () => {
+  let close!: () => void, clear!: () => void;
+  const calls: unknown[] = [];
+  const r = rig({ arcade: (id, owned, win, leave) => {
+    calls.push([id, owned]);
+    clear = win;
+    close = leave;
+    return { draw() {}, dispose() {} };
+  } });
+  r.sys.enterGrey(FROM);
+  const w = greyWorld('pal');
+  r.step({ x: w.x, z: w.z + 5.5 });
+  const play = r.sys.anchors().find(a => a.target.kind === 'story' && a.target.use === 'greyPlay')!.target;
+  r.use(play);
+  expect(r.sys.holding()).toBe(true);
+  close();
+  expect(r.sys.holding()).toBe(false);
+  expect(r.story.grey.memories).toBeUndefined();
+  r.use(play);
+  clear();
+  clear();
+  close();
+  r.use(play);
+  close();
+  expect(calls).toEqual([['pal', false], ['pal', false], ['pal', true]]);
+  expect(r.story.grey.memories).toEqual(['pal']);
+  expect(r.story.grey.sat).toBe(false);
+  expect(r.endings).toEqual([]);
+});
+
+test('facing the hero always offers the original ending over Play, turning away restores Play', () => {
+  const r = rig({ arcade: () => ({ draw() {}, dispose() {} }) });
+  r.sys.enterGrey(FROM);
+  const world = createWorld(7), run = newRun();
+  const target = () => findInteraction(r.player, world, run, r.tp.now, r.sys.anchors());
+  for (const id of FIVE) {
+    const hero = heroSpot(greyWorld(id))!;
+    r.step({ x: hero.x, z: hero.z + 1.5 });
+    r.player.yaw = 0;
+    expect(target()).toEqual(SIT);
+    r.player.yaw = Math.PI;
+    expect(target()).toMatchObject({ kind: 'story', use: 'greyPlay' });
+  }
+  r.step(greyWorld('maze'));
+  expect(target()).toBeNull();
 });
