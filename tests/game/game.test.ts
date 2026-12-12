@@ -774,6 +774,8 @@ vi.stubGlobal('cancelAnimationFrame', () => void frames.splice(0));
 vi.stubGlobal('location', { search: '' });
 
 afterEach(() => {
+  // A spy retains its target, often a complete game and its scene, until it is restored.
+  vi.restoreAllMocks();
   frames.splice(0);
   fakes.freed.splice(0);
   fakes.story.make = null;
