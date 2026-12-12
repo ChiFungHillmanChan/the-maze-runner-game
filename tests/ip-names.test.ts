@@ -32,6 +32,16 @@ const WORDS = new RegExp(
 /** Its places and its event, as written there: case-sensitive phrases, at the start of a sentence too (ruling P2-R36). */
 const PHRASES = /\b[Tt]he (Box|Changing|Scorch|Gathering|Slammer|Deadheads|Creators)|\bMap [Rr]oom|\bGood that\b|\bslim it\b/;
 
+/**
+ * In a catalog's translations a whole word is whole in that language's letters ("Rüben" holds no "ben", which the
+ * ASCII \\b would split at the ü), and a common word of the language that is spelled like a cast name is the language's
+ * own: Turkish "ben" is "I".
+ */
+const LETTER = '[\\p{L}\\p{N}_]';
+const CATALOG_WORDS = new RegExp(`(?<!${LETTER})${WORDS.source.slice(2, -2)}(?!${LETTER})`, 'iu');
+const OWN_WORDS: Readonly<Record<string, RegExp>> = { 'tr.json': new RegExp(`(?<!${LETTER})ben(?!${LETTER})`, 'giu') };
+const CATALOG = /src[\\/]i18n[\\/]catalog[\\/]([^\\/]+\.json)$/;
+
 /** The binary files in src (the recorded music, the baked kit, the fonts, the title's reel and stills): not text, so random bytes could spell a word. Their credits are in CREDITS.md, scanned below. */
 const BINARY = /\.(m4a|bin|woff2|mp4|webp)$/;
 
@@ -49,6 +59,10 @@ test('no franchise names in src', () => {
     'greenie', 'Greenbean', 'med-jack', 'keepers', 'Homestead', 'shank', 'Slinthead',
   ]) expect(hit, hit).toMatch(WORDS);
   for (const miss of ['bench', 'chucked', 'keeping', 'cranky', 'shanty', 'arise', 'greenery', 'tracking', 'medical', 'sliced', 'slicing', 'bricks']) expect(miss, miss).not.toMatch(WORDS);
+  // In a translation: the names still caught, a word with a non-ASCII letter whole, and Turkish "ben" (I) its own.
+  for (const hit of ['die Lichtung, Glade', 'Ben kam', 'Минхо и Newt', 'Thomas’ın']) expect(hit, hit).toMatch(CATALOG_WORDS);
+  for (const miss of ['Rüben', 'Bohnenbeet', 'Ebene']) expect(miss, miss).not.toMatch(CATALOG_WORDS);
+  expect('Ben Arlo. Neden ben?'.replace(OWN_WORDS['tr.json']!, '')).not.toMatch(CATALOG_WORDS);
   for (const hit of [
     'up in the Box', 'the Changing', 'the Map Room', 'out in the Scorch',
     'The Box', 'The Changing', 'The Scorch', 'Map room', // a sentence's first word, or a lower-case room
@@ -71,7 +85,11 @@ test('no franchise names in src', () => {
   for (const f of files) {
     if (BINARY.test(f)) continue;
     const text = readFileSync(f, 'utf8');
-    expect(text, f).not.toMatch(WORDS);
+    const cat = CATALOG.exec(f)?.[1];
+    if (cat !== undefined) {
+      const own = OWN_WORDS[cat];
+      expect(own ? text.replace(own, '') : text, f).not.toMatch(CATALOG_WORDS);
+    } else expect(text, f).not.toMatch(WORDS);
     expect(text, f).not.toMatch(PHRASES);
   }
 });
