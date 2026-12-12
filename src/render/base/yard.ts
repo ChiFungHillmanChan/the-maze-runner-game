@@ -223,12 +223,22 @@ function board(s: Solid): void {
   // The backing: five planks stacked from 0.95 to 2.0, each its own tint and its own strip of the timber set, so the seams read.
   const bands: readonly (readonly [number, number])[] = [[0.03, 0.17], [0.23, 0.37], [0.43, 0.57], [0.63, 0.77], [0.83, 0.97]];
   for (let i = 0; i < 5; i++) {
-    s.box('wood', 0, 0.95 + (i * 1.05) / 5, 0, 2.04, 1.05 / 5, plank, { color: shade(BOARD, 0.94 + 0.06 * jitter(i, 41)), band: bands[i] });
+    const gap = i === 4 ? 0 : 0.003 + 0.004 * jitter(i, 33);
+    s.box('wood', 0, 0.95 + (i * 1.05) / 5, i % 2 ? -0.004 : 0, 2.04, 1.05 / 5 - gap, plank,
+      { color: shade(BOARD, 0.76 + 0.24 * jitter(i, 41)), band: bands[i] });
   }
   // The header board above them, oak, its face painted over with the letters; a cap moulding on it (its front 5 mm proud of the posts' faces, so the two never z-fight), and a ledge rail at the foot.
   s.box('wood', 0, 2.0, 0, 2.04, 0.3, plank, { color: OAK, band: PLANK_BAND });
   s.box('wood', 0, 2.3, 0.01, 2.16, 0.06, 0.15, { color: OAK, band: PLANK_BAND });
-  s.box('wood', 0, 0.92, 0.025, 2.12, 0.06, 0.17, { color: OAK, band: PLANK_BAND });
+  s.box('wood', 0, 0.92, 0.068, 2.12, 0.06, 0.23, { color: OAK, band: PLANK_BAND });
+  // The ledge is polished where readers rest their hand below the day's paper.
+  s.quad('wood', [
+    { x: -0.98, y: 0.982, z: 0.17 }, { x: -0.24, y: 0.982, z: 0.177 },
+    { x: -0.35, y: 0.982, z: 0.114 }, { x: -0.86, y: 0.982, z: 0.079 },
+  ], { color: 0xffdda0, band: PLANK_BAND });
+  for (const side of [-1, 1]) for (const y of [1.06, 2.22]) {
+    s.cyl('stone', px * side, y - 0.012, 0.087, 0.025, 0.024, 6, { top: 0.019, rot: [Math.PI / 2, 0, 0], color: 0xbd9465 });
+  }
 
   // The roof, in its own frame: `u` m down the slope from the back edge, `h` m along its normal from the roof board's top.
   // A box turned about x by the tilt lies along the slope with its top facing out and up.

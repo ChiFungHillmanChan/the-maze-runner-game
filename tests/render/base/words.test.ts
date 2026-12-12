@@ -6,7 +6,7 @@ import { TODO_EXTRA, TODO_LINES } from '../../../src/story/script/s18';
 import { MAP_LINES, MAP_SHEET, chartSheet } from '../../../src/render/base/houses';
 import { BOARD_REGION, CHART_REGION, HEADER_PX, boardPage, buildBaseWords, chartPx } from '../../../src/render/base/words';
 import { BOARD_SHEET, boardSheet } from '../../../src/render/base/yard';
-import { DESIGN_H, DESIGN_W, type Page, type Sheet } from '../../../src/render/gfx/wordPainter';
+import { DESIGN_H, DESIGN_W, pinPositions, sheetRows, type Page, type Sheet } from '../../../src/render/gfx/wordPainter';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
 
 // The duty board's and the Chart House map's page (base detail, part 2, Task 4): where each paper and word sits on the one
@@ -90,6 +90,41 @@ describe('the board and the chart page', () => {
         }
       }
     }
+  });
+
+  test('a long translated task, pinned roster and standing notices leave their turned margins clear', () => {
+    const long = '測試對話之後記得返到自己個房間，喺鐘聲響之前去過每一個地標。'.repeat(12);
+    const translated = boardPage(dutyBoardWords(1, [long, 'X'.repeat(90)], TEN));
+    const ctx = {
+      font: '',
+      measureText(t: string) {
+        return { width: Array.from(t).length * Number(/([\d.]+)px/.exec(this.font)![1]) };
+      },
+    };
+    for (const s of papers(translated)) {
+      const rows = sheetRows(ctx, s);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        ctx.font = row.font;
+        expect(row.x).toBeGreaterThanOrEqual(s.pad!);
+        expect(row.x + ctx.measureText(row.text).width).toBeLessThanOrEqual(s.w - s.pad! + 0.01);
+        expect(row.y + row.em * 0.25).toBeLessThanOrEqual(s.h - s.pad! + 0.01);
+        for (const [,y] of pinPositions(s)) expect(row.y - row.em).toBeGreaterThanOrEqual(y + 3.4);
+      }
+      expect(s.x + s.w + 8).toBeLessThanOrEqual(BOARD_REGION.w);
+      expect(s.y + s.h + 8).toBeLessThanOrEqual(BOARD_REGION.h);
+    }
+    expect(sheetRows(ctx, notice(translated)).at(-1)?.text.endsWith('…')).toBe(true);
+    const board = buildBaseWords();
+    board.show(dutyBoardWords(1, [long], TEN));
+    expect(board.painter.painted).toContain(long);
+    expect(board.painter.painted).toContain('Kit');
+    board.show(dutyBoardWords(2, TODO_LINES[2], CUT));
+    expect(board.painter.painted).not.toContain('Kit');
+    expect(board.painter.painted).not.toContain(long);
+    expect(board.painter.painted).toContain(CUT[3]);
+    expect(board.painter.painted).toContain(TODO_LINES[2][0]);
+    board.dispose();
   });
 
   test('readable sizes', () => {
@@ -239,6 +274,8 @@ describe('the base words, one mesh', () => {
     expect(m.alphaTest).toBe(0.5);
     expect(m.onBeforeCompile).toBe(THREE.Material.prototype.onBeforeCompile);
     expect(m.map).toBe(mesh.painter.texture);
+    expect(m.emissiveMap).toBe(m.map);
+    expect(m.emissiveIntensity).toBeGreaterThan(0);
     mesh.dispose();
   });
 
@@ -264,6 +301,7 @@ describe('the base words, one mesh', () => {
     expect(mesh.painter.size).toEqual({ w: 512, h: 256 });
     expect(m.map).toBe(mesh.painter.texture);
     expect(mesh.painter.texture).not.toBe(first);
+    expect(m.emissiveMap).toBe(m.map);
     expect(freed).toBe(1);
     expect(m.version).toBe(version);
     expect(mesh.painter.painted).toContain('Day 2.');
@@ -272,6 +310,7 @@ describe('the base words, one mesh', () => {
     expect(mesh.painter.size).toEqual({ w: 1024, h: 512 });
     expect(m.map).toBe(mesh.painter.texture);
     expect(mesh.painter.texture).not.toBe(low);
+    expect(m.emissiveMap).toBe(m.map);
     expect(m.version).toBe(version);
     mesh.dispose();
   });

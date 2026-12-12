@@ -225,6 +225,16 @@ describe('the yard things', () => {
     expect(capFront - postFront).toBeGreaterThanOrEqual(0.004);
   });
 
+  test('the board has four timber tacks clear of the painted text, and a worn ledge beneath it', () => {
+    const p = one('board'), inv = frameOf(p).invert(), board = thing(p);
+    const stone = verts(meshOf(board, 'stone')).map(v => v.applyMatrix4(inv));
+    for (const side of [-1, 1]) for (const y of [1.06, 2.22]) {
+      expect(stone.some(v => Math.abs(v.y - y) < 0.025 && Math.abs(v.x - side * 1.1) < 0.025 && v.z > 0.08)).toBe(true);
+    }
+    expect(verts(meshOf(board, 'wood')).map(v => v.applyMatrix4(inv))
+      .some(v => v.y < 1.025 && v.z > 0.15 && v.x < -0.5)).toBe(true);
+  });
+
   test("the board's sheet lies 6 mm before its backing, inside the posts, header at the top", () => {
     const inv = frameOf(one('board')).invert(), q = boardSheet().map((c) => new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(inv));
     const want: readonly (readonly [number, number, number])[] = [[-1.02, 1.025, 0.056], [1.02, 1.025, 0.056], [1.02, 2.3, 0.056], [-1.02, 2.3, 0.056]];
