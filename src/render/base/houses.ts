@@ -406,12 +406,97 @@ function cottage(s: Solid, F: THREE.Matrix4, p: BaseProp, c: Cottage): void {
     }
     f.extra?.(s);
     frameFace(s, side === 'front' || side === 'back' ? 2 * W : 2 * D, top, cut, c.rails ?? true);
+    const stop = side === 'front' ? doorHalf(c.door) + .08 : 0;
+    for (const sign of [-1, 1]) {
+      const len = whole - stop;
+      // Rain splash collects along the projecting lip, clear of the threshold.
+      s.box('stone', sign * (stop + len / 2), .02, LEDGE, len, .11, .014, { color: 0x776d58 });
+      for (const y of [PLINTH + .12, top - .12]) {
+        s.cyl('wood', sign * (whole - .1), y - .04, PROUD + .01, .038, .08, 7, { color: 0xf5c788, rot: [Math.PI / 2, 0, 0] });
+      }
+    }
+    if (side === 'front') tradeFront(s, p, top);
     if ((side === 'left' || side === 'right') && c.walls === 'plaster') gableTimber(s, D, top, c.rise);
   }
   s.at(F, true);
   roofOf(s, c, W, D, top);
+  if (p.kind === 'hut') mendThatch(s, p, top, W, D, c.rise);
   const chimney = chimneyOf(p, c);
   if (chimney) chimneyAt(s, chimney, top);
+  if (chimney && p.kind === 'cookhouse') {
+    const hi = chimney.y - POT - CAP_H;
+    for (let j = 0; j < 4; j++) s.box('stone', chimney.x, hi - .24 * (j + 1), 0, STACK + .02, .228, STACK + .02,
+      { color: [0x513932, 0x745844, 0x957a63, 0xccaf91][j] });
+  }
+}
+
+// Patch centre, trim, and thatch stain run left-to-right across the two rows of homes.
+const REPAIRS = [
+  [-2, 0x789b9b, 0xe4bb82], [-1.14, 0xc3d1a4, 0xf8e7b5], [-.92, 0xb4a79b, 0xd9cfaf],
+  [-1.8, 0xb96746, 0xe6c691], [-1.32, 0x8ea15d, 0xffe2a0], [-1.96, 0x775d53, 0xc69c68],
+] as const;
+
+function mendThatch(s: Solid, p: BaseProp, top: number, w: number, d: number, rise: number): void {
+  const id = Number(p.id.slice(3)) - 1, [patch, , tint] = REPAIRS[id];
+  const a = Math.atan2(rise, d), cos = Math.cos(a), sin = Math.sin(a), half = w + GABLE_OVER;
+  for (const sz of [-1, 1]) for (let k = 0; k < 33; k++) {
+    const pitch = half * 2 / 33, x = -half + (k + .5) * pitch;
+    const fresh = sz === 1 && Math.abs(x - patch) < .4;
+    const run = OVER - .12 + .047 * Math.sin(23 * k + 5 * id) + (fresh ? .06 : 0);
+    const h = .29 + .014 * Math.cos(7 * k), y = top - run * sin + h * cos * .5;
+    s.box('thatch', x, y - h / 2, sz * (d + run * cos + h * sin * .5), pitch * .97, h, .39,
+      { color: fresh ? 0xffefbf : tint, rot: [sz * a, 0, 0] });
+  }
+  for (const sx of [-1, 1]) {
+    const run = -.035;
+    s.box('wood', patch + sx * .26, top - run * sin + THATCH_T * cos, d + run * cos + THATCH_T * sin,
+      .062, .05, 1.01, { color: 0xa48258, rot: [a, 0, 0] });
+  }
+}
+
+/** A cupboard shutter, wash-line or tool rack sits flat against a bay, never in the doorway. */
+function tradeFront(s: Solid, p: BaseProp, top: number): void {
+  if (p.kind === 'hut') {
+    const [u, trim] = REPAIRS[Number(p.id.slice(3)) - 1];
+    const high = p.id === 'hut3' ? top - .19 : 1.96;
+    const x = Math.min(-1.22, u), y = high - .46;
+    s.quad('plaster', [{ x: x - .33, y, z: .009 }, { x: x + .26, y: y + .095, z: .009 },
+      { x: x + .33, y: high, z: .009 }, { x: x - .33, y: high, z: .009 }],
+      { color: p.id === 'hut2' ? 0xffffff : 0xd2b58b });
+    s.box('wood', 0, DOOR_HEAD + .026, .068, 1.52, .135, .07, { color: trim });
+    for (const side of [-1, 1]) {
+      s.box('wood', side * .655, PLINTH, .062, .1, DOOR_HEAD - PLINTH, .055, { color: trim });
+    }
+    if (p.id === 'hut3') s.box('plaster', 0, DOOR_HEAD + .054, .109, .65, .068, .01, { color: 0xcfc09f });
+    if (p.id === 'hut4') {
+      // Spare shutter stored beside the window, away from the working leaf and its hinges.
+      for (let i = 0; i < 4; i++) s.box('wood', 1.942 + i * .076, 1.41, .08, .07, .682, .045, { color: trim });
+      for (const y of [1.5, 1.94]) s.box('wood', 2.05, y, .111, .32, .06, .034, { color: OAK });
+    }
+    if (p.id === 'hut6') s.box('wood', -1.88, PLINTH, .075, .105, top - PLINTH, .06, { color: trim });
+  }
+  if (p.kind === 'cookhouse') {
+    const x = 1.66;
+    s.box('wood', x, 2.35, .127, 1.62, .09, .11, { color: OAK });
+    for (const side of [-1, 1]) s.box('wood', x + side * .75, 2.33, .055, .09, .13, .19, { color: OAK });
+    for (let i = 0; i < 3; i++) {
+      const u = x + (i - 1) * .46, h = i === 1 ? 1.72 : 1.87, radius = i === 1 ? .255 : .175;
+      s.box('stone', u, h, .135, .045, 2.38 - h, .042, { color: IRON });
+      s.cyl('stone', u, h - .036, .15, radius, .072, 16, { rot: [Math.PI / 2, 0, 0], color: 0xe59b53 });
+      s.cyl('stone', u, h - .02, .19, radius * .85, .04, 16, { rot: [Math.PI / 2, 0, 0], color: 0x935736 });
+    }
+  }
+  if (p.kind === 'healer') {
+    const x = -1.67;
+    s.box('wood', x, 2.32, .126, 1.48, .06, .08, { color: OAK });
+    for (const side of [-1, 1]) s.box('wood', x + side * .66, 2.29, .067, .084, .11, .17);
+    for (let i = 0; i < 3; i++) {
+      const u = x + (i - 1) * .42, bottom = 1.54 - i * .115;
+      s.box('plaster', u, bottom, .147, .375, 2.39 - bottom, .04, { color: [0xffecd7, 0xd2ead6, 0xfff6e6][i] });
+      s.box('plaster', u, bottom + .053, .17, .37, .049, .008, { color: 0x538874 });
+      s.box('wood', u - .085, 2.3, .15, .043, .133, .08, { color: 0xd4a673 });
+    }
+  }
 }
 
 /** The healer's front: a green sign with a pale cross, hung out by the door, and a rack of herbs drying under the eave. */
@@ -433,6 +518,12 @@ function healerFront(s: Solid): void {
 
 /** The workshop's front: the board over its double door. */
 function workshopFront(s: Solid): void {
+  const u = 3.49;
+  for (let i = 0; i < 8; i++) s.box('wood', u - .1 * Math.cos(7 * i), .56 + i * .162, .106,
+    3.02 + .25 * Math.sin(7 * i), .14, .18, { color: [0xe5bf86, 0xc99461, 0xffdfac][i % 3] });
+  for (const side of [-1, 1]) s.box('wood', u + side * 1.28, .43, .16, .139, 2.08, .096, { color: DARK_OAK });
+  s.box('wood', u, .41, .11, 3.32, .15, .2, { color: OAK });
+  s.box('tile', u, 2.44, .19, 3.69, .087, .63, { color: 0xbca696, rot: [.25, 0, 0] });
   span(s, 'wood', -1.1, 1.1, 2.95, 3.35, -0.02, 0.08, { color: 0xe8d8c0 });
 }
 
@@ -441,6 +532,10 @@ function workshopFront(s: Solid): void {
  * the compass are not built: they are painted onto the parchment (render/base/words.ts, over `chartSheet()`).
  */
 function mapBoard(s: Solid): void {
+  for (const side of [-1, 1]) {
+    s.box('wood', MAP_U + side * 1.016, MAP_Y - .775, .094, .101, 1.55, .112, { color: OAK });
+    s.box('wood', MAP_U, MAP_Y + side * .715 - .05, .104, 2.28, .103, .115, { color: 0xc59769 });
+  }
   span(s, 'wood', MAP_U - 1.05, MAP_U + 1.05, MAP_Y - 0.75, MAP_Y + 0.75, -0.02, 0.06, { color: DARK_OAK });
   span(s, 'plaster', MAP_U - MAP_SHEET.w / 2, MAP_U + MAP_SHEET.w / 2, MAP_Y - MAP_SHEET.h / 2, MAP_Y + MAP_SHEET.h / 2, 0.06, 0.09, { color: PARCHMENT });
 }
@@ -540,6 +635,11 @@ function bellTower(s: Solid, F: THREE.Matrix4, p: BaseProp): void {
   span(s, 'stone', -W - 0.2, W + 0.2, shaft, floor, -D - 0.2, D + 0.2, tint);
   s.at(faceFrame(F, 'front', W, D), true);
   doorAt(s, door);
+  // Weather box around the bell line above the entrance.
+  for (const side of [-1, 1]) s.box('wood', side * .36, 2.61, .125, .134, 1.12, .29, { color: OAK });
+  s.box('wood', 0, 3.68, .168, 1.04, .107, .45, { color: DARK_OAK, rot: [.14, 0, 0] });
+  s.cyl('wood', 0, 3.05, .124, .24, .14, 16, { rot: [Math.PI / 2, 0, 0], color: 0xc5a06b });
+  s.box('wood', 0, 2.56, .13, .78, .08, .27, { color: OAK });
   for (const y of [4.6, 7.4]) slit(s, y);
   s.at(faceFrame(F, 'right', W, D), true);
   slit(s, 6);
@@ -572,6 +672,15 @@ function shelter(s: Solid, p: BaseProp): void {
   const hw = p.w / 2, hd = p.d / 2, t = SHELTER_WALL, foot = 0.3, back = 2.3, front = 2.75, k = (front - back) / (2 * hd);
   /** The roof's underside over z. */
   const under = (z: number): number => back + (z + hd) * k;
+  for (const sign of [-1, 1]) {
+    const x = sign * (hw - .17);
+    s.cyl('wood', x, .29, hd - .1, .135, 2.46, 10, { color: OAK });
+    for (const y of [.59, 2.35]) for (let j = 0; j < 4; j++)
+      s.cyl('plaster', x, y + j * .039, hd - .1, .153, .034, 10, { color: 0xb99a68, rot: [.043, 0, -.033] });
+  }
+  s.box('wood', hw - .41, 1.58, .52, .48, .075, 1.12, { color: DARK_OAK });
+  for (let j = 0; j < 3; j++) s.box('plaster', hw - .41, 1.656 + j * .071, .52, .402, .07, .95 - .05 * j,
+    { color: j === 1 ? 0x789993 : 0xdbcb9d, turnY: j * .04 });
   span(s, 'stone', -hw - 0.02, hw + 0.02, 0, foot, -hd - 0.02, -hd + t + 0.02);
   for (const sx of [-1, 1]) span(s, 'stone', sx > 0 ? hw - t - 0.02 : -hw - 0.02, sx > 0 ? hw + 0.02 : -hw + t + 0.02, 0, foot, -hd + t + 0.02, hd + 0.02);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
