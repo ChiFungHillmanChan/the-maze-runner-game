@@ -216,6 +216,8 @@ Connect a standard-layout controller, focus the game and press a button. A web b
 | Hold A during a scene | Skip |
 | Hold the right stick button | Orbit in third person |
 
+In the Grey arcade, A jumps and the D-pad steers or moves. For the radio and the pet, use the D-pad to highlight an action and A to choose it. A replays a finished game. B or Start leaves the arcade.
+
 Use a keyboard for custom names and seeds and a pointer for freehand map marks. The built-in controls reference still uses keyboard or touch labels. A disconnected controller or an unfocused window releases controller input.
 
 ## Run it yourself

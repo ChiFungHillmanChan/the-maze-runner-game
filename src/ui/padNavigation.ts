@@ -1,10 +1,27 @@
 import { pad, type MenuAction } from '../game/gamepad';
 
-const panels = ':is(.menu,.dialogue,.exit-panel,.journal,.mission-board):not([hidden],[inert])';
+const panels = ':is(.menu,.dialogue,.exit-panel,.journal,.mission-board,.grey-arcade):not([hidden],[inert])';
 const choices = 'button:enabled,input[type=range]:enabled,input[type=checkbox]:enabled,select:enabled';
 
 function key(doc: Document, code: string): void {
   for (const type of ['keydown', 'keyup']) doc.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true }));
+}
+
+/** Button order follows greyArcade.controls. Timed games take the direction at once. */
+export function arcadePad(game: string, action: MenuAction, selected: number, done: boolean):
+  'leave' | 'replay' | { click: number } | { focus: number } | null {
+  if (action === 'back' || action === 'start') return 'leave';
+  if (done) return action === 'ok' ? 'replay' : null;
+  if (game === 'jump') return action === 'ok' ? { click: 0 } : null;
+  if (game === 'pal' || game === 'signal') {
+    if (action === 'ok') return selected < 0 ? { focus: 0 } : { click: selected };
+    if (action === 'left' || action === 'up') return { focus: selected <= 0 ? 2 : selected - 1 };
+    if (action === 'right' || action === 'down') return { focus: (selected + 1) % 3 };
+    return null;
+  }
+  const directions = game === 'rally' ? ['left', 'right'] : ['left', 'up', 'down', 'right'];
+  const index = directions.indexOf(action);
+  return index < 0 ? null : { click: index };
 }
 
 /** Only the front panel receives presses. Leave native keyboard and pointer handling in place. */
@@ -16,6 +33,16 @@ export function navigate(root: HTMLElement, action?: MenuAction): boolean {
   const panel = [...layers].filter(el => !el.closest('[hidden],[inert]'))
     .sort((a, b) => (parseInt(getComputedStyle(a).zIndex) || 0) - (parseInt(getComputedStyle(b).zIndex) || 0)).at(-1);
   if (!panel) return false;
+  if (panel.matches('.grey-arcade')) {
+    const buttons = [...panel.querySelectorAll<HTMLButtonElement>('.grey-action')];
+    const retry = panel.querySelector<HTMLButtonElement>('.grey-replay');
+    const move = arcadePad(panel.dataset.game ?? '', action, buttons.findIndex(b => doc.activeElement === b), retry?.hidden === false);
+    if (move === 'leave') panel.querySelector<HTMLButtonElement>('.grey-leave')?.click();
+    else if (move === 'replay') retry?.click();
+    else if (move && 'click' in move) buttons[move.click]?.click();
+    else if (move) buttons[move.focus]?.focus();
+    return true;
+  }
   const items = [...panel.querySelectorAll<HTMLElement>(choices)].filter(el => el.getClientRects().length && !el.closest('[inert]'));
   const i = items.findIndex(el => doc.activeElement === el);
   const target = items[i];
