@@ -261,6 +261,10 @@ export class Layer {
   };
 }
 
+function gamepadHint(doc: Document): HTMLElement {
+  return el(doc, 'p', 'menu-controls pad-controls', 'D-pad to move through menus · A to select · B to go back · Start to pause');
+}
+
 export interface TitleActions {
   /** A new run in `slot`, from the seed field's text as typed: empty means a random seed. */
   newGame(slot: number, seedText: string): void;
@@ -394,7 +398,7 @@ export class TitleScreen extends Layer {
     );
     this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
     const foot = el(doc, 'div', 'title-foot');
-    foot.append(this.hint, el(doc, 'p', 'title-build', buildLine(BUILD)));
+    foot.append(this.hint, gamepadHint(doc), el(doc, 'p', 'title-build', buildLine(BUILD)));
     // Out of sight but not display:none, which some mobile browsers will not open a picker for. Outside the form, so
     // it never counts towards Enter in the seed field.
     this.file = Object.assign(el(doc, 'input', 'menu-file'), { type: 'file', accept: '.json,application/json', tabIndex: -1 });
@@ -722,7 +726,7 @@ export class PauseMenu extends Layer {
     this.seedText.addEventListener('click', (e) => e.stopPropagation()); // so it can be selected and shared
     this.heading = el(doc, 'h2', 'menu-heading', resumeHeading(false));
     this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
-    box.append(this.heading, row, ask.box, this.seedText, this.hint);
+    box.append(this.heading, row, ask.box, this.seedText, this.hint, gamepadHint(doc));
     this.root.append(box);
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PROBE_GLSL } from './probe';
 import { meshSpace, roleOf, type BodyTemplate, type PartRole } from '../characters';
 import { SCREEN_DOOR_GLSL } from './screenDoor';
 import { TERMINATOR_FUNCTION, TERMINATOR_K, TERMINATOR_UNIFORM, TERM_K, terminatorShadowmapVertex } from './terminator';
@@ -137,6 +138,7 @@ transformed *= 1.0 - uFaceHidden * uFaceOfPart[ bodyPart ];`;
 
 const FRAGMENT_DECLARATIONS = /* glsl */ `
 ${SCREEN_DOOR_GLSL}
+uniform vec4 personLight;
 uniform sampler2DArray uAttireMap;
 uniform sampler2DArray uAttireNormal;
 uniform sampler2DArray uAttireRough;
@@ -228,12 +230,14 @@ function bodyFragment(src: string): string {
   s = edit(s, '#include <map_fragment>', FRAGMENT_MAP, false);
   s = edit(s, '#include <roughnessmap_fragment>', FRAGMENT_ROUGHNESS, false);
   s = edit(s, '#include <normal_fragment_maps>', FRAGMENT_NORMAL, false);
-  return edit(s, '#include <lights_physical_fragment>', FRAGMENT_LIGHTS, true);
+  s = edit(s, '#include <lights_physical_fragment>', FRAGMENT_LIGHTS, true);
+  return edit(s, '#include <aomap_fragment>', PROBE_GLSL, true);
 }
 
 // ---- The materials ----------------------------------------------------------------------------------------------------
 
 interface BodyUniforms {
+  personLight: THREE.IUniform<THREE.Vector4>;
   uRoleOfPart: THREE.IUniform<Float32Array>;
   uFaceOfPart: THREE.IUniform<Float32Array>;
   uFrame: THREE.IUniform<THREE.Vector4>;
@@ -262,6 +266,7 @@ export function bodyMaterial(t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhys
   m.name = 'body';
   const f = bodyFrame(t);
   const uniforms: BodyUniforms = {
+    personLight: { value: new THREE.Vector4(0, 0, 0, 0) },
     uRoleOfPart: { value: roleTable(t.parts) },
     uFaceOfPart: { value: faceTable(t.parts) },
     uFrame: { value: new THREE.Vector4(f.cx, f.cz, f.y0, f.km) },
@@ -280,6 +285,12 @@ export function bodyMaterial(t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhys
   };
   m.customProgramCacheKey = bodyKey;
   return m;
+}
+
+export function setFigureLight(m: THREE.Material, sample?: THREE.Vector4): void {
+  const u = UNIFORMS.get(m)?.personLight.value;
+  if (sample) u?.copy(sample);
+  else u?.set(0, 0, 0, 0);
 }
 
 /** Folds the model's own face features away (hidden) or shows them: a uniform; nothing else. */

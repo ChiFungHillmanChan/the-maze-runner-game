@@ -7,7 +7,6 @@ import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPose
 import type { World } from '../core/world';
 import { gateLeafCenter, shiftWallCenter } from '../core/wallBoxes';
 import type { PlayerState } from '../game/player';
-import type { WebGLInfo } from 'three';
 import { clampView, type MapView } from './pen';
 
 /** N lands this long before a wave, so the clock's own advance fires the wave and its events a moment later. */
@@ -324,29 +323,5 @@ function segment(g: CanvasRenderingContext2D, c: { x: number; z: number }, along
   } else {
     g.moveTo(toPx(c.x - h), toPx(c.z));
     g.lineTo(toPx(c.x + h), toPx(c.z));
-  }
-}
-
-/** Dev-only: logs the average frame rate, frame time and render cost once a second. */
-export class FrameStats {
-  private since = -1;
-  private frames = 0;
-  private frameSum = 0;
-  private workSum = 0;
-
-  record(now: number, frameSeconds: number, workMs: number, info: WebGLInfo): void {
-    if (frameSeconds <= 0) return; // the first frame has no interval yet
-    if (this.since < 0) this.since = now - frameSeconds * 1000;
-    this.frames++;
-    this.frameSum += frameSeconds * 1000;
-    this.workSum += workMs;
-    if (now - this.since < 1000) return;
-    const fps = (this.frames * 1000) / (now - this.since);
-    console.log(
-      `[shiftwall] ${fps.toFixed(1)} fps | frame ${(this.frameSum / this.frames).toFixed(2)} ms | ` +
-      `cpu ${(this.workSum / this.frames).toFixed(2)} ms | ${info.render.calls} draws, ${info.render.triangles} tris`,
-    );
-    this.since = now;
-    this.frames = this.frameSum = this.workSum = 0;
   }
 }

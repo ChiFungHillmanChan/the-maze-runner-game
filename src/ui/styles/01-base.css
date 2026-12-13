@@ -106,6 +106,35 @@ input {
   color: #b8ae98;
 }
 
+/* The opt-in device readout never catches input. Its download button only appears during a pause. */
+.frame-profile {
+  position: absolute;
+  z-index: var(--z-fps);
+  bottom: calc(4px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 6px;
+  border-radius: var(--r-1);
+  background: var(--c-chip);
+  color: var(--c-text);
+  font: 11px/1.25 var(--font-mono);
+  white-space: pre;
+  text-align: center;
+  pointer-events: none;
+}
+
+.frame-profile-save.menu-button {
+  position: absolute;
+  z-index: calc(var(--z-menu) + 1);
+  right: calc(6px + var(--safe-right));
+  bottom: calc(6px + var(--safe-bottom));
+  pointer-events: auto;
+}
+
+.frame-profile-save[hidden] {
+  display: none;
+}
+
 
 /* Chinese, Japanese and Thai have no spaces between words: lines break between characters (Thai: between words, by
    the browser's dictionary), never before closing punctuation (strict), and a word that runs long still wraps rather

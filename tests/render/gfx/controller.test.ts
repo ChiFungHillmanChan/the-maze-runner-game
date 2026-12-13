@@ -114,6 +114,68 @@ function playFlat(c: GraphicsController, fps: number, seconds: number): void {
   for (let i = 0; i < Math.round(seconds * fps); i++) c.frame(1 / fps);
 }
 
+describe('sustained frame cost', () => {
+  function frames(c: GraphicsController, fps: number, workMs: number, seconds: number): void {
+    for (let i = 0; i < fps * seconds; i++) c.frame(1 / fps, workMs);
+  }
+
+  test('a resolution change gets time to settle before its gain is judged', () => {
+    const { c } = rig();
+    frames(c, 42, 4, 2);
+    expect(c.scale).toBe(0.9);
+    c.frame(0.25, 230); // one resize hitch, then a gain of over ten percent
+    frames(c, 48, 4, 6);
+    expect(c.scale).toBe(0.9);
+    expect(c.lowered()).toEqual([]);
+  });
+
+  test('a low-cost browser cap holds, but a later sustained slowdown can adapt again', () => {
+    const { c } = rig({ available: AVAILABLE });
+    frames(c, 30, 4, 60);
+    expect(c.scale).toBe(1);
+    expect(c.lowered()).toEqual([]);
+    frames(c, 20, 5, 6);
+    expect(c.scale).toBeLessThan(1);
+    frames(c, 29, 5, 2);
+    expect(c.scale).toBeLessThan(1);
+  });
+
+  test('when resolution cannot help a busy main thread, try reducing scene detail and respect Undo', () => {
+    const { c, kv } = rig({ available: AVAILABLE });
+    frames(c, 30, 26, 10);
+    expect(c.scale).toBe(1);
+    expect(c.lowered()).toEqual(['detail']);
+    expect(c.effective().detail).toBe('medium');
+    frames(c, 55, 11, 6);
+    expect(c.effective().detail).toBe('medium');
+    expect(kv.saved()).toMatchObject({ values: { detail: 'far' } });
+    c.undo('detail');
+    frames(c, 30, 26, 10);
+    expect(c.effective().detail).toBe('far');
+  });
+
+  test('a failed busy step is rolled back and a different eligible setting gets a turn', () => {
+    const { c } = rig({ available: AVAILABLE });
+    c.set('dynamicRes', false);
+    frames(c, 30, 27, 8);
+    expect(c.lowered()).toEqual([]);
+    frames(c, 30, 27, 4);
+    expect(c.lowered()).toEqual(['shadows']);
+    frames(c, 30, 27, 60);
+    expect(c.lowered()).toEqual([]);
+  });
+
+  test('work measured during a pause does not cause lowering and automatic steps still obey the switch', () => {
+    const { c } = rig({ available: AVAILABLE });
+    for (let i = 0; i < 500; i++) c.frame(0, 80);
+    frames(c, 30, 4, 30);
+    expect(c.lowered()).toEqual([]);
+    c.set('autoSmooth', false);
+    frames(c, 30, 27, 30);
+    expect(c.lowered()).toEqual([]);
+  });
+});
+
 describe('copy', () => {
   test('the strings are the design\'s', () => {
     expect(SETTING_LABEL.ao).toBe('Soft corner shadows');

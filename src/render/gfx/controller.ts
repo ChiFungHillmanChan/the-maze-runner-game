@@ -48,6 +48,8 @@ function below(key: SettingKey, level: GraphicsValues[SettingKey], saved: Graphi
 type Step = { key: SettingKey; prior: GraphicsValues[SettingKey] };
 
 export class GraphicsController {
+  /** Experimental sky refinement. Opt in for the session, independent of preset and saved choices. */
+  computeSky = false;
   private s: GraphicsSettings;
   private view: GraphicsView | null = null;
   private smooth: KeepSmooth;
@@ -344,10 +346,6 @@ export class GraphicsController {
   attach(view: GraphicsView | null): void {
     this.view = view;
     if (view !== null) {
-      // TODO(stage 1, R22r): keep-smooth gives up on a computer whose processor is the limit: lowering the resolution
-      // gains nothing there, so RenderScale holds and no effect is ever stepped. Tell that apart by how busy the frame
-      // is, and give RenderScale's own check the settle window its steps have: "a hitch from the scale change itself
-      // can hold resolution for the run at ~45–51 fps". Stage 1 has the device numbers to tune both.
       this.rebuildSmooth();
       this.lastStep = null;
       if (!this.played) {
@@ -367,14 +365,14 @@ export class GraphicsController {
    * A frame of play gives the Finish the word (gfx/inPlay: markPlayFrame), which its frame's start takes: one warm kind
    * there, never a held redraw's batch (heldbatch), whatever the gap since the last frame drawn.
    */
-  frame(played: number): boolean {
+  frame(played: number, workMs?: number): boolean {
     this.drawnCount++;
     if (played > 0 || this.gated) {
       this.playedCount++;
       markPlayFrame();
     }
     this.gated = false;
-    const r = this.smooth.frame(played, this.eff, this.blocked, this.steppable);
+    const r = this.smooth.frame(played, this.eff, this.blocked, this.steppable, workMs);
     const watched = this.watching;
     if (watched !== null && this.smooth.pending !== watched) this.judged(watched, r);
     if (r !== null) {

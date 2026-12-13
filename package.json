@@ -7,7 +7,10 @@
   "scripts": {
     "dev": "vite",
     "dev:lan": "vite --host",
-    "bake": "npm run bake:people && npm run bake:kit && npm run bake:props",
+    "bake": "npm run bake:people && npm run bake:kit && npm run bake:props && npm run bake:lighting",
+    "bake:lighting": "node scripts/lighting/bake.mjs",
+    "desktop:build": "npm run build && npm --prefix desktop run package",
+    "desktop:test": "npm --prefix desktop test",
     "bake:people": "node scripts/bake-people.mjs",
     "bake:kit": "node scripts/bake-kit.mjs",
     "bake:props": "node scripts/bake-props.mjs",

@@ -22,7 +22,7 @@ export interface StepFrame {
   player: PlayerState;
   /** A single high-speed normal contact, when supplied by the physics controller. */
   sprintImpact?: boolean;
-  /** What E or Use would use this step: null with none in reach, while hidden or with an overlay up. */
+  /** What E or Use would use on a draw, a press, a hold or an active duty step. Null otherwise or with nothing in reach. */
   target: Interaction | null;
 }
 

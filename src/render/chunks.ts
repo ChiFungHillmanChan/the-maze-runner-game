@@ -73,6 +73,7 @@ export function chunkedInstances(
   const meshes = chunks.map((k) => {
     const mesh = new THREE.InstancedMesh(geo, mat, sizes.get(k)!);
     mesh.name = `${opts.name}${k}`;
+    mesh.userData.mazeChunk = k;
     mesh.castShadow = opts.castShadow ?? false;
     mesh.receiveShadow = opts.receiveShadow ?? false;
     return mesh;

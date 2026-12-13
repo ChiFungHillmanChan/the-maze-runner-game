@@ -204,6 +204,12 @@ export class HouseDoors extends THREE.Group {
     return this.list[i].at;
   }
 
+  /** Fraction admitting direct sun. Double leaves share one animation. */
+  openingOf(house: number): number {
+    const leaf = this.list[this.byHouse[house].first];
+    return leaf.broken ? 1 : ease(leaf.at);
+  }
+
   /** House `house`'s door is broken (or burnt): its leaves are gone, the breakables' look shows. Or mended: they hang again. */
   setBroken(house: number, broken: boolean): void {
     const h = this.byHouse[house];

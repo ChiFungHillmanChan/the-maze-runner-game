@@ -23,6 +23,7 @@ attribute vec2 aCorner;
 attribute float aPhase;
 varying vec2 vUv;
 varying float vAlpha;
+varying float vRise;
 void main() {
 	float a = fract( uTime / LIFE + aPhase );
 	vec3 world = uFoot + vec3( sin( a * 5.0 + aPhase * 17.0 ) * 0.05, a * RISE, cos( a * 4.0 + aPhase * 11.0 ) * 0.05 );
@@ -30,6 +31,7 @@ void main() {
 	mv.xy += aCorner * mix( FROM, TO, a );
 	gl_Position = projectionMatrix * mv;
 	vUv = aCorner * 0.5 + 0.5;
+	vRise = a;
 	vAlpha = smoothstep( 0.0, 0.15, a ) * ( 1.0 - smoothstep( 0.4, 1.0, a ) );
 }`;
 
@@ -37,10 +39,12 @@ const FRAG = `uniform float uOn;
 uniform vec3 uColor;
 varying vec2 vUv;
 varying float vAlpha;
+varying float vRise;
 void main() {
 	float r = length( vUv - 0.5 ) * 2.0;
 	float soft = 1.0 - smoothstep( 0.2, 1.0, r );
-	gl_FragColor = vec4( uColor, 0.28 * soft * vAlpha * uOn );
+	vec3 tint = mix( vec3(1., .54, .23), uColor, smoothstep(.0, .72, vRise) );
+	gl_FragColor = vec4( tint, 0.25 * soft * vAlpha * uOn );
 	#include <colorspace_fragment>
 }`;
 

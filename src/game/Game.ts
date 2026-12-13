@@ -13,6 +13,8 @@ import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type PlayerBody, type SaveData, type Settings } from '../core/save';
 import { isYard, sectorOfCell } from '../core/sectors';
 import { activeShift, shiftingIds, stateIndexAt, wallsAt } from '../core/timeline';
+import { FigureLight } from '../render/figure/probe';
+import { MazeVisibility } from '../render/maze/visibility';
 import { pieceDistanceSq } from '../render/maze/pure/contacts';
 import { MotionCamera } from './motionCamera';
 import type { WallBox } from '../core/wallBoxes';
@@ -88,7 +90,8 @@ import { DevCaption } from '../ui/devCaption';
 import { reloadCard } from '../ui/endingView';
 import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
-import { DebugOverlay, FrameStats } from '../ui/debug';
+import { DebugOverlay } from '../ui/debug';
+import { FrameStats, ProfilePanel, profileRequested } from '../ui/performance';
 import { hudDay } from '../ui/hud';
 import { boardHeading } from '../ui/missionBoard';
 import { PatchSlip } from '../ui/patchSlip';
@@ -135,13 +138,14 @@ import { GreySystem } from './grey';
 import { RoomSystem } from './roomSystem';
 import { KeepsakeCloseUp } from '../ui/keepsakeCloseUp';
 import { Input, type InputFrame } from './input';
-import { findInteraction, type Interaction } from './interact';
+import { findInteraction, type Interaction, type UseAnchor } from './interact';
 import { KeypadPrompt } from './keypadPrompt';
 import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
 import { LOOK_RATE, MAX_PITCH, eyeHeight, followRules, lookOnly, newPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
 import { Locomotion } from './locomotion';
+import { pad } from './gamepad';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
@@ -364,6 +368,7 @@ export class Game {
   readonly view: SceneKit;
   readonly input: Input;
   readonly maze: MazeMeshes;
+  private readonly mazeVisibility: MazeVisibility;
   readonly clock: GameClock;
   readonly run: RunState = newRun();
   readonly memory: MapMemory;
@@ -595,14 +600,20 @@ export class Game {
   private readonly doors: Doors;
   /** The pointer lock, touch mode and engagement, and the pause they make. */
   private readonly control: RunControl;
-  private readonly stats = import.meta.env.DEV ? new FrameStats() : null;
+  private readonly stats: FrameStats | null;
+  private readonly profile: ProfilePanel | null;
   private raf = 0;
   private last = -1;
   /** Seconds of play since the last frame drawn: keep-smooth hears them with the next frame drawn (keepQuality). */
   private played = 0;
+  /** Callback work between draws, including the previous draw and intervening simulation ticks. */
+  private workMs = 0;
   /** The view's seconds (`dt`, `realDt`) since the last frame drawn: the frames the limit skips keep theirs for the next. */
   private drawDt = 0;
   private drawRealDt = 0;
+  /** Real time for the HUD, including time under a menu. */
+  private hudDt = 0;
+  private readonly useAnchors: UseAnchor[] = [];
   /** The clock's time at the last step of play (StepFrame), null before the first: what each step's jump is measured from. */
   private stepTp: TimePoint | null = null;
   /** Real seconds of play, for what the view animates on its own (glyph pulse, shake); still while paused. */
@@ -682,6 +693,7 @@ export class Game {
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       for (const t of Object.values(tex)) t.anisotropy = anisotropy;
       this.maze = buildMazeMeshes(this.world, tex);
+      this.mazeVisibility = new MazeVisibility(this.maze, this.world.fixed, this.view.lights.sun);
       this.view.scene.add(this.maze.group, this.dust.points, this.footDust.points);
       this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
       this.exitProp = buildExit(this.world.exit);
@@ -796,6 +808,8 @@ export class Game {
         freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
       });
       const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
+      this.you.lighting = this.peopleSystem.view.lighting = new FigureLight(this.base.houses.life, this.maze.walls.look.light);
+      this.peopleSystem.view.enableContacts();
       this.duties = new DutySystem({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
         dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen, openBoard: (today) => this.openMissionBoard(today),
@@ -1172,6 +1186,13 @@ export class Game {
       // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
       // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).
       void this.compileAll();
+      if (profileRequested(location.search)) {
+        this.stats = new FrameStats(5000);
+        this.profile = new ProfilePanel(this.ui.root, this.stats);
+      } else {
+        this.stats = import.meta.env.DEV ? new FrameStats(1000) : null;
+        this.profile = null;
+      }
     } catch (e) {
       try {
         freeAll([
@@ -1232,6 +1253,7 @@ export class Game {
   stop(): void {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    this.stats?.pause();
     FOLIAGE_SEE.uSee.value = 0; // no fade left for what draws next (the graphics test, the title, a bench) (R32, re-review 3)
   }
 
@@ -1268,6 +1290,7 @@ export class Game {
       () => this.soundscape.stop(),
       () => this.opts.music.stop(),
       () => this.debug?.dispose(),
+      () => this.profile?.dispose(),
       () => this.keypad.dispose(), // stage 7: the pad, if it was ever opened
       () => this.ui.dispose(),
       () => {
@@ -1337,29 +1360,38 @@ export class Game {
     this.feet.clear();
 
     const paused = this.control.checkPause();
+    const held = viewHeld(paused);
+    const due = this.control.drawDue(now, held);
     // A paused frame still draws, but no time passes for anything that plays: logic, animation and sound timers.
     const dt = paused ? 0 : clampDt(elapsed);
     this.viewSeconds += dt;
     this.played += paused ? 0 : elapsed;
-    this.update(dt, paused);
+    this.update(dt, paused, due);
     if (!this.raf) return; // a death handed the session a reload, which disposed this run
     // The frame's real seconds, which a talk's partner animates by, unless the view holds still (the pause menu).
-    const held = viewHeld(paused), realDt = held ? 0 : clampDt(elapsed);
+    const realDt = held ? 0 : clampDt(elapsed);
     // A frame drawn animates by the seconds since the last one drawn, at most one frame's (clampDt); a held view by none,
     // and what it held is dropped, so the first frame after does not jump.
     this.drawDt = held ? 0 : this.drawDt + dt;
     this.drawRealDt = held ? 0 : this.drawRealDt + realDt;
-    if (this.control.drawDue(now, held)) {
+    this.hudDt += clampDt(elapsed);
+    let drawMs: number | null = null;
+    if (due) {
+      const start = this.stats ? performance.now() : 0;
       if (this.firstDrawn < 0) this.firstDrawn = now;
       this.keepQuality(this.played); // keep-smooth judges the frames drawn, not those the frame-rate limit skips
-      this.played = 0;
-      this.draw(clampDt(this.drawDt), clampDt(this.drawRealDt), paused !== null);
+      this.played = this.workMs = 0;
+      const drawn = this.draw(clampDt(this.drawDt), clampDt(this.drawRealDt), paused !== null);
+      if (this.stats && drawn) drawMs = performance.now() - start;
       this.drawDt = this.drawRealDt = 0;
     }
     const tp = this.clock.timePoint();
-    this.ui.updateHud(tp, clampDt(elapsed)); // on real seconds: the card and its trail keep up through a pause or a talk
+    if (due) {
+      this.ui.updateHud(tp, this.hudDt);
+      this.hudDt = 0;
+    }
     // Not `paused`: read before update, it misses the frame that ends the run.
-    if (this.run.status === 'playing') {
+    if (this.run.status === 'playing' && (due || !held)) {
       const sound = this.sound; // after draw: its applyPoses lists the pieces moving as of the last frame drawn
       sound.dt = dt;
       sound.tp = tp;
@@ -1371,12 +1403,25 @@ export class Game {
         ? this.flightY0 > 0 ? 'stone' : 'ground' : undefined;
       this.soundscape.update(sound);
       this.life.footsteps(this.feet, this.player, realDt); // on the real seconds the people are stepped by
-      this.updateMusic(tp);
+      if (due) this.updateMusic(tp);
     }
     this.armMusicLater(now);
-    this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night, this.run);
+    if (due) this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night, this.run);
 
-    this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
+    const workMs = performance.now() - workStart;
+    if (!paused) this.workMs += workMs;
+    if (this.stats) {
+      const r = this.view.renderer;
+      if (held || r.domElement.ownerDocument.hidden || (due && drawMs === null)) return this.stats.pause();
+      const s = this.stats.record(now, workMs, drawMs, r.info.render);
+      if (s) {
+        this.profile?.sample(s, this.opts.graphics, r.domElement, this.control.touch, paused ?? tp.phase);
+        if (import.meta.env.DEV) console.log(
+          `[shiftwall] ${s.fps} fps | ${s.callbackHz} callbacks/s | p95 ${s.p95Ms} ms | ${s.busyPercent}% busy | ` +
+          `${s.drawMs} ms draw, ${s.otherMs} ms other | ${s.calls} draws, ${s.triangles} tris`,
+        );
+      }
+    }
   };
 
   /**
@@ -1416,7 +1461,7 @@ export class Game {
    * off change every lit shader.
    */
   private keepQuality(played: number): void {
-    if (this.opts.graphics.frame(played)) void this.compileAll();
+    if (this.opts.graphics.frame(played, this.workMs)) void this.compileAll();
   }
 
   /**
@@ -1428,7 +1473,7 @@ export class Game {
     return this.night.warmUp(() => this.view.compile());
   }
 
-  private update(dt: number, paused: PauseReason | null): void {
+  private update(dt: number, paused: PauseReason | null, due: boolean): void {
     this.walking = false; // until a step of play walks
     this.input.filming = this.cutscene.filming(); // the mouse looks nowhere in a scene
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
@@ -1446,6 +1491,7 @@ export class Game {
     // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses. Not in a
     // scene, where Esc held is the skip.
     if (pauseKeyLetsGo(this.control.touch, paused) && input.pause) this.control.disengage('pause');
+    if (!paused && input.pause && pad.active && !this.control.touch) this.control.freeLock();
     this.ui.use = null;
     if (paused) {
       this.motion.hold();
@@ -1570,11 +1616,21 @@ export class Game {
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
-    const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
-    // On the wall nothing but the route's own offer; and no way onto it from the seat or with the gun up.
-    const target = hidden || busy || covered || flew ? null // nothing is in reach in the air
-      : perch || top ? wallTarget(anchors)
-      : findInteraction(this.player, this.world, this.run, tp, rules.armed || this.truck.seated ? withoutClimb(anchors) : anchors, rules);
+    // Input and simulation still run on skipped callbacks. Only a press, a hold or an active duty needs
+    // a fresh target between HUD draws. Keep all of those, including short taps at high refresh rates.
+    let target: Interaction | null = null;
+    if (!hidden && !busy && !covered && !flew && (due || input.interact || input.useHeld || this.duties.runner.run)) {
+      const anchors = this.useAnchors;
+      anchors.length = 0;
+      for (const s of this.systems) {
+        if (!s.anchors || (noTruck && s === this.truck)) continue;
+        const list = s.anchors(tp);
+        for (let i = 0; i < list.length; i++) anchors.push(list[i]);
+      }
+      // On the wall nothing but the route's own offer; and no way onto it from the seat or with the gun up.
+      target = perch || top ? wallTarget(anchors)
+        : findInteraction(this.player, this.world, this.run, tp, rules.armed || this.truck.seated ? withoutClimb(anchors) : anchors, rules);
+    }
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped, input, player: this.player, target, sprintImpact: this.motion.impact };
     this.stepTp = tp;
@@ -1718,6 +1774,7 @@ export class Game {
     return {
       ...hooks, menuOpen: () => hooks.menuOpen() || this.ui.endingCard.isOpen || this.ui.missionBoard.isOpen,
       onPause: (reason) => {
+        this.profile?.paused(reason === 'focus');
         if (reason === 'focus') this.betaLog.meta('pause'); // S16: the dev counts the pauses
         hooks.onPause(reason);
       },
@@ -2125,7 +2182,7 @@ export class Game {
     }
   }
 
-  private draw(dt: number, realDt: number, paused: boolean): void {
+  private draw(dt: number, realDt: number, paused: boolean): boolean {
     const { scene } = this.view;
     const tp = this.clock.timePoint();
     const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
@@ -2155,6 +2212,9 @@ export class Game {
     this.windSeconds += realDt;
     this.base.update(this.windSeconds);
     this.houseFrame(dt, tp);
+    const mazeLight = this.maze.walls.look.light;
+    mazeLight.enableCompute(this.opts.graphics.computeSky ? navigator.gpu : undefined);
+    mazeLight.update(this.night.walls);
     this.night.animate(dt, realDt); // the burn's Husk on the scene's real seconds
     // The lantern is the camera's own light, so it is held off while a scene films (BG-3), but for a film's eye below,
     // where the cave has no light of its own (game/below lanternShown). Its state is the player's still, back with play.
@@ -2322,6 +2382,7 @@ export class Game {
     // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
     this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex(), p.x, p.z, this.maze.warnings);
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
+    this.peopleSystem.view.updateContacts(this.you, !shot && !inGrey);
     this.peopleSystem.view.feet(this.feet); // theirs, as just drawn, near the eye: base life hears them
     this.footDust.update(dt, this.feet, this.dustFog.getHex()); // the frame's touch-downs, yours and theirs, kick up dust (dustFog: the fog just placed)
     // The tools in hand, at the fists as this frame's mixers and proportions left them: yours above, the people's in
@@ -2329,12 +2390,15 @@ export class Game {
     this.heldThings.update(held !== null);
     const stride = Math.min(1, this.motion.speed / CONFIG.PLAYER.walk) * Math.sin(this.viewSeconds * 10);
     this.liftHand.show(held, action, seconds, this.view.camera, third ? this.you : null, stride, this.opts.settings.reducedMotion);
-    if (this.endFx?.frozen !== true) this.view.draw(); // beta stage 11: a frozen frame (Not Responding) draws nothing new
+    this.mazeVisibility.update(this.view.camera.position, this.night.walls, !!shot || inGrey || this.loadWindow.broken);
+    const drawn = this.endFx?.frozen !== true; // a frozen frame (Not Responding) draws nothing new
+    if (drawn) this.view.draw();
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
     this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.tagged);
     this.husks.drawPlates(this.view.camera, paused || shot !== null || this.ui.journal.isOpen); // beta stage 06: the plates and the ring
     this.remy.drawTag(this.view.camera, paused || shot !== null || this.ui.journal.isOpen); // beta 15e: Remy's plate
+    return drawn;
   }
 
   /**

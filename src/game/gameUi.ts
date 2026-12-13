@@ -503,8 +503,10 @@ export class GameUi {
     if (!this.mapTick.due(dt, blockingKey(world, tp, run.gatesHeld === true), wallEpoch(tp, run.gatesHeld))) return;
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
-    night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
-    if (this.walls === null || !sameWalls(this.walls, walls)) this.walls = walls; // and with the guide's trail, on a change
+    // One topology identity for the trail, the Husks, camera visibility and indirect light. A map
+    // refresh in an unchanged corridor must not rebuild the light field and visibility mask.
+    if (this.walls === null || !sameWalls(this.walls, walls)) this.walls = walls;
+    night.setWalls(this.walls);
     memory.markSeen(visibleCells(walls, player.x, player.z, viewRange(tp.phase, night.lanternOn)), k);
     const known = this.r.knowledge?.(tp) ?? this.ownSight;
     this.journal.setStage(known.stage);

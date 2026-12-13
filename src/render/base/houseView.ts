@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WALKIN_HOUSES } from '../../core/baseLayout';
 import { makeAware } from '../gfx/aware';
-import type { Surfaces } from '../gfx/surfaces';
+import type { SurfaceSet, Surfaces } from '../gfx/surfaces';
 import { HouseDoors } from './doors';
 import type { HouseGlass } from './glass';
 import { HouseLife, type HouseFrame } from './houseLife';
@@ -37,8 +37,7 @@ export class HouseView extends THREE.Group {
   models: readonly THREE.Mesh[] | null = null;
   private readonly shared: InteriorShared = interiorShared();
   private readonly dimU = { value: 1 };
-  private readonly woodMap: THREE.Texture;
-  private readonly woodMetres: number;
+  private readonly wood: SurfaceSet;
   private atlasMat: THREE.MeshStandardMaterial | null = null;
 
   constructor(s: Surfaces, m: BaseMaterials, glass: HouseGlass) {
@@ -46,17 +45,15 @@ export class HouseView extends THREE.Group {
     this.name = 'houses';
     const shells = buildShells();
     this.shells = SHELL_SLOTS.map((slot) => {
-      const set = s.set(SLOT_SETS[slot]), mesh = new THREE.Mesh(shells[slot], interiorMaterial(this.shared, set.map, set.metres, this.dimU));
+      const set = s.set(SLOT_SETS[slot]), mesh = new THREE.Mesh(shells[slot], interiorMaterial(this.shared, set.map, set.metres, this.dimU, set));
       mesh.name = `rooms:${slot}`;
       mesh.castShadow = mesh.receiveShadow = false;
       return mesh;
     });
-    const wood = s.set(SLOT_SETS.wood);
-    this.woodMap = wood.map;
-    this.woodMetres = wood.metres;
+    this.wood = s.set(SLOT_SETS.wood);
     this.doors = new HouseDoors(m.wood);
     this.life = new HouseLife(this.shared, this.dimU, glass, this.doors);
-    this.living = new THREE.Mesh(buildLife(), interiorMaterial(this.shared, this.woodMap, this.woodMetres, this.dimU));
+    this.living = new THREE.Mesh(buildLife(), interiorMaterial(this.shared, this.wood.map, this.wood.metres, this.dimU, this.wood));
     this.living.name = 'rooms:life';
     this.living.castShadow = this.living.receiveShadow = false;
     this.steam = buildSteam();
@@ -91,7 +88,7 @@ export class HouseView extends THREE.Group {
     this.placeholders = this.models = null;
     const f = buildFurniture(atlas ? models : null);
     if (f.placeholders) {
-      this.placeholders = perHouse(f.placeholders, interiorMaterial(this.shared, this.woodMap, this.woodMetres, this.dimU), f.spans.placeholders, 'rooms:things');
+      this.placeholders = perHouse(f.placeholders, interiorMaterial(this.shared, this.wood.map, this.wood.metres, this.dimU, this.wood), f.spans.placeholders, 'rooms:things');
     }
     if (f.models && atlas) {
       this.atlasMat = atlas;

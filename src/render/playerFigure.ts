@@ -8,7 +8,9 @@ import type { AxeId, LiftAction } from '../story/lift';
 import { TASK_STROKES, type StrokeTask } from '../people/work';
 import { applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit } from './characters';
 import { roundClip } from './clips';
-import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { disposeBodyMaterial, setFaceHidden, setFigureLight } from './figure/bodyMaterial';
+import type { ContactShadows } from './figure/contactShadows';
+import type { FigureLight } from './figure/probe';
 import { LiftPose } from './figure/liftPose';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type DressedFigure } from './figure/person';
@@ -177,6 +179,7 @@ interface Built extends DressedFigure {
  * nothing.
  */
 export class PlayerFigure extends THREE.Group {
+  lighting?: FigureLight;
   /** The player's face, one instance at most: freed by dispose. */
   readonly faces: FaceLayer;
   private built: Built | null = null;
@@ -447,7 +450,9 @@ export class PlayerFigure extends THREE.Group {
     const fade = distance * distance * (3 - 2 * distance);
     b.material.opacity = fade;
     this.faces.begin();
-    if (b.face !== null && !this.outlined) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), fade);
+    const sample = this.lighting?.sample(b.root.position);
+    setFigureLight(b.material, sample);
+    if (b.face !== null && !this.outlined) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), fade, sample);
     this.faces.end();
     b.mesh.castShadow = !this.outlined && castsOn(this.toldTier, b.depth, this.castingFor);
   }
@@ -511,6 +516,14 @@ export class PlayerFigure extends THREE.Group {
     next.enabled = true;
     b.action = next;
     return next;
+  }
+
+  /** The same camera fade as the body, with no floor shadow in first person or in flight. */
+  putContact(batch: ContactShadows): void {
+    const b = this.built;
+    if (!b || !this.visible || !this.shownNow || !b.root.visible || !b.mesh.visible ||
+      this.outlined || this.airPhase !== null || this.workingNow === 'sit') return;
+    batch.addFigure(b.root, b.feet, b.material.opacity);
   }
 
   /**

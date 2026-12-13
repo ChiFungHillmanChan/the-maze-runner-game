@@ -125,7 +125,8 @@ describe('the curtain\'s material', () => {
     const broken = std(); broken.fragmentShader = broken.fragmentShader.replace('void main() {', 'void main(){');
     expect(() => m.onBeforeCompile(broken as never, null as never)).toThrow(/void main\(\) \{/);
     // every uniform the strips read is the stone's: the noise and the canyon by reference, nothing new to set per frame
-    expect(Object.keys(s.uniforms).filter((k) => !['tLayout', 'uLayoutN', 'tDetail'].includes(k) && !k.startsWith('u'))).toEqual([]);
+    expect(s.uniforms.tIrradiance.value).toBe(lt.light.texture);
+    expect(Object.keys(s.uniforms).filter((k) => !['tLayout', 'uLayoutN', 'tDetail', 'tIrradiance'].includes(k) && !k.startsWith('u'))).toEqual([]);
   });
 
   test('the strips are the mockup\'s curtain cards: about 0.6 m across, about 0.3 m apart, inset from the card\'s edges, shorter to them', () => {

@@ -7,8 +7,10 @@ import { windowGlow } from './pure/glow';
 import { curtainsDrawn, fireLevel, flicker, lampLevel } from './pure/roomLight';
 import type { HouseDoors, Comer } from './doors';
 import type { HouseGlass } from './glass';
-import { HOUSES, LIGHTS_PER_HOUSE, interiorDay, type InteriorShared } from './interior';
+import { HOUSES, LIGHTS_PER_HOUSE, APERTURES, interiorDay, type InteriorShared } from './interior';
 import { lifeOfBeds, lifeOfKitchen, type LifePose } from './life';
+import { PROBE_GRIDS } from './pure/probeGrid';
+import { sampleRoomLight } from './roomLight';
 import { ROOM_FORMS, lightsOf } from './rooms';
 
 // The walk-in houses' life each frame (base detail parts 6.3, 6.4, 6.6 and 6.8): which rooms are drawn (in the camera's
@@ -77,6 +79,8 @@ export class HouseLife implements Aware {
   sky(s: Parameters<NonNullable<Aware['sky']>>[0]): void {
     interiorDay(s, this.day);
     this.shared.uDayCol.value.copy(this.day);
+    this.shared.uSun.value.set(s.sunDir.x, s.sunDir.y, s.sunDir.z);
+    this.shared.uSunCol.value.setHex(s.sunColor).multiplyScalar(s.isMoon ? 0 : .58 * s.sunIntensity * (1 - s.night));
     this.skyGlow = windowGlow(s);
     this.glass.uniforms.uGlow.value = this.skyGlow;
     // What the glass catches of the sky: its colour, dimmed.
@@ -92,6 +96,14 @@ export class HouseLife implements Aware {
 
   graphics(v: Readonly<GraphicsValues>): void {
     this.reach = ROOM_DRAW[v.detail];
+    this.shared.uDetail.value = v.fx === 'high' ? 1 : 0;
+  }
+
+  /** Absolute linear RGB light on a moving body. Returns its indoor blend weight. */
+  sampleLight(x: number, y: number, z: number, out: THREE.Color): number {
+    const weight = sampleRoomLight(this.shared, x, y, z, out);
+    out.multiplyScalar(this.dimU.value);
+    return weight;
   }
 
   /** One frame. */
@@ -102,6 +114,7 @@ export class HouseLife implements Aware {
     cam.getWorldPosition(_cam);
     const lamps = this.shared.uLamp.value, show = this.shared.uShow.value, drawn = this.shared.uDrawn.value, lit = this.glass.uniforms.uLit.value;
     const curtains = curtainsDrawn(f.cycle);
+    this.doors.step(f.dt, f.comers, f.n);
     let any = false;
     for (let h = 0; h < HOUSES; h++) {
       const p = WALKIN_HOUSES[h], c = this.centres[h];
@@ -117,12 +130,15 @@ export class HouseLife implements Aware {
       lamps[h * LIGHTS_PER_HOUSE].w = FIRE * fire;
       lamps[h * LIGHTS_PER_HOUSE + 1].w = LAMP * lamp * (this.fires[h] ? 1 : flicker(f.seconds * 0.3, h) * 0.1 + 0.9);
       drawn[h] = p.kind === 'hut' ? curtains : 0;
+      const openings = PROBE_GRIDS[h].openings;
+      for (let k = 0; k < openings.length; k++) {
+        this.shared.uFace.value[h * APERTURES + k].w = openings[k].door ? this.doors.openingOf(h) : 1 - drawn[h];
+      }
       this.lit[h] = Math.min(1, Math.max(fire, lamp));
       lit[h] = 0.22 * this.lit[h] * (p.kind === 'hut' ? 1 - 0.5 * curtains : 1);
     }
     this.anyShown = any;
     lifeOfBeds(f.people, this.shared.uLife.value);
     lifeOfKitchen(f.people, f.cycle, f.yourBoard === true, this.shared.uLife.value);
-    this.doors.step(f.dt, f.comers, f.n);
   }
 }

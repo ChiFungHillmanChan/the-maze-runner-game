@@ -74,10 +74,10 @@ export function fadeInto(from: THREE.AnimationAction | null, next: THREE.Animati
  * Puts `face` on `faces` at its head as posed this frame, its eyes `blink` shut and `fade` in (FaceLayer.put). Call it
  * after the figure's mixer has stepped and the proportions have gone on. It makes nothing: it runs every frame.
  */
-export function putFace(faces: FaceLayer, face: FaceOf, blink: number, fade: number): void {
+export function putFace(faces: FaceLayer, face: FaceOf, blink: number, fade: number, sample?: THREE.Vector4): void {
   // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
   face.head.updateWorldMatrix(true, false);
-  faces.put(face.head.matrixWorld, face.anchor, face.look, blink, fade);
+  faces.put(face.head.matrixWorld, face.anchor, face.look, blink, fade, sample);
 }
 
 // ---- end of per call

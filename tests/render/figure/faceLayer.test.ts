@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import { PROBE_GLSL } from '../../../src/render/figure/probe';
 import { afterEach, expect, test, vi } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId, type Palette } from '../../../src/people/bodies';
@@ -36,7 +37,7 @@ function kitBodies(): ReadonlyMap<BodyId, BodyTemplate> {
 }
 
 const attr = (layer: FaceLayer, name: string) => layer.mesh.geometry.getAttribute(name) as THREE.InstancedBufferAttribute;
-const INSTANCED = ['aSkin', 'aHair', 'aIris', 'aBlinkFade'] as const;
+const INSTANCED = ['aSkin', 'aHair', 'aIris', 'aBlinkFade', 'aProbe'] as const;
 
 /** What three's onBeforeCompile is handed for a MeshPhysicalMaterial: its shaders as written, and its uniforms. */
 function physicalShader(): THREE.WebGLProgramParametersWithUniforms {
@@ -228,7 +229,7 @@ test('past capacity a face is dropped, not grown into', () => {
   expect(layer.mesh.count).toBe(2);
   expect([layer.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(layer, n).array)]).toEqual(arrays);
   expect(arrays.map((a) => a.length)).toEqual(lengths);
-  expect(lengths).toEqual([32, 6, 6, 6, 4]);
+  expect(lengths).toEqual([32, 6, 6, 6, 4, 8]);
   expect(arrays.map((a) => Array.from(a))).toEqual(before);
 });
 
@@ -264,7 +265,7 @@ test('each layer has its own geometry and per-face data on the shared face\'s at
       const x = attr(layer, name);
       expect(x, name).toBeInstanceOf(THREE.InstancedBufferAttribute);
       expect(x.usage, name).toBe(THREE.DynamicDrawUsage);
-      expect(x.itemSize, name).toBe(name === 'aBlinkFade' ? 2 : 3);
+      expect(x.itemSize, name).toBe(name === 'aBlinkFade' ? 2 : name === 'aProbe' ? 4 : 3);
       expect(x.array, name).toBeInstanceOf(Float32Array);
     }
     expect(layer.mesh.instanceMatrix.usage).toBe(THREE.DynamicDrawUsage);
@@ -328,7 +329,7 @@ test('one program for any layer; nothing glows; opaque and depth-tested, front f
   const stock = physicalShader();
   expect(sa.vertexShader).not.toBe(stock.vertexShader);
   expect(sa.fragmentShader).not.toBe(stock.fragmentShader);
-  for (const name of ['closed', 'faceKind', ...INSTANCED]) expect(sa.vertexShader, name).toMatch(new RegExp(`attribute (float|vec2|vec3) ${name};`));
+  for (const name of ['closed', 'faceKind', ...INSTANCED]) expect(sa.vertexShader, name).toMatch(new RegExp(`attribute (float|vec2|vec3|vec4) ${name};`));
   expect(sa.vertexShader).toContain('mix( position, closed, aBlinkFade.x )');
   expect(sa.fragmentShader).toContain('discard');
   // No flat varyings: the kind goes as a float and each stage rounds it.
@@ -336,12 +337,12 @@ test('one program for any layer; nothing glows; opaque and depth-tested, front f
   expect(sa.fragmentShader).not.toMatch(/\bflat\b/);
   expect(sa.vertexShader).toContain('clamp( int( faceKind + 0.5 ), 0, 5 )');
   expect(sa.fragmentShader).toContain('clamp( int( vFaceKind + 0.5 ), 0, 5 )');
-  // What the vertex stage hands on: one colour (chosen there), the kind and the fade, five floats.
+  // What the vertex stage hands on: one colour (chosen there), the kind, the fade and a lighting sample, nine floats.
   const varyings = (src: string, stockSrc: string) => {
     const had = new Set(stockSrc.split('\n'));
     return src.split('\n').filter((line) => /^\s*varying /.test(line) && !had.has(line)).map((line) => line.trim());
   };
-  const handed = ['varying vec3 vFaceColour;', 'varying float vFaceKind;', 'varying float vFaceFade;'];
+  const handed = ['varying vec4 personLight;', 'varying vec3 vFaceColour;', 'varying float vFaceKind;', 'varying float vFaceFade;'];
   expect(varyings(sa.vertexShader, stock.vertexShader)).toEqual(handed);
   expect(varyings(sa.fragmentShader, stock.fragmentShader)).toEqual(handed);
   // Nothing added glows: the emissive radiance is three's own, black.
@@ -684,15 +685,17 @@ test("the face's sun shadow is looked up further out along the normal as a lid o
   expect(compiled(new FaceLayer(1).mesh.material as THREE.Material).fragmentShader).not.toContain('uTermK');
 });
 
-test("the face program's text, with the terminator's lines taken out, is what it was before; only those lines changed", () => {
+test("the face program's text, with the terminator and probe lines taken out, is what it was before; only those lines changed", () => {
   expect(THREE.REVISION).toBe('187'); // the hashes are of r187's shaders: a new three needs them taken again, with the lines out
   const chunk = THREE.ShaderChunk.shadowmap_vertex, plain = chunk;
   const s = compiled(new FaceLayer(1).mesh.material as THREE.Material);
   const decl = `${TERMINATOR_PARS}\n`;
   expect(s.vertexShader.split(decl).length).toBe(2);
   const out = s.vertexShader.replace(decl, '').replace(plain.replace(THREE_DIR_LINE, TERM_DIR_LINE), '#include <shadowmap_vertex>');
-  expect(sha(out)).toBe(FACE_TEXT_HASH.vertex);
-  expect(sha(s.fragmentShader)).toBe(FACE_TEXT_HASH.fragment);
+  const stock = out.replace('attribute vec4 aProbe;\nvarying vec4 personLight;\n', '').replace('personLight = aProbe;\n\t', '');
+  expect(sha(stock)).toBe(FACE_TEXT_HASH.vertex);
+  expect(s.fragmentShader).toContain(PROBE_GLSL);
+  expect(sha(s.fragmentShader.replace('varying vec4 personLight;\n', '').replace('\n' + PROBE_GLSL, ''))).toBe(FACE_TEXT_HASH.fragment);
 });
 
 test('the face and every body hold the one uTermK object, at TERMINATOR_K; the face key is unchanged and two faces with different presets share one program', () => {

@@ -310,6 +310,8 @@ async function shootPreset(preset, record) {
         if (msg.method !== 'Runtime.consoleAPICalled') return;
         const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
         log.push(`console.${msg.params.type}: ${text}`);
+        if (text.startsWith('[light]')) console.log(text);
+        if (msg.params.type === 'error' && /WebGLProgram|shader error/i.test(text)) failed(new Error(text));
         if (/^(ENV|DUSK) \{/.test(text)) console.log(`${preset.padEnd(7)} ${text}`); // the light's bakes and the dusk run (?dusk=1)
         const plan = /^SHOTS planned (\d+)$/.exec(text);
         if (plan && opts.timeout === null) arm(START_S + VIEW_S * Number(plan[1]));

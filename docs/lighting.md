@@ -1,0 +1,32 @@
+# Lighting the maze
+
+The same Three.js scene runs in the browser and in the offline game. WebGL draws the picture on every preset. The expensive room lighting is calculated when building the assets. When the maze changes, the game recalculates the light near the changed walls.
+
+## Tuning the picture
+
+- **Low** keeps the room colours, shading under furniture, nearby character contact shadows and indirect light between maze walls. This is the phone starting point.
+- **Medium** adds the High effects setting, including material detail, highlights and shafts of light at room openings. The colour pass lifts cool fill in shadow and rolls off bright daylight before tone mapping. The added grade fades out by dusk and follows story dimming.
+- **High** combines High effects and Far detail for directional sky reflections in damp paving and scattering in low sun. **Ultra** strengthens the sun glint and raises the existing shadow and resolution budgets. Custom settings can mix these controls.
+- **Detailed skylight (WebGPU)** under Settings → Graphics is optional on supported devices. It lasts for this session. The same option can be requested with `?webgpu=1`. A 48-direction compute pass estimates sky visibility for the maze. Moving through a corridor does not dispatch it again. The game keeps drawing the CPU estimate while waiting for a changed layout. Turning it off releases the GPU job. A missing adapter or failed job leaves CPU lighting available.
+
+The reflections sample the environment and the strip of visible sky. They cannot show an exact mirror image of a passing character. The shafts approximate light passing through real openings without tracing moving objects. Small props and people can move independently of the bake.
+
+## Rebuilding the light
+
+Run `npm run bake:lighting` after changing the house forms, openings, large furniture, lamps or the solver. The full `npm run bake` includes this step. Keep the generated `src/render/base/irradiance.json` with its inputs. No external modelling software is needed.
+
+The offline solver in `scripts/lighting/rooms.ts` uses patches and simplified blockers to compute three diffuse bounces. Each grid stores independent sky, lamp and hearth RGB contributions. Six huts share one grid. The game samples the results when building room meshes and interpolates at chest height for moving figures. Body and face share a sample. Contact shadows under objects come from an atlas. Nearby bodies and planted feet share one small instanced draw.
+
+The maze uses a separate grid. Each cell stores four corner samples in one RGBA texel. Two diffuse transfers follow open passages. Gates, edits and sliding walls follow the game's blocking state, including the interval when a slide occupies both edges. The sun and direct shadows still follow the actual geometry. The horizon estimate changes at the blocking boundaries, so its transition can be discrete.
+
+## Checking a change
+
+Use a disposable browser profile with the existing screenshot tool. It exercises the actual game and writes its own test save. Use a new output directory for each run.
+
+```sh
+node scripts/shots.mjs --port 5194 --size 1280,720 --presets low,high --only cook-door,cook-prep,cook-hearth,room-cook,corridor-afternoon,corridor-night-lantern,maze-dusk,people-breakfast,base-afternoon,base-night,ivy-long-day,gate-night-5-lantern --query verifyShaders=1 --out output/playwright/lighting-review
+```
+
+For the optional compute path, use `--query 'webgpu=1&verifyShaders=1'` on a compatible device. Look for the WebGPU horizon message. Compare the same views, especially the floor under people, the daylight beside the hearth, corners of the maze and the lantern at night. Character poses and moving effects can vary.
+
+The visibility mask changes when the eye changes cell or the blocking layout changes. It leaves moving passages open for culling and keeps occluded chunks in the sun's shadow pass. Overhead and special story views can bypass the mask. A drop in submitted triangles or draw calls shows less scene work. Use the [device profiler](performance.md) to check frame intervals and sustained play separately.
