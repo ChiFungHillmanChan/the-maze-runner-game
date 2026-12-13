@@ -207,11 +207,16 @@ const FRAGMENT_ROUGH = /* glsl */ `
 /** A small sky reflection on the wet eye. The hemisphere light carries story fades. */
 export const EYE_GLINT = /* glsl */ `
 	if ( faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris} ) {
-		vec3 halfEye = normalize( geometryViewDir + vec3( -0.26, 0.29, 0.92 ) );
+		vec3 halfEye = normalize( geometryViewDir + vec3( -0.31, 0.34, 0.89 ) );
 		float alignment = dot( normal, halfEye );
-		float glint = 0.087 * smoothstep( 0.86, 0.99, alignment );
+		float glint = 0.11 * smoothstep( 0.86, 0.99, alignment );
 		if ( faceKindAt == ${FACE_KIND.pupil} ) {
-			glint += 1.7 * smoothstep( 0.961, 0.996, alignment );
+			glint += 1.92 * smoothstep( 0.955, 0.997, alignment );
+		} else {
+			// The shallow bowl of the iris catches a little bounce below the
+			// pupil, while the upper lid keeps the top edge in shadow.
+			float crescent = smoothstep( -0.09, 0.21, -normal.y );
+			glint += 0.065 * crescent * smoothstep( 0.85, 0.96, normal.z );
 		}
 		reflectedLight.indirectSpecular += openDay * glint * irradiance;
 		reflectedLight.indirectDiffuse *= 1.0 + 0.52 * openDay;

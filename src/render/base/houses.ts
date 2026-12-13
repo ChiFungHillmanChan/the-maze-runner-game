@@ -81,9 +81,9 @@ const GABLE_OVER = 0.35;
  */
 const STACK = 0.9;
 const CAP = 1.1;
-const OVER_RIDGE = 1.5;
+const OVER_RIDGE = 1.41;
 const CAP_H = 0.1;
-const POT = 0.22;
+const POT = 0.31;
 export const IRON = 0x3a3c3e;
 const SOIL = 0x4e3a28;
 const PALE = 0xece6d6;
@@ -161,8 +161,8 @@ function span(s: Solid, slot: Slot, x0: number, x1: number, y0: number, y1: numb
 }
 
 /** An oak member spanning the box. */
-function oakSpan(s: Solid, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color = OAK): void {
-  span(s, 'wood', x0, x1, y0, y1, z0, z1, oak((x0 + x1) / 2, y0, (z0 + z1) / 2, color));
+function oakSpan(s: Solid, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, buried?: ShapeOpts['buried']): void {
+  span(s, 'wood', x0, x1, y0, y1, z0, z1, { ...oak((x0 + x1) / 2, y0, (z0 + z1) / 2, OAK), buried });
 }
 
 /** [a, b] less every cut, as the pieces left longer than `min`. */
@@ -231,13 +231,19 @@ function wallCut(s: Solid, slot: Slot, u0: number, u1: number, y0: number, y1: n
     c.r *= 1 - .09 * damp;
   };
   const surface = { ...o, tint, uvOf: whole };
-  for (let i = 0; i + 1 < us.length; i++) {
-    const a = us[i], b = us[i + 1], m = (a + b) / 2;
-    for (const [c, d] of pieces(y0, y1, cuts.filter((h) => h.u0 < m && h.u1 > m).map((h): Range => [h.y0, h.y1]), 1e-3)) {
+  const columns = us.slice(0, -1).map((a, i) => {
+    const m = (a + us[i + 1]) / 2;
+    return pieces(y0, y1, cuts.filter(h => h.u0 < m && h.u1 > m).map((h): Range => [h.y0, h.y1]), 1e-3);
+  });
+  for (let i = 0; i < columns.length; i++) {
+    for (const [c, d] of columns[i]) {
       let low = c;
       for (const y of [y0 + .56, y1 - .65, d]) {
         if (y <= low || y > d) continue;
-        span(s, slot, a, b, low, y, -t, 0, surface);
+        // A partial neighbour still needs a reveal. Only drop a face enclosed over its full height.
+        const covered = (j: number) => columns[j]?.some(([l, h]) => l <= low && h >= y);
+        const buried = { bottom: low > c, top: y < d, left: covered(i - 1), right: covered(i + 1) };
+        span(s, slot, us[i], us[i + 1], low, y, -t, 0, { ...surface, buried });
         low = y;
       }
     }
@@ -291,16 +297,18 @@ function flowerBox(s: Solid, x0: number, x1: number, under: number): number {
 function windowAt(s: Solid, w: Win): Area[] {
   const { u, y, w: ww, h: wh } = w, x0 = u - ww / 2, x1 = u + ww / 2, y0 = y - wh / 2, y1 = y + wh / 2;
   s.quad('glass', [{ x: x0, y: y0, z: PANE_Z }, { x: x1, y: y0, z: PANE_Z }, { x: x1, y: y1, z: PANE_Z }, { x: x0, y: y1, z: PANE_Z }]);
-  oakSpan(s, x0 - FR, x1 + FR, y1, y1 + FR, -0.02, 0.12);
-  oakSpan(s, x0 - FR, x1 + FR, y0 - FR, y0, -0.02, 0.12);
-  oakSpan(s, x0 - FR, x0, y0, y1, -0.02, 0.12);
-  oakSpan(s, x1, x1 + FR, y0, y1, -0.02, 0.12);
+  // Jambs butt against the head and sill. The muntins touch the frame on their ends only.
+  const jamb = { back: true, top: true, bottom: true };
+  oakSpan(s, x0 - FR, x1 + FR, y1, y1 + FR, -0.02, 0.12, { back: true });
+  oakSpan(s, x0 - FR, x1 + FR, y0 - FR, y0, -0.02, 0.12, { back: true, bottom: true });
+  oakSpan(s, x0 - FR, x0, y0, y1, -0.02, 0.12, jamb);
+  oakSpan(s, x1, x1 + FR, y0, y1, -0.02, 0.12, jamb);
   const bar = 0.025, bz = PANE_Z + 0.005;
-  oakSpan(s, u - bar, u + bar, y0, y1, bz, 0.1);
-  oakSpan(s, x0, u - bar, y - bar, y + bar, bz, 0.1);
-  oakSpan(s, u + bar, x1, y - bar, y + bar, bz, 0.1);
+  oakSpan(s, u - bar, u + bar, y0, y1, bz, 0.1, { top: true, bottom: true });
+  oakSpan(s, x0, u - bar, y - bar, y + bar, bz, 0.1, { left: true, right: true });
+  oakSpan(s, u + bar, x1, y - bar, y + bar, bz, 0.1, { left: true, right: true });
   const sill = y0 - FR, out = FR + 0.08;
-  oakSpan(s, x0 - out, x1 + out, sill - 0.08, sill, -0.02, 0.2);
+  oakSpan(s, x0 - out, x1 + out, sill - 0.08, sill, -0.02, 0.2, { back: true });
   const foot = w.flowers ? flowerBox(s, x0 - FR, x1 + FR, sill - 0.08) : sill - 0.08, areas: Area[] = [{ u0: x0 - out, u1: x1 + out, y0: foot, y1: y1 + FR }];
   if (w.shutters) {
     // Two shutters folded back flat to the wall (hinged and drawn by render/base/doors): the studs keep out of them.
@@ -339,49 +347,155 @@ function lampAt(s: Solid, u: number): void {
 function frameFace(s: Solid, len: number, top: number, cut: readonly Area[], rails: boolean): void {
   const inner = len / 2 - (BEAM - PROUD);
   const crossing = (y0: number, y1: number): Range[] => cut.filter((c) => c.y0 < y1 && c.y1 > y0).map((c): Range => [c.u0, c.u1]);
-  for (const [a, b] of pieces(-inner, inner, crossing(PLINTH, PLINTH + BEAM))) oakSpan(s, a, b, PLINTH, PLINTH + BEAM, -SUNK, PROUD);
-  for (const [a, b] of pieces(-inner, inner, crossing(top - BEAM, top))) oakSpan(s, a, b, top - BEAM, top, -SUNK, PROUD);
+  for (const [a, b] of pieces(-inner, inner, crossing(PLINTH, PLINTH + BEAM))) {
+    oakSpan(s, a, b, PLINTH, PLINTH + BEAM, -SUNK, PROUD, { back: true, bottom: true, left: a === -inner, right: b === inner });
+  }
+  for (const [a, b] of pieces(-inner, inner, crossing(top - BEAM, top))) {
+    oakSpan(s, a, b, top - BEAM, top, -SUNK, PROUD, { back: true, left: a === -inner, right: b === inner });
+  }
   const bays = Math.max(1, Math.round((2 * inner) / BAY)), studs: number[] = [];
   for (let i = 1; i < bays; i++) {
     const u = -inner + (i * 2 * inner) / bays;
     if (cut.every((c) => u + STUD / 2 < c.u0 - 0.15 || u - STUD / 2 > c.u1 + 0.15)) studs.push(u);
   }
-  for (const u of studs) oakSpan(s, u - STUD / 2, u + STUD / 2, PLINTH + BEAM, top - BEAM, -SUNK, PROUD);
+  for (const u of studs) oakSpan(s, u - STUD / 2, u + STUD / 2, PLINTH + BEAM, top - BEAM, -SUNK, PROUD,
+    { top: true, bottom: true, back: true });
   // Knee braces slot into the outer posts, a little behind the faces of the oak frame.
   const run = Math.min(.91, inner * 2 / bays - .23), y = top - BEAM;
   for (const side of [-1, 1]) {
     if (cut.some(c => c.y1 > y - run - .1 && (side > 0 ? c.u1 : -c.u0) > inner - run - .1)) continue;
     const x = side * (inner - run / 2);
     s.box('wood', x, y - run / 2 - .064, 0, Math.SQRT2 * run + .132, .128, .064,
-      { ...oak(x, y, side, 0xc7af96), rot: [0, 0, -side * Math.PI / 4] });
+      { ...oak(x, y, side, 0xc7af96), rot: [0, 0, -side * Math.PI / 4], buried: { back: true } });
   }
   if (!rails) return;
   const uprights = studs.map((u): Range => [u - STUD / 2, u + STUD / 2]);
-  for (const [a, b] of pieces(-inner, inner, [...uprights, ...crossing(RAIL[0], RAIL[1])])) oakSpan(s, a, b, RAIL[0], RAIL[1], -SUNK, PROUD);
+  for (const [a, b] of pieces(-inner, inner, [...uprights, ...crossing(RAIL[0], RAIL[1])])) {
+    oakSpan(s, a, b, RAIL[0], RAIL[1], -SUNK, PROUD,
+      { back: true, left: a === -inner || uprights.some(u => a === u[1]), right: b === inner || uprights.some(u => b === u[0]) });
+  }
 }
 
-/** A gable end's timber, in its wall's frame: a king post up the middle and a collar across, inside the gable `D` half wide. */
+/** A gable end in its wall frame. The collar and braces sit inside the principal rafters. */
 function gableTimber(s: Solid, D: number, top: number, rise: number): void {
-  oakSpan(s, -0.08, 0.08, top, top + rise - 0.3, -SUNK, PROUD);
-  const y = top + rise * 0.35, half = D * (1 - (rise * 0.35 + 0.16) / rise) - 0.08;
-  oakSpan(s, -half, -0.08, y, y + 0.16, -SUNK, PROUD);
-  oakSpan(s, 0.08, half, y, y + 0.16, -SUNK, PROUD);
+  const pitch = Math.atan2(rise, D), span = Math.hypot(D, rise);
+  const y = top + rise * .35, half = D * .65 - .12 / Math.sin(pitch);
+  oakSpan(s, -.095, .095, top, top + rise - .09, -SUNK, PROUD);
+  for (const sign of [-1, 1]) {
+    const rot = -sign * pitch;
+    s.box('wood', sign * D / 2, top + rise / 2 - .175, .01, span, .17, .106,
+      { ...oak(D, top, sign), rot: [0, 0, rot] });
+    const c = sign * (half + .095) / 2;
+    s.box('wood', c, y, 0, half - .095, .155, .073, oak(c, y, 0));
+    const run = half * .59, h = y - top;
+    s.box('wood', sign * (.08 + run / 2), top + h / 2 - .059, -.004,
+      Math.hypot(run, h), .118, .07, { ...oak(run, top, sign, 0xc6ad95), rot: [0, 0, sign * Math.atan2(h, run)] });
+    // Timber purlins project past the wall to carry the verge. Lighter sawn end grain.
+    const u = sign * half;
+    oakSpan(s, u - .086, u + .086, y - .018, y + .152, -.04, GABLE_OVER - .024);
+    const z = GABLE_OVER - .021;
+    s.quad('wood', [{ x: u - .074, y, z }, { x: u + .074, y, z },
+      { x: u + .074, y: y + .128, z }, { x: u - .074, y: y + .128, z }], oak(u, y, z, 0xffdfad));
+  }
 }
 
-/** The roof over walls W × D, `top` high: the solid kit's two slabs, a ridge over their notch, and barge boards on tile. */
+/** Fold the ridge over both roof faces, dipping it into the slabs. Every section shares its
+ * narrower end with the next lip. View from either gable to see the overlap between courses. */
+function ridge(s: Solid, slot: 'thatch' | 'tile', half: number, y: number, colour: ShapeOpts): void {
+  const straw = slot === 'thatch', n = Math.round(half * 2 / (straw ? .74 : .56));
+  const profile = straw
+    ? [[-.51, -.073], [-.21, .35], [0, .43], [.21, .35], [.51, -.073]]
+    : [[-.206, -.041], [-.112, .171], [0, .213], [.112, .171], [.206, -.041]];
+  const cross = (x: number, k: number, lift: number): Vec3[] => profile.map(([z, h]) =>
+    ({ x, z, y: y + h + lift * (h > 0 ? 1 : .22) + (jitter(k, z) - .5) * (straw ? .043 : .009) }));
+  const connect = (a: Vec3[], b: Vec3[], o: ShapeOpts): void => {
+    for (let j = 0; j < 4; j++) s.quad(slot, [a[j], a[j + 1], b[j + 1], b[j]], o);
+  };
+  const cap = (v: Vec3[]): void => {
+    s.quad(slot, [v[0], v[1], v[3], v[4]], colour);
+    s.triangle(slot, [v[1], v[2], v[3]], colour);
+  };
+  const lift = straw ? .047 : .021;
+  let a = cross(-half, 0, lift);
+  cap(a.slice().reverse());
+  for (let i = 1; i <= n; i++) {
+    const x = half * (2 * i / n - 1);
+    const b = cross(x, i, 0);
+    const value = .8 + .2 * jitter(i, half);
+    connect(a, b, { color: colour.color, tint: (p, c) => c.multiplyScalar(value * (p.y < y ? .47 : 1)) });
+    if (i === n) cap(b);
+    else {
+      a = cross(x + (straw ? .043 : .016), i, lift);
+      connect(b, a, { color: straw ? 0x99734f : 0xa5897a });
+    }
+  }
+}
+
+/** A broken line of overlapping, gently bowed tile noses along the drip edge. A 30 cm
+ * interval matches the four tiles per 1.2 m of the roof texture on both slopes. */
+function tileEdge(s: Solid, half: number, y: number, z: number, pitch: number, colour: ShapeOpts): void {
+  const sign = Math.sign(z), cos = Math.cos(pitch), sin = Math.sin(pitch);
+  const p = (x: number, r: number, h: number): Vec3 =>
+    ({ x: sign * x, y: y - sin * r + cos * h, z: z + sign * (cos * r + sin * h) });
+  const line = (x: number) => [p(x, 0, .048), p(x, .029, .129), p(x, -.14, .124)];
+  const edge = { color: 0xbd9583 };
+  let a = line(-half);
+  s.triangle('tile', [a[0], a[1], a[2]], edge);
+  for (let i = 0; i * .3 < 2 * half - .001; i++) {
+    const x = .3 * i - half, end = Math.min(x + .3, half);
+    const mid = p((x + end) / 2, .077 + .032 * jitter(i, z), .17);
+    const b = line(end);
+    const value = .75 + .25 * jitter(i, 8);
+    const glaze: ShapeOpts = { color: colour.color, tint: (_, c) => c.multiplyScalar(value) };
+    s.triangle('tile', [a[0], b[0], mid], edge);
+    s.triangle('tile', [a[0], mid, a[1]], edge);
+    s.triangle('tile', [mid, b[0], b[1]], edge);
+    s.triangle('tile', [a[1], mid, a[2]], glaze);
+    s.triangle('tile', [mid, b[2], a[2]], glaze);
+    s.triangle('tile', [mid, b[1], b[2]], glaze);
+    a = b;
+  }
+  s.triangle('tile', [a[2], a[1], a[0]], edge);
+}
+
+/** Oak rafter tails under the overhang. The top and back are sunk into the roof and wall. */
+function tails(s: Solid, w: number, d: number, top: number, pitch: number): void {
+  const n = Math.round(2 * w / .96), cos = Math.cos(pitch), sin = Math.sin(pitch);
+  for (const sign of [-1, 1]) for (let i = 0; i <= n; i++) {
+    const x = -w + .07 + (2 * w - .14) * i / n;
+    const point = (u: number, run: number, h: number): Vec3 =>
+      ({ x: sign * (x + u), y: top - run * sin + h * cos, z: sign * (d + run * cos + h * sin) });
+    const edge = (u: number): Quad =>
+      [point(u, -.045, .008), point(u, -.045, -.132), point(u, .426, -.132), point(u, .483, .008)];
+    const a = edge(-.073), b = edge(.073), timber = oak(x, d, sign, 0xb69878);
+    s.quad('wood', a, timber);
+    s.quad('wood', [b[3], b[2], b[1], b[0]], timber);
+    s.quad('wood', [a[1], b[1], b[2], a[2]], timber);
+    s.quad('wood', [a[2], b[2], b[3], a[3]], oak(x, d, sign, 0xffd7a3));
+  }
+}
+
+/** The roof over walls W × D, `top` high. */
 function roofOf(s: Solid, c: Cottage, W: number, D: number, top: number, straw?: number): void {
   const thatch = c.roof === 'thatch', colour: ShapeOpts = {
     color: straw === undefined ? c.roofColor : new THREE.Color(straw).lerp(new THREE.Color(0xffffff), .65).getHex(),
-    tint: (point, col) => {
-      if (point.y < top) col.multiplyScalar(thatch ? .8 : .72);
+    tint: ({ x, y, z }, col) => {
+      // The eave holds rain. Narrow streaks follow the fall line and soot washes down below a stack.
+      const damp = Math.max(0, Math.min(1, 1 - (y - top + .12) / .92));
+      const weather = jitter(Math.round(x * 100), 1 + (straw ?? W) + Math.sign(z));
+      const soot = c.chimney ? Math.max(0, 1 - Math.abs(x - c.chimney * (W - 1.2)) / 1.65 - Math.abs(z) / 3) : 0;
+      col.multiplyScalar((.78 + .24 * weather) * (1 - .61 * soot) * (1 - damp * (.38 - .19 * weather)));
+      col.r *= 1 - .17 * damp;
     },
   };
-  s.roof(c.roof, 0, top, 0, 2 * W, 2 * D, c.rise, { overhang: OVER, thick: thatch ? THATCH_T : TILE_T, ...colour });
-  // The ridge: a roll of thatch, or a run of round ridge tiles, lying along it over the slabs' notch.
-  const r = thatch ? 0.24 : 0.12, len = 2 * (W + GABLE_OVER) + (thatch ? 0 : 0.05), y = top + c.rise + (thatch ? 0.12 : 0.07);
-  s.cyl(c.roof, 0, y - len / 2, 0, r, len, thatch ? 12 : 10, { rot: [0, 0, Math.PI / 2], ...colour });
-  if (thatch) return;
+  s.roof(c.roof, 0, top, 0, 2 * W, 2 * D, c.rise,
+    { overhang: OVER, thick: thatch ? THATCH_T : TILE_T, topGrid: [Math.ceil(W), thatch ? 2 : 3], ...colour });
   const hyp = Math.hypot(D, c.rise), a = Math.atan2(c.rise, D), run = hyp + OVER;
+  const half = W + GABLE_OVER;
+  ridge(s, c.roof, half + (thatch ? .02 : .07), top + c.rise, colour);
+  tails(s, W, D, top, a);
+  if (thatch) return;
+  for (const sign of [-1, 1]) tileEdge(s, half, top - OVER * Math.sin(a), sign * (D + OVER * Math.cos(a)), a, colour);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const cz = sz * (run / 2) * (D / hyp), cy = top + c.rise - (run / 2) * (c.rise / hyp) + 0.02;
     s.box('wood', sx * (W + GABLE_OVER + 0.03), cy - 0.13, cz, 0.06, 0.26, run, { ...oak(sx, sz, 3), rot: [sz * a, 0, 0] });
@@ -399,12 +513,37 @@ function chimneyOf(p: BaseProp, c: Cottage): Vec3 | null {
   return { x: c.chimney * (W - 1.2), y: top + c.rise + OVER_RIDGE + CAP_H + POT, z: 0 };
 }
 
+/** A fired-clay flue with a flared lip. Turn the profile inward to show a dark opening from the tower. */
+function chimneyPot(s: Solid, x: number, y: number, z: number): void {
+  const section = [[.163, -POT], [.123, -.094], [.166, -.067], [.166, 0], [.095, 0], [.095, .025 - POT]];
+  const clay = [0xe8b296, 0x967169, 0xffccad, 0x795d55, 0x241c1b];
+  const meridian = (angle: number) => section.map(([r, h]) =>
+    ({ x: x + r * Math.cos(angle), y: y + h, z: z + r * Math.sin(angle) }));
+  let a = meridian(0);
+  for (let i = 1; i <= 8; i++) {
+    const b = meridian(i * Math.PI / 4);
+    for (let j = 0; j < clay.length; j++) {
+      s.quad('tile', [a[j], a[j + 1], b[j + 1], b[j]], { color: clay[j] });
+    }
+    s.triangle('tile', [b[5], a[5], { x, y: y - POT + .025, z }], { color: 0x100d0b });
+    a = b;
+  }
+}
+
 /** The chimney whose pots' top is `at`: a stone stack from inside the walls up through the ridge, a cap and two pots. */
-function chimneyAt(s: Solid, at: Vec3, top: number): void {
+function chimneyAt(s: Solid, at: Vec3, top: number, pitch: number): void {
   const stack = at.y - POT - CAP_H;
   span(s, 'stone', at.x - STACK / 2, at.x + STACK / 2, top - 0.3, stack, at.z - STACK / 2, at.z + STACK / 2);
+  s.box('stone', at.x, stack - .105, at.z, 1, .105, 1, { color: 0x837168 });
   span(s, 'stone', at.x - CAP / 2, at.x + CAP / 2, stack, stack + CAP_H, at.z - CAP / 2, at.z + CAP / 2, { color: 0x9a948c });
-  for (const ox of [-0.2, 0.2]) s.cyl('tile', at.x + ox, stack + CAP_H, at.z, 0.11, POT, 10, { top: 0.095 });
+  for (const sign of [-1, 1]) {
+    chimneyPot(s, at.x + sign * .265, at.y, at.z);
+    // Lead flashing bedded just inside the tile and turned up against both faces of the masonry.
+    const apron = { color: 0x717371 };
+    const y = stack - OVER_RIDGE + TILE_T / Math.cos(pitch) - .456 * Math.tan(pitch);
+    s.box('stone', at.x, y - .009, sign * .456, 1.09, .045, .52, { ...apron, rot: [sign * pitch, 0, 0] });
+    s.box('stone', at.x, y, sign * .455, .964, .17, .042, apron);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -455,7 +594,7 @@ function cottage(s: Solid, F: THREE.Matrix4, p: BaseProp, c: Cottage): void {
   roofOf(s, c, W, D, top, straw);
   if (p.kind === 'hut') mendThatch(s, p, top, W, D, c.rise);
   const chimney = chimneyOf(p, c);
-  if (chimney) chimneyAt(s, chimney, top);
+  if (chimney) chimneyAt(s, chimney, top, Math.atan2(c.rise, D));
   if (chimney && p.kind === 'cookhouse') {
     const hi = chimney.y - POT - CAP_H;
     for (let j = 0; j < 4; j++) s.box('stone', chimney.x, hi - .24 * (j + 1), 0, STACK + .02, .228, STACK + .02,
@@ -502,6 +641,18 @@ function mendThatch(s: Solid, p: BaseProp, top: number, w: number, d: number, ri
   const y = top - OVER * sin, z = d + OVER * cos;
   strawEdge(s, half, y, z, a, THATCH_T, id, tint, patch);
   strawEdge(s, half, y, -z, a, THATCH_T, id + 6, tint);
+  // Fresh straw packed between two battens. The strands taper back into the old roof uphill.
+  const strand = (k: number, high: boolean): Vec3 => {
+    const run = high ? -.56 - jitter(k, id) * .24 : .48;
+    const h = high ? THATCH_T - .008 : THATCH_T + .016 + .03 * jitter(id, k);
+    return { x: patch + .13 * (k - 2), y: top - run * sin + h * cos, z: d + run * cos + h * sin };
+  };
+  for (let k = 0; k < 4; k++) {
+    s.quad('thatch', [strand(k, false), strand(k + 1, false), strand(k + 1, true), strand(k, true)],
+      { color: k % 2 ? 0xffedbd : 0xfff4da });
+    const butt = (i: number) => ({ x: patch + .13 * (i - 2), y: y + THATCH_T * cos, z: z + THATCH_T * sin });
+    s.quad('thatch', [butt(k), butt(k + 1), strand(k + 1, false), strand(k, false)], { color: 0xffdf9a });
+  }
   for (const sx of [-1, 1]) {
     const run = -.035;
     s.box('wood', patch + sx * .26, top - run * sin + THATCH_T * cos, d + run * cos + THATCH_T * sin,

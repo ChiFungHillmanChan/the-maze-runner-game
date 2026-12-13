@@ -181,6 +181,7 @@ export { TERMINATOR_K };
 const VERTEX_DECLARATIONS = /* glsl */ `
 attribute float part;
 attribute float hem;
+attribute vec3 groom;
 varying float vHem;
 varying vec4 vDrape;
 uniform vec4 uFrame;
@@ -198,17 +199,16 @@ vRole = uRoleOfPart[ bodyPart ];
 vHem = hem * 0.2;
 vDrape = vec4( 0.0, 0.0, 0.0, 1.0 );
 vBodyPos = position; // the bind pose: the cloth stays on the body as it moves
+// The panel channel is spare on hair and skin. The light reaching the
+// roots and neck stays clear of the seam and stitching at zero.
+vDrape.w -= groom.z * ( 1.0 / 255.0 );
 if ( vRole == 1.0 ) {
-  // Sweep the locks over the crown and down the nape, instead of projecting vertically across the forehead.
-  vec3 head = ( position - uFrame.xzy ) * uFrame.w;
-  vBodyPos.z += max( 0.0, head.y - 1.62 ) * 0.92 / uFrame.w;
-  vBodyPos.y -= head.z * 0.84 / uFrame.w;
-  vBodyPos.x += 0.065 * smoothstep( 0.12, 0.30, head.z ) * smoothstep( 1.64, 1.83, head.y ) / uFrame.w;
-  // Hair in front of the upper lip fans out from the centre, then curls towards the ends.
-  float lip = smoothstep( 1.38, 1.42, head.y ) * ( 1.0 - smoothstep( 1.52, 1.61, head.y ) )
-    * smoothstep( 0.21, 0.28, head.z ) * ( 1.0 - smoothstep( 0.19, 0.24, abs( head.x ) ) );
-  vBodyPos.z = mix( vBodyPos.z, uFrame.y + 0.32 / uFrame.w, lip );
-  vBodyPos.x += lip * head.x * ( head.y - 1.46 ) * 7.0 / uFrame.w;
+  vColor.rgb *= vDrape.w;
+  if ( groom.y > 0.0 ) {
+    // Across each lock, along its curve. Feed the same cylindrical lookup
+    // a narrow front-facing strip so it never crosses the back seam.
+    vBodyPos = uFrame.xzy + vec3( ( groom.x - 128.0 ) / 600.0, ( groom.y - 1.0 ) / 84.0, 0.24 );
+  }
 }
 if ( vRole == 2.0 || vRole == 3.0 ) {
   // Project the fabric around each limb's own axis. Feed the length down the
@@ -247,6 +247,7 @@ transformed *= 1.0 - uFaceHidden * uFaceOfPart[ bodyPart ];`;
 
 const FRAGMENT_DECLARATIONS = /* glsl */ `
 ${SCREEN_DOOR_GLSL}
+uniform vec3 uScalp;
 uniform vec4 personLight;
 uniform float uFigureDay;
 uniform sampler2DArray uAttireMap;
@@ -306,7 +307,14 @@ diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ bodyRole ] );
 float skinMask = float( bodyRole == ${ROLE_INDEX.skin} );
 float hairMask = float( bodyRole == ${ROLE_INDEX.hair} );
 float strand = clamp( 0.48 + 3.15 * ( 0.5 - bodyRough ) + 1.1 * ( bodyAlbedo.r - 0.9 ), 0.0, 1.0 );
-diffuseColor.rgb *= 1.0 + hairMask * ( 0.94 * strand - 0.41 );
+// Fade the scalp shadow clear of the shared facial surface, including
+// the temples. Evaluate here so a coarse skull triangle cannot cross it.
+vec2 border = smoothstep( vec2( 2.727, 0.332 ), vec2( 2.84, 0.414 ), vBodyPos.yz );
+diffuseColor.rgb *= 1.0 - skinMask * ( 1.0 - vDrape.w ) * ( 1.0 - border.y * ( 1.0 - border.x ) );
+float hairLight = hairMask * vDrape.w;
+diffuseColor.rgb *= 1.0 + hairMask * ( 1.26 * strand - 0.46 );
+bodyRough += hairMask * 0.14 - hairLight * 0.07;
+bodyMapN.xy *= 1.0 - 0.28 * hairMask;
 // Turned edge, a pinched seam and its raised thread. Fade the narrow details when they shrink below a pixel.
 float hemBand = 1.0 - smoothstep( 0.012, 0.023, vHem );
 float hemDetail = 1.0 - smoothstep( 0.003, 0.022, hemPixel );
@@ -342,6 +350,9 @@ export const SKIN_ROUGHNESS_LIFT = 0.14;
 
 /** In place of roughnessmap_fragment: the role's roughness, times the map's green as three reads it. */
 const FRAGMENT_ROUGHNESS = /* glsl */ `
+// Let the scalp show between fine strands as they emerge from the skin.
+float root = 1.0 - smoothstep( 0.49, 0.625, vDrape.w + 0.19 * ( strand - 0.5 ) );
+diffuseColor.rgb = mix( diffuseColor.rgb, 0.54 * uScalp, 0.45 * hairMask * root );
 float roughnessFactor = ROLE_ROUGH[ bodyRole ] * bodyRough + ${SKIN_ROUGHNESS_LIFT} * skinMask;`;
 
 /** In place of normal_fragment_maps: the tangent frame of three's getTangentFrame, from the cloth's derivatives above. */
@@ -360,7 +371,7 @@ material.sheenRoughness = clamp( ROLE_SHEEN_ROUGH[ bodyRole ], 0.0001, 1.0 );
 material.specularColor = vec3( 0.04 * bodySpec );
 material.specularColorBlended = mix( material.specularColor, diffuseColor.rgb, metalnessFactor );
 material.specularF90 = bodySpec;
-material.sheenColor *= 1.0 + hairMask * ( 1.48 * strand - 0.86 );`;
+material.sheenColor *= 1.0 - hairMask + hairLight * ( 0.16 + 1.05 * strand );`;
 
 /** Warm bounce across the shadow side and a broad sky reflection. Match the face to the head,
  * neck and fingers. Both terms use light arriving here, including the story fade to black. */
@@ -372,13 +383,19 @@ float skinShade = 1.0;
 #endif
 reflectedLight.indirectDiffuse *= 1.0 + skinDay * skinShade * ( 0.42 + fillAmount ) * vec3( 0.49, 0.42, 0.38 );
 float skyFacing = max( 0.0, dot( normal, vec3( -0.28, 0.56, 0.78 ) ) );
-reflectedLight.indirectSpecular += skinDay * 0.066 * pow4( skyFacing ) * irradiance;`;
+reflectedLight.indirectSpecular += skinDay * 0.066 * pow4( skyFacing ) * irradiance;
+// Under a dim sky the broad reflection still traces the brow, nose and
+// cheek. Use incoming sky light, with less fill on high-albedo surfaces
+// and none where a room probe takes over. A story blackout stays black.
+float nightSkin = skinMask * ( 1.0 - uFigureDay ) * ( 1.0 - personLight.a ) * fillAmount;
+reflectedLight.indirectDiffuse *= 1.0 + nightSkin * vec3( 2.1, 1.75, 1.49 );
+reflectedLight.indirectSpecular += nightSkin * ( 0.005 + 0.091 * pow4( skyFacing ) ) * irradiance * vec3( 1.18, 0.97, 0.82 );`;
 
 /** The reflected band follows each lock as the head turns. The tangent comes from the normal map. */
 const HAIR_LIGHT = /* glsl */ `
 float acrossLock = dot( bodyB * bodyS, geometryViewDir );
 float silk = max( 0.0, 1.0 - 3.0 * acrossLock * acrossLock );
-reflectedLight.indirectSpecular += hairMask * openDay * ( 0.006 + 0.064 * strand * strand )
+reflectedLight.indirectSpecular += hairLight * openDay * ( 0.006 + 0.070 * strand * strand )
   * ( 0.23 + silk * silk ) * ( 0.62 + 0.38 * normal.y ) * irradiance;`;
 
 /** `src` with `chunk`, which must be there exactly once, put in place of (`after` false) or followed by `text`. */
@@ -408,6 +425,7 @@ function bodyFragment(src: string): string {
 // ---- The materials ----------------------------------------------------------------------------------------------------
 
 interface BodyUniforms {
+  uScalp: THREE.IUniform<THREE.Vector3>;
   personLight: THREE.IUniform<THREE.Vector4>;
   uFigureDay: THREE.IUniform<number>;
   uRoleOfPart: THREE.IUniform<Float32Array>;
@@ -438,6 +456,7 @@ export function bodyMaterial(t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhys
   m.name = 'body';
   const f = bodyFrame(t);
   const uniforms: BodyUniforms = {
+    uScalp: { value: new THREE.Vector3() },
     personLight: { value: new THREE.Vector4(0, 0, 0, 0) },
     uFigureDay: FIGURE_DAY,
     uRoleOfPart: { value: roleTable(t.parts) },
@@ -481,6 +500,8 @@ export function dressPerson(person: THREE.Object3D, t: BodyTemplate, maps: Layer
   const mesh = person.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh | undefined;
   if (!mesh) throw new Error('dressPerson: the person has no skinned mesh');
   const m = bodyMaterial(t, maps);
+  const skin = mesh.geometry.getAttribute('part').array.indexOf(t.parts.indexOf('Skin'));
+  if (skin >= 0) UNIFORMS.get(m)!.uScalp.value.fromBufferAttribute(mesh.geometry.getAttribute('color'), skin);
   mesh.geometry.setAttribute('hem', hems(t));
   mesh.material = m;
   mesh.customDepthMaterial = bodyDepthMaterial(m);

@@ -37,7 +37,7 @@ export class FlatWalls {
       this.kept = new Map();
       for (const o of [...this.sinks, ...this.hides]) this.kept.set(o, o.visible);
     }
-    if (l !== this.level) for (const o of this.sinks) o.position.y = -(1 - l) * SINK;
+    if (l !== this.level) this.moveTo(-(1 - l) * SINK);
     for (const o of this.sinks) o.visible = l > 0 && this.kept.get(o) === true;
     for (const o of this.hides) o.visible = false; // applyPoses may show them each frame: hidden again after it
     this.level = l;
@@ -48,9 +48,16 @@ export class FlatWalls {
     return this.level;
   }
 
+  private moveTo(y: number): void {
+    for (const o of this.sinks) {
+      o.position.y = y;
+      o.updateMatrix(); // MazeVisibility caches the otherwise fixed local transforms.
+    }
+  }
+
   /** Everything back as it stood. */
   private stand(): void {
-    for (const o of this.sinks) o.position.y = 0;
+    this.moveTo(0);
     for (const [o, v] of this.kept!) o.visible = v;
     this.kept = null;
   }

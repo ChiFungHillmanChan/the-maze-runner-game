@@ -1,4 +1,4 @@
-import type { DirectionalLight, InstancedMesh, Vector3 } from 'three';
+import type { DirectionalLight, Object3D, Vector3 } from 'three';
 import { CONFIG } from '../../config';
 import { N, V_EDGES, worldToCell, type Walls } from '../../core/grid';
 import { CHUNK, CHUNKS_PER_SIDE, chunkCount } from '../chunks';
@@ -47,13 +47,26 @@ export class PortalMask {
 
 export class MazeVisibility {
   private readonly mask = new PortalMask();
-  private readonly parts: InstancedMesh[];
+  private readonly parts: Object3D[];
   private cell = -2;
   private last: Walls | null = null;
 
-  constructor(private readonly maze: MazeMeshes, private readonly fixed: Walls, sun: DirectionalLight) {
+  constructor(private readonly maze: MazeMeshes, private readonly fixed: Walls, sun: DirectionalLight,
+    cellProps: readonly Object3D[] = []) {
     sun.shadow.camera.layers.enable(SHADOW_ONLY);
     this.parts = [...maze.fixed, ...maze.boundary, ...maze.ivy, ...maze.grooves, ...maze.shift.meshes];
+    // Recesses, vine curtains and burrow marks fit within the same padded
+    // cell bounds as their walls. Never manage unrelated children or lights.
+    for (const group of cellProps) {
+      for (const part of group.children) if (part.userData.mazeChunk !== undefined) this.parts.push(part);
+    }
+    // The instances carry placement and sliding motion. The only movement
+    // of these batches themselves is FlatWalls, which writes the local matrix
+    // when the level changes. Parent transforms still propagate as usual.
+    for (const part of this.parts) {
+      part.updateMatrix();
+      part.matrixAutoUpdate = false;
+    }
   }
 
   update(eye: Vector3, walls: Walls, bypass: boolean): void {

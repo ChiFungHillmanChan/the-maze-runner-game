@@ -80,6 +80,23 @@ function camera(): THREE.PerspectiveCamera {
   return c;
 }
 
+test('the scene walk skips hidden rigs and refreshes the pose on their first visible frame', () => {
+  const scene = new THREE.Scene(), view = new PeopleView(), cam = camera();
+  view.setKit(kit([], { rig: true }));
+  scene.add(view);
+  const { root } = view.figure('rook')!;
+  const walk = vi.spyOn(root, 'updateMatrixWorld');
+  view.update([standing('rook', 0, 6)], cam, 0.016, 'high');
+  scene.updateMatrixWorld(true);
+  expect(walk).not.toHaveBeenCalled();
+  view.position.x = 1;
+  view.update([standing('rook', 2, -8)], cam, 0.016, 'high');
+  scene.updateMatrixWorld();
+  expect(walk).toHaveBeenCalled();
+  expect(root.matrixWorld.elements[12]).toBeCloseTo(3);
+  expect(root.matrixWorld.elements[14]).toBeCloseTo(-8);
+});
+
 /** A renderer as the shadow warm sees one: the shadow map on, and each draw's casters. */
 function warmRenderer() {
   const draws: THREE.Object3D[][] = [];

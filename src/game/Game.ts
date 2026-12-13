@@ -693,7 +693,8 @@ export class Game {
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       for (const t of Object.values(tex)) t.anisotropy = anisotropy;
       this.maze = buildMazeMeshes(this.world, tex);
-      this.mazeVisibility = new MazeVisibility(this.maze, this.world.fixed, this.view.lights.sun);
+      const hiding = buildHideSpots(this.world.hideSpots, tex), burrows = buildBurrows(this.world.burrows, tex);
+      this.mazeVisibility = new MazeVisibility(this.maze, this.world.fixed, this.view.lights.sun, [hiding, burrows]);
       this.view.scene.add(this.maze.group, this.dust.points, this.footDust.points);
       this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
       this.exitProp = buildExit(this.world.exit);
@@ -701,7 +702,7 @@ export class Game {
       // A house's door creaks and its latch clicks as it swings (render/base/doors, audio door).
       this.base.houses.doors.sound = Game.doorSound(this.audio);
       this.view.scene.add(
-        buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), buildBurrows(this.world.burrows, tex), this.exitProp, this.base, ...this.pageProps,
+        buildLandmarks(this.world), hiding, burrows, this.exitProp, this.base, ...this.pageProps,
       );
       this.syncPages();
       const veil = buildHideVeil(tex);

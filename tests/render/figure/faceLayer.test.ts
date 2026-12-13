@@ -60,6 +60,8 @@ test('daylight bouncing onto skin follows the same sky and room weight for body 
     expect(s.fragmentShader).toContain(PROBE_GLSL + SKIN_LIGHT);
     expect(s.fragmentShader).toContain('0.14 * skinMask');
     expect(s.fragmentShader).toContain('skinDay = skinMask * openDay');
+    expect(s.fragmentShader).toContain('nightSkin = skinMask * ( 1.0 - uFigureDay ) * ( 1.0 - personLight.a ) * fillAmount');
+    expect(s.fragmentShader).toMatch(/indirectSpecular \+= nightSkin .*\* irradiance/);
     expect(s.uniforms.uFigureDay).toBe(CANYON.uDaylight);
     expect(s.fragmentShader).toContain('uniform float uFigureDay;');
     expect(s.fragmentShader).toContain('uFigureDay * (1.0 - personLight.a)');
@@ -72,6 +74,9 @@ test('the wet iris reflects the sky with a brighter catchlight inside the pupil'
   expect(f).toContain(`faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris}`);
   expect(f).toContain(`if ( faceKindAt == ${FACE_KIND.pupil} )`);
   expect(f).toContain('normalize( geometryViewDir +');
+  expect(EYE_GLINT).toContain('float crescent = smoothstep(');
+  expect(EYE_GLINT).toContain('-normal.y');
+  expect(EYE_GLINT).not.toMatch(/sampler|texture\(/);
   expect(f).toContain('openDay * glint * irradiance');
   expect(f.indexOf('openDay * glint * irradiance')).toBeGreaterThan(f.indexOf(PROBE_GLSL));
 });

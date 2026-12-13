@@ -319,6 +319,20 @@ export class PeopleView extends THREE.Group {
     });
   }
 
+  /**
+   * A hidden rig has no body, shadow, face or contact to draw. Skip its whole
+   * bone hierarchy during the scene walk. Explicit bone lookups still walk up
+   * through updateWorldMatrix. Re-entering figures and warm-up draws make
+   * the root visible first, so refresh the entire branch on that same draw.
+   */
+  override updateMatrixWorld(force?: boolean): void {
+    super.updateWorldMatrix(false, false, force);
+    for (let i = 0; i < this.children.length; i++) {
+      const root = this.children[i];
+      if (root.visible) root.updateMatrixWorld(true);
+    }
+  }
+
   /** Attach before compiling the figures. Standalone preview scenes supply their own floor. */
   enableContacts(): void {
     if (this.contacts) return;

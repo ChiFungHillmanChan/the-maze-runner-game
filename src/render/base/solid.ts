@@ -27,6 +27,8 @@ export interface ShapeOpts {
    * (not with `band`, `rot` or `turnY`).
    */
   uvOf?: readonly [number, number, number, number, number, number];
+  /** Omit only box faces entirely buried against another piece, in the box's own frame before rotation. */
+  buried?: { back?: boolean; left?: boolean; right?: boolean; top?: boolean; bottom?: boolean };
 }
 
 /** The turn of each front, as render/base.ts's propYaw gives it. */
@@ -120,14 +122,16 @@ export class Solid {
    * undersides meet at the ridge and pass through the eave line, so a `gable` of the same w, d and rise sits under them.
    * The -z slab is the +z slab turned half round the vertical through the roof's middle, so on both v runs up the slope,
    * eave to ridge, and u to the right seen from outside: tiles and thatch lie the same way up on both (P20).
+   * `topGrid` splits the outer surface into columns and rows for vertex tinting, preserving the whole slab's UVs.
    */
-  roof(slot: Slot, x: number, y: number, z: number, w: number, d: number, rise: number, o: ShapeOpts & { overhang?: number; thick?: number } = {}): this {
+  roof(slot: Slot, x: number, y: number, z: number, w: number, d: number, rise: number,
+    o: ShapeOpts & { overhang?: number; thick?: number; topGrid?: readonly [number, number] } = {}): this {
     const over = o.overhang ?? ROOF_OVER, t = o.thick ?? ROOF_THICK, s = d / 2, hyp = Math.hypot(s, rise), a = Math.atan2(rise, s), len = hyp + over;
     const whole = spin(o, x, y + rise / 2, z);
     const cz = z + (len / 2) * (s / hyp) + (t / 2) * (rise / hyp), cy = y + rise - (len / 2) * (rise / hyp) + (t / 2) * (s / hyp);
     const tip = new THREE.Matrix4().makeTranslation(x, cy, cz).multiply(new THREE.Matrix4().makeRotationX(a)).multiply(new THREE.Matrix4().makeTranslation(-x, -cy, -cz));
     const half = new THREE.Matrix4().makeTranslation(x, 0, z).multiply(new THREE.Matrix4().makeRotationY(Math.PI)).multiply(new THREE.Matrix4().makeTranslation(-x, 0, -z));
-    for (const M of [tip, half.multiply(tip)]) this.boxM(slot, x, cy - t / 2, cz, w + 2 * GABLE_OVER, t, len, whole ? whole.clone().multiply(M) : M, o);
+    for (const M of [tip, half.multiply(tip)]) this.boxM(slot, x, cy - t / 2, cz, w + 2 * GABLE_OVER, t, len, whole ? whole.clone().multiply(M) : M, o, o.topGrid);
     return this;
   }
 
@@ -207,7 +211,8 @@ export class Solid {
   // -------------------------------------------------------------------------------------------------------------
 
   /** A box with its own matrix `M` (in the frame), standing on y. */
-  private boxM(slot: Slot, x: number, y: number, z: number, w: number, h: number, d: number, M: THREE.Matrix4 | null, o: ShapeOpts): this {
+  private boxM(slot: Slot, x: number, y: number, z: number, w: number, h: number, d: number, M: THREE.Matrix4 | null,
+    o: ShapeOpts, topGrid?: readonly [number, number]): this {
     const x0 = x - w / 2, x1 = x + w / 2, y0 = y, y1 = y + h, z0 = z - d / 2, z1 = z + d / 2, V = (a: number, b: number, c: number): THREE.Vector3 => new THREE.Vector3(a, b, c);
     const faces = (a0: number, a1: number, b0: number, b1: number, c0: number, c1: number): THREE.Vector3[][] => [
       [V(a0, b0, c1), V(a1, b0, c1), V(a1, b1, c1), V(a0, b1, c1)], // +z
@@ -218,7 +223,19 @@ export class Solid {
       [V(a0, b0, c0), V(a1, b0, c0), V(a1, b0, c1), V(a0, b0, c1)], // -y
     ];
     const own = faces(x0, x1, y0, y1, z0, z1), u = o.uvOf, ref = u ? faces(u[0], u[1], u[2], u[3], u[4], u[5]) : null;
-    for (let i = 0; i < 6; i++) this.face(slot, own[i], M, o, ref ? ref[i] : null);
+    const hidden = o.buried;
+    for (let i = 0; i < 6; i++) {
+      if (hidden && ((i === 1 && hidden.back) || (i === 2 && hidden.right) || (i === 3 && hidden.left) ||
+        (i === 4 && hidden.top) || (i === 5 && hidden.bottom))) continue;
+      if (i === 4 && topGrid) {
+        const cols = Math.max(1, Math.round(topGrid[0])), rows = Math.max(1, Math.round(topGrid[1]));
+        for (let u = 0; u < cols; u++) for (let v = 0; v < rows; v++) {
+          const a = x0 + w * u / cols, b = x0 + w * (u + 1) / cols;
+          const near = z1 - d * v / rows, far = z1 - d * (v + 1) / rows;
+          this.face(slot, [V(a, y1, near), V(b, y1, near), V(b, y1, far), V(a, y1, far)], M, o, own[i]);
+        }
+      } else this.face(slot, own[i], M, o, ref ? ref[i] : null);
+    }
     return this;
   }
 
