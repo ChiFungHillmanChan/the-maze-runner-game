@@ -6,6 +6,7 @@ import { hash2 } from '../gfx/paint/noise';
 import { sessionSurfaces } from '../gfx/surfaces';
 import type { Slider } from '../maze';
 import { mergeParts, part, type Part } from '../props';
+import { Fittings } from './ironwork';
 import { pieceDistanceSq } from './pure/contacts';
 import { PLINTH_H, PLINTH_OUT } from './shapes';
 
@@ -57,35 +58,24 @@ const PIN_X = 1.24;
 /** Two sliding pins on each face. Each sits in a dark shoe with a worn brass edge at the plinth and a hex
  * head at eye height. Keep clear of the ends where perpendicular walls can meet this one. */
 function ironGeometry(halfT: number): THREE.BufferGeometry {
-  const parts: Part[] = [], toe = halfT + PLINTH_OUT;
-  const iron = 0x423b34, edge = 0xb1aa99, bronze = 0xc69658;
-  for (const x of [-PIN_X, PIN_X]) for (const side of [-1, 1]) {
-    const plate = (w: number, h: number, depth: number, y: number, z: number, color: number) =>
-      parts.push(part(new THREE.BoxGeometry(w, h, depth), color, [x, y, side * z]));
-    const bolt = (y: number, z: number, radius: number) => parts.push(part(
-      new THREE.CylinderGeometry(radius * 0.82, radius, 0.026, 6), bronze, [x, y, side * z], [side * Math.PI / 2, 0, 0],
-    ));
-    plate(0.15, 1.35, 0.038, 0.98, halfT, iron);
-    plate(0.066, 1.1, 0.018, 1.02, halfT + 0.022, edge);
-    // The shoulder lines up with the plinth. A recessed shoe and a bright lip read as
-    // one sliding catch, away from both the chevrons and the ground-level track.
-    plate(0.225, 0.095, 0.064, 0.521, halfT + 0.015, iron);
-    plate(0.18, 0.026, 0.016, 0.552, halfT + 0.051, bronze);
-    plate(0.22, 0.18, 0.05, 1.51, halfT + 0.017, iron);
-    bolt(1.51, halfT + 0.05, 0.055);
-    plate(0.28, 0.33, 0.065, PLINTH_H / 2, toe - 0.014, iron);
-    plate(0.31, 0.035, 0.08, 0.12, toe - 0.01, bronze);
-    bolt(0.26, toe + 0.028, 0.045);
+  const f = new Fittings(), toe = halfT + PLINTH_OUT;
+  const iron = [0.102, 0.085, 0.069] as const, edge = [0.57, 0.55, 0.48] as const;
+  const bronze = [0.7, 0.36, 0.105] as const, oxide = [0.22, 0.11, 0.047] as const;
+  for (const x of [-PIN_X, PIN_X]) {
+    // The bright face slides between two rusted shoulders, both inside the moving direction plaque.
+    f.plate(x, 0.98, 0.19, 1.35, halfT - 0.008, halfT + 0.018, 0.012, iron);
+    f.plate(x, 1.02, 0.108, 1.1, halfT + 0.014, halfT + 0.025, 0.012, oxide);
+    f.plate(x, 1.02, 0.076, 1.1, halfT + 0.021, halfT + 0.033, 0.01, edge);
+    f.plate(x, 0.521, 0.259, 0.1, halfT - 0.01, halfT + 0.047, 0.016, iron);
+    f.plate(x, 0.55, 0.2, 0.026, halfT + 0.041, halfT + 0.059, 0.005, bronze);
+    f.plate(x, 1.51, 0.255, 0.203, halfT - 0.008, halfT + 0.042, 0.022, iron);
+    f.plate(x, 1.51, 0.161, 0.147, halfT + 0.036, halfT + 0.048, 0.011, oxide);
+    f.rivet(x, 1.51, 0.055, halfT + 0.045, halfT + 0.063, bronze, true);
+    f.plate(x, PLINTH_H / 2, 0.28, 0.33, toe - 0.018, toe + 0.018, 0.015, iron);
+    f.plate(x, 0.12, 0.31, 0.035, toe - 0.01, toe + 0.03, 0.008, bronze);
+    f.rivet(x, 0.26, 0.045, toe + 0.013, toe + 0.041, bronze, true);
   }
-  const g = mergeParts(parts, true);
-  // Project fine pitting in local metres. Even narrow strips have the same grain as the collars and bolts.
-  const uv = g.getAttribute('uv'), p = g.getAttribute('position'), n = g.getAttribute('normal');
-  for (let i = 0; i < p.count; i++) {
-    const u = Math.abs(n.getX(i)) > 0.5 ? p.getZ(i) : p.getX(i);
-    const v = Math.abs(n.getY(i)) > 0.5 ? p.getZ(i) : p.getY(i);
-    uv.setXY(i, u * 1.4, v * 1.4);
-  }
-  return g;
+  return f.geometry(1.4);
 }
 
 /** The leading pin exposes an amber inlay. On both faces the points head toward local +x. The instance

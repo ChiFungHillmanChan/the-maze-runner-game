@@ -3,11 +3,63 @@ import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { createWorld } from '../../../src/core/world';
 import { awareIn } from '../../../src/render/gfx/aware';
+import { paintAll } from '../../../src/render/gfx/painters';
 import { WallDust, applyPoses, buildMazeMeshes } from '../../../src/render/maze';
+import { SLAB_VERTICES } from '../../../src/render/maze/ironwork';
 import { makeTextures } from '../../../src/render/textures';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
 
 const world = createWorld(7), maze = buildMazeMeshes(world, makeTextures());
+
+test('the hand gate exposes both frames before either clears its pocket, independently of the clock', () => {
+  const day = { day: 1, phase: 'day', t: 0 } as const;
+  const [a, b, east] = maze.gateLeaves;
+  const buffer = a.geometry.getAttribute('position');
+  expect(a.geometry).toBe(b.geometry);
+  expect(east.geometry.getAttribute('position')).toBe(buffer);
+  for (const level of [LOW, HIGH]) {
+    tell(maze.group, level);
+    const turn = (northHand: number) => applyPoses(maze, { ...world, base: { ...world.base, northHand } }, day, 1);
+    turn(0);
+    const atRest = a.position.clone();
+    expect(drawCost(a)).toEqual({ triangles: 12, draws: 1, casting: 1 });
+    turn(0.01);
+    expect(a.position.distanceTo(atRest)).toBeLessThan(CONFIG.WALL_T / 2);
+    const cost = drawCost(a);
+    expect(cost.triangles).toBeGreaterThan(12);
+    expect(cost.triangles).toBeLessThanOrEqual(400);
+    expect(cost).toMatchObject({ draws: 1, casting: 1 });
+    expect(drawCost(b)).toEqual(cost);
+    expect(drawCost(east).triangles).toBe(12);
+    turn(1);
+    expect(drawCost(a)).toEqual(cost);
+    turn(0);
+    expect(a.position).toEqual(atRest);
+    expect(drawCost(b).triangles).toBe(12);
+    expect(buffer).toBe(a.geometry.getAttribute('position'));
+  }
+});
+
+test('the iron stays in the door envelope, opaque on either side and less mossy than stone', () => {
+  const leaf = maze.gateLeaves[0], g = leaf.geometry, piece = maze.pieces.gateLeaves[0];
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!;
+  expect([min.x, max.x]).toEqual([Math.fround(-piece.halfLen), Math.fround(piece.halfLen)]);
+  expect([min.z, max.z]).toEqual([-piece.halfT, piece.halfT]);
+  expect(min.y).toBeCloseTo(0, 6);
+  expect(max.y).toBeLessThan(CONFIG.WALL_H);
+  for (const d of [leaf, maze.coreDoor, ...maze.vaultDoors]) {
+    expect(d.material).toMatchObject({ vertexColors: true, transparent: false, opacity: 1 });
+    const rgba = d.geometry.getAttribute('color');
+    expect(rgba.itemSize).toBe(4);
+    expect(rgba.count).toBe(d.geometry.getAttribute('position').count);
+    for (let i = 0; i < rgba.count; i++) {
+      expect(rgba.getW(i)).toBe(d === leaf && i >= SLAB_VERTICES ? Math.fround(0.12) : 1);
+    }
+  }
+  const pos = g.getAttribute('position'), n = g.getAttribute('normal');
+  for (let i = SLAB_VERTICES; i < pos.count; i++) expect(n.getZ(i) * pos.getZ(i)).toBeGreaterThan(0);
+});
 
 test('the painted running surfaces stand above a recessed bed, still flush enough to walk across', () => {
   const g = maze.grooves[0].geometry, p = g.getAttribute('position');
@@ -19,6 +71,18 @@ test('the painted running surfaces stand above a recessed bed, still flush enoug
     expect(high).toBeLessThan(0.05);
   }
   expect(drawCost(maze.grooves[0]).draws).toBe(1);
+});
+
+test('the same track map has four cross ties with fasteners inside both rails on Low and High', () => {
+  const tex = paintAll('groove');
+  const light = (x: number, y: number) => tex[4 * (128 * y + x) + 1];
+  for (const x of [16, 48, 80, 112]) {
+    expect(light(x, 64)).toBeGreaterThan(light(x - 10, 64));
+    for (const side of [-1, 1]) {
+      expect(light(x, 64 + side * 35)).toBeGreaterThan(light(x, 64 + side * 29));
+      expect(light(x - 10, 64 + side * 54)).toBeGreaterThan(light(x - 10, 64 + side * 47));
+    }
+  }
 });
 
 test('the nearby ironwork unlocks before travel, follows the slab and seats at rest, all in one batch', () => {
@@ -40,6 +104,7 @@ test('the nearby ironwork unlocks before travel, follows the slab and seats at r
   tell(maze.group, HIGH);
   const rest = iron();
   expect(drawCost(mesh)).toMatchObject({ draws: 1, casting: 0 });
+  expect(drawCost(mesh).triangles).toBeLessThanOrEqual(mesh.count * 528);
   const version = mesh.instanceMatrix.version;
   iron();
   expect(mesh.instanceMatrix.version).toBe(version);

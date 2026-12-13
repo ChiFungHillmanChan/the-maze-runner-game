@@ -172,6 +172,7 @@ describe("No Walls' walls (render/flatWalls)", () => {
   const meshes = () => {
     const glyph = () => ({ group: mesh(), inner: mesh() });
     return {
+      walls: { look: { light: { wallFoot: { value: 1 } } } },
       fixed: [mesh(), mesh()], shift: { meshes: [mesh()] }, grooves: [mesh()], ivy: [mesh(false)],
       gateLeaves: [mesh()], vaultDoors: [mesh()], coreDoor: mesh(), locks: { mesh: mesh() }, vaultGlyphs: [glyph()], coreGlyph: glyph(), near: mesh(),
     } as unknown as MazeMeshes;
@@ -182,11 +183,15 @@ describe("No Walls' walls (render/flatWalls)", () => {
     const cached = m.fixed[0]!;
     cached.matrixAutoUpdate = false;
     w.set(0);
+    expect(m.walls.look.light.wallFoot.value).toBe(0);
     cached.updateMatrixWorld();
     expect(cached.matrixWorld.elements[13]).toBeCloseTo(-33);
     expect(m.fixed.every((f) => !f.visible && f.position.y < -30)).toBe(true);
     expect([m.gateLeaves[0]!.visible, m.coreDoor.visible, m.locks.mesh.visible]).toEqual([false, false, false]);
+    w.set(3.5 / 33);
+    expect(m.walls.look.light.wallFoot.value).toBeCloseTo(0.5);
     w.set(0.5);
+    expect(m.walls.look.light.wallFoot.value).toBe(1);
     cached.updateMatrixWorld();
     expect(cached.matrixWorld.elements[13]).toBeCloseTo(-16.5);
     expect(m.fixed[0]!.visible).toBe(true);
@@ -198,6 +203,7 @@ describe("No Walls' walls (render/flatWalls)", () => {
     expect(m.fixed.every((f) => f.visible && f.position.y === 0)).toBe(true);
     expect([m.gateLeaves[0]!.visible, m.coreDoor.visible, m.ivy[0]!.visible]).toEqual([true, true, false]);
     expect(w.now).toBe(1);
+    expect(m.walls.look.light.wallFoot.value).toBe(1);
   });
 });
 

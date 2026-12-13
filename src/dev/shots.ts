@@ -115,6 +115,9 @@ export type ShotName =
   | 'hut-eaves' | 'cook-eaves' | 'hut-eaves-dusk' | 'cook-eaves-dusk'
   | 'portrait-eyes' | 'portrait-profile' | 'portrait-beard' | 'portrait-dusk'
   | 'portrait-shade' | 'portrait-night'
+  | 'stone-rake' | 'stone-corner' | 'paving-close' | 'paving-glint' | 'paving-lantern'
+  | 'gate-close-lantern' | 'shift-iron-day' | 'hide-day' | 'ivy-close' | 'fern-close'
+  | 'hide-close' | 'hide-lantern' | 'ivy-up' | 'stone-lantern' | 'shift-track'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
@@ -560,6 +563,9 @@ export const SHOTS: readonly ShotName[] = [
   'hut-eaves', 'cook-eaves', 'hut-eaves-dusk', 'cook-eaves-dusk',
   'portrait-eyes', 'portrait-profile', 'portrait-beard', 'portrait-dusk',
   'portrait-shade', 'portrait-night',
+  'stone-rake', 'stone-corner', 'paving-close', 'paving-glint', 'paving-lantern',
+  'gate-close-lantern', 'shift-iron-day', 'hide-day', 'ivy-close', 'fern-close',
+  'hide-close', 'hide-lantern', 'ivy-up', 'stone-lantern', 'shift-track',
   ...HUSK_FAR_VIEWS,
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
@@ -2254,6 +2260,88 @@ const corridor = (tp: TimePoint, lantern = false): View => async (game) => {
   game.night.lanternOn = lantern;
 };
 
+/** Across the north approach, with the yard and the corridor in opposite directions. */
+const pavingView = (tp: TimePoint, pitch: number, back: number): View => async game => {
+  await jump(game, tp);
+  const gate = gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), back);
+  if (!gate) throw new Error('no straight approach to a gate');
+  const [ux, uz] = SIDE_UNIT[gate.gate];
+  stand(game, gate.x + uz * .64, gate.z - ux * .64, gate.yaw - .24, pitch);
+  game.night.lanternOn = tp.phase === 'night';
+};
+
+/** A fixed corner near the north gate. Both distances aim at the same return. */
+const cornerView = (close: boolean, tp = AFTERNOON_POINT): View => async game => {
+  await jump(game, tp);
+  game.night.lanternOn = tp.phase === 'night';
+  for (let row = CONFIG.YARD_MIN - 1; row >= 1; row--) {
+    const cell = cellIdx(MID, row);
+    const side = DIRS.find((d, i) => !canPass(game.world.fixed, cell, d) && !canPass(game.world.fixed, cell, DIRS[(i + 1) % 4]));
+    if (!side) continue;
+    const c = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    const s = close ? 1.08 : -.6, across = close ? .57 : .92;
+    stand(game, c.x + ux * s, c.z + uz * s, Math.atan2(ux, -uz) + across, close ? -.23 : -.31);
+    return;
+  }
+  throw new Error('no fixed corner on the north approach');
+};
+
+const ironView = (track: boolean): View => async game => {
+  await jump(game, AFTERNOON_POINT);
+  await frames(2);
+  const c = cellCenter(cellIdx(MID, CONFIG.YARD_MIN - 1));
+  const distance = (p: { x: number; z: number }) => Math.hypot(c.x - p.x, c.z - p.z);
+  const [p] = [...game.maze.pieces.shift].sort((a, b) => distance(a) - distance(b));
+  if (!p) throw new Error('no sliding wall');
+  if (track) {
+    const tx = p.x0 * 2 + p.dx - p.x, tz = p.z0 * 2 + p.dz - p.z;
+    const x = tx + (p.alongX ? 0 : .91), z = tz + (p.alongX ? .91 : 0);
+    const was = game.player.crouched;
+    stand(game, x, z, yawToward(x, z, tx + (p.x - tx) * .20, tz + (p.z - tz) * .20), -.71);
+    game.player.crouched = true;
+    return async () => { game.player.crouched = was; };
+  }
+  const x = p.x + (p.alongX ? .46 : 1.6), z = p.z + (p.alongX ? 1.6 : .46);
+  stand(game, x, z, yawToward(x, z, p.x + (p.alongX ? 1.24 : 0), p.z + (p.alongX ? 0 : 1.24)), -.35);
+};
+
+/** Choose the nearest climbing curtain by cell, independent of the order batches are drawn in. */
+const foliageView = (fern: boolean): View => async game => {
+  await jump(game, AFTERNOON_POINT);
+  const m = new THREE.Matrix4(), e = m.elements;
+  const start = cellCenter(cellIdx(MID, CONFIG.YARD_MIN - 1));
+  let best = Infinity, x = 0, z = 0, yaw = 0;
+  for (const mesh of game.maze.ivy) {
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      if (e[13] > 0) continue;
+      const cell = worldToCell(e[12], e[14]);
+      if (cell < 0 || isYard(cell)) continue;
+      const centre = cellCenter(cell), dist = Math.hypot(centre.x - start.x, centre.z - start.z);
+      if (dist >= best) continue;
+      best = dist;
+      x = centre.x;
+      z = centre.z;
+      yaw = yawToward(x, z, e[12], e[14]);
+    }
+  }
+  if (!Number.isFinite(best)) throw new Error('no climbing ivy');
+  if (!fern) return stand(game, x, z, yaw, .18);
+  game.maze.near.eye(x, z);
+  const plants = game.maze.near.getObjectByName('nearPlants') as THREE.InstancedMesh;
+  const cell = worldToCell(x, z);
+  for (let i = 0; i < plants.count; i++) {
+    plants.getMatrixAt(i, m);
+    if (worldToCell(e[12], e[14]) !== cell || Math.hypot(e[4], e[5], e[6]) < .33) continue;
+    yaw = yawToward(x, z, e[12], e[14]);
+    const was = game.player.crouched;
+    stand(game, e[12] - Math.sin(yaw) * .9, e[14] + Math.cos(yaw) * .9, yaw, -.68);
+    game.player.crouched = true;
+    return async () => { game.player.crouched = was; };
+  }
+  throw new Error('no fern under the climbing ivy');
+};
+
 /** `view`, its frame read without the maze's pieces as well (ShotReading.masked). */
 const withoutPieces = (view: View): View => async (game) => {
   const after = await view(game);
@@ -2268,13 +2356,19 @@ const AWAY: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };
  * open on the side facing it at that time, so the view is not of the back of a wall (or of the grid's edge, on the seed
  * whose first spot is on the outer wall); the first spot if none is.
  */
-const hide = (tp: TimePoint): View => async (game) => {
+const hide = (tp: TimePoint, nearYard = false, back = HIDE_BACK): View => async (game) => {
   await jump(game, tp);
   const walls = wallsAt(game.world, tp, game.run), spots = game.world.hideSpots;
-  const spot = spots.find((s) => canPass(walls, s.cell, AWAY[s.side])) ?? spots[0];
+  const distance = (cell: number) => {
+    const c = cellCenter(cell);
+    return Math.hypot(c.x, c.z);
+  };
+  const ordered = nearYard ? [...spots].sort((a, b) => distance(a.cell) - distance(b.cell)) : spots;
+  const spot = ordered.find((s) => canPass(walls, s.cell, AWAY[s.side])) ?? ordered[0];
   if (!spot) throw new Error('the maze has no hide spots');
   const a = anchorOf(spot.cell, spot.side), [nx, nz] = SIDE_UNIT[spot.side];
-  const x = a.x - nx * HIDE_BACK, z = a.z - nz * HIDE_BACK;
+  const x = a.x - nx * back, z = a.z - nz * back;
+  if (nearYard) game.night.lanternOn = tp.phase === 'night';
   stand(game, x, z, yawToward(x, z, a.x, a.z), 0);
 };
 
@@ -4239,6 +4333,24 @@ function views(): Record<ShotName, View> {
     'portrait-dusk': portrait('tamsin', 0.36, 0.76, -0.18, DUSK),
     'portrait-shade': portrait('cass', -0.18, 0.59, -0.23),
     'portrait-night': portrait('cass', -0.18, 0.59, -0.23, NIGHT),
+    'stone-rake': cornerView(true),
+    'stone-corner': cornerView(false),
+    'paving-close': pavingView(AFTERNOON, -.94, 7),
+    'paving-glint': pavingView(AFTERNOON, -.36, 9),
+    'paving-lantern': pavingView(NIGHT, -.74, 5),
+    'gate-close-lantern': pavingView(NIGHT, -.15, 2),
+    'shift-iron-day': ironView(false),
+    'shift-track': ironView(true),
+    'hide-day': hide(AFTERNOON, true, 4),
+    'hide-close': hide(AFTERNOON, true, 1.28),
+    'hide-lantern': hide(NIGHT, true, 2.8),
+    'ivy-up': async game => {
+      await foliageView(false)(game);
+      game.player.pitch = .89;
+    },
+    'stone-lantern': cornerView(true, NIGHT),
+    'ivy-close': foliageView(false),
+    'fern-close': foliageView(true),
     'hut-eaves': roomView('hut1', [-5.6, 6.5], [0, 0], .31, AFTERNOON),
     'cook-eaves': roomView('cookhouse', [8, 10], [0, 0], .28, AFTERNOON),
     'hut-eaves-dusk': roomView('hut1', [-5.6, 6.5], [0, 0], .31, DUSK),

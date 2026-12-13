@@ -1,5 +1,5 @@
 import { fbm, mix, mulberry32, smooth, vnoise } from './noise';
-import type { SetSpec, TexelPainter, TexelSet } from './pbr';
+import type { SetSpec, Texel, TexelPainter, TexelSet } from './pbr';
 
 // The maze's texture sets, by name: the walls' coursed ashlar, the floor's flagstones and the dressed rock of caps,
 // plinths and rubble, each a relief set (pbr.ts: a mask, a normal with its height for parallax, cavity and roughness);
@@ -82,6 +82,32 @@ const wallCourses = (seed: number): Courses => courses(mulberry32(seed), TILE, 7
 const WALL_PALETTE: readonly Rgb[] = [[0.63, 0.6, 0.55], [0.66, 0.61, 0.53], [0.6, 0.59, 0.57], [0.58, 0.55, 0.5], [0.67, 0.64, 0.58], [0.62, 0.58, 0.52]];
 const LICHEN_YELLOW: Rgb = [0.72, 0.68, 0.48], LICHEN_GREY: Rgb = [0.74, 0.74, 0.7];
 
+// A fracture belongs to the quarried block. Work in its own metres, so the line follows a stone
+// across the tile boundary but ends at the mortar. Use the same faults in colour, relief and
+// roughness. A trace of pale calcite clings to one lip of the split, iron stains the channel.
+function fracture(c: Block, o: Texel, surf: number, med: number, fine: number, grain: number): void {
+  const [offset, angle, fill] = c.ids;
+  if (fill < 0.36) return;
+  const steep = fill > 0.78;
+  const x = (c.dx0 - c.dx1) * 0.5, y = (c.dy0 - c.dy1) * 0.5;
+  const along = steep ? y : x;
+  const line = (steep ? x : y) + (angle - 0.5) * 1.54 * along + (offset - 0.5) * 0.58;
+  const d = line + (surf - 0.5) * 0.18 + (med - 0.5) * 0.068 + (fine - 0.5) * 0.019;
+  if (Math.abs(d) > 0.066) return;
+  // Allow closed veins and short, tapering fractures as well as open seams.
+  const strength = o.a * smooth(0.2, 0.57, med * 0.65 + grain * 0.35);
+  const open = smooth(0.16, 0.54, Math.abs(offset - 0.5) + 0.44 * surf - 0.21 * along);
+  const vein = strength * (1 - smooth(0.001, 0.007 + 0.012 * fill, Math.abs(d - 0.01)));
+  const split = strength * open * (1 - smooth(0.001, 0.006 + 0.006 * fine, Math.abs(d + 0.003)));
+  const stain = strength * (1 - smooth(0, 0.066, Math.abs(d))) * (1 - fill);
+  const shadow = 1 - 0.42 * split;
+  o.r = mix(o.r, 0.93, vein * 0.52) * shadow;
+  o.g = mix(o.g, 0.88, vein * 0.52) * shadow * (1 - 0.12 * stain);
+  o.b = mix(o.b, 0.79, vein * 0.52) * shadow * (1 - 0.2 * stain);
+  o.h += 0.012 * vein - 0.12 * split;
+  o.ro = mix(mix(o.ro, 0.63, vein), 1, split);
+}
+
 /**
  * Coursed ashlar: flat-dressed faces with fine grain, crisp arrises chipped here and there, and dark lime joints recessed
  * behind them. A few spalls and lichen colonies; value varies block to block far more than hue (the mockup's wallPainter).
@@ -91,14 +117,14 @@ export function wallPainter(seed: number, finish: 'plain' | 'weathered' = 'plain
   return (u, v, o) => {
     find(u * M, v * M, c);
     const [id, id2, id3] = c.ids;
-    const d0 = Math.min(c.dx0, c.dx1, c.dy0, c.dy1), jw = 0.007 + (vnoise(u, v, 90, 90, seed + 4) - 0.5) * 0.003;
-    const surf = fbm(u, v, 12, 12, 5, seed + 5), med = fbm(u, v, 48, 48, 3, seed + 6), fine = fbm(u, v, 192, 192, 2, seed + 7);
+    const d0 = Math.min(c.dx0, c.dx1, c.dy0, c.dy1);
     const grain = vnoise(u, v, 640, 640, seed + 8);
-    // Chips: irregular bites out of the arris, up to 3.5 cm deep into the face, only where the noise says so.
-    const cn = fbm(u, v, 40, 40, 4, seed + 3);
-    const chipW = Math.max(0, cn - 0.52) * 0.16 + Math.max(0, vnoise(u, v, 160, 160, seed + 13) - 0.7) * 0.03;
+    // Even the widest broken corner and weathering band end within 13 cm of the edge.
+    // Skip the mortar and chip noise in the middle of the stone.
+    const edge = d0 < 0.13 || finish === 'plain';
+    const jw = edge ? 0.007 + (vnoise(u, v, 90, 90, seed + 4) - 0.5) * 0.003 : 0.007;
     const jt = smooth(jw - 0.003, jw + 0.003, d0); // 0 in the joint, 1 on the stone
-    const er = fbm(u, v, 64, 64, 3, seed + 12), jm = 0.62 + 0.25 * er + 0.08 * grain;
+    const er = edge ? fbm(u, v, 64, 64, 3, seed + 12) : 0, jm = 0.62 + 0.25 * er + 0.08 * grain;
     const jh = 0.04 + 0.1 * er + 0.03 * grain, jr = 0.4 * jm, jg = 0.38 * jm, jb = 0.34 * jm;
     if (jt <= 0) {
       o.h = jh;
@@ -109,6 +135,9 @@ export function wallPainter(seed: number, finish: 'plain' | 'weathered' = 'plain
       o.a = 0;
       return;
     }
+    const surf = fbm(u, v, 12, 12, 5, seed + 5), med = fbm(u, v, 48, 48, 3, seed + 6), fine = fbm(u, v, 192, 192, 2, seed + 7);
+    const cn = edge ? fbm(u, v, 40, 40, 4, seed + 3) : 0;
+    const chipW = edge ? Math.max(0, cn - 0.52) * 0.16 + Math.max(0, vnoise(u, v, 160, 160, seed + 13) - 0.7) * 0.03 : 0;
     const face = 0.86 + (surf - 0.5) * 0.05 + (med - 0.5) * 0.035 + (fine - 0.5) * 0.045 + (grain - 0.5) * 0.035 + (id - 0.5) * 0.025;
     const arris = smooth(jw - 0.002, jw + 0.005 + 0.004 * id3, d0); // a crisp, slightly worn edge
     let h = mix(0.42, face, arris);
@@ -150,18 +179,37 @@ export function wallPainter(seed: number, finish: 'plain' | 'weathered' = 'plain
     o.h = mix(jh, h, jt);
     o.ro = mix(0.97, 0.82 + 0.1 * surf + 0.06 * grain, jt);
     o.a = smooth(jw, jw + 0.006, d0) * (1 - pitD * 0.6);
-    if (finish === 'weathered') {
+    // A mask value that rounds to zero in RGBA8 is entirely mortar.
+    if (finish === 'weathered' && o.a >= 0.5 / 255) {
       // Bedding follows the original cut of each block. Its slope and offset restart at the mortar.
       // Use the block's wrapped coordinates so even a cut across the texture seam stays continuous.
-      const bed = c.dy0 + id + c.dx0 * (id2 - 0.5) * 0.27 + 0.09 * surf + 0.025 * med;
+      const bed = c.dy0 + id + c.dx0 * (id2 - 0.5) * 0.31 + 0.054 * surf + 0.021 * med;
       const layers = vnoise(u, bed / M, 9, 92, seed + 25);
       const wear = (1 - smooth(0.01, 0.045 + 0.065 * cn, d0)) * smooth(0.31, 0.68, er + 0.16 * (fine - 0.5));
       const seam = smooth(0.64, 0.84, layers + 0.22 * (fine - 0.5)) * (0.35 + 0.65 * id3);
-      const scale = o.a * (0.18 * (layers - 0.5) + 0.17 * (med - 0.5) - 0.21 * wear - 0.16 * seam);
+      // Layers of fine and coarse sediment weather at different rates.
+      const ridge = smooth(0.62, 0.8, 1 - layers + 0.18 * (fine - 0.5));
+      const scale = o.a * (0.035 + 0.08 * (layers - 0.5) + 0.21 * (med - 0.5) - 0.17 * wear - 0.27 * seam + 0.109 * ridge);
       o.r *= 1 + scale;
       o.g *= 1 + scale * 0.94;
       o.b *= 1 + scale * 0.88;
-      o.h += o.a * ((layers - 0.5) * 0.045 - 0.028 * seam - 0.11 * wear);
+      o.h += o.a * ((layers - 0.5) * 0.045 - 0.04 * seam - 0.073 * wear);
+      if (edge) {
+        // Knock the corner off at an oblique plane. A broken edge has a bright, rough lip above
+        // its shaded hollow. The mortar mask must stay in register with the original courses.
+        const corner = Math.min(c.dx0, c.dx1) + Math.min(c.dy0, c.dy1);
+        const shoulder = Math.min(d0, 0.78 * corner - (0.012 + 0.051 * id3));
+        const depth = jw + 0.008 + Math.max(0, cn + 0.3 * er - 0.45) * 0.11;
+        const scar = o.a * (1 - smooth(depth - 0.014, depth + 0.008, shoulder + (fine - 0.5) * 0.021));
+        const lip = scar * smooth(0.35, 0.93, shoulder / depth);
+        const light = 1 - scar * (0.37 - 0.18 * grain) + 0.53 * lip;
+        o.r *= light;
+        o.g *= light;
+        o.b *= light;
+        o.h -= (0.11 + 0.03 * fine) * scar - 0.09 * lip;
+        o.ro = mix(o.ro, 0.99, scar);
+      }
+      fracture(c, o, surf, med, fine, grain);
       // Lichen grows in broken islands. Raised, pale growing margins surround a rough olive centre.
       const colony = ly * 0.56 + lc * 0.24 + fine * 0.13 + grain * 0.07;
       const crust = o.a * smooth(0.7, 0.76, colony);
@@ -171,6 +219,8 @@ export function wallPainter(seed: number, finish: 'plain' | 'weathered' = 'plain
       o.b = mix(o.b, 0.31 + 0.19 * grain, crust * 0.61) + 0.08 * rim;
       o.h += 0.045 * crust + 0.018 * rim;
       o.ro = mix(o.ro, 0.99, Math.max(crust, wear * o.a));
+      // Flatten the proudest points where the mason dressed the surface.
+      if (o.h > 0.89) o.h = 0.89 + (o.h - 0.89) * 0.45;
     }
   };
 }
@@ -186,13 +236,16 @@ export function flagPainter(seed: number, finish: 'plain' | 'worn' = 'plain'): T
   return (u, v, o) => {
     find(u * M, v * M, c);
     const [id, id2, id3] = c.ids;
-    const wob = (fbm(u, v, 10, 10, 3, seed + 3) - 0.5) * 0.06 + (vnoise(u, v, 80, 80, seed + 4) - 0.5) * 0.02;
-    const d0 = Math.min(c.dx0, c.dx1, c.dy0, c.dy1), e = d0 + wob, jw = 0.016;
-    const surf = fbm(u, v, 8, 8, 5, seed + 5), med = fbm(u, v, 32, 32, 3, seed + 6), fine = fbm(u, v, 160, 160, 2, seed + 7);
-    const grain = vnoise(u, v, 640, 640, seed + 8);
+    // The irregular margin is at most 4 cm either side of the cut. Even its widest
+    // dirt band fades by 9.6 cm, so an interior texel needs no joint distortion.
+    const d0 = Math.min(c.dx0, c.dx1, c.dy0, c.dy1), jw = 0.016;
+    const wob = d0 < 0.136 ? (fbm(u, v, 10, 10, 3, seed + 3) - 0.5) * 0.06 + (vnoise(u, v, 80, 80, seed + 4) - 0.5) * 0.02 : 0;
+    const e = d0 + wob, med = fbm(u, v, 32, 32, 3, seed + 6);
     const jt = smooth(jw - 0.004, jw + 0.004, e); // 0 in the joint, 1 on the slab
-    const pb = vnoise(u, v, 300, 300, seed + 11), grit = pb > 0.66 ? smooth(0.66, 0.9, pb) : 0;
-    const g2 = fbm(u, v, 16, 16, 3, seed + 12), jm = 0.8 + 0.4 * med;
+    // Grit and moss are only visible where the stone exposes the joint.
+    const exposed = jt < 1 || finish === 'plain';
+    const pb = exposed ? vnoise(u, v, 300, 300, seed + 11) : 0, grit = pb > 0.66 ? smooth(0.66, 0.9, pb) : 0;
+    const g2 = exposed ? fbm(u, v, 16, 16, 3, seed + 12) : 0, jm = 0.8 + 0.4 * med;
     let jr = 0.2 * jm, jg = 0.17 * jm, jb = 0.13 * jm;
     jr = mix(jr, 0.36, grit * 0.6);
     jg = mix(jg, 0.34, grit * 0.6);
@@ -213,6 +266,8 @@ export function flagPainter(seed: number, finish: 'plain' | 'worn' = 'plain'): T
       o.a = 0;
       return;
     }
+    const surf = fbm(u, v, 8, 8, 5, seed + 5), fine = fbm(u, v, 160, 160, 2, seed + 7);
+    const grain = vnoise(u, v, 640, 640, seed + 8);
     const worn = smooth(jw - 0.004, jw + 0.045 + 0.03 * id3, e);
     const fx = c.dx0 / (c.dx0 + c.dx1) - 0.5, fy = c.dy0 / (c.dy0 + c.dy1) - 0.5;
     const tilt = (id - 0.5) * 0.06 + fx * (id2 - 0.5) * 0.06 + fy * (id3 - 0.5) * 0.06;
@@ -234,7 +289,8 @@ export function flagPainter(seed: number, finish: 'plain' | 'worn' = 'plain'): T
     val *= 1 - pitD * 0.3;
     val *= 1 - crack * 0.35;
     let r = p[0] * val, g = p[1] * val, b = p[2] * val;
-    const lk = fbm(u, v, 24, 24, 3, seed + 30) * (0.55 + 0.6 * fbm(u, v, 5, 5, 3, seed + 31));
+    const speckle = fbm(u, v, 24, 24, 3, seed + 30);
+    const lk = speckle * 1.15 > 0.62 ? speckle * (0.55 + 0.6 * fbm(u, v, 5, 5, 3, seed + 31)) : 0;
     if (lk > 0.62) {
       const t = smooth(0.62, 0.78, lk) * 0.22;
       r *= 1 - t;
@@ -258,18 +314,24 @@ export function flagPainter(seed: number, finish: 'plain' | 'worn' = 'plain'): T
     o.h = mix(jh, h, jt);
     o.ro = mix(1, 0.86 + 0.08 * fine - 0.13 * smooth(0.08, 0.3, d0) * (0.6 + 0.4 * surf), jt);
     o.a = (1 - crack * 0.8) * smooth(jw - 0.002, jw + 0.004, e);
-    if (finish === 'worn') {
+    if (finish === 'worn' && o.a >= 0.5 / 255) {
       // Flakes break off the sloped shoulders of a slab. The high spots in the walking surface
       // catch a polish, while deeper pits gather dark sediment. Reuse the stone's own grain.
       const flake = (1 - worn) * smooth(0.42, 0.72, 0.6 * med + 0.4 * fine);
       const sediment = smooth(0.54, 0.74, 0.7 * (1 - surf) + 0.3 * med) * (1 - 0.45 * worn);
       const polish = worn * smooth(0.47, 0.74, surf * 0.72 + med * 0.28) * (1 - pitD);
-      const scale = o.a * (0.18 * (fine - 0.5) + 0.1 * polish - 0.31 * flake - 0.22 * sediment);
+      // An exposed flake breaks along a bedding plane, leaving a short sunken ledge.
+      const bed = c.dy0 + (id3 - 0.5) * c.dx0 + id + 0.14 * surf + 0.045 * med;
+      const strata = vnoise(u, bed / M, 10, 57, seed + 26);
+      const ledge = smooth(0.54, 0.65, strata + (fine - 0.5) * 0.12) * (1 - polish) * (1 - 0.61 * worn);
+      const scale = o.a * (0.02 + 0.19 * (fine - 0.5) + 0.11 * polish - 0.32 * flake - 0.21 * sediment
+        + 0.18 * (strata - 0.5) - 0.24 * ledge);
       o.r *= 1 + scale;
       o.g *= 1 + scale;
       o.b *= 1 + scale * 0.9;
-      o.h -= o.a * (0.1 * flake + 0.028 * sediment);
-      o.ro = mix(o.ro, 0.56, o.a * polish);
+      o.h -= o.a * (0.13 * flake + 0.028 * sediment + 0.1 * ledge);
+      o.ro = mix(mix(o.ro, 0.98, ledge * o.a), 0.5, o.a * polish);
+      fracture(c, o, surf, med, fine, grain);
     }
   };
 }

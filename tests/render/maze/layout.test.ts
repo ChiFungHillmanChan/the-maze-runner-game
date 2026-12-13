@@ -110,9 +110,23 @@ describe('zones, burrows and bytes', () => {
     for (let c = 0; c < N * N; c++) {
       const [x, y] = cellXY(c);
       if (isYard(c)) { yard++; expect(zoneOf(l, x, y)).toBe(0); } else expect(zoneOf(l, x, y)).toBe(sectorOfCell(c) + 1);
-      expect(l.cells[c * 4 + 3]).toBe(255);
     }
     expect(yard).toBe((CONFIG.YARD_MAX - CONFIG.YARD_MIN + 1) ** 2);
+  });
+
+  test('each corner byte records the two neighbouring ends right up to the outer boundary', () => {
+    const mismatches: number[] = [];
+    for (let c = 0; c < N * N; c++) {
+      const [x, z] = cellXY(c);
+      let want = 0;
+      for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
+        if (wallOn(l, x + dx, z, dz < 0 ? 'N' : 'S') || wallOn(l, x, z + dz, dx < 0 ? 'W' : 'E')) {
+          want |= 1 << ((dx > 0 ? 1 : 0) + (dz > 0 ? 2 : 0));
+        }
+      }
+      if (l.cells[c * 4 + 3] !== want) mismatches.push(c);
+    }
+    expect(mismatches).toEqual([]);
   });
 
   test('burrow cells are marked, and nothing else (F-16)', () => {
@@ -332,17 +346,17 @@ describe('the shader', () => {
     expect(consts.map(([, v]) => v)).toEqual([1, 2, 4, 8]);
     const body = LAYOUT_GLSL.slice(LAYOUT_GLSL.indexOf('float wallDist('));
     expect(body).not.toMatch(/layoutHas\([^)]*, [0-9]/);
-    // Each side is read with its own mask, from its own cell: the walls of this cell, then the neighbours' that end at a corner.
+    // Each side is read with its own mask. The fourth byte supplies the corners.
     for (const s of ['N', 'S', 'W', 'E']) expect(body).toContain(`layoutHas(own, LAYOUT_WALL_${s})`);
-    expect(body).toContain('layoutHas(sx < 0.0 ? rW : rE, sz < 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S)');
-    expect(body).toContain('layoutHas(sz < 0.0 ? rN : rS, sx < 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E)');
+    expect(body).toContain('int ends = int(cell.a * 255.0 + 0.5);');
   });
 
-  test('wallDist makes five texture fetches: the cell and its four neighbours', () => {
+  test('wallDist never reads the neighbours and can reuse an existing cell sample', () => {
     const body = LAYOUT_GLSL.slice(LAYOUT_GLSL.indexOf('float wallDist('));
-    expect(body.match(/layoutRed\(/g)).toHaveLength(5);
+    expect(body).not.toContain('layoutRed(');
     expect(body).not.toContain('texture2D');
-    expect(body).not.toContain('mazeCell');
+    expect(body.match(/mazeCell\(/g)).toHaveLength(1);
+    expect(body).toContain('return wallDist(xz, mazeCell(xz));');
   });
 
   test('the ivy constants are written from the TypeScript ones', () => {

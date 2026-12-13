@@ -155,7 +155,7 @@ export function buildPage(pp: PagePlacement, tex: Textures): THREE.Object3D {
 const RECESS_W = 1.3;
 const RECESS_H = 2.3;
 const CURTAIN_H = 2.7;
-const HIDE_VINE_COLOR = 0xa6d46a;
+const HIDE_VINE_COLOR = 0xa7cb79;
 
 /** A round-topped crevice outline, its foot on the floor. */
 function recessGeometry(): THREE.BufferGeometry {
@@ -169,21 +169,44 @@ function recessGeometry(): THREE.BufferGeometry {
   return new THREE.ShapeGeometry(s, 10).translate(0, 0, 0.012);
 }
 
-/** Three overlapping strands of vine hanging from above the crevice to the floor. */
+/** Stagger the crowns and splay the hanging ends. The three layers sit
+ * clear of one another and of the recess, even near the sides. */
 function curtainGeometry(): THREE.BufferGeometry {
   const strands = [
-    { x: -0.4, z: 0.06, w: 0.8, flip: false },
-    { x: 0.38, z: 0.08, w: 0.8, flip: true },
-    { x: 0, z: 0.12, w: 0.9, flip: false },
-  ].map(({ x, z, w, flip }) => {
-    const g = new THREE.PlaneGeometry(w, CURTAIN_H).translate(x, CURTAIN_H / 2, z);
-    if (flip) {
-      const uv = g.getAttribute('uv');
-      for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    { x: -0.4, z: 0.04, w: 0.84, top: -0.07, slope: 0.46, lean: -0.08, foot: 0.15, flip: false },
+    { x: 0.38, z: 0.08, w: 0.8, top: -0.03, slope: -0.29, lean: 0.12, foot: 0.03, flip: true },
+    { x: 0.06, z: 0.12, w: 0.92, top: 0.17, slope: -0.17, lean: -0.15, foot: 0.18, flip: false },
+  ].map(({ x, z, w, top, slope, lean, foot, flip }) => {
+    const g = new THREE.PlaneGeometry(w, CURTAIN_H), uv = g.getAttribute('uv'), p = g.getAttribute('position');
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i), v = uv.getY(i), offset = u - 0.5;
+      p.setXYZ(i, x + offset * w * (1 - 0.21 * v) + lean * (1 - v), v ? CURTAIN_H + top + offset * slope : foot, z + 0.025 * (1 - v));
+      if (flip) uv.setX(i, 1 - u);
     }
+    g.computeVertexNormals();
     return g;
   });
   return mergeGeometries(strands)!;
+}
+
+/** Break up the straight cut at the crown with the leaf colour already
+ * sampled here. Leave the player's separate veil and its gaps untouched. */
+function curtainMaterial(map: THREE.Texture): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ map, color: HIDE_VINE_COLOR, alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide });
+  m.customProgramCacheKey = () => 'hideVines:crown';
+  m.onBeforeCompile = (s) => {
+    const hook = '#include <map_fragment>';
+    if (!s.fragmentShader.includes(hook)) throw new Error('hideVines: missing map fragment');
+    s.fragmentShader = s.fragmentShader.replace(hook, `${hook}
+      #ifdef USE_MAP
+        float leaf = sampledDiffuseColor.g;
+        float flank = abs( vMapUv.x * 2.0 - 1.0 );
+        float crown = smoothstep( 0.82, 1.0, vMapUv.y + 0.12 * flank * flank );
+        diffuseColor.a *= 1.0 - smoothstep( 0.0, 0.17, crown - 0.9 * leaf );
+        diffuseColor.rgb *= mix( vec3( 0.58, 0.65, 0.83 ), vec3( 1.46, 1.06, 0.88 ), leaf );
+      #endif`);
+  };
+  return m;
 }
 
 /**
@@ -199,7 +222,7 @@ export function buildHideSpots(spots: readonly HideSpot[], tex: Textures): THREE
   const recess = chunkedInstances(hideRecessGeometry(recessGeometry()), hideRecessMaterial('shade'), spots.length, onWall, { name: 'hideRecess', receiveShadow: true });
   const vines = chunkedInstances(
     curtainGeometry(),
-    new THREE.MeshStandardMaterial({ map: tex.vine, color: HIDE_VINE_COLOR, alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide }),
+    curtainMaterial(tex.vine),
     spots.length, onWall, { name: 'hideVines', receiveShadow: true },
   );
   const g = new THREE.Group();

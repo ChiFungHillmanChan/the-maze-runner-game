@@ -145,6 +145,14 @@ describe('the curtain\'s material', () => {
     }
   });
 
+  test('the leafy clumps and the final fringe share the two filtered noise reads', () => {
+    const fs = stripped(compiled(ivyMaterial(new Surfaces('high', null), lt)).fragmentShader);
+    expect(fs.match(/texture2D\( tDetail,/g)).toHaveLength(2);
+    expect(fs).toContain('curtainFringe = 0.5 * ( coverA.g + coverB.g )');
+    expect(fs).toContain('float rag = curtainFringe;');
+    expect(fs.indexOf('float rag = curtainFringe;')).toBeGreaterThan(fs.indexOf('sampledDiffuseColor = curtainMap( pUv )'));
+  });
+
   test('no two strips repeat in step: each reads the curtain at its own phase down it, so a face is no lattice a pitch across', () => {
     const fs = compiled(ivyMaterial(new Surfaces('high', null), lt)).fragmentShader;
     expect(fs).toContain('textureGrad( map, vec2( u, down / CURTAIN_COPY + curtainHash( vec2( k + 0.75, seed ) ) ), gx, gy )');

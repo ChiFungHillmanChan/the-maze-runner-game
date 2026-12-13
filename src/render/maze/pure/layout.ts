@@ -38,7 +38,7 @@ export interface MazeLayout {
   readonly seed: number;
   /**
    * n·n·4, row-major by cell: R the wall bits and the bare bits (<< 4); G 0 in the Yard, else the zone + 1; B the cell's own
-   * byte, hashed from the seed; A 255.
+   * byte, hashed from the seed. A stores the neighbours' wall ends at NW, NE, SW and SE (bits 0..3).
    */
   readonly cells: Uint8Array;
   /** n·n·4, a byte a side in N, E, S, W order: 0 none, else 128 | (hanging ? 64 : 0) | the slide in 0..63 over ±IVY_REACH. */
@@ -117,7 +117,14 @@ function assemble(
     cells[i] = rgb[c];
     cells[i + 1] = zoneOfCell(c);
     cells[i + 2] = hash2(seed, c) & 255;
-    cells[i + 3] = 255;
+    // A neighbouring wall can extend half its thickness into our corner.
+    // Record both possible ends here once, while the permanent sides are hot.
+    const west = c % N ? rgb[c - 1] : 0, east = (c + 1) % N ? rgb[c + 1] : 0;
+    const north = c >= N ? rgb[c - N] : 0, south = c < N * (N - 1) ? rgb[c + N] : 0;
+    cells[i + 3] = ((west & WALL_BITS.N) || (north & WALL_BITS.W) ? 1 : 0)
+      | ((east & WALL_BITS.N) || (north & WALL_BITS.E) ? 2 : 0)
+      | ((west & WALL_BITS.S) || (south & WALL_BITS.W) ? 4 : 0)
+      | ((east & WALL_BITS.S) || (south & WALL_BITS.E) ? 8 : 0);
   }
   for (const c of burrowCells) if (c >= 0 && c < N * N) burrows[c] = 1;
   for (const f of faces) if (f.cell >= 0 && f.cell < N * N) ivy[f.cell * 4 + DIRS.indexOf(f.side)] = ivyByte(f);
@@ -242,8 +249,8 @@ const f = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
  *  - `vec4 mazeCell(vec2 xz)`: the cell under a world point, bytes over 255. Off the grid: every face bare, no wall, zone 0.
  *  - `vec4 mazeIvy(vec2 xz)`: its four ivy bytes over 255 (N, E, S, W); zero off the grid. An ivy byte is 128 | hanging 64 | the
  *    slide in 0..LAYOUT_IVY_STEPS over ±LAYOUT_IVY_REACH metres.
- *  - `float wallDist(vec2 xz)`: metres to the nearest wall that never moves, at most 2. Five texture fetches: the cell and its four
- *    neighbours.
+ *  - `float wallDist(vec2 xz)`: metres to the nearest wall that never moves, at most 2. One fetch, or pass the
+ *    cell as a second argument when the shader has already read it.
  *  - the constants `LAYOUT_WALL_N/E/S/W` (1, 2, 4, 8; bare faces are the same << 4), `LAYOUT_IVY_REACH`, `LAYOUT_IVY_STEPS`,
  *    written from the TypeScript constants.
  */
@@ -253,7 +260,6 @@ uniform float uLayoutN;
 const float LAYOUT_CELL = ${f(CONFIG.CELL)};
 const float LAYOUT_MID = ${f(MID)};
 const float LAYOUT_FACE = ${f(FACE)};
-const float LAYOUT_OUTER = ${f(OUTER)};
 const float LAYOUT_CAP = ${f(DIST_CAP)};
 const float LAYOUT_WALL_N = ${f(WALL_BITS.N)};
 const float LAYOUT_WALL_E = ${f(WALL_BITS.E)};
@@ -285,36 +291,30 @@ vec4 mazeIvy(vec2 xz) {
   if (!layoutOnGrid(g)) return vec4(0.0);
   return texture2D(tLayout, (g + vec2(0.5, uLayoutN + 0.5)) / vec2(uLayoutN, 2.0 * uLayoutN));
 }
-float layoutBox(vec2 p, vec2 lo, vec2 hi) {
-  return length(max(max(lo - p, p - hi), 0.0));
+float wallDist(vec2 xz, vec4 cell) {
+  vec2 g = layoutGrid(xz);
+  if (!layoutOnGrid(g)) return LAYOUT_CAP;
+  // A point in this cell is always inside the outer edges of its four wall
+  // boxes. Distance to an end is the hypotenuse of the two side distances.
+  vec2 p = xz - (g - LAYOUT_MID) * LAYOUT_CELL;
+  vec4 side = max(vec4(0.0), LAYOUT_FACE + vec4(p.y, -p.x, -p.y, p.x));
+  float own = floor(cell.r * 255.0 + 0.5);
+  float d = LAYOUT_CAP;
+  if (layoutHas(own, LAYOUT_WALL_N) > 0.5) d = min(d, side.x);
+  if (layoutHas(own, LAYOUT_WALL_E) > 0.5) d = min(d, side.y);
+  if (layoutHas(own, LAYOUT_WALL_S) > 0.5) d = min(d, side.z);
+  if (layoutHas(own, LAYOUT_WALL_W) > 0.5) d = min(d, side.w);
+  int ends = int(cell.a * 255.0 + 0.5);
+  vec4 sq = side * side;
+  float d2 = d * d;
+  if ((ends & 1) != 0) d2 = min(d2, sq.x + sq.w);
+  if ((ends & 2) != 0) d2 = min(d2, sq.x + sq.y);
+  if ((ends & 4) != 0) d2 = min(d2, sq.z + sq.w);
+  if ((ends & 8) != 0) d2 = min(d2, sq.z + sq.y);
+  return sqrt(d2);
 }
 float wallDist(vec2 xz) {
-  vec2 g = layoutGrid(xz);
-  if (!layoutOnGrid(g) || xz.x != xz.x || xz.y != xz.y) return LAYOUT_CAP;
-  vec2 p = xz - (g - LAYOUT_MID) * LAYOUT_CELL;
-  float o = LAYOUT_OUTER, f = LAYOUT_FACE;
-  float d = LAYOUT_CAP;
-  float own = layoutRed(g);
-  float rN = layoutRed(g + vec2(0.0, -1.0)), rS = layoutRed(g + vec2(0.0, 1.0));
-  float rW = layoutRed(g + vec2(-1.0, 0.0)), rE = layoutRed(g + vec2(1.0, 0.0));
-  if (layoutHas(own, LAYOUT_WALL_N) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(o, -f)));
-  if (layoutHas(own, LAYOUT_WALL_S) > 0.5) d = min(d, layoutBox(p, vec2(-o, f), vec2(o, o)));
-  if (layoutHas(own, LAYOUT_WALL_W) > 0.5) d = min(d, layoutBox(p, vec2(-o, -o), vec2(-f, o)));
-  if (layoutHas(own, LAYOUT_WALL_E) > 0.5) d = min(d, layoutBox(p, vec2(f, -o), vec2(o, o)));
-  // The corner squares where a neighbour's wall ends: the east or west neighbour's north or south wall, the north or south
-  // neighbour's west or east wall.
-  for (int i = 0; i < 4; i++) {
-    float sx = (i == 0 || i == 2) ? -1.0 : 1.0;
-    float sz = (i < 2) ? -1.0 : 1.0;
-    float alongX = layoutHas(sx < 0.0 ? rW : rE, sz < 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S);
-    float alongZ = layoutHas(sz < 0.0 ? rN : rS, sx < 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E);
-    if (alongX + alongZ > 0.5) {
-      vec2 lo = vec2(sx < 0.0 ? -o : f, sz < 0.0 ? -o : f);
-      vec2 hi = vec2(sx < 0.0 ? -f : o, sz < 0.0 ? -f : o);
-      d = min(d, layoutBox(p, lo, hi));
-    }
-  }
-  return d;
+  return wallDist(xz, mazeCell(xz));
 }
 `;
 

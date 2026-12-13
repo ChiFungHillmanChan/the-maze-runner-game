@@ -81,8 +81,8 @@ function lineSteps(px: Uint8Array, w: number, h: number, along: 'u' | 'v'): numb
  * job shows here. Moving a pin changes bytes players have cached, so it needs a PAINT_VERSION bump (painters.ts).
  */
 const PINS: Record<Name, number> = {
-  mazewall: 0x6d97cb90,
-  mazeflags: 0x2932591a,
+  mazewall: 0xd39de661,
+  mazeflags: 0x0d7dfad2,
   mazerock: 0x34a1728e,
   mazenoise: 0x34f6d0ba,
 };
@@ -141,6 +141,37 @@ test('the flags have fewer, wider joints than the wall, soil-dark', () => {
   expect(joints(flags)).toBeGreaterThan(joints(wall)); // 5 courses and 1.6 cm joints, against 7 and 0.7 cm
   expect(jointLuma(flags, n)).toBeLessThan(60);
   expect(jointLuma(flags, n)).toBeLessThan(jointLuma(wall, n)); // soil and grit, not the wall's lime
+});
+
+test.each(['mazewall', 'mazeflags'] as const)('%s has mineral veins and narrow fissures across its faces, with deeper wear at the corners', (name) => {
+  const wall = name === 'mazewall', plain = wall ? wallPainter(2) : flagPainter(9);
+  const finish = (MAZE_SETS[name] as TexelSet).paint;
+  const find = wall ? WALL_GRID : courses(mulberry32(9), 4, 5, 0.6, 0.45, 0.75, 0.8);
+  const c: Block = { dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [], r: 0, j: 0 };
+  const size = 192, a: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0, a: 1 }, b: Texel = { ...a };
+  let faces = 0, veins = 0, splits = 0, corners = 0, spalls = 0;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const u = (x + 0.5) / size, v = (y + 0.5) / size;
+    find(4 * u, 4 * v, c);
+    plain(u, v, a);
+    finish(u, v, b);
+    if (b.a < 0.95) continue;
+    const dx = Math.min(c.dx0, c.dx1), dy = Math.min(c.dy0, c.dy1);
+    // Broken stone is lower, darker and rougher. The veins are smoother and paler.
+    const broken = b.h < a.h - 0.075 && b.g < a.g - 0.05 && b.ro > a.ro + 0.02;
+    if (Math.min(dx, dy) > 0.13) {
+      faces++;
+      if (b.g > a.g + 0.055 && b.ro < a.ro - 0.08) veins++;
+      if (broken) splits++;
+    } else if (dx + dy < 0.1) {
+      corners++;
+      if (broken) spalls++;
+    }
+  }
+  expect(veins / faces).toBeGreaterThan(0.005);
+  expect(splits / faces).toBeGreaterThan(0.002);
+  expect(splits / faces).toBeLessThan(0.02);
+  expect(spalls / corners).toBeGreaterThan(0.1);
 });
 
 test('the noise spreads each channel over at least 180 of 255', () => {

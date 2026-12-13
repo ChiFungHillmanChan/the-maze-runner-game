@@ -16,7 +16,7 @@ export const PINNED = {
   stone: 0x95881338,
   floor: 0x2528ee52,
   grass: 0x301dd130,
-  groove: 0x1718e2e3,
+  groove: 0xbec957d2,
   burrow: 0x4ab317be,
   vine: 0x209d5cc8,
   paper: 0x3a9c4bad,

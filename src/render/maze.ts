@@ -18,6 +18,7 @@ import { hash2 } from './gfx/paint/noise';
 import { LockSlabs, SLAB_LEN, SLAB_T, lockGeometry } from './locks';
 import { mazeLook, type MazeLook } from './maze/compose';
 import { IVY_W, placeCurtain } from './maze/farIvy';
+import { SLAB_VERTICES, doorStone, gateLeaf } from './maze/ironwork';
 import type { NearDetail } from './maze/nearDetail';
 import { FACE_SALT, bareOn, faceDraw, mazeLayout, type IvyFace } from './maze/pure/layout';
 import { CAP_H, CAP_W, pieceGeo, wallGeo } from './maze/shapes';
@@ -288,10 +289,15 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
 
   // Gates, doors, locks and plaques: their own shapes in the stone (pieceGeo: no cap, no plinth, flush wherever they slide,
   // SR-6), in today's colours at today's mean (F-7: stone.ts's piece gain). What moves rides; the plaques are static stone.
-  const leafGeo = pieceBox(LEN / 2, DOOR_T, LEAF_H);
+  const leaf = plain ? doorStone(LEN / 2, DOOR_T, LEAF_H).toNonIndexed() : gateLeaf(LEN / 2, DOOR_T, LEAF_H);
   const gateMat = materials.piece(GATE_COLOR, 0.3, 0.6);
+  gateMat.vertexColors = true;
   const gateLeaves = DIRS.flatMap((d) => {
     const e = world.base.gateEdges[d];
+    // The four gates can move independently. Share vertex buffers, with one draw range per pair of leaves.
+    const leafGeo = new THREE.BufferGeometry();
+    for (const [key, attribute] of Object.entries(leaf.attributes)) leafGeo.setAttribute(key, attribute);
+    leafGeo.setDrawRange(0, SLAB_VERTICES);
     return ([-1, 1] as const).map((side) => {
       const mesh = wallMesh(leafGeo, gateMat, e, gateLeafCenter(e, side, 0));
       mesh.name = `gate${d}${side < 0 ? 'A' : 'B'}`;
@@ -299,8 +305,9 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
     });
   });
 
-  const doorGeo = pieceBox(VISUAL_LEN, DOOR_T, H);
+  const doorGeo = doorStone(VISUAL_LEN, DOOR_T, H);
   const doorMat = materials.piece(VAULT_DOOR_COLOR, 0.35, 0.55);
+  doorMat.vertexColors = true;
   const vaultDoors = world.vaults.map((v, i) => {
     const mesh = wallMesh(doorGeo, doorMat, v.door, edgeCenter(v.door));
     mesh.name = `vaultDoor${i}`;
@@ -309,7 +316,7 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
 
   // The core door: a full-height slab built like a vault door, in the same stone.
   const sealed = world.base.sealed;
-  const coreDoor = wallMesh(pieceBox(VISUAL_LEN, CORE_DOOR_T, H), doorMat, sealed.door, edgeCenter(sealed.door));
+  const coreDoor = wallMesh(doorStone(VISUAL_LEN, CORE_DOOR_T, H), doorMat, sealed.door, edgeCenter(sealed.door));
   coreDoor.name = 'coreDoor';
 
   const locks = new LockSlabs(pieceGeo(lockGeometry()), materials.piece(LOCK_COLOR));
@@ -489,6 +496,8 @@ export function applyPoses(m: MazeMeshes, world: Layout, tp: TimePoint, corePose
   DIRS.forEach((d, i) => {
     const e = world.base.gateEdges[d], gate = gatePoseOf(world, d, tp, held); // the north one by hand too (beta 15d)
     const a = gateLeafCenter(e, -1, gate), b = gateLeafCenter(e, 1, gate);
+    // The first twelve triangles are the slab. Unfold the rest while still inside the wall pocket.
+    m.gateLeaves[2 * i].geometry.setDrawRange(0, gate > 0 ? Infinity : SLAB_VERTICES);
     placeMesh(m, m.gateLeaves[2 * i], m.pieces.gateLeaves[2 * i], a.x, 0, a.z, gate);
     placeMesh(m, m.gateLeaves[2 * i + 1], m.pieces.gateLeaves[2 * i + 1], b.x, 0, b.z, gate);
   });

@@ -4,7 +4,7 @@ import { DIRS, SIDE_UNIT, cellCenter } from '../../core/grid';
 import type { Surfaces } from '../gfx/surfaces';
 import { ivyReach as layoutReach, type IvyFace } from './pure/layout';
 import { CAP_H, PLINTH_OUT, cardGeo } from './shapes';
-import { stonePatch, type LayoutTexture } from './stone';
+import { CURTAIN_TRIM, stonePatch, type LayoutTexture } from './stone';
 
 // The far ivy (stage 3 Task 9): a curtain on every ivied face, read from any distance, the approved mockup's M.ivyCurtain.
 // It hangs from under the coping as far as the face's ivy drops (or, turned over, climbs from the foot as far as it
@@ -134,11 +134,11 @@ const VERTEX_END = `#include <fog_vertex>
   vCurtainRag = curtainM[ 1 ].y < 0.0 ? CURTAIN_RAG_UP : CURTAIN_RAG;
 }`;
 
-const FRAGMENT_PARS = 'varying float vCurtainW;\nvarying float vCurtainSeed;\nvarying float vCurtainRag;';
+const FRAGMENT_PARS = 'varying float vCurtainW;\nvarying float vCurtainSeed;\nvarying float vCurtainRag;\nfloat curtainFringe = 0.0;';
 
 /** The stone's own ragged foot (stone.ts's `curtain`), at the card's length: as deep as this card's. */
-const STONE_RAG = 'diffuseColor.a *= 1.0 - smoothstep( len - 0.2 - rag * 1.6, len - rag * 1.6, down );';
-const CARD_RAG = 'diffuseColor.a *= 1.0 - smoothstep( len - 0.2 - rag * vCurtainRag, len - rag * vCurtainRag, down );';
+const CARD_RAG = `float rag = curtainFringe;
+  diffuseColor.a *= 1.0 - smoothstep( len - 0.2 - rag * vCurtainRag, len - rag * vCurtainRag, down );`;
 
 /**
  * Before main: the strips. `curtainMap(uv)` is the card's texel where the stone reads the map: uv is the stone's (u across
@@ -183,14 +183,25 @@ vec4 curtainMap( vec2 uv ) {
   float seed = floor( vCurtainSeed + 0.5 ) * ( 97.0 / ${glf(CURTAIN_SEEDS)} );
   float down = uv.y * CURTAIN_COPY;
   vec2 c = vec2( uv.x * w / ( 2.0 * pitch ), uv.y ), gx = dFdx( c ), gy = dFdy( c );
-  float ragA = texture2D( tDetail, vec2( uv.x * w * 0.8 + seed, 0.41 ) ).b;
-  float ragB = texture2D( tDetail, vec2( uv.x * w * 0.8 + seed + 0.37, 0.41 ) ).b;
+  // The broad green channel breaks the fringe into clusters of a few
+  // leaves. Retain some fine blue-channel noise for their individual tips.
+  vec2 fall = vec2( uv.x * w * 0.72 + seed, down * 0.14 + 0.41 );
+  vec4 coverA = texture2D( tDetail, fall );
+  vec4 coverB = texture2D( tDetail, fall + vec2( 0.37, 0.28 ) );
+  curtainFringe = 0.5 * ( coverA.g + coverB.g );
+  float ragA = mix( coverA.g, coverA.b, 0.18 );
+  float ragB = mix( coverB.g, coverB.b, 0.18 );
   vec4 a = curtainStrip( c.x, 0.0, n, pitch, gx, gy, down, ragA, seed );
   vec4 b = curtainStrip( c.x - 0.5, 1.0, n, pitch, gx, gy, down, ragB, seed );
   // Which of the two is in front: a hash of the pair. The one behind shows where the front one is clear.
   bool aFront = curtainHash( vec2( floor( c.x ) * 7.0 + floor( c.x - 0.5 ), seed + 5.0 ) ) < 0.5;
   vec4 f = aFront ? a : b, r = aFront ? b : a;
-  return vec4( ( f.a >= 0.5 || f.a >= r.a ? f : r ).rgb, max( a.a, b.a ) );
+  vec3 leaf = ( f.a >= 0.5 || f.a >= r.a ? f : r ).rgb;
+  // Warm new growth in the openings and cooler shade in dense clumps.
+  // Use the footprint already filtered for the cut, without another read.
+  float sunward = smoothstep( 0.16, 0.86, 0.65 * coverA.a + 0.35 * coverB.g );
+  leaf *= mix( vec3( 0.63, 0.76, 0.91 ), vec3( 1.76, 1.49, 1.13 ), sunward );
+  return vec4( leaf, max( a.a, b.a ) );
 }
 #endif
 void main() {`;
@@ -210,7 +221,7 @@ export function ivyMaterial(s: Surfaces, layout: LayoutTexture): THREE.MeshStand
     stone(shader, renderer);
     shader.vertexShader = swap(swap(shader.vertexShader, '#include <common>', `#include <common>\n${VERTEX_PARS}`), '#include <fog_vertex>', VERTEX_END);
     let fs = swap(shader.fragmentShader, '#include <common>', `#include <common>\n${FRAGMENT_PARS}`);
-    fs = swap(fs, STONE_RAG, CARD_RAG);
+    fs = swap(fs, CURTAIN_TRIM, CARD_RAG);
     fs = swap(fs, 'void main() {', STRIPS);
     shader.fragmentShader = swap(fs, 'texture2D( map, pUv )', 'curtainMap( pUv )');
   };

@@ -4,6 +4,7 @@ import { MID } from '../../core/grid';
 import { makeAware } from '../gfx/aware';
 import { ivyLeafUV } from '../gfx/paint/mazeCards';
 import type { GraphicsValues } from '../gfx/settings';
+import type { PavingContacts } from './pavingContacts';
 import { FERN_SPREAD, KIT, KIT_KINDS, LEAF_BOX, ROCK_SEED, STONE_SEED, fillCell, slotOf, type KitKind, type KitLevel } from './pure/kit';
 import { zoneOf, type MazeLayout } from './pure/layout';
 import { chunkyBox, plantGeo, rockGeo, tuftGeo } from './shapes';
@@ -61,34 +62,53 @@ export function leafGeo(): THREE.BufferGeometry {
   const { u0, v0, u1, v1 } = ivyLeafUV(), w = LEAF_BOX.w / 2, h = LEAF_BOX.h;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([-w, 0, 0, w, 0, 0, w, h, 0, -w, h, 0], 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  // Cup the blade toward the midrib without changing the two-triangle
+  // silhouette its shadow and the placement bounds use.
+  const normals: number[] = [];
+  const n = new THREE.Vector3();
+  for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    n.set(-0.41 * x, y * 0.27, 1).normalize();
+    normals.push(n.x, n.y, n.z);
+  }
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute([u0, v1, u1, v1, u1, v0, u0, v0], 2));
   g.setIndex([0, 1, 2, 0, 2, 3]);
   return g;
 }
 
 /**
- * The near detail's fern: plantGeo's six fronds (their shape, UVs and normals, 48 triangles), each turned so the six spread
+ * The near detail's fern: plantGeo's six fronds (their UVs and 48 triangles), each turned so the six spread
  * evenly over ±FERN_SPREAD about +z instead of all round, the mockup's fan (its `fern`: fronds within ±80° of the face's
  * normal). The kit turns a plant by a wall to the wall's normal, so no frond reaches into the plinth (M-1).
  */
 export function fernGeo(): THREE.BufferGeometry {
-  const g = plantGeo(), p = g.getAttribute('position') as THREE.BufferAttribute, nrm = g.getAttribute('normal') as THREE.BufferAttribute;
+  const g = plantGeo(), p = g.getAttribute('position') as THREE.BufferAttribute, uv = g.getAttribute('uv');
   const each = p.count / FRONDS;
   for (let k = 0; k < FRONDS; k++) {
     const d = -FERN_SPREAD + (2 * FERN_SPREAD * k) / (FRONDS - 1) - (2 * Math.PI * k) / FRONDS, c = Math.cos(d), sn = Math.sin(d);
+    // Older outer fronds bend over and stretch further. The shorter upright
+    // shoots between them share the root, staying within the original fan.
+    const [reach, rise, droop, roll] = FROND_SHAPE[k];
     for (let i = k * each; i < (k + 1) * each; i++) {
-      for (const a of [p, nrm]) {
-        const x = a.getX(i), z = a.getZ(i);
-        a.setXYZ(i, x * c + z * sn, a.getY(i), -x * sn + z * c);
-      }
+      const x = p.getX(i) * reach, z = p.getZ(i) * reach, t = 1 - uv.getY(i);
+      const y = p.getY(i) * rise + t * (roll * (uv.getX(i) - 0.5) - droop * t);
+      p.setXYZ(i, x * c + z * sn, y, -x * sn + z * c);
     }
   }
+  // plantGeo winds each strip with its front facing down. The leaf shader
+  // lights both sides with one normal, so give it the upper side of the arch.
+  g.computeVertexNormals();
+  const n = g.getAttribute('normal');
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
   return g;
 }
 
-/** plantGeo's fronds, in order, each the same count of vertices (shapes.ts: BLADES, at yaw k · 2π / BLADES). */
-const FRONDS = 6;
+/** Reach and rise as fractions of plantGeo's arch, tip drop and roll in metres. */
+const FROND_SHAPE = [
+  [0.87, 0.72, 0.14, 0.086], [0.77, 0.96, 0.04, -0.095], [1, 0.87, 0.09, 0.065],
+  [0.69, 1, 0.035, -0.05], [0.93, 0.91, 0.08, -0.089], [0.97, 0.68, 0.16, 0.075],
+] as const;
+const FRONDS = FROND_SHAPE.length;
 
 /** A range of an attribute that is to go up, made once: three's list holds it until the renderer takes the list. */
 interface Range { start: number; count: number }
@@ -151,7 +171,8 @@ export class NearDetail extends THREE.Group {
   private wrote = 0;
   private disposed = false;
 
-  constructor(private readonly layout: MazeLayout, materials: NearMaterials, private readonly owned?: { dispose(): void }) {
+  constructor(private readonly layout: MazeLayout, materials: NearMaterials, private readonly owned?: { dispose(): void },
+    private readonly contacts?: PavingContacts) {
     super();
     this.name = 'nearDetail';
     const geos: Record<KitKind, THREE.BufferGeometry> = {
@@ -200,6 +221,7 @@ export class NearDetail extends THREE.Group {
         this.recount();
       }
       if (!this.blank) this.clearAll();
+      this.contacts?.clear();
       return;
     }
     if (want !== this.level) this.apply();
@@ -224,6 +246,8 @@ export class NearDetail extends THREE.Group {
         this.refill(s, cx + dx, cz + dz);
       }
     }
+    if (empty) this.contacts?.clear();
+    else this.contacts?.paint(this, cx, cz, want, this.matrices);
   }
 
   /** Draws the level told: its counts, every slot empty. The eye then fills every slot, a full refill (markLevel). */

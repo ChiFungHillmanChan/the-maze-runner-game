@@ -27,7 +27,7 @@ const std = () => ({ uniforms: {} as Record<string, THREE.IUniform>, vertexShade
 const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s as never, null as never); return s; };
 const lt = layoutTexture(fixtureLayout().layout), M = mazeMaterials(new Surfaces('high', null), lt);
 /** LAYOUT_GLSL's wallDist as the JS port below follows it. */
-const WALL_DIST_SHA = '5fe97b12c274';
+const WALL_DIST_SHA = '886924941c0c';
 /**
  * The wall kinds' wallBlock as the JS port below follows it. Re-pinned in the final fix wave (was 5c124a4afc38): the copy
  * along is counted in the course's own slid frame, so a block crossing the map's copy edge keeps one id.
@@ -36,6 +36,20 @@ const WALL_BLOCK_SHA = 'bdcb2f55ac8a';
 const all = (): THREE.MeshStandardMaterial[] => [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf];
 
 describe('the patch', () => {
+  test('the floor alone samples nearby contacts and reuses the cell already fetched for the paving', () => {
+    const f = compiled(M.floor);
+    expect(f.uniforms.uPavingPatch).toBe(lt.light.contacts);
+    expect(f.uniforms.uWallFoot).toBe(lt.light.wallFoot);
+    expect(f.fragmentShader).toContain('floorShelter *= uWallFoot');
+    expect(f.uniforms.tPavingContacts.value).toBe(lt.light.contacts.texture);
+    expect(f.fragmentShader).toContain('wallDist( q, stoneCell )');
+    expect(f.fragmentShader.match(/textureLod\( tPavingContacts/g)).toHaveLength(1);
+    expect(f.fragmentShader).toContain('clear *= 1.0 - groundContact');
+    for (const m of all().filter(m => m !== M.floor)) expect(compiled(m).uniforms.tPavingContacts).toBeUndefined();
+    expect(compiled(M.wall).fragmentShader).toContain('float recess = endWall');
+    expect(compiled(M.riding).fragmentShader).not.toContain('float recess = endWall');
+  });
+
   test('the patch finds every include it replaces in three 0.187, and says which it did not', () => {
     for (const m of [M.wall, M.riding, M.floor, M.rock, M.leaf, M.tuft, M.piece(0x5a5550, 0.3, 0.6)]) expect(() => m.onBeforeCompile(std() as never, null as never)).not.toThrow();
     const broken = std(); broken.fragmentShader = broken.fragmentShader.replace('#include <lights_fragment_begin>', '');
@@ -228,7 +242,8 @@ describe('fix round 1', () => {
       expect(f).toContain('roughnessFactor = mix( roughnessFactor, 0.92, mossAmt );');
     }
     expect(compiled(M.floor).fragmentShader).toContain('roughnessFactor = mix( roughnessFactor, 0.12, wetAmt * 0.8 );'); // the puddles keep their shine
-    for (const m of [M.wall, M.floor, M.rock]) {
+    expect(compiled(M.floor).fragmentShader).toContain('mix( mossAmt * 0.45 + wetAmt * 0.4, 0.96, filmCoverage )');
+    for (const m of [M.wall, M.rock]) {
       expect(compiled(m).fragmentShader).toContain('normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );');
     }
   });
@@ -913,34 +928,29 @@ describe('the layout map', () => {
 
   test('the floor\'s wallDist, ported line for line to JS over the layout map, is wallDistance on the fixture and a run\'s maze', () => {
     // The GLSL this port follows: if it changes, the port must follow it again (its constants are read from the text).
-    const body = LAYOUT_GLSL.slice(LAYOUT_GLSL.indexOf('float wallDist(vec2 xz) {'), LAYOUT_GLSL.indexOf('\n}\n', LAYOUT_GLSL.indexOf('float wallDist(vec2 xz) {')) + 2);
+    const begin = LAYOUT_GLSL.indexOf('float wallDist(vec2 xz, vec4 cell) {');
+    const body = LAYOUT_GLSL.slice(begin, LAYOUT_GLSL.indexOf('\n}\n', begin) + 2);
     expect(createHash('sha1').update(body).digest('hex').slice(0, 12), 'LAYOUT_GLSL\'s wallDist changed: port it again').toBe(WALL_DIST_SHA);
     const C = (name: string): number => Number(LAYOUT_GLSL.match(new RegExp(`const float ${name} = ([-0-9.e]+);`))![1]);
-    const CELL = C('LAYOUT_CELL'), MIDG = C('LAYOUT_MID'), FACE = C('LAYOUT_FACE'), O = C('LAYOUT_OUTER'), CAP = C('LAYOUT_CAP');
-    const WN = C('LAYOUT_WALL_N'), WE = C('LAYOUT_WALL_E'), WS = C('LAYOUT_WALL_S'), WW = C('LAYOUT_WALL_W');
-    const OFF = Number(LAYOUT_GLSL.match(/if \(!layoutOnGrid\(g\)\) return ([0-9.]+);/)![1]);
+    const CELL = C('LAYOUT_CELL'), MIDG = C('LAYOUT_MID'), FACE = C('LAYOUT_FACE'), CAP = C('LAYOUT_CAP');
+    const masks = ['N', 'E', 'S', 'W'].map(k => C('LAYOUT_WALL_' + k));
     const port = (t: ReturnType<typeof layoutTexture>) => {
       const n = t.uLayoutN.value, d = t.tLayout.value.image.data as Uint8Array;
-      const onGrid = (gx: number, gy: number) => gx >= 0 && gy >= 0 && gx < n && gy < n;
-      const red = (gx: number, gy: number) => (onGrid(gx, gy) ? d[(gy * n + gx) * 4] : OFF); // texel (g + 0.5) / (n, 2n), unflipped
-      const has = (r: number, b: number) => Math.floor(r / b) % 2;
-      const box = (px: number, pz: number, lx: number, lz: number, hx: number, hz: number) => Math.hypot(Math.max(lx - px, px - hx, 0), Math.max(lz - pz, pz - hz, 0));
       return (x: number, z: number): number => {
         const gx = Math.floor(x / CELL + 0.5) + MIDG, gy = Math.floor(z / CELL + 0.5) + MIDG;
-        if (!onGrid(gx, gy) || x !== x || z !== z) return CAP;
+        if (!(gx >= 0 && gy >= 0 && gx < n && gy < n)) return CAP;
         const px = x - (gx - MIDG) * CELL, pz = z - (gy - MIDG) * CELL;
-        let dd = CAP;
-        const own = red(gx, gy), rN = red(gx, gy - 1), rS = red(gx, gy + 1), rW = red(gx - 1, gy), rE = red(gx + 1, gy);
-        if (has(own, WN) > 0.5) dd = Math.min(dd, box(px, pz, -O, -O, O, -FACE));
-        if (has(own, WS) > 0.5) dd = Math.min(dd, box(px, pz, -O, FACE, O, O));
-        if (has(own, WW) > 0.5) dd = Math.min(dd, box(px, pz, -O, -O, -FACE, O));
-        if (has(own, WE) > 0.5) dd = Math.min(dd, box(px, pz, FACE, -O, O, O));
-        for (let i = 0; i < 4; i++) {
-          const sx = i === 0 || i === 2 ? -1 : 1, sz = i < 2 ? -1 : 1;
-          const alongX = has(sx < 0 ? rW : rE, sz < 0 ? WN : WS), alongZ = has(sz < 0 ? rN : rS, sx < 0 ? WW : WE);
-          if (alongX + alongZ > 0.5) dd = Math.min(dd, box(px, pz, sx < 0 ? -O : FACE, sz < 0 ? -O : FACE, sx < 0 ? -FACE : O, sz < 0 ? -FACE : O));
-        }
-        return dd;
+        const i = (gy * n + gx) * 4;
+        const side = [pz, -px, -pz, px].map(v => Math.max(0, FACE + v));
+        let closest = CAP;
+        for (let j = 0; j < 4; j++) if (d[i] & masks[j]) closest = Math.min(closest, side[j]);
+        const ends = d[i + 3], [north, east, south, west] = side.map(s => s * s);
+        let d2 = closest * closest;
+        if (ends & 1) d2 = Math.min(d2, north + west);
+        if (ends & 2) d2 = Math.min(d2, north + east);
+        if (ends & 4) d2 = Math.min(d2, south + west);
+        if (ends & 8) d2 = Math.min(d2, south + east);
+        return Math.sqrt(d2);
       };
     };
     let seed = 7;

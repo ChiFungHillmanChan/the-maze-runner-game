@@ -14,8 +14,9 @@ import { setSpec } from './paint/sets';
  * stone and root. 4: the yard's mask keeps grass off the runner test's start line. 5: and off the foot of the base's walls.
  * 6: weathered masonry, timber, foliage and character surfaces. 7: yard turf, soils, field furrows and roofs.
  * 8: knotted oak. 9: lime-pointed stone and trowelled plaster. 10: shale, clay and tree canopies.
+ * 11: eroded masonry, worn paving, slide rails and maze foliage.
  */
-export const PAINT_VERSION = 10;
+export const PAINT_VERSION = 11;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 
@@ -53,7 +54,7 @@ export const PAINT_FLAT: Record<PaintName, readonly [number, number, number, num
   stone: [206, 200, 189, 255],
   floor: [99, 92, 83, 255],
   grass: [56, 83, 38, 255],
-  groove: [35, 36, 37, 255],
+  groove: [78, 61, 52, 255],
   burrow: [88, 67, 49, 0],
   vine: [149, 173, 135, 0],
   paper: [200, 185, 152, 255],
@@ -225,15 +226,34 @@ const grass: Painter = (u, v, x, y, out) => {
 const groove: Painter = (u, v, x, y, out) => {
   const d = Math.abs(v - 0.5) * 2; // 0 on the centre line, 1 at the strip's edge
   const grime = fbm(u, v, 8, 2, 3, 51) - 0.5;
-  let val: number;
-  if (d < 0.78) val = 0.1 + grime * 0.08;
-  else if (d < 0.92) val = 0.4 + grime * 0.12 - 0.12 * Math.abs(d - 0.85) / 0.07;
-  else val = 0.22 + grime * 0.08;
-  if (Math.abs((u * 2) % 1) < 0.02) val *= 0.6;
-  val += (hash(x, y, 53) - 0.5) * 0.03;
-  out[0] = val * 0.94;
-  out[1] = val * 0.96;
-  out[2] = val;
+  const score = noise(u, v, 3, 91, 59) - 0.5;
+  let rust = smooth(-0.28, 0.22, grime + 0.36 * score), val: number;
+  if (d < 0.78) {
+    val = 0.215 + 0.16 * grime + 0.081 * score;
+    val *= 1 - 0.49 * smooth(0.57, 0.78, d); // deep shadow just under the running face
+    // A tie every half metre. Work in metres on both axes so the round fasteners stay round.
+    const along = (u * 2) % 0.5 - 0.25;
+    if (Math.abs(along) <= 0.0625) {
+      val = 0.37 + grime * 0.14 + (hash(x, y >> 4, 71) - 0.5) * 0.05;
+      if (along < -0.04) val *= 1.37;
+      if (along > 0.04) val *= 0.52;
+      const across = (d - 0.55) * 0.35;
+      const r2 = along * along + across * across;
+      if (r2 < 0.04 ** 2) {
+        val = r2 < 0.028 ** 2 ? 0.56 - 6 * along : 0.12;
+        rust *= 0.41;
+      }
+    } else if (Math.abs(along) < 0.094) val *= 0.57;
+  } else {
+    const contact = 1 - smooth(0.02, 0.075, Math.abs(d - 0.85));
+    val = 0.23 + 0.09 * grime + 0.05 * score + contact * (0.31 + 0.16 * score);
+    rust *= 1 - 0.96 * contact;
+  }
+  if ((u * 2) % 1 < 0.02) val *= 0.48;
+  val += (hash(x, y, 53) - 0.5) * 0.044;
+  out[0] = val * (0.94 + 0.38 * rust);
+  out[1] = val * (0.96 - 0.09 * rust);
+  out[2] = val * (1 - 0.41 * rust);
 };
 
 const TAU = Math.PI * 2;

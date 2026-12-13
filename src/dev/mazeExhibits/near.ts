@@ -64,7 +64,7 @@ const exhibit: Exhibit = {
     root.add(floor);
 
     // The near detail frees the layout map with itself.
-    root.add(new NearDetail(layout, { rocks: M.rock, stones: M.stones, tufts: M.tuft, plants: M.plant, leaves: M.leaf, mist: clearMist() }, map));
+    root.add(new NearDetail(layout, { rocks: M.rock, stones: M.stones, tufts: M.tuft, plants: M.plant, leaves: M.leaf, mist: clearMist() }, map, map.light.contacts));
     return canyonAware(root);
   },
 };
