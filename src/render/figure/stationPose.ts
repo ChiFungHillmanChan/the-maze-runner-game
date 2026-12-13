@@ -371,12 +371,14 @@ export class StationPose {
         const pitch = Math.asin(.75) - .32 * (1 - down);
         const height = 1.045 + .046 * (1 - down);
         const yaw = .48;
-        const hold = this.target.copy(this.root.position).addScaledVector(this.side, -.178 - .062 * (1 - down)).addScaledVector(this.forward, .486);
+        const hold = this.target.copy(this.root.position).addScaledVector(this.side, -.178)
+          .addScaledVector(this.forward, .486 - .066 * (1 - down));
         hold.y = height;
         this.reach(false, hold, pitch, at, 0, 0, false, yaw);
-        // The second hand sits nineteen centimetres further down the very same shaft.
-        const shaft = this.v.copy(Z).applyQuaternion(this.wrist).multiplyScalar(.19).add(hold);
-        this.reach(true, shaft, 1.95, at);
+        // Both palms share one shaft axis. Roll the far hand around it so the
+        // wrist stays in reach and let it slide up a little during the lift.
+        const shaft = this.v.copy(Z).applyQuaternion(this.wrist).multiplyScalar(.13 + .02 * down).add(hold);
+        this.reach(true, shaft, pitch, at, 0, 1.62, false, yaw);
         // Lowest point of the blade in the committed hoe at this angle (checked against every vertex in tests).
         contact.copy(this.root.position).addScaledVector(this.side, -.178 + .079 * Math.cos(yaw) + .557 * Math.sin(yaw))
           .addScaledVector(this.forward, .486 + .557 * Math.cos(yaw) - .079 * Math.sin(yaw));

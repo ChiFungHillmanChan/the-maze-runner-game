@@ -45,7 +45,7 @@ export class HouseView extends THREE.Group {
     this.name = 'houses';
     const shells = buildShells();
     this.shells = SHELL_SLOTS.map((slot) => {
-      const set = s.set(SLOT_SETS[slot]), mesh = new THREE.Mesh(shells[slot], interiorMaterial(this.shared, set.map, set.metres, this.dimU, set));
+      const set = s.set(SLOT_SETS[slot]), mesh = new THREE.Mesh(shells[slot], interiorMaterial(this.shared, set.map, set.metres, this.dimU, set, true));
       mesh.name = `rooms:${slot}`;
       mesh.castShadow = mesh.receiveShadow = false;
       return mesh;

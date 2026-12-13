@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BodyTemplate } from '../characters';
+import { PROPORTIONS, type BodyTemplate } from '../characters';
 
 // A person's face: eye whites, irises, pupils, upper and lower lids, brows, a nose and a mouth, the mockup's addFace
 // (docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-people.html) in its own numbers, in the body mesh's own
@@ -51,11 +51,35 @@ function skinDepth(x: number, y: number): number {
   const jaw = Math.max(0, 2.25 - y);
   const base = 0.496 - 0.47 * a * a - 1.86 * Math.max(0, a - 0.16) ** 2 - 1.7 * Math.max(0, y - 2.64) ** 2
     - 8.0 * jaw * jaw - 1.8 * a * jaw - 0.036 * (a / (0.36 * widthAt(y))) ** 8;
-  const bone = 0.012 * lobe(0.21, 2.421, 0.126, 0.091) + 0.016 * lobe(EYE_X, 2.655, 0.126, 0.06)
+  const bone = 0.018 * lobe(0.202, 2.431, 0.111, 0.086) + 0.016 * lobe(EYE_X, 2.655, 0.126, 0.06)
     + 0.018 * lobe(0, 2.18, 0.12, 0.04) - 0.01 * lobe(0, 2.225, 0.115, 0.03);
-  const bridge = 0.043 * lobe(0, 2.446, 0.061, 0.145) + 0.045 * lobe(0, 2.362, 0.041, 0.041);
-  const wings = 0.028 * lobe(0.055, 2.35, 0.026, 0.025) - 0.015 * lobe(0.039, 2.327, 0.016, 0.014);
-  return base + bone + bridge + wings;
+  const bridge = 0.048 * lobe(0, 2.448, 0.058, 0.145) + 0.048 * lobe(0, 2.369, 0.043, 0.041);
+  const wings = 0.024 * lobe(0.055, 2.351, 0.03, 0.028) - 0.011 * lobe(0.039, 2.327, 0.018, 0.014);
+  const philtrum = 0.002 * lobe(0.025, 2.291, 0.018, 0.038) - 0.001 * lobe(0, 2.289, 0.018, 0.032);
+  return base + bone + bridge + wings + philtrum;
+}
+
+// Three multiplies skinned normals by the head's scale but instanced normals by its inverse.
+// Pre-compensate the shared surface once, leaving the sculpted nose's own normals intact.
+const SKULL_X = (PROPORTIONS.head / PROPORTIONS.depth) ** 2;
+const SKULL_Y = (PROPORTIONS.crown / PROPORTIONS.depth) ** 2;
+
+// The kit's normals spread more quickly towards the corners of the jaw than across the forehead.
+// Match those slopes as the face recedes into the skull, including the outside of both eye sockets.
+function skinNormal(n: THREE.Vector3, x: number, y: number): void {
+  const a = Math.abs(x), jaw = Math.max(0, 2.39 - y);
+  const nx = (1.35 + 5.4 * jaw) * x + Math.sign(x) * 1.44 * Math.max(0, a - 0.215 + 0.27 * jaw);
+  const ny = 0.61 * Math.max(0, y - 2.59) - (1.54 + 4.1 * a) * Math.max(0, 2.34 - y)
+    - 4.0 * Math.max(0, 2.21 - y) - 1.56 * Math.max(0, a - 0.19) * Math.min(1, Math.max(0, (2.49 - y) / 0.11));
+  const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+  // Use the sculpted normals across the nose and inside the cheeks. The edge turns back
+  // through the skull, so a derivative out there would leave a line across the jaw.
+  const h = 0.004;
+  n.set(skinDepth(x - h, y) - skinDepth(x + h, y), skinDepth(x, y - h) - skinDepth(x, y + h), 2 * h).normalize();
+  const bridge = Math.exp(-((a / 0.119) ** 4 + ((y - 2.427) / 0.151) ** 4));
+  const cheek = 0.42 * Math.exp(-(((a - 0.153) / 0.061) ** 2 + ((y - 2.453) / 0.077) ** 2));
+  const t = Math.min(1, bridge + cheek);
+  n.set(SKULL_X * nx * (1 - t) + n.x * t, SKULL_Y * ny * (1 - t) + n.y * t, nz * (1 - t) + n.z * t).normalize();
 }
 
 /** Closest spacing on the bridge and at the tip. Mirror the diagonals as well as the vertices. */
@@ -70,19 +94,8 @@ function contours(): Piece {
     for (let col = -half; col <= half; col++) {
       const i = row * width + col + half, y = rows[row], x = Math.sign(col) * right[Math.abs(col)] * widthAt(y);
       position.set([x, y, skinDepth(x, y)], 3 * i);
-      // Use the skull's smooth shading at the edge where the sheet sinks through it. The
-      // normal of that inward turn would otherwise leave a line across the forehead and jaw.
-      const h = 0.004;
-      n.set(skinDepth(x - h, y) - skinDepth(x + h, y), skinDepth(x, y - h) - skinDepth(x, y + h), 2 * h);
-      n.normalize();
-      const a = Math.abs(x);
-      const nx = 1.17 * x + 1.55 * Math.sign(x) * Math.max(0, a - 0.215);
-      const ny = 0.77 * Math.max(0, y - 2.59) - (2.12 + 5.1 * a) * Math.max(0, 2.344 - y);
-      const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-      const bridge = Math.exp(-((a / 0.122) ** 4 + ((y - 2.423) / 0.161) ** 4));
-      const cheek = 0.24 * Math.exp(-(((a - 0.153) / 0.069) ** 2 + ((y - 2.45) / 0.087) ** 2));
-      const t = Math.min(1, bridge + cheek);
-      n.set(nx * (1 - t) + n.x * t, ny * (1 - t) + n.y * t, nz * (1 - t) + n.z * t).normalize().toArray(normal, 3 * i);
+      skinNormal(n, x, y);
+      n.toArray(normal, 3 * i);
       if (row === 0 || col === -half) continue;
       const lowerLeft = i - width - 1, lowerRight = i - width, upperLeft = i - 1;
       if (col > 0) index.push(lowerLeft, lowerRight, i, i, upperLeft, lowerLeft);
@@ -108,7 +121,7 @@ function socket(ex: number, ey: number): Piece {
       const theta = 2 * Math.PI * i / SOCKET_STEPS;
       const u = Math.cos(theta), v = Math.sin(theta);
       const dx = u * (0.077 + 0.047 * t);
-      const dy = v * ((v > 0 ? 0.023 : 0.032) * (1 - 0.16 * u * u) + 0.082 * t) + 0.004 * u * Math.sign(ex);
+      const dy = v * ((v > 0 ? 0.022 : 0.031) * (1 - 0.36 * u * u) + 0.082 * t) + 0.005 * u * Math.sign(ex);
       const x = ex + dx, y = ey + dy;
       const surface = skinDepth(x, y);
       // Continue past the edge of the white even on the long outer triangles, where the arc is steep.
@@ -118,11 +131,14 @@ function socket(ex: number, ey: number): Piece {
       // A little wider than the moving lid to leave room between the two triangulated surfaces.
       const lidSq = 1 - ((c * dx + s * (dy - 0.044)) / 0.101) ** 2 - ((c * (dy - 0.044) - s * dx) / 0.040) ** 2;
       const lid = lidSq < 0 ? surface : 0.476 + 0.05 * Math.sqrt(lidSq);
-      const z = Math.max(surface, eye, lid) + (row === 0 ? 0.0015 : 0.006);
+      // Enclose the moving iris as well as the white. Its edge would otherwise poke through
+      // the lower lid and turn the almond opening into a circle when looking down.
+      const cornea = 0.529 - 4.8 * dx * dx - 0.055 * t;
+      const z = Math.max(surface, eye, lid, cornea) + (row === 0 ? 0.0015 : 0.006);
       positions.push(x, y, row === rings.length - 1 ? surface - 0.025 : z);
-      const rim = (row === 0 ? -0.36 : row === 1 ? -0.13 : 0.17) * (1 - t);
-      const nx = 1.17 * x + 1.55 * Math.sign(x) * Math.max(0, Math.abs(x) - 0.215);
-      normal.set(nx + u * rim, v * rim, Math.sqrt(1 - nx * nx)).normalize();
+      const rim = (row === 0 ? -0.27 : row === 1 ? -0.10 : 0.14) * Math.max(0, 1 - 1.72 * t);
+      skinNormal(normal, x, y);
+      normal.set(normal.x + u * rim, normal.y + v * rim, normal.z).normalize();
       normals.push(normal.x, normal.y, normal.z);
       if (row === 0) continue;
       const a = row * SOCKET_STEPS + i, b = row * SOCKET_STEPS + (i + 1) % SOCKET_STEPS;
@@ -136,17 +152,22 @@ function socket(ex: number, ey: number): Piece {
   return { geometry, kind: FACE_KIND.skin, closed: null, socket: true };
 }
 
+const browArch = (u: number) => 2.648 + 0.010 * u - 0.013 * u * u - 0.049 * Math.max(0, u - 0.38) ** 2;
+const browHeight = (u: number) => 0.014 - 0.006 * u;
+
 /** Narrow the outer brow and arch it back round the temples. */
 function eyebrow(side: number): Piece {
   const geometry = new THREE.SphereGeometry(1, 12, 6);
   const p = geometry.getAttribute('position'), n = geometry.getAttribute('normal');
   const v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
-    const u = p.getX(i) * side, x = side * (EYE_X - 0.006 + 0.098 * u);
-    const h = 0.016 - 0.005 * u, y = 2.67 - 0.019 * u * u - 0.002 * u + h * p.getY(i);
-    const z = skinDepth(x, y) + 0.002 + 0.012 * p.getZ(i);
-    const slope = (skinDepth(x + 0.002, y) - skinDepth(x - 0.002, y)) / 0.004;
-    v.set(p.getX(i) / 0.098 - slope * p.getZ(i) / 0.012, p.getY(i) / h, p.getZ(i) / 0.012).normalize();
+    const u = p.getX(i) * side, x = side * (EYE_X - 0.002 + 0.103 * u);
+    const y = browArch(u) + browHeight(u) * p.getY(i);
+    const z = skinDepth(x, y) + 0.003 + 0.006 * p.getZ(i);
+    // The hairs lie along the forehead. A rounded highlight on the top would read as a solid rim.
+    skinNormal(v, x, y);
+    v.y += 0.16 * p.getY(i);
+    v.normalize();
     n.setXYZ(i, v.x, v.y, v.z);
     p.setXYZ(i, x, y, z);
   }
@@ -243,33 +264,43 @@ function paint(detail: Uint8Array, offset: number, piece: Piece, i: number, x: n
   } else if (kind === FACE_KIND.skin) {
     const lobe = (cx: number, cy: number, rx: number, ry: number) =>
       Math.exp(-(((a - cx) / rx) ** 2 + ((y - cy) / ry) ** 2));
-    const cheek = lobe(0.163, 2.434, 0.078, 0.06), nose = lobe(0, 2.36, 0.074, 0.046);
-    const shade = 1 - 0.25 * lobe(EYE_X, 2.573, 0.086, 0.060) - 0.54 * lobe(0.041, 2.328, 0.022, 0.012)
-      - 0.22 * lobe(0, 2.204, 0.067, 0.015);
+    const cheek = lobe(0.166, 2.435, 0.075, 0.076), nose = lobe(0, 2.36, 0.071, 0.051);
+    const fold = lobe(EYE_X, 2.599, 0.078, 0.012), underEye = lobe(EYE_X, 2.498, 0.072, 0.014);
+    const shade = 1 - 0.28 * lobe(EYE_X, 2.576, 0.088, 0.062) - 0.65 * lobe(0.041, 2.328, 0.022, 0.012)
+      - 0.24 * lobe(0, 2.204, 0.067, 0.015) - 0.25 * fold - 0.085 * underEye
+      - 0.11 * lobe(0, 2.289, 0.016, 0.032) - 0.13 * lobe(0.109, 2.244, 0.018, 0.018);
     // The first latitude below the equator becomes the meeting line of the closed lids.
     // Tint the moving mesh itself so the line follows a blink, even seen from the side.
-    let rim = piece.socket && i < SOCKET_STEPS ? (y > 2.55 ? 0.22 : 0.57) : 1;
+    let rim = piece.socket && i < SOCKET_STEPS ? (y > 2.55 ? 0.075 : 0.47) : 1;
+    if (piece.socket && i < 2 * SOCKET_STEPS && y > 2.55) rim *= 0.49;
     if (piece.closed && Math.floor(i / (SPHERE.width + 1)) === SPHERE.height / 2 + 1) {
       rim *= 1 - 0.9 * Math.max(0, 1 - ((a - EYE_X) / 0.082) ** 4);
     }
-    r = shade * rim * (1 + 0.08 * cheek + 0.065 * nose);
-    g = shade * rim * (1 - 0.11 * cheek - 0.14 * nose);
-    b = shade * rim * (1 - 0.07 * cheek - 0.09 * nose);
+    r = shade * rim * (1 + 0.075 * cheek + 0.06 * nose);
+    g = shade * rim * (1 - 0.133 * cheek - 0.12 * nose - 0.08 * underEye);
+    b = shade * rim * (1 - 0.088 * cheek - 0.09 * nose);
   } else if (kind === FACE_KIND.white) {
     const edge = Math.min(1, Math.abs(a - EYE_X) / 0.082);
     const upper = Math.min(1, Math.max(0, (y - 2.521) / 0.046));
-    r = 0.99 - 0.21 * upper - 0.16 * edge;
-    g = b = r - 0.10 * edge ** 3;
+    r = 1.06 - 0.39 * upper - 0.12 * edge;
+    g = b = r - 0.19 * edge ** 3;
   } else if (kind === FACE_KIND.iris) {
     const radius = Math.hypot(a - EYE_X + 0.006, y - 2.546) / 0.04;
-    const rim = Math.min(1, Math.max(0, (radius - 0.77) / 0.2));
-    r = g = b = (1.29 + 0.50 * (2.546 - y) / 0.04) * (1 - 0.79 * rim);
+    const rim = Math.min(1, Math.max(0, (radius - 0.75) / 0.19));
+    r = g = b = Math.min(1.98, 1.58 + 0.81 * (2.546 - y) / 0.04) * (1 - 0.88 * rim);
+  } else if (kind === FACE_KIND.brow) {
+    // The fine outer hairs let the underlying skin show through. Use the same four bytes
+    // as the rest of the face, with green carrying coverage and red the light along the arch.
+    const outer = (a - EYE_X + 0.002) / 0.103;
+    const edge = Math.abs(y - browArch(outer)) / browHeight(outer);
+    r = b = 0.84 + 0.29 * outer;
+    g = Math.max(0, 1 - 0.72 * edge ** 2 - 0.44 * outer ** 4);
   } else if (kind === FACE_KIND.lip) {
     const row = LIP_ROWS[Math.floor(i / LIP_COLUMNS)];
     const span = Math.max(0, 1 - (a / MOUTH_HALF) ** 2);
     r = row[3] * (0.73 + 0.32 * span);
-    g = r * 0.72;
-    b = r * 0.78;
+    g = r * 0.67;
+    b = r * 0.74;
     open = row[4] * span;
   }
   detail[offset] = Math.round(r * 128);

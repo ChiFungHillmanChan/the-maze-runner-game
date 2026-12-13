@@ -3,7 +3,7 @@ import type { Aware } from './gfx/aware';
 import type { GraphicsValues } from './gfx/settings';
 import type { TextureUploader } from './gfx/surfaces';
 import { KIT_SLICE_MS, yieldToBrowser, type YieldNow } from './kitLoad';
-import { ATLAS_GRID, ROPE_CELL, decodePropsSteps, type PropId, type Props } from './propsFile';
+import { ATLAS_GRID, ROPE_CELL, atlasUv, decodePropsSteps, type PropId, type Props } from './propsFile';
 
 // The hand tools reach the page after its first frame: the one props file (render/propsFile) fetched as it is (it is
 // mostly JPEG, so the build does not gzip it), decoded in short steps with a turn for the browser each time KIT_SLICE_MS of
@@ -212,12 +212,15 @@ export class PropsAtlas implements Aware {
     }
   }
 
-  /** Draws `bmp` to fill image `id`'s whole block of the current canvas (the uvs keep their own inset); landed marks the texture. */
+  /** Use the baked UV bounds for the image too. Stretching to the whole block
+   * shifts fine texture islands by up to four texels on either side. */
   private paint(id: PropId, bmp: ImageBitmap): void {
     const cell = this.cells.get(id);
     if (!cell || !this.ctx) return;
-    const s = this.px / ATLAS_GRID;
-    this.ctx.drawImage(bmp, cell[0] * s, cell[1] * s, cell[2] * s, cell[2] * s);
+    const [col, row, span] = cell;
+    const x = atlasUv(0, col, span), y = atlasUv(0, row, span);
+    const side = (atlasUv(1, col, span) - x) * this.px;
+    this.ctx.drawImage(bmp, x * this.px, y * this.px, side, side);
   }
 }
 

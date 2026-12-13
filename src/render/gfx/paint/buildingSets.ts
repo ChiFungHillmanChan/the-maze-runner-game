@@ -6,7 +6,7 @@ import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 // the parameters its materialsBC('c') gives them, so they paint what the user approved; the tests run the mockup's own
 // source against these base painters, texel for texel. Each is 512 px at High, square (P19). A wall's set covers 2 m (S3: look C's
 // stone is 1024 px over 4 m; this keeps the same density); a roof's, the mockup's roof scale (roof tile 1.2 m, thatch
-// 1 m). Weathering bends the timber grain round knots and breaks up the edges of the roof courses. The timber's
+// 1 m). Finishes pick out lime mortar, trowelled plaster, growth rings at knots and chipped roof courses. The timber's
 // grain runs along u, as the solid kit lays u along a beam, a post and a log.
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
@@ -92,6 +92,57 @@ export function plasterP({ base = [0.83, 0.78, 0.69] as Rgb, seed = 61 } = {}): 
     o.g = base[1] * val;
     o.b = base[2] * val;
     o.ro = 0.86 + 0.1 * f;
+  };
+}
+
+/** Narrow, hand-pointed beds. Slightly bend each course as a whole so the
+ * stones above and below still fit. The base painter reserves ro=1 for joints. */
+function pointedAshlar(): TexelPainter {
+  const stone = masonryP({
+    metres: METRES, rows: 5, k: 3, joint: 0.006, bevel: 0.026, chip: 0.023, base: [0.57, 0.54, 0.49],
+    vary: 0.12, hue: 0.04, lichen: 0.1, streak: 0.035, seed: 2,
+  });
+  return (u, v, o) => {
+    const split = fbm(u, v, 9, 12, 3, 431) - 0.5;
+    const grit = vnoise(u, v, 223, 223, 432) - 0.5;
+    stone(u + 0.007 * split, v + 0.017 * split + 0.003 * grit, o);
+    const sand = vnoise(u, v, 78, 93, 433) - 0.5;
+    if (o.ro === 1) {
+      const lime = 0.39 + 0.15 * sand + 0.13 * grit;
+      o.r = lime;
+      o.g = lime * 0.94;
+      o.b = lime * 0.83;
+      o.h += 0.19 + 0.1 * grit;
+      return;
+    }
+    // Worn high spots pick up light, friable patches keep a dull, pitted crust.
+    const pit = smooth(0.25, 0.49, sand + 0.53 * grit);
+    const seam = smooth(0.04, 0, Math.abs(split + 0.07 * sand)) * smooth(0.76, 0.92, o.h);
+    const fleck = 0.09 * grit - 0.106 * pit + 0.094 * split + 0.058 * seam;
+    o.r += fleck;
+    o.g += fleck;
+    o.b += fleck - 0.04 * split;
+    o.ro = Math.min(1, o.ro + 0.11 * pit + 0.12 * sand - 0.08);
+    o.h += 0.043 * grit - 0.076 * pit + 0.08 * split;
+  };
+}
+
+/** A thin lime wash over a coarser sandy render. The trowel leaves shallow
+ * overlapping ridges. Where the wash flakes, expose the warmer aggregate. */
+function limewash(): TexelPainter {
+  const plaster = plasterP();
+  return (u, v, o) => {
+    plaster(u, v, o);
+    const grit = vnoise(u, v, 237, 237, 453) - 0.5;
+    const sand = vnoise(u, v, 93, 93, 454) - 0.5;
+    const pass = fbm(u, v + 0.09 * o.h, 7, 18, 3, 455) - 0.5;
+    const ridge = smooth(0.06, 0, Math.abs(pass + 0.07 * sand));
+    const worn = smooth(0.22, 0.36, 0.44 - o.h + 0.28 * sand - 0.35 * pass + 0.19 * grit);
+    const tint = 0.064 * grit + 0.043 * sand + 0.078 * pass + 0.027 * ridge;
+    o.r += tint - 0.11 * worn;
+    o.g += tint - 0.136 * worn;
+    o.b += tint - 0.16 * worn;
+    o.h += 0.12 * grit + 0.11 * sand + 0.065 * ridge - 0.15 * worn;
   };
 }
 
@@ -275,11 +326,8 @@ const set = (maps: 2 | 3, strength: number, rough: number, flat: TexelSet['flat'
 
 export const BUILDING_SETS: Readonly<Record<string, SetSpec>> = {
   // Look C's stone, with 5 courses over 2 m so a 0.55 m plinth shows more than one.
-  masonry: set(3, 6, 0.88, [124, 116, 103], masonryP({
-    metres: METRES, rows: 5, k: 3, joint: 0.016, bevel: 0.06, chip: 0.05, base: [0.55, 0.52, 0.47], vary: 0.16, hue: 0.06,
-    lichen: 0.38, streak: 0.28, seed: 2,
-  })),
-  plaster: set(2, 1.6, 0.9, [199, 187, 166], plasterP()),
+  masonry: set(3, 6, 0.8, [143, 135, 121], pointedAshlar()),
+  plaster: set(2, 1.6, 0.9, [200, 188, 166], limewash()),
   timber: set(3, 3, 0.83, [88, 72, 56], weatheredTimber()),
   // Six courses a copy, so the stagger repeats across the seam (P21; the mockup's five break it there): 0.2 m each.
   rooftile: set(3, 4, 0.75, [114, 63, 40], weatheredTile(), TILE_METRES),

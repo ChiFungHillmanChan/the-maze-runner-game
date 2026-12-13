@@ -3,7 +3,7 @@
 // as a glTF binary: GLTFLoader in Node fails on a model with images, and these carry a JPEG each. Only the one shape the
 // clean step (scripts/props/clean.py) writes is read, one mesh of one triangle primitive with POSITION, NORMAL and
 // TEXCOORD_0, indexed, and a base-colour texture embedded as a JPEG; anything else is an error naming the model.
-// The models are Y-up, in metres, with the origin at the base's centre, and are baked as they are; but a rigged model
+// The models are Y-up, in metres, with the origin at the base's centre, with a continuous handle fitted on the farm hoe. A rigged model
 // (scripts/props/clean_rig.py: one skinned mesh, its joints and one clip) is read with its skin, joints and clip, and is
 // stood, sized and turned here (rigged), as its prompts.json entry says.
 //
@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { fieldHandle } from './fieldHandle';
 import {
   ATLAS_GRID, PROP_IDS, ROPE_CELL, atlasUv, decodeProps, encodeProps,
   type BakedProp, type BakedRig, type Cell, type PropId,
@@ -338,7 +339,7 @@ export function propsFromModels(dir = CLEAN_DIR): BakedProp[] {
   return present.map((p): BakedProp => {
     const file = readFileSync(resolve(ROOT, dir, `${p.id}.glb`));
     const read = parseCleanGlb(new Uint8Array(file.buffer, file.byteOffset, file.byteLength), p.id);
-    const m = read.rig ? rigged(read, p) : read;
+    const m = read.rig ? rigged(read, p) : p.id === 'hoe' ? fieldHandle(read) : read;
     const cell = cells.get(p.id)!;
     const [col, row, span] = cell;
     const uvs = new Float32Array(m.uvs.length);

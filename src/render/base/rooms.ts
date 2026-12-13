@@ -8,7 +8,7 @@ import { insideWall, POST } from './pure/insideWall';
 import { buildItem } from './furniture';
 import { CHANNELS } from './pure/probeGrid';
 import { CHEEK, fireShare, readBounce, skyShare } from './roomLight';
-import { OAK } from './materials';
+import { oak, PLANK_PITCH } from './materials';
 import { dressRoom } from './roomDetails';
 import { Solid, frameOf, type Slot } from './solid';
 
@@ -30,7 +30,9 @@ const FLOOR_FLAGS = 0xf4ece0;
 const PLASTER = 0xf4ece0;
 const BOARDS = 0xc8b4a0;
 const SOOT = 0x3a3430;
-const HEARTH_STONE = 0xd0c4b0;
+const HEARTH_STONE = 0xe2d7c5;
+// Dry, planed oak inside, while the outside beams retain their dark finish.
+const BEAM = 0xffebd6;
 
 /** One house's inside measures, in its own frame. */
 export interface RoomForm {
@@ -94,7 +96,7 @@ export class Build {
     g.dispose();
   }
 
-  geometry(): THREE.BufferGeometry | null {
+  geometry(shell = false): THREE.BufferGeometry | null {
     if (this.idx.length === 0) return null;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
@@ -108,7 +110,10 @@ export class Build {
     // A signed byte is sufficient for ember and lamp intensity. Its other byte now holds fire visibility.
     g.setAttribute('aGlow', new THREE.BufferAttribute(Int8Array.from(this.glow, v => Math.round(v * 127)), 1, true));
     g.setAttribute('aTex', new THREE.BufferAttribute(new Uint8Array(this.tex), 1));
-    g.setAttribute('aPull', new THREE.Float32BufferAttribute(this.pull, 3));
+    // Only furniture can move. Static shell meshes reuse this shader input for
+    // a signed daylight vector, saving nine bytes per vertex over the offset.
+    g.setAttribute('aPull', shell ? new THREE.BufferAttribute(new Int8Array(this.pull.length), 3, true)
+      : new THREE.Float32BufferAttribute(this.pull, 3));
     // Every vertex writer pushes one of each: a short attribute would be read past its end on the GPU (6b's shells went missing so).
     for (const [name, arr, size] of [['nor', this.nor, 3], ['uv', this.uv, 2], ['col', this.col, 3], ['house', this.house, 1], ['glow', this.glow, 1], ['tex', this.tex, 1], ['pull', this.pull, 3], ['life', this.life, 1]] as const) {
       if (arr.length !== this.count * size) throw new Error(`rooms: ${name} has ${arr.length / size} of ${this.count} vertices`);
@@ -210,11 +215,11 @@ function walls(r: RoomForm, plaster: Planes, s: Solid): void {
     const at = (u: number, w: number): [number, number] => [-nx * inset + ux * u + nx * w, -nz * inset + uz * u + nz * w];
     for (const { u0, u1, y0, y1, depth } of beams) {
       const [x0, z0] = at(u0, 0), [x1, z1] = at(u1, depth);
-      s.box('wood', (x0 + x1) / 2, y0, (z0 + z1) / 2, Math.abs(x1 - x0) || depth, y1 - y0, Math.abs(z1 - z0) || depth, { color: OAK });
+      s.box('wood', (x0 + x1) / 2, y0, (z0 + z1) / 2, Math.abs(x1 - x0) || depth, y1 - y0, Math.abs(z1 - z0) || depth, oak(x0, y0, z0, BEAM));
     }
   }
   // The corner posts.
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) s.box('wood', sx * (r.ix - SKIN - POST / 2), FLOOR_Y, sz * (r.iz - SKIN - POST / 2), POST, r.top - FLOOR_Y, POST, { color: OAK });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) s.box('wood', sx * (r.ix - SKIN - POST / 2), FLOOR_Y, sz * (r.iz - SKIN - POST / 2), POST, r.top - FLOOR_Y, POST, oak(sx * r.ix, FLOOR_Y, sz * r.iz, BEAM));
 }
 
 /** The floor: planks or flags over the whole room, at FLOOR_Y. */
@@ -251,15 +256,15 @@ function pitched(r: RoomForm, plaster: Planes, boards: Planes, s: Solid): void {
     const x = Math.max(-ix + 0.06, Math.min(ix - 0.06, -ix + (i * 2 * ix) / n));
     for (const sz of [-1, 1]) {
       const cy = (top + apex) / 2 - 0.07 * back, cz = sz * (iz / 2 - 0.07 * up);
-      s.box('wood', x, cy - 0.07, cz, 0.09, 0.14, len, { color: OAK, rot: [sz * th, 0, 0] });
+      s.box('wood', x, cy - 0.07, cz, 0.09, 0.14, len, { ...oak(x, cy, cz, BEAM), rot: [sz * th, 0, 0] });
     }
   }
-  s.box('wood', 0, apex - 0.24, 0, 2 * ix, 0.22, 0.18, { color: OAK });
+  s.box('wood', 0, apex - 0.24, 0, 2 * ix, 0.22, 0.18, oak(0, apex, 0, BEAM));
   const ties = Math.max(1, Math.round((2 * ix) / 2.6));
   for (let i = 0; i < ties; i++) {
     const x = -ix + ((i + 0.5) * 2 * ix) / ties;
     if (r.prop.kind === 'cookhouse' && x > HEARTHS.cookhouse.slab - 0.3) continue;
-    s.box('wood', x, top - 0.2, 0, 0.16, 0.2, 2 * iz, { color: OAK });
+    s.box('wood', x, top - 0.2, 0, 0.16, 0.2, 2 * iz, oak(x, top, 0, BEAM));
   }
 }
 
@@ -267,12 +272,12 @@ function pitched(r: RoomForm, plaster: Planes, boards: Planes, s: Solid): void {
 function towerCeiling(r: RoomForm, boards: Planes, s: Solid): void {
   const { ix, iz, top } = r;
   boards.grid(new THREE.Vector3(0, top, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), breaks(-ix, ix), breaks(-iz, iz), BOARDS);
-  for (const x of [-0.9, 0.3]) s.box('wood', x, top - 0.22, 0, 0.2, 0.22, 2 * iz, { color: OAK });
+  for (const x of [-0.9, 0.3]) s.box('wood', x, top - 0.22, 0, 0.2, 0.22, 2 * iz, oak(x, top, 0, BEAM));
   // The hatch over the ladder (core/houseRooms bellTower: the ladder at x 0.85, z −1.55): a frame and its shut boards.
   const hx = 0.85, hz = -1.15, hw = 0.8;
   s.box('wood', hx, top - 0.03, hz, hw, 0.03, hw, { color: 0x8a7460 });
-  for (const sz of [-1, 1]) s.box('wood', hx, top - 0.08, hz + sz * (hw / 2 + 0.04), hw + 0.16, 0.08, 0.08, { color: OAK });
-  for (const sx of [-1, 1]) s.box('wood', hx + sx * (hw / 2 + 0.04), top - 0.08, hz, 0.08, 0.08, hw, { color: OAK });
+  for (const sz of [-1, 1]) s.box('wood', hx, top - 0.08, hz + sz * (hw / 2 + 0.04), hw + 0.16, 0.08, 0.08, oak(hx, top, hz + sz, BEAM));
+  for (const sx of [-1, 1]) s.box('wood', hx + sx * (hw / 2 + 0.04), top - 0.08, hz, 0.08, 0.08, hw, oak(hx + sx, top, hz, BEAM));
   s.cyl('stone', hx - 0.2, top - 0.07, hz, 0.06, 0.02, 8, { color: 0x3a3c3e });
   // The rope's hole: a dark ring where it goes up.
   s.cyl('stone', -0.2, top - 0.01, -0.35, 0.07, 0.01, 8, { color: 0x201c18 });
@@ -296,7 +301,7 @@ function hearth(r: RoomForm, stone: Planes, s: Solid): void {
     s.box('stone', (lo + hi) / 2 - dir * 0.01, top, sz * ((h.z1 - h.z0) / 2 - cheek - 0.005), hi - lo - 0.02, h.h - top - 0.05, 0.01, dark);
   }
   // The oak lintel over the mouth, and the breast above it to the ridge.
-  s.box('wood', mouth + dir * 0.06, h.h - 0.24, 0, 0.18, 0.26, h.z1 - h.z0 + 0.2, { color: 0x9a8270 });
+  s.box('wood', mouth + dir * 0.06, h.h - 0.24, 0, 0.18, 0.26, h.z1 - h.z0 + 0.2, oak(mouth, h.h, 0, 0xe3c4a2));
   s.box('stone', (lo + hi) / 2, h.h, 0, hi - lo, apex - h.h, h.z1 - h.z0, grey);
   s.box('stone', (lo + hi) / 2, h.h - 0.05, 0, hi - lo - 0.1, 0.05, h.z1 - h.z0 - 2 * cheek, dark);
   const fx = mouth - dir * (kind === 'cookhouse' ? .74 : .52), fw = (h.z1 - h.z0) / 2 - cheek - .08;
@@ -331,8 +336,8 @@ export function buildShells(): Shells {
     wood.absorb(s.geometry('wood'), 1, 0);
     stone.absorb(s.geometry('stone'), 1, 0);
   }
-  const out = { plaster: plaster.geometry()!, wood: wood.geometry()!, stone: stone.geometry()! };
-  for (const g of Object.values(out)) bake(g, false, [], g === out.plaster);
+  const out = { plaster: plaster.geometry(true)!, wood: wood.geometry(true)!, stone: stone.geometry(true)! };
+  for (const slot of SHELL_SLOTS) bake(out[slot], false, [], slot);
   return out;
 }
 
@@ -474,16 +479,21 @@ const FINISH: Partial<Record<FurnitureKind, number>> = {
 /** Attach the three offline irradiance fields as normalized bytes. The shader only scales
  * these by the current source colours. The fourth daylight byte holds the material finish,
  * and the fourth hearth byte is the visibility of direct firelight through the opening. */
-export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly FurnitureKind[] = [], plaster = false): void {
+export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly FurnitureKind[] = [], shell?: keyof Shells): void {
   const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), col = g.getAttribute('color'), house = g.getAttribute('aHouse'), day = g.getAttribute('aDay');
   const p = new THREE.Vector3(), n = new THREE.Vector3(), rot = new THREE.Matrix3(), rgb = new Float32Array(CHANNELS);
   const indirect = new Uint8Array(4 * pos.count), fire = new Uint8Array(4 * pos.count), lamp = new Uint8Array(3 * pos.count);
-  const contact = new Uint16Array(2 * pos.count);
+  const contact = new Uint16Array(2 * pos.count), uv = g.getAttribute('uv');
+  const direction = shell ? new THREE.Vector3() : undefined, sky = g.getAttribute('aPull');
   for (let i = 0; i < pos.count; i++) {
     const h = Math.round(house.getX(i)), r = ROOM_FORMS[h], kind = kinds[i];
     p.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(INV[h]);
     n.set(nor.getX(i), nor.getY(i), nor.getZ(i)).applyMatrix3(rot.setFromMatrix4(INV[h])).normalize();
-    day.setX(i, skyShare(h, p, n));
+    day.setX(i, skyShare(h, p, n, direction));
+    if (direction) {
+      direction.applyMatrix3(rot.transpose());
+      sky.setXYZ(i, direction.x, direction.y, direction.z);
+    }
     readBounce(h, p.x, p.y, p.z, rgb);
     for (let k = 0; k < 3; k++) {
       indirect[i * 4 + k] = Math.round(rgb[k] * 255);
@@ -492,8 +502,27 @@ export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly F
     }
     indirect[i * 4 + 3] = Math.round((FINISH[kind] ?? 0) * 255);
     fire[i * 4 + 3] = Math.round(fireShare(h, p) * 255);
+    if (shell === 'wood' && p.y <= FLOOR_Y + .001 && n.y > .9) {
+      // Quarter-metre floorboards. Keep the lengths and knots in real metres.
+      uv.setY(i, uv.getY(i) * PLANK_PITCH / .25);
+    }
+    if (shell === 'stone' && (r.prop.kind === 'cookhouse' || r.prop.kind === 'chartHouse')) {
+      // Unfold one continuous course across the firebox and round both corners.
+      // A box's original vertical v measures from its foot, so both vertices
+      // of the deeper plinth use its own front edge. Leave floor flags alone.
+      const hearth = HEARTHS[r.prop.kind], dir = hearth.open;
+      const front = dir < 0 ? hearth.x0 : hearth.x1;
+      const top = r.prop.kind === 'cookhouse' ? HEARTH_TOP : .12;
+      const u = -dir * p.z;
+      if (Math.abs(n.y) < .01) {
+        const edge = p.y - uv.getY(i) < top - .001 ? hearth.slab : front;
+        uv.setXY(i, u + n.z * (p.x - edge), p.y - top);
+      } else if (n.y > .99 && Math.abs(p.y - top) < .001) {
+        uv.setXY(i, u, -dir * (p.x - hearth.slab));
+      }
+    }
     // UVs cover whole triangles even on the curved atlas models. Orientation is masked per pixel.
-    if (plaster) wallUV(h, p, n, contact, i);
+    if (shell === 'plaster') wallUV(h, p, n, contact, i);
     else if ((!things && p.y <= FLOOR_Y + .001 && n.y > .9) || kind === 'rug') contactUV(h, p.x, p.z, false, contact, i);
     if (TOPS.has(kind) || (!things && Math.abs(p.y - HEARTH_TOP) < .001 && n.y > .9))
       contactUV(h, p.x, p.z, true, contact, i);

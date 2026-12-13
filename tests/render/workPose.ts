@@ -154,7 +154,10 @@ export function posedBody(kit: CharacterKit, body: BodyId, rest: THREE.Animation
   for (let i = 0; i < si.count; i++) {
     let bone = -1, most = -1;
     for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > most) [most, bone] = [sw.getComponent(i, k), si.getComponent(i, k)];
-    const name = (main[i] = mesh.skeleton.bones[bone].name);
+    // Include the whole articulated hand in contact and clearance tests.
+    let joint: THREE.Object3D = mesh.skeleton.bones[bone];
+    while (joint.parent && /^(Finger|Curl|Tip|Thumb|Pad)[RL]$/.test(joint.name)) joint = joint.parent;
+    const name = (main[i] = joint.name);
     if (!by.has(name)) by.set(name, []);
     by.get(name)!.push(i);
     if (name === 'Head') headWeight = Math.min(headWeight, most);

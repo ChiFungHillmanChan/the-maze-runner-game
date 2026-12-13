@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
-import type { Slot } from './solid';
+import type { ShapeOpts, Slot } from './solid';
 
 // The materials the base's houses and yard things wear, one per solid-kit slot: look C's (the mockup's materialsBC('c')).
 // Each textured slot wears a building set (render/gfx/paint/buildingSets.ts) from the session's Surfaces: its albedo,
@@ -21,6 +21,18 @@ export const OAK = 0xd9c4ae;
 
 /** A beam's or a post's band in the `timber` set: inside its first plank, clear of the gaps (the solid kit's `band`). */
 export const PLANK_BAND: readonly [number, number] = [0.03, 0.17];
+
+/** The timber set's planks: 2 m a copy, five planks (render/gfx/paint/buildingSets.ts). */
+export const PLANK_PITCH = 0.4;
+
+/** The band of the timber's plank `k` (0..4): a beam cut from one plank, its grain along its length. */
+export const plank = (k: number): readonly [number, number] => {
+  const i = ((Math.floor(k) % 5) + 5) % 5;
+  return [PLANK_BAND[0] + PLANK_PITCH * i, PLANK_BAND[1] + PLANK_PITCH * i];
+};
+
+/** Oak cut from one plank, which plank by where it stands, so neighbouring beams' grain differs. */
+export const oak = (x: number, y: number, z: number, color = OAK): ShapeOpts => ({ band: plank(Math.abs(x * 3.7 + y * 1.3 + z * 2.9)), color });
 
 /** A textured slot's material: the set's maps; its roughness map if it has one, else the set's roughness. */
 function wear(set: SurfaceSet): THREE.MeshStandardMaterial {

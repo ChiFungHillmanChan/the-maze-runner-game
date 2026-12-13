@@ -522,6 +522,10 @@ export class PeopleView extends THREE.Group {
         if (pace !== null) f.paceFrom = phaseOf(f.action!);
         f.station?.restore();
         f.mixer.update(f.pending);
+        // Serving uses the same bench clip as a tool, but the palms cup the
+        // outside of the bowl just as they do when eating. Keep the wrists on IK.
+        const serving = pose.action === 'serve';
+        f.bones?.hands?.(serving ? 'idle' : motion, f.shown && !serving ? f.pending : Infinity);
         f.pending = 0;
         if (pace !== null) {
           f.pace = pace;

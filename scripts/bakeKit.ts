@@ -14,6 +14,7 @@ import { decodeKit, encodeKit } from '../src/render/kitFile';
 import { firstDifference, printKit } from './kitPrint';
 import { fitBody } from './bodyShape';
 import { fitBoots, rollFeet } from './footwear';
+import { fitHands } from './hands';
 
 /** The kit's path from the repository root. */
 export const KIT_PATH = 'src/render/baked/kit.bin';
@@ -34,6 +35,7 @@ export async function kitFromGlbs(dir = 'public/characters', bodies: readonly Bo
   for (const id of bodies) {
     const body = prepareBody((await parseGlb(glb(id))).scene);
     fitBoots(body);
+    fitHands(body);
     fitBody(body);
     templates.set(id, body);
   }

@@ -3,7 +3,7 @@ import { FIGURE_DAY, PROBE_GLSL } from './probe';
 import type { Palette } from '../../people/bodies';
 import type { BodyTemplate } from '../characters';
 import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
-import { ROLE_INDEX, ROLE_LOOK } from './bodyMaterial';
+import { ROLE_INDEX, ROLE_LOOK, SKIN_LIGHT, SKIN_ROUGHNESS_LIFT } from './bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
 import { SCREEN_DOOR_GLSL } from './screenDoor';
 import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator';
@@ -167,6 +167,10 @@ const VERTEX_BLINK = /* glsl */ `
 	else if ( faceKindAt == ${FACE_KIND.brow} ) faceColour = aHair * ${BROW_TONE.toFixed(4)};
 	else if ( faceKindAt == ${FACE_KIND.lip} ) faceColour = mix( aSkin, uFaceLip, 0.45 ) * 0.85;
 	vFaceColour = faceColour * faceDetail.rgb * ( 255.0 / 128.0 );
+	if ( faceKindAt == ${FACE_KIND.brow} ) {
+		vec2 brow = faceDetail.rg * ( 255.0 / 128.0 );
+		vFaceColour = mix( aSkin * 0.82, faceColour * brow.r, brow.g );
+	}
 	vFaceKind = faceKind;
 	personLight = aProbe;
 	vFaceFade = aBlinkFade.y;`;
@@ -197,14 +201,20 @@ const FRAGMENT_LOOK = /* glsl */ `
 	diffuseColor.rgb = vFaceColour;`;
 
 const FRAGMENT_ROUGH = /* glsl */ `
-	roughnessFactor = FACE_ROUGH[ faceKindAt ];`;
+	float skinMask = float( faceKindAt == ${FACE_KIND.skin} );
+	roughnessFactor = FACE_ROUGH[ faceKindAt ] + ${SKIN_ROUGHNESS_LIFT} * skinMask;`;
 
 /** A small sky reflection on the wet eye. The hemisphere light carries story fades. */
 export const EYE_GLINT = /* glsl */ `
-	if ( faceKindAt == ${FACE_KIND.pupil} ) {
-		vec3 halfEye = normalize( geometryViewDir + vec3( -0.17, 0.21, 0.96 ) );
-		float glint = smoothstep( 0.993, 0.9999, dot( normal, halfEye ) );
-		reflectedLight.indirectSpecular += 0.88 * openDay * glint * irradiance;
+	if ( faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris} ) {
+		vec3 halfEye = normalize( geometryViewDir + vec3( -0.26, 0.29, 0.92 ) );
+		float alignment = dot( normal, halfEye );
+		float glint = 0.087 * smoothstep( 0.86, 0.99, alignment );
+		if ( faceKindAt == ${FACE_KIND.pupil} ) {
+			glint += 1.7 * smoothstep( 0.961, 0.996, alignment );
+		}
+		reflectedLight.indirectSpecular += openDay * glint * irradiance;
+		reflectedLight.indirectDiffuse *= 1.0 + 0.52 * openDay;
 	}`;
 
 /** After three's own: the kind's clearcoat, sheen and specular, with three 0.187's clamps (lights_physical_fragment). */
@@ -253,7 +263,7 @@ function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
   f = after(f, '#include <color_fragment>', FRAGMENT_LOOK);
   f = after(f, '#include <roughnessmap_fragment>', FRAGMENT_ROUGH);
   f = after(f, '#include <lights_physical_fragment>', FRAGMENT_LAYERS);
-  f = after(f, '#include <aomap_fragment>', PROBE_GLSL + EYE_GLINT);
+  f = after(f, '#include <aomap_fragment>', PROBE_GLSL + SKIN_LIGHT + EYE_GLINT);
   shader.vertexShader = v;
   shader.fragmentShader = f;
 }

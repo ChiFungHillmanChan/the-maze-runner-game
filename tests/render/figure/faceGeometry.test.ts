@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId } from '../../../src/people/bodies';
-import { prepareBody, type BodyTemplate } from '../../../src/render/characters';
+import { PROPORTIONS, prepareBody, type BodyTemplate } from '../../../src/render/characters';
 import { FACE_KIND, FACE_REF, faceBox, faceFit, faceGeometry } from '../../../src/render/figure/faceGeometry';
 import { decodeKit } from '../../../src/render/kitFile';
 import { synthBody } from '../synthBody';
@@ -124,23 +124,61 @@ test('it holds every kind, in its place', () => {
   expect(checked).toBeGreaterThan(0);
 });
 
-test('one continuous profile models the bridge, cheeks and chin within the original triangle budget', () => {
+function frontSurface(x: number, y: number, kind: number): number {
   const p = attr('position'), index = faceGeometry().index!, k = kinds();
   const a = new THREE.Vector3(), b = a.clone(), c = a.clone(), hit = a.clone();
-  const ray = new THREE.Ray(a.clone(), new THREE.Vector3(0, 0, -1));
-  const skin = (x: number, y: number) => {
-    ray.origin.set(x, y, 1);
-    let front = -Infinity;
-    for (let i = 0; i < index.count; i += 3) {
-      const j = index.getX(i);
-      if (k[j] !== FACE_KIND.skin) continue;
-      a.fromBufferAttribute(p, j);
-      b.fromBufferAttribute(p, index.getX(i + 1));
-      c.fromBufferAttribute(p, index.getX(i + 2));
-      if (ray.intersectTriangle(a, b, c, true, hit)) front = Math.max(front, hit.z);
+  const ray = new THREE.Ray(new THREE.Vector3(x, y, 1), new THREE.Vector3(0, 0, -1));
+  let front = -Infinity;
+  for (let i = 0; i < index.count; i += 3) {
+    const j = index.getX(i);
+    if (k[j] !== kind) continue;
+    a.fromBufferAttribute(p, j);
+    b.fromBufferAttribute(p, index.getX(i + 1));
+    c.fromBufferAttribute(p, index.getX(i + 2));
+    if (ray.intersectTriangle(a, b, c, true, hit)) front = Math.max(front, hit.z);
+  }
+  return front;
+}
+
+test('the iris stays inside the lids during a glance and the pupil stays visible', () => {
+  // The expression shader moves iris and pupil by up to 0.01 across and 0.005 up or down.
+  for (const side of [-1, 1]) for (const dx of [-0.01, 0, 0.01]) for (const dy of [-0.005, 0.005]) {
+    const centre = side * 0.154 + dx;
+    expect(frontSurface(centre, 2.546 + dy, FACE_KIND.skin)).toBeLessThan(frontSurface(centre - dx, 2.546, FACE_KIND.pupil));
+    const y = dy < 0 ? 2.513 : 2.578;
+    for (const x of [centre - 0.019, centre, centre + 0.019]) {
+      const iris = frontSurface(x - dx, y - dy, FACE_KIND.iris);
+      expect(iris).toBeGreaterThan(0.51);
+      expect(frontSurface(x, y, FACE_KIND.skin)).toBeGreaterThan(iris);
     }
-    return front;
+  }
+});
+
+test('the instanced temple and cheek meet the skinned head under the same light after scaling', () => {
+  const t = kitBodies().get('OldClassy_Male')!, head = t.mesh.geometry;
+  const scale = new THREE.Vector3(PROPORTIONS.head, PROPORTIONS.crown, PROPORTIONS.depth);
+  const nearestNormal = (point: THREE.Vector3, g: THREE.BufferGeometry, part: string, skin: number) => {
+    const position = g.getAttribute('position'), kind = g.getAttribute(part);
+    const p = new THREE.Vector3();
+    let nearest = -1, distance = Infinity;
+    for (let i = 0; i < position.count; i++) {
+      if (kind.getX(i) !== skin) continue;
+      const d = p.fromBufferAttribute(position, i).distanceTo(point);
+      if (d < distance) { nearest = i; distance = d; }
+    }
+    expect(distance).toBeLessThan(0.02);
+    return new THREE.Vector3().fromBufferAttribute(g.getAttribute('normal'), nearest);
   };
+  for (const point of [new THREE.Vector3(0.21, 2.6, 0.473), new THREE.Vector3(0.205, 2.347, 0.473)]) {
+    const skull = nearestNormal(point, head, 'part', t.parts.indexOf('Skin')).multiply(scale);
+    const face = nearestNormal(point, faceGeometry(), 'faceKind', FACE_KIND.skin).divide(scale);
+    expect(face.angleTo(skull)).toBeLessThan(0.025);
+  }
+});
+
+test('one continuous profile models the bridge, cheeks and chin within the original triangle budget', () => {
+  const index = faceGeometry().index!;
+  const skin = (x: number, y: number) => frontSurface(x, y, FACE_KIND.skin);
   // The kit's cheekbones reach z = 0.476. New contours must sit above them.
   expect(skin(0.182, 2.43)).toBeGreaterThan(0.48);
   expect(skin(0.01, 2.19)).toBeGreaterThan(skin(0.158, 2.19));

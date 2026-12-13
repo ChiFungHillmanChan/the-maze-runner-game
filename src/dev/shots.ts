@@ -109,7 +109,7 @@ export type ShotName =
   | 'shaft-night' | 'core-prop-night' | 'vault-glyph-night' | 'exit-day'
   | 'people-breakfast' | 'people-day' | 'people-talk' | 'people-low' | 'people-cast'
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
-  | 'portrait-front' | 'portrait-turn'
+  | 'portrait-front' | 'portrait-turn' | 'hand-rest' | 'hand-work'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
@@ -550,7 +550,7 @@ export const SHOTS: readonly ShotName[] = [
   'shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day',
   'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast',
   'people-dusk', 'people-sit', 'people-night', 'people-scream', 'people-crown',
-  'portrait-front', 'portrait-turn',
+  'portrait-front', 'portrait-turn', 'hand-rest', 'hand-work',
   ...HUSK_FAR_VIEWS,
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
@@ -4224,6 +4224,13 @@ function views(): Record<ShotName, View> {
     }),
     'people-day': trio(AFTERNOON),
     'portrait-front': portrait('tamsin', 0),
+    'hand-rest': game => peopleAt(game, AFTERNOON_POINT, () => {
+      const [pose] = lineUp(PEOPLE_AT, PEOPLE_AT.yaw, ['sol'], .72, 0);
+      game.peopleSystem.stage('scene', [{ ...pose, yaw: pose.yaw - 1.3 }]);
+      stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, -.76);
+      game.player.crouched = true;
+    }),
+    'hand-work': heldView('held-farmer', true),
     'portrait-turn': portrait('rook', 0.49),
     // Rook's talk open, the panel up, the player facing him from 1.8 m.
     // A real talkTo: it changes the run's trust with Rook and sets met.rook, which is harmless for a shot (slot 3, a throwaway run).
@@ -4788,12 +4795,20 @@ const HELD_WAIT_MS = 20_000;
  * (the farmer's) or the rope (the ringer's) shows, and PROGRAM_FRAMES more. A tool the file holds no model of (the cook's ladle until Tripo makes it) is drawn in no hand
  * (R34): its view does not wait for it, and the hands work empty. A throw names what was missing.
  */
-const heldView = (name: WorkView): View => async (game) => {
+const heldView = (name: WorkView, detail = false): View => async (game) => {
   const at = HELD_AT[name];
   const tp = workMoment(game.seed, at.who, at.task, at.place, at.from, at.span, at.beat);
   if (tp === null) throw new Error(`${at.who} is not at ${at.task} at the ${at.place} within ${at.span} s of ${JSON.stringify(at.from)}`);
   return heldAt(tp, () => (g) => peopleAt(g, tp, async () => {
-    const eye = heldEye(name, onStage(g, at.who));
+    const who = onStage(g, at.who);
+    const eye = heldEye(name, who);
+    if (detail) {
+      const x = who.x + Math.sin(who.yaw) * at.reach, z = who.z - Math.cos(who.yaw) * at.reach;
+      eye.x = x + .58 * Math.sin(who.yaw + 1.02);
+      eye.z = z - .58 * Math.cos(who.yaw + 1.02);
+      eye.yaw = yawToward(eye.x, eye.z, x, z);
+      eye.pitch = Math.atan2(.77 - CONFIG.CROUCH.eye, .58);
+    }
     stand(g, eye.x, eye.z, eye.yaw, eye.pitch);
     g.player.crouched = at.crouch;
     const rope = at.task === 'ring', held = g.heldThings, slot = rope ? held.ropeSlot : castIndex(at.who);

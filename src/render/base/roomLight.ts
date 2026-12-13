@@ -63,21 +63,33 @@ export function readBounce(h: number, x: number, y: number, z: number, out: Floa
   }
 }
 
-/** Diffuse skylight through the openings. A body samples the average across orientations. */
-export function skyShare(h: number, p: THREE.Vector3, n?: THREE.Vector3): number {
+/** Diffuse skylight through the openings. A body samples the average across orientations.
+ * Shells also keep the irradiance-weighted direction toward the openings, in house space.
+ * Opposing windows cancel out in this vector, leaving their diffuse energy intact. */
+export function skyShare(h: number, p: THREE.Vector3, n?: THREE.Vector3, direction?: THREE.Vector3): number {
   let sum = 0;
+  direction?.set(0, 0, 0);
   for (const o of PROBE_GRIDS[h].openings) {
     const x = o.x - p.x, y = o.y - p.y, z = o.z - p.z, area = o.w * o.h * (o.door ? .5 : 1);
     const depth = -x * o.nx - z * o.nz;
+    let pool = 0;
     if (!o.door && y > 0 && n && n.y > 0) {
       const across = x * o.nz - z * o.nx + .32 * depth, offset = depth - 1.45 * y;
-      sum += n.y * .43 * Math.exp(-across * across / (.32 + .2 * area) - offset * offset / 2.5);
+      pool = n.y * .43 * Math.exp(-across * across / (.32 + .2 * area) - offset * offset / 2.5);
     }
     const r2 = x * x + y * y + z * z, inv = 1 / Math.sqrt(Math.max(.001, r2));
     const facing = n ? .28 + .72 * Math.max(0, (n.x * x + n.y * y + n.z * z) * inv) : .5;
-    sum += area * (.25 + .75 * Math.max(0, depth * inv)) * facing / (r2 + 1.2);
+    const weight = pool + area * (.25 + .75 * Math.max(0, depth * inv)) * facing / (r2 + 1.2);
+    sum += weight;
+    if (direction) {
+      direction.x += x * inv * weight;
+      direction.y += y * inv * weight;
+      direction.z += z * inv * weight;
+    }
   }
-  return 1 - Math.exp(-2.4 * sum);
+  const share = 1 - Math.exp(-2.4 * sum);
+  if (direction && sum > 0) direction.multiplyScalar(share / sum);
+  return share;
 }
 
 function smooth(t: number): number {

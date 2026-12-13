@@ -198,8 +198,15 @@ vHem = hem * 0.2;
 vBodyPos = position; // the bind pose: the cloth stays on the body as it moves
 if ( vRole == 1.0 ) {
   // Sweep the locks over the crown and down the nape, instead of projecting vertically across the forehead.
-  vBodyPos.z += max( 0.0, position.y - uFrame.z - 1.62 / uFrame.w ) * 0.92;
-  vBodyPos.y -= ( position.z - uFrame.y ) * 0.84;
+  vec3 head = ( position - uFrame.xzy ) * uFrame.w;
+  vBodyPos.z += max( 0.0, head.y - 1.62 ) * 0.92 / uFrame.w;
+  vBodyPos.y -= head.z * 0.84 / uFrame.w;
+  vBodyPos.x += 0.065 * smoothstep( 0.12, 0.30, head.z ) * smoothstep( 1.64, 1.83, head.y ) / uFrame.w;
+  // Hair in front of the upper lip fans out from the centre, then curls towards the ends.
+  float lip = smoothstep( 1.38, 1.42, head.y ) * ( 1.0 - smoothstep( 1.52, 1.61, head.y ) )
+    * smoothstep( 0.21, 0.28, head.z ) * ( 1.0 - smoothstep( 0.19, 0.24, abs( head.x ) ) );
+  vBodyPos.z = mix( vBodyPos.z, uFrame.y + 0.32 / uFrame.w, lip );
+  vBodyPos.x += lip * head.x * ( head.y - 1.46 ) * 7.0 / uFrame.w;
 }
 if ( vRole == 2.0 || vRole == 3.0 ) {
   // Offset the cut for each dye so the same fold won't line up on every shirt.
@@ -271,6 +278,11 @@ vec4 bodyAlbedo = textureGrad( uAttireMap, bodyAt, bodyGx, bodyGy );
 vec3 bodyMapN = mix( vec3( 0.0, 0.0, 1.0 ), textureGrad( uAttireNormal, bodyAt, bodyGx, bodyGy ).xyz * 2.0 - 1.0, bodyLayered );
 float bodyRough = mix( 1.0, textureGrad( uAttireRough, bodyAt, bodyGx, bodyGy ).g, bodyLayered );
 diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ bodyRole ] );
+// Pick out the raised, smooth strands using the same filtered samples as the rest of the hair.
+float skinMask = float( bodyRole == ${ROLE_INDEX.skin} );
+float hairMask = float( bodyRole == ${ROLE_INDEX.hair} );
+float strand = clamp( 0.48 + 3.15 * ( 0.5 - bodyRough ) + 1.1 * ( bodyAlbedo.r - 0.9 ), 0.0, 1.0 );
+diffuseColor.rgb *= 1.0 + hairMask * ( 0.94 * strand - 0.41 );
 // Turned edge, a pinched seam and its raised thread. Fade the narrow details when they shrink below a pixel.
 float hemBand = 1.0 - smoothstep( 0.012, 0.023, vHem );
 float hemDetail = 1.0 - smoothstep( 0.003, 0.022, hemPixel );
@@ -279,9 +291,12 @@ float hemThread = 1.0 - smoothstep( 0.001, 0.004, abs( vHem - 0.014 ) );
 diffuseColor.rgb *= 1.0 - 0.165 * hemBand + hemDetail * ( 0.275 * hemThread - 0.32 * hemSeam );
 bodyRough -= 0.065 * hemBand;`;
 
+/** Spread the skin highlight equally on the lit face and the surrounding skull. */
+export const SKIN_ROUGHNESS_LIFT = 0.14;
+
 /** In place of roughnessmap_fragment: the role's roughness, times the map's green as three reads it. */
 const FRAGMENT_ROUGHNESS = /* glsl */ `
-float roughnessFactor = ROLE_ROUGH[ bodyRole ] * bodyRough;`;
+float roughnessFactor = ROLE_ROUGH[ bodyRole ] * bodyRough + ${SKIN_ROUGHNESS_LIFT} * skinMask;`;
 
 /** In place of normal_fragment_maps: the tangent frame of three's getTangentFrame, from the cloth's derivatives above. */
 const FRAGMENT_NORMAL = /* glsl */ `
@@ -298,7 +313,27 @@ material.sheenColor = mix( vColor.rgb, ROLE_SHEEN_TO[ bodyRole ], ROLE_SHEEN_MIX
 material.sheenRoughness = clamp( ROLE_SHEEN_ROUGH[ bodyRole ], 0.0001, 1.0 );
 material.specularColor = vec3( 0.04 * bodySpec );
 material.specularColorBlended = mix( material.specularColor, diffuseColor.rgb, metalnessFactor );
-material.specularF90 = bodySpec;`;
+material.specularF90 = bodySpec;
+material.sheenColor *= 1.0 + hairMask * ( 1.48 * strand - 0.86 );`;
+
+/** Warm bounce across the shadow side and a broad sky reflection. Match the face to the head,
+ * neck and fingers. Both terms use light arriving here, including the story fade to black. */
+export const SKIN_LIGHT = /* glsl */ `
+float skinDay = skinMask * openDay;
+float skinShade = 1.0;
+#if NUM_DIR_LIGHTS > 0
+  skinShade -= smoothstep( -0.25, 0.54, dot( normal, directionalLights[ 0 ].direction ) );
+#endif
+reflectedLight.indirectDiffuse *= 1.0 + skinDay * skinShade * ( 0.42 + fillAmount ) * vec3( 0.49, 0.42, 0.38 );
+float skyFacing = max( 0.0, dot( normal, vec3( -0.28, 0.56, 0.78 ) ) );
+reflectedLight.indirectSpecular += skinDay * 0.066 * pow4( skyFacing ) * irradiance;`;
+
+/** The reflected band follows each lock as the head turns. The tangent comes from the normal map. */
+const HAIR_LIGHT = /* glsl */ `
+float acrossLock = dot( bodyB * bodyS, geometryViewDir );
+float silk = max( 0.0, 1.0 - 3.0 * acrossLock * acrossLock );
+reflectedLight.indirectSpecular += hairMask * openDay * ( 0.006 + 0.064 * strand * strand )
+  * ( 0.23 + silk * silk ) * ( 0.62 + 0.38 * normal.y ) * irradiance;`;
 
 /** `src` with `chunk`, which must be there exactly once, put in place of (`after` false) or followed by `text`. */
 function edit(src: string, chunk: string, text: string, after: boolean): string {
@@ -321,7 +356,7 @@ function bodyFragment(src: string): string {
   s = edit(s, '#include <roughnessmap_fragment>', FRAGMENT_ROUGHNESS, false);
   s = edit(s, '#include <normal_fragment_maps>', FRAGMENT_NORMAL, false);
   s = edit(s, '#include <lights_physical_fragment>', FRAGMENT_LIGHTS, true);
-  return edit(s, '#include <aomap_fragment>', PROBE_GLSL, true);
+  return edit(s, '#include <aomap_fragment>', PROBE_GLSL + SKIN_LIGHT + HAIR_LIGHT, true);
 }
 
 // ---- The materials ----------------------------------------------------------------------------------------------------

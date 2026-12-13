@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
 import { WALKIN_HOUSES, roomAt } from '../../../src/core/baseLayout';
 import { FLOOR_Y } from '../../../src/core/houseForm';
-import { BOARDS, GONE_HUT, HEARTH_TOP, POT, roomItems } from '../../../src/core/houseRooms';
+import { BOARDS, GONE_HUT, HEARTHS, HEARTH_TOP, POT, roomItems } from '../../../src/core/houseRooms';
 import { DOOR_NEAR, HouseDoors, SHUT_AFTER_S, SWING_S, type Comer } from '../../../src/render/base/doors';
 import { houseGlass } from '../../../src/render/base/glass';
 import { ROOM_DRAW } from '../../../src/render/base/houseLife';
 import { HouseView } from '../../../src/render/base/houseView';
-import { baseMaterials } from '../../../src/render/base/materials';
+import { PLANK_PITCH, baseMaterials } from '../../../src/render/base/materials';
 import { windowGlow } from '../../../src/render/base/pure/glow';
 import { BED_AT, DUSK_AT, HUT_LATE, WAKE_AT, curtainsDrawn, fireLevel, lampLevel } from '../../../src/render/base/pure/roomLight';
 import { HURT_LIFE, LIFE, LIFE_BEDS, SLEEP_LIFE, buildLife, lifeOfBeds, lifeOfKitchen, type LifePose } from '../../../src/render/base/life';
@@ -70,6 +70,45 @@ describe('the shells', () => {
       const flagged = p.kind === 'cookhouse' || p.kind === 'bellTower';
       expect(flagged ? flags.has(h) : planks.has(h), p.id).toBe(true);
     });
+  });
+
+  test('the grain runs up full-height posts and floorboards are a quarter metre wide', () => {
+    const { wood } = shells, p = wood.getAttribute('position'), uv = wood.getAttribute('uv');
+    const n = wood.getAttribute('normal'), ix = wood.getIndex()!;
+    let uprights = 0, boards = 0;
+    for (let i = 0; i < ix.count; i += 3) {
+      const a = ix.getX(i), b = ix.getX(i + 1), c = ix.getX(i + 2);
+      const run = Math.hypot(p.getX(c) - p.getX(b), p.getZ(c) - p.getZ(b));
+      if (Math.abs(p.getY(c) - p.getY(b)) > 2 && run < .001) {
+        expect(Math.abs(uv.getX(c) - uv.getX(b))).toBeCloseTo(Math.abs(p.getY(c) - p.getY(b)));
+        expect(uv.getY(c)).toBeCloseTo(uv.getY(b));
+        uprights++;
+      }
+      if (Math.abs(p.getY(a) - FLOOR_Y) < .001 && n.getY(a) > .99 && Math.abs(uv.getY(a) - uv.getY(b)) < .001) {
+        expect(run * PLANK_PITCH / Math.abs(uv.getY(c) - uv.getY(b))).toBeCloseTo(.25);
+        boards++;
+      }
+    }
+    expect(Math.min(uprights, boards)).toBeGreaterThan(50);
+  });
+
+  test('stone courses meet round both fireplace corners, including the seam above the lintel', () => {
+    const { stone } = shells, positions = stone.getAttribute('position'), uv = stone.getAttribute('uv');
+    const normal = stone.getAttribute('normal'), house = stone.getAttribute('aHouse'), p = new THREE.Vector3();
+    for (const kind of ['cookhouse', 'chartHouse'] as const) {
+      const room = ROOM_FORMS.find(r => r.prop.kind === kind)!, inv = room.frame.clone().invert();
+      const h = HEARTHS[kind], front = h.open < 0 ? h.x0 : h.x1;
+      for (const z of [h.z0, h.z1]) {
+        const corners: THREE.Vector2[] = [];
+        for (let i = 0; i < positions.count; i++) {
+          if (house.getX(i) !== room.index || Math.abs(normal.getY(i)) > .01) continue;
+          p.fromBufferAttribute(positions, i).applyMatrix4(inv);
+          if (Math.hypot(p.x - front, p.y - h.h, p.z - z) < .001) corners.push(new THREE.Vector2(uv.getX(i), uv.getY(i)));
+        }
+        expect(corners).toHaveLength(4);
+        for (const point of corners) expect(point.distanceTo(corners[0])).toBeLessThan(.001);
+      }
+    }
   });
 
   test('the light by the openings is more than in the far corners: a hut by its window and door, its back corner least', () => {

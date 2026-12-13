@@ -38,9 +38,8 @@ import type { Tier } from './quality';
 // scripts/props), and is held near the top of its haft with its foot's way, its own −Y, out of the thumb's side, as a
 // hammer or an axe is held (R13): pound's strike turns the thumb's side forward and down to the work (render/clips). A
 // small thing is turned with its top to the thumb's side, which is up in bench's hands on a surface. The hole's middle,
-// HAND, is the middle of the fist's vertices in that frame, in metres, measured
-// with the proportions on: 7 cm from the wrist, 1 cm to the palm's side, and 2.5 cm toward the thumb (the box's middle
-// across the knuckles, as the thumb pulls the vertices' mean further). The bodies differ from it by 3 mm at most.
+// HAND, stays fixed in wrist space, 7 cm from the wrist, 1.2 cm to the palm side and 2.5 cm toward the thumb.
+// scripts/hands fits the knuckles around this point. Moving the digits never changes the frame.
 // Tests cannot see how a tool looks in the hand: the numbers are this one table (HAND, GRIP), for the pictures to tune.
 
 /** The middle of the hole through the fist, in metres in the fist bone's frame with its scale taken out (see THE GRIP). */

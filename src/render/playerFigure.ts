@@ -208,6 +208,7 @@ export class PlayerFigure extends THREE.Group {
   /** What the last update showed, for the tool in hand (render/held): the body, and the work it played (null: none). */
   private shownNow = false;
   private workingNow: PlayerWork | null = null;
+  private gripRight = false;
   private liftHeld: AxeId | null = null;
   private liftAction: LiftAction | null = null;
   private liftSeconds = 0;
@@ -332,8 +333,10 @@ export class PlayerFigure extends THREE.Group {
     this.relativeSpeed = groundSpeed;
   }
 
-  /** Lift story presentation only. The caller owns the action clock and visibility. */
-  setLiftPose(held: AxeId | null, action: LiftAction | null, seconds: number): void {
+  /** The caller owns the action clock and visibility. A prop in the other system
+   * only closes the fingers, without changing the wrist, action or gait. */
+  setLiftPose(held: AxeId | null, action: LiftAction | null, seconds: number, gripRight = false): void {
+    this.gripRight = gripRight || held !== null || action !== null;
     this.liftHeld = held;
     this.liftAction = action;
     this.liftSeconds = seconds;
@@ -409,6 +412,7 @@ export class PlayerFigure extends THREE.Group {
     const doing = onGround && work !== null && this.speed < STILL_SPEED ? b.works[work] : null;
     this.shownNow = true;
     this.workingNow = doing !== null ? work : null;
+    const entering = this.hidden;
     if (this.hidden) {
       // Shown again (or for the first time): the gait its speed says now, at once, with nothing of a stale clip faded out.
       this.hidden = false;
@@ -441,6 +445,7 @@ export class PlayerFigure extends THREE.Group {
     }
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
+    b.bones?.hands?.(this.workingNow ?? this.gait.motion, entering || jumped ? Infinity : dt, this.gripRight);
     if (!jumped && doing === null && (!crouched || !onGround || this.landingAge < 0.32)) {
       b.pose?.apply(b.actions.jog, this.speed, yaw, dt, this.airPhase, this.landingAge);
     } else b.pose?.reset();

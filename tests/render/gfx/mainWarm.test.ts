@@ -246,6 +246,36 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect(wall2.name).toBe('wall2');
   });
 
+  test("in play, intermediate draws can share the last draw's GPU round trip without repeating a kind", () => {
+    const { scene, camera } = smallScene();
+    const { renderer, drawn, calls } = stub();
+    const warm = new MainWarm();
+    const kinds = warm.kinds(renderer, scene, camera, null);
+    for (const kind of kinds.slice(0, -1)) {
+      expect(warm.warm(renderer, scene, camera, null, kind, false, false)).toBe(true);
+    }
+    expect(calls).toEqual([]);
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual(kinds.slice(-1));
+    expect(warm.warm(renderer, scene, camera, null, kinds.at(-1))).toBe(true);
+    warm.waitForDraws(renderer); // nothing left to wait for
+    expect(drawn).toHaveLength(kinds.length);
+    expect(calls).toEqual([`getError after ${kinds.length}`]);
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual([]);
+  });
+
+  test('a cancelled batch can wait without another draw, and a lost context discards the wait', () => {
+    const { scene, camera, wall, figure } = smallScene();
+    const { renderer, calls } = stub();
+    const warm = new MainWarm();
+    warm.warm(renderer, scene, camera, null, mainKind(wall), false, false);
+    warm.waitForDraws(renderer);
+    expect(calls).toEqual(['getError after 1']);
+    warm.warm(renderer, scene, camera, null, mainKind(figure), false, false);
+    warm.drop();
+    warm.waitForDraws(renderer);
+    expect(calls).toEqual(['getError after 1']);
+  });
+
   test('idempotent: a second warm draws nothing; a mesh added since, or given another material, is drawn alone; drop makes all new again', () => {
     const { scene, camera, wall, wall2 } = smallScene();
     const { renderer, drawn } = stub();
