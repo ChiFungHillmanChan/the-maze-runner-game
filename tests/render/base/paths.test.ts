@@ -205,6 +205,26 @@ test('the dirt is shaded in patches larger than its 2 m copy, so a long path sho
   expect(a).not.toBeNull(); expect(b).not.toBeNull();
 });
 
+test('the path shader turns relief and colour together, leaving the edge alone, and shades damp clay without another read', () => {
+  const m = paths.material as THREE.MeshStandardMaterial, lib = THREE.ShaderLib.standard;
+  const shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: THREE.UniformsUtils.clone(lib.uniforms) } as THREE.WebGLProgramParametersWithUniforms;
+  m.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const { vertexShader: v, fragmentShader: f } = shader;
+  expect(m.customProgramCacheKey()).toBe('yardPaths');
+  const [a, b, c, d] = /pathTurn = mat2\(([^)]+)\)/.exec(v)![1].split(',').map(Number);
+  expect(Math.abs(b)).toBeGreaterThan(0.2);
+  expect(a).toBe(d); expect(c).toBe(-b);
+  expect(a * d - b * c).toBeCloseTo(1, 4);
+  expect(v).toContain('vMapUv = pathTurn * vMapUv;');
+  expect(v).toContain('vNormalMapUv = pathTurn * vNormalMapUv;');
+  expect(v).not.toContain('vAlphaMapUv =');
+  expect(f).not.toMatch(/texture\w*\s*\(/);
+  expect(f.indexOf('float pathWet')).toBeGreaterThan(f.indexOf('#include <map_fragment>'));
+  expect(f.indexOf('float pathWet')).toBeLessThan(f.indexOf('#include <color_fragment>'));
+  expect(f).toContain('vColor.b - vColor.r');
+  expect(f.indexOf('roughnessFactor -= 0.46 * pathWet;')).toBeGreaterThan(f.indexOf('#include <roughnessmap_fragment>'));
+});
+
 test('the edges are cooler than the compacted strip, with different alpha patterns at metre intervals', () => {
   const c = paths.geometry.getAttribute('color'), pos = paths.geometry.getAttribute('position');
   const phases = new Set<number>(), edge = RIBBONS[0].box.minX;
@@ -240,6 +260,15 @@ test('each seat has a baked contact directly under the log, clear between seats 
     expect(light(x, z)).toBeCloseTo(0.2, 5);
     const a = 2 * Math.PI * (i + 1) / PLACE_SLOTS.campfire, r = Math.hypot(x - fire.x, z - fire.z);
     expect(light(fire.x + r * Math.cos(a), fire.z + r * Math.sin(a))).toBeCloseTo(1, 5);
+    // On both sides the contact has already softened at the bark, while the ends still sit in deep shade.
+    const angle = Math.atan2(z - fire.z, x - fire.x);
+    for (const sign of [-1, 1]) {
+      const side = r + sign * 0.125, end = angle + sign * 2 * Math.PI / (3 * PLACE_SLOTS.campfire);
+      const edge = light(fire.x + side * Math.cos(angle), fire.z + side * Math.sin(angle));
+      expect(edge).toBeGreaterThan(0.4);
+      expect(edge).toBeLessThan(0.6);
+      expect(light(fire.x + r * Math.cos(end), fire.z + r * Math.sin(end))).toBeLessThan(0.3);
+    }
   }
   expect(light(fire.x + 0.91, fire.z)).toBeLessThan(0.35);
   expect(light(fire.x + 1.26, fire.z)).toBeCloseTo(0.84, 5);

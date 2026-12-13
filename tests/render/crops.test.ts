@@ -8,7 +8,7 @@ import {
   CROPS, DENSITY, FIELDS, POLE_TOP, RIDGE_TOP, TUFT_TOP, WHEAT_CLUMPS, densityCount, plantsOf, polesOf, wheatStalks, wheatTop,
 } from '../../src/render/cropLayout';
 import { BED_LOOKS, BED_STAGES, BedsView, CASTS, FIELD_PARTS, RIPE_PROPS, FAR_OUT, FAR_SHARE, NEAR, fieldInSight, fieldSeen, SHOWS, WHEAT_LOW, bedLook, farShare, ripeCasts, type BedLook, type FieldPart } from '../../src/render/crops';
-import { WHEAT_KEY } from '../../src/render/wheat';
+import { STALK_TRIANGLES, WHEAT_KEY } from '../../src/render/wheat';
 import { SWAY_KEY } from '../../src/render/cropSway';
 import type { Aware } from '../../src/render/gfx/aware';
 import { presetValues } from '../../src/render/gfx/settings';
@@ -22,6 +22,13 @@ import type { PropsAtlas } from '../../src/render/propsLoad';
 const DEVICE = { touch: false, shortSide: 1080 };
 const bed = (stage: BedStage, cut?: boolean): Bed => ({ stage, growth: 0, wateredOn: 0, ...(cut ? { cut: true } : {}) });
 const lookBed = (look: BedLook): Bed => (look === 'cut' ? bed('bare', true) : bed(look));
+
+function patched(material: THREE.Material, lib: typeof THREE.ShaderLib.standard) {
+  const shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader,
+    uniforms: THREE.UniformsUtils.clone(lib.uniforms) } as THREE.WebGLProgramParametersWithUniforms;
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  return shader;
+}
 
 const meshes = (v: THREE.Object3D): THREE.Mesh[] => {
   const out: THREE.Mesh[] = [];
@@ -166,13 +173,31 @@ describe('the beds, drawn by look (render/crops)', () => {
     v.dispose();
   });
 
+  test('green shoots omit both ear strips and cut straw also omits the leaf', () => {
+    const v = new BedsView(), f = CROPS.indexOf('wheat');
+    for (const [stage, triangles, kinds] of [
+      ['ripe', STALK_TRIANGLES, [0, 1, 2]], ['sown', 8, [0, 1]], ['cut', 4, [0]],
+    ] as const) {
+      const g = v.mesh(f, stage).geometry;
+      expect(g.index!.count).toBe(triangles * 3);
+      expect([...new Set(g.getAttribute('aKind').array)]).toEqual(kinds);
+    }
+    v.dispose();
+  });
+
   test('the ears rise from the straw then turn down, with the same arc and lean in the shadow pass', () => {
     const v = new BedsView();
     const ripe = v.mesh(CROPS.indexOf('wheat'), 'ripe');
     function shape(material: THREE.Material, lib: typeof THREE.ShaderLib.standard) {
-      const shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader,
-        uniforms: THREE.UniformsUtils.clone(lib.uniforms) } as THREE.WebGLProgramParametersWithUniforms;
-      material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+      const shader = patched(material, lib);
+      if (lib === THREE.ShaderLib.standard) {
+        expect(shader.fragmentShader).toContain('centroid varying vec3 vStrip;');
+        expect(shader.fragmentShader).toContain('fwidth(whAlong)');
+        expect(shader.fragmentShader).toContain('reflectedLight.directDiffuse *=');
+        expect(shader.fragmentShader).not.toMatch(/texture(Lod)?\(|discard/);
+      } else {
+        expect(shader.fragmentShader).toEqual(lib.fragmentShader);
+      }
       const source = shader.vertexShader;
       // Elevation is measured from the horizontal. At PI/2 the tangent must point up, not sideways.
       expect(source).toContain('float outward = len * (sin(a0 + dd * s) - sin(a0)) / dd;');
@@ -185,6 +210,18 @@ describe('the beds, drawn by look (render/crops)', () => {
     }
     expect(shape(ripe.material as THREE.Material, THREE.ShaderLib.standard))
       .toBe(shape(ripe.customDepthMaterial!, THREE.ShaderLib.depth));
+    v.dispose();
+  });
+
+  test('only the lit crop pass shades the leafy greens, while both passes bend at the same rate', () => {
+    const v = new BedsView(), plant = v.mesh(1, 'ripe');
+    const lit = patched(plant.material as THREE.Material, THREE.ShaderLib.standard);
+    const shadow = patched(plant.customDepthMaterial!, THREE.ShaderLib.depth);
+    expect(lit.uniforms.uTime).toBe(shadow.uniforms.uTime);
+    for (const shader of [lit, shadow]) expect(shader.vertexShader).toContain('windAt(swFoot)');
+    expect(lit.fragmentShader).toContain('diffuseColor.g - diffuseColor.r');
+    expect(lit.fragmentShader).toContain('leafBack * leafBack * (leafGreen)');
+    expect(shadow.fragmentShader).toBe(THREE.ShaderLib.depth.fragmentShader);
     v.dispose();
   });
 

@@ -417,7 +417,7 @@ export class BedsView extends THREE.Group {
       const grow = {} as Record<'sown' | 'ripe' | 'cut', THREE.Mesh>;
       for (const stage of ['sown', 'ripe', 'cut'] as const) {
         if (crop === 'wheat') {
-          const stalks = wheatStalks(stage), mesh = wheatMesh(`${p.id}.${stage}`, stalks, this.wheat[stage].material, fieldSphere(p));
+          const stalks = wheatStalks(stage), mesh = wheatMesh(`${p.id}.${stage}`, stalks, this.wheat[stage].material, fieldSphere(p), WHEAT_LOOKS[stage]);
           if (stage === 'ripe') mesh.customDepthMaterial = this.wheat.ripe.depth;
           full.set(mesh, stalks.length);
           grow[stage] = mesh;

@@ -13,9 +13,9 @@ import { setSpec } from './paint/sets';
  * The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's
  * stone and root. 4: the yard's mask keeps grass off the runner test's start line. 5: and off the foot of the base's walls.
  * 6: weathered masonry, timber, foliage and character surfaces. 7: yard turf, soils, field furrows and roofs.
- * 8: knotted oak. 9: lime-pointed stone and trowelled plaster.
+ * 8: knotted oak. 9: lime-pointed stone and trowelled plaster. 10: shale, clay and tree canopies.
  */
-export const PAINT_VERSION = 9;
+export const PAINT_VERSION = 10;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 

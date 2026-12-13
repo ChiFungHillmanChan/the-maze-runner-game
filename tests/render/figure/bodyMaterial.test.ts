@@ -222,6 +222,20 @@ test('the cloth: derivatives before the role, the role a plain varying rounded, 
   expect(main).toContain('1.0 - smoothstep( 0.003, 0.022, hemPixel )');
 });
 
+test('folds follow the bind pose and fade at a distance without an extra map', () => {
+  const { vertexShader: v, fragmentShader: f } = compiled(bodyMaterial(kitBodies().get('Chef_Female')!, layeredStub()));
+  expect(v).toContain('vDrape = vec4( 0.0, 0.0, 0.0, 1.0 );');
+  expect(v).toContain('if ( vRole == 2.0 || vRole == 3.0 )');
+  expect(v.indexOf('vDrape.xy =')).toBeGreaterThan(v.indexOf('float x = abs( position.x )'));
+  expect(v.indexOf('vDrape.xy =')).toBeLessThan(v.indexOf('#include <skinning_vertex>'));
+  expect(f).toContain('vec3 panelPixel = fwidth( vDrape.xyw );');
+  expect(f.indexOf('fwidth( vDrape.xyw )')).toBeLessThan(f.indexOf('discard;'));
+  expect(f).toContain('panelPixel.xy ) ) * abs( vDrape.z )');
+  expect(f).toContain('bodyMapN.y += sign( vDrape.z )');
+  expect(f).toContain('float worn = exposed');
+  expect(f.match(/\btexture\w*\s*\(/g)).toHaveLength(3);
+});
+
 test('hair uses the filtered strands and tangent frame already available to the body', () => {
   const { vertexShader: v, fragmentShader: f } = compiled(bodyMaterial(kitBodies().get('OldClassy_Male')!, layeredStub()));
   expect(v).toContain('vBodyPos.x += lip * head.x');
@@ -629,10 +643,10 @@ test('dressPerson gives each person the body depth material; it is freed with th
   expect(freed).toBe(1);
 });
 
-/** The body program with garment edges, strand highlights and skin lighting (Casual_Male, three r187). */
+/** The body program with tailored folds, garment edges, strand highlights and skin lighting (Casual_Male, three r187). */
 const BODY_TEXT_HASH = {
-  vertex: '8f66e376abefded8be1aa67fc827e5287e999b83d8bcacd1b42684eff46b24a5',
-  fragment: 'c7a905be7905bdfe2488cc3e60d8c23927c11fac672894a8ad528957c04218e1',
+  vertex: 'bf1a67b57447a82493e5c00bfc58c1531844b562765a38499f99722fcf8b91ef',
+  fragment: '3428ef1767f11a2ed7ba05c95e4704febfc9bda3651b276cdf8bb636879065e7',
 } as const;
 
 test("the tailored body shader stays stable apart from the chase fade and light probe", () => {

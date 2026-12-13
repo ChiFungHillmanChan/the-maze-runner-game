@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky as ThreeSky } from 'three/examples/jsm/objects/Sky.js';
 import { CONFIG } from '../../config';
+import { TWILIGHT_GLSL } from './twilight';
 import { BASE_WALL_FACE } from '../../core/baseLayout';
 import { mulberry32 } from '../../core/rng';
 import type { Sky } from '../sky';
@@ -8,7 +9,7 @@ import { HAZE_LOW_FROM, HAZE_LOW_TO } from './placedFog';
 import type { GraphicsValues } from './settings';
 import {
   CLOUD_COVERAGE, CLOUD_DENSITY, HAZE_FULL, HAZE_GONE, LOW_BAND, NIGHT_BELOW, NIGHT_CLOUD, NIGHT_COVER, NIGHT_HORIZON, NIGHT_TOP, SKY_MAX,
-  hazeOf, skyParams, type SkyParams,
+  fogDensity, hazeOf, skyParams, type SkyParams,
 } from './skyLook';
 
 // The physical sky (Task 4): one dome whose one shader sums three's Preetham sky (Sky.js, with its clouds), scaled down
@@ -47,6 +48,9 @@ float hazeMask( float y, float haze ) {
 
 /** The mockup's painted night dome (gradient and soft clouds), in linear light; its own noise, apart from Sky.js's. */
 const NIGHT_GLSL = /* glsl */ `
+uniform float skyAirDensity;
+uniform float skyFogFar;
+${TWILIGHT_GLSL}
 uniform float skyScale;
 uniform float night;
 uniform vec3 hazeColor;
@@ -97,15 +101,20 @@ float yardSilhouette( vec3 eye, vec3 ray ) {
     const float rim = ${glslFloat(CONFIG.WALL_H)};
     vec2 exitAt = ( extent - sign( ray.xz ) * eye.xz ) / max( abs( ray.xz ), vec2( 0.0001 ) );
     float distanceToWall = min( exitAt.x, exitAt.y );
+    if ( distanceToWall <= 0.0 ) return 0.0;
     // The exit must be on a wall segment. An eye in the maze can look past a
     // corner without crossing the yard, or have both intersections behind it.
     vec2 hit = abs( eye.xz + ray.xz * distanceToWall );
     float onWall = 1.0 - smoothstep( extent + 0.01, extent + 0.18, max( hit.x, hit.y ) );
     float height = eye.y + distanceToWall * ray.y;
-    const float fogFar = ${glslFloat(CONFIG.FOG_DAY)};
+    float twilight = twilightAmount( skyAirDensity );
+    float fogFar = mix( ${glslFloat(CONFIG.FOG_DAY)}, skyFogFar, twilight );
     float blur = 0.16 + 0.82 * smoothstep( fogFar, fogFar * 1.5, distanceToWall );
+    // The wall's last row stays opaque. Veil the sky immediately above it in
+    // the same coloured air, even where geometry ends before the far corner.
+    float veil = twilight * min( 11.0, distanceToWall * 0.19 );
     return onWall * smoothstep( fogFar * 0.78, fogFar * 0.95, distanceToWall )
-        * ( 1.0 - smoothstep( rim - blur, rim + blur, height ) );
+        * ( 1.0 - smoothstep( rim - blur, rim + blur + veil, height ) );
 }`;
 
 // Use the same four gradient samples as Sky.js. Rotate and stretch the finer
@@ -154,8 +163,9 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
   f = patch(f, 'vec3 direction = normalize( vWorldPosition - cameraPosition );', `
     vec3 direction = normalize( vWorldPosition );
     vec3 texColor = vec3( 0.0 );
+    float twilight = showSunDisc * twilightAmount( skyAirDensity );
     float wallCover = 0.0;
-    if ( showSunDisc * yardHorizon > 0.5 && direction.y > 0.0 && direction.y < 0.4 )
+    if ( showSunDisc * yardHorizon > 0.5 && direction.y > 0.0 && ( direction.y < 0.4 || twilight > 0.0 ) )
         wallCover = yardSilhouette( cameraPosition, direction );
     if ( skyScale > 0.0 && direction.y > 0.0 && wallCover < 1.0 && hazeMask( direction.y, haze ) < 1.0 ) {`);
   f = patch(f, /vec3 (texColor = \( Lin \+ L0 \))/, '$1');
@@ -177,7 +187,25 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
     '\t\t\tif ( night > 0.0 ) texColor += nightSky( direction ) * night; // a uniform branch: no night sky to pay for by day',
     '\t\t\t// The haze\'s colour: the placed fog\'s low down, the Sky\'s from SKY_HAZE_LOW_TO up (Task 15).',
     '\t\t\tvec3 hazeHere = mix( hazeLow, hazeColor, smoothstep( SKY_HAZE_LOW_FROM, SKY_HAZE_LOW_TO, direction.y ) );',
+    '\t\t\tif ( twilight > 0.0 ) hazeHere = twilightAir( hazeHere, direction, twilight );',
     '\t\t\ttexColor = mix( texColor, hazeHere, hazeMask( direction.y, haze ) );',
+    // Above the silhouette, light catches the lower faces of the high clouds.
+    // No second scattering pass. Low skips the noise, keeping the solar glow.
+    `if ( twilight > 0.0 && wallCover < 1.0 && direction.y > 0.12 && direction.y < 0.94 ) {
+        float openSky = twilight * smoothstep( 0.12, 0.52, direction.y ) * ( 1.0 - smoothstep( 0.70, 0.94, direction.y ) );
+        float toward = max( dot( direction, vSunDirection ), 0.0 );
+        float warmth = toward * toward;
+        vec3 backlight = hazeHere * vec3( 1.2, 0.64, 0.32 );
+        vec3 bank = texColor * vec3( 0.86, 0.97, 1.09 ) + backlight * warmth * 0.48;
+        if ( cloudCoverage > 0.0 ) {
+            vec2 p = direction.xz / ( direction.y + 0.14 ) * 3.1 + nightDrift;
+            float fold = noise( p * 3.7 ) + 0.38 * noise( p * 10.8 );
+            float depth = smoothstep( -0.24, 0.34, noise( p + 0.21 * fold ) + 0.42 * fold );
+            vec3 lit = backlight * ( 0.19 + 0.68 * warmth ) * ( 1.0 - depth * 0.68 );
+            bank = mix( bank, bank * 0.62 + lit, depth );
+        }
+        texColor = mix( texColor, bank, openSky );
+    }`,
     '\t\t\ttexColor = mix( texColor, hazeHere, wallCover );',
     '\t\t\ttexColor *= skyDim; // a scene\'s dark (dimLights, R4-A3): sky and haze alike, so the haze stays the fog\'s',
     '\t\t\ttexColor = min( texColor, vec3( SKY_MAX ) );',
@@ -242,6 +270,8 @@ export class SkyDome {
     const shared: Record<string, THREE.IUniform> = {
       ...THREE.UniformsUtils.clone(SKY_SHADER.uniforms),
       skyScale: { value: 0 },
+      skyAirDensity: { value: 0 },
+      skyFogFar: { value: CONFIG.FOG_DAY },
       night: { value: 0 },
       hazeColor: { value: new THREE.Color() },
       haze: { value: 0 },
@@ -334,6 +364,8 @@ export class SkyDome {
     u.time.value = p.cloudTime;
     (u.nightDrift.value as THREE.Vector2).set(p.nightDriftX, p.nightDriftY);
     u.skyScale.value = p.scale;
+    u.skyAirDensity.value = fogDensity(sky.fogFar);
+    u.skyFogFar.value = sky.fogFar;
     u.night.value = sky.night;
     (u.hazeColor.value as THREE.Color).setHex(sky.fogColor);
     if (low) (u.hazeLow.value as THREE.Color).copy(low);

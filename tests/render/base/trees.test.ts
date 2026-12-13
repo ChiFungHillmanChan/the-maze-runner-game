@@ -359,6 +359,9 @@ test('the sway is tied to the limb: aSway is 0 where a card meets it and never o
     expect(sh.vertexShader).toContain('aCentre');
     expect(sh.vertexShader).toContain('uCard');
     expect(sh.fragmentShader).not.toContain('gl_FrontFacing ? 1.0 : - 1.0'); // both faces keep the normals given
+    expect(sh.fragmentShader).toContain('#if NUM_DIR_LIGHTS > 0');
+    expect(sh.fragmentShader).toContain('reflectedLight.directDiffuse *=');
+    expect(sh.fragmentShader).not.toMatch(/texture(Lod)?\(/);
   }
   expect(SWAY).toBe(0.12);
 });

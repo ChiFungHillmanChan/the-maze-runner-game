@@ -4,6 +4,7 @@ import { TREES, treeKind, type TreeKind } from '../../core/baseLayout';
 import { hashKey, mulberry32 } from '../../core/rng';
 import { FELL_ORDER } from '../../people/duties';
 import { makeAware } from '../gfx/aware';
+import { leafLight } from '../gfx/leafLight';
 import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
 import { WIND, WIND_GLSL } from '../gfx/wind';
@@ -453,6 +454,9 @@ vec4 swayAt = vec4( transformed, 1.0 );
 #endif
 swayAt = modelMatrix * swayAt;
 vec3 swayMove = vec3( ${f3(WIND_DIR.x)}, ${f3(WIND_DIR.y)}, ${f3(WIND_DIR.z)} ) * ( clamp( windAt( swayAt.xyz ), -1.0, 1.0 ) * ${f3(SWAY)} * aSway );
+// A little variation in stiffness along the boughs. The factor never
+// exceeds one, so the same reach bound is valid at every detail level.
+swayMove *= 0.76 + 0.24 * fract(dot(aCentre.xz, vec2(2.97, 4.31)));
 transformed += transpose( swayFrame ) * swayMove / max( dot( swayFrame[ 0 ], swayFrame[ 0 ] ), 1e-8 );`;
 
 /**
@@ -485,10 +489,11 @@ function foliageMaterial(set: SurfaceSet, uCard: { value: number }): THREE.MeshS
     sh.uniforms.uCard = uCard;
     sh.uniforms.uSee = FOLIAGE_SEE.uSee;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', VERTEX_HEAD).replace('#include <begin_vertex>', VERTEX_SWAY);
-    sh.fragmentShader = sh.fragmentShader
+    const foliage = sh.fragmentShader
       .replace('#include <common>', FRAGMENT_HEAD)
       .replace('#include <normal_fragment_begin>', NORMAL_BEGIN_NO_FLIP)
       .replace('#include <alphatest_fragment>', FRAGMENT_SEE);
+    sh.fragmentShader = leafLight(foliage, 'smoothstep(0.0, 0.08, diffuseColor.g - diffuseColor.r)');
   };
   mat.customProgramCacheKey = () => FOLIAGE_KEY;
   return mat;

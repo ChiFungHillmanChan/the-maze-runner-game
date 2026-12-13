@@ -4,6 +4,10 @@ The same Three.js scene runs in the browser and in the offline game. WebGL draws
 
 ## Tuning the picture
 
+At dawn and dusk the visible sky and fogged surfaces share a gradient in linear light. The camera-relative direction is interpolated across each face and normalized per pixel. Light near the horizon stays warm and the upper mist takes on the cooler skylight. The fog distance and near-black night transition are unchanged. The sky continues the outline of the yard walls past the far plane and softens the air above their rim. Low skips the extra cloud noise. The environment used for reflections keeps its original sky.
+
+Compare `dawn-east`, `dusk-west` and `yard-dusk-tops` with `gate-dusk` in the shot runner. Check both presets, including a view from outside the yard looking in. The `seat-close` and `coat-close` views show sawn wood and cloth at arm's length. Their shape is built into the meshes. The low sun catches the edges without a cloth simulation or extra lighting pass.
+
 - **Low** keeps the room colours, shading under furniture, nearby character contact shadows and indirect light between maze walls. This is the phone starting point.
 - **Medium** adds the High effects setting, including material detail, highlights and shafts of light at room openings. The colour pass lifts cool fill in shadow and rolls off bright daylight before tone mapping. The added grade fades out by dusk and follows story dimming.
 - **High** combines High effects and Far detail for directional sky reflections in damp paving and scattering in low sun. **Ultra** strengthens the sun glint and raises the existing shadow and resolution budgets. Custom settings can mix these controls.

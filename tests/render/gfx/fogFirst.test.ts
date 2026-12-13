@@ -6,12 +6,14 @@ import {
   FOG_FIRST_FOG, FOG_FIRST_TONEMAPPING, FOG_TAIL, STOCK_FOG, STOCK_TONEMAPPING, installFogFirst,
 } from '../../../src/render/gfx/fogFirst';
 import { fogDensity } from '../../../src/render/gfx/skyLook';
+import { TWILIGHT_GLSL } from '../../../src/render/gfx/twilight';
 import { viewFar } from '../../../src/render/scene';
 import { skyAt } from '../../../src/render/sky';
 import { acesFilmic, luma, srgbDecode, srgbEncode } from '../../../src/render/gfx/tone';
 
 /** three's own chunks, as shipped: nothing in this file installs the patch on three's ShaderChunk. */
-const SHIPPED = { tonemapping_fragment: THREE.ShaderChunk.tonemapping_fragment, fog_fragment: THREE.ShaderChunk.fog_fragment };
+const { tonemapping_fragment, fog_fragment, fog_vertex, fog_pars_vertex, fog_pars_fragment } = THREE.ShaderChunk;
+const SHIPPED = { tonemapping_fragment, fog_fragment, fog_vertex, fog_pars_vertex, fog_pars_fragment };
 
 test('three 0.187\'s tone mapping and fog chunks are the stock texts the patch replaces', () => {
   expect(SHIPPED.tonemapping_fragment).toBe(STOCK_TONEMAPPING);
@@ -78,15 +80,23 @@ test('the fog\'s tail (F1-2): whole at or before the far plane at every moment o
 test('installing twice changes nothing; a set with one chunk altered is left wholly alone', () => {
   const chunks = { ...SHIPPED };
   expect(installFogFirst(chunks)).toBe('patched');
-  expect(chunks).toEqual({ tonemapping_fragment: FOG_FIRST_TONEMAPPING, fog_fragment: FOG_FIRST_FOG });
+  expect(chunks.tonemapping_fragment).toBe(FOG_FIRST_TONEMAPPING);
+  expect(chunks.fog_fragment).toBe(FOG_FIRST_FOG);
+  expect(chunks.fog_vertex).toContain('vAirRay = mvPosition.xyz * mat3( viewMatrix )');
+  expect(chunks.fog_pars_vertex).toContain('varying vec3 vAirRay;');
+  expect(chunks.fog_pars_fragment).toContain('varying vec3 vAirRay;');
+  expect(chunks.fog_pars_fragment).toContain(TWILIGHT_GLSL);
+  expect(chunks.tonemapping_fragment).toContain('twilightAir( fogLinear, normalize( vAirRay ), airStrength )');
+  const first = { ...chunks };
   expect(installFogFirst(chunks)).toBe('already');
-  expect(chunks).toEqual({ tonemapping_fragment: FOG_FIRST_TONEMAPPING, fog_fragment: FOG_FIRST_FOG });
-  const odd = { tonemapping_fragment: SHIPPED.tonemapping_fragment, fog_fragment: `${SHIPPED.fog_fragment}\n// another patch` };
-  expect(installFogFirst(odd)).toBe('left');
-  expect(odd.tonemapping_fragment).toBe(SHIPPED.tonemapping_fragment);
-  const half = { tonemapping_fragment: FOG_FIRST_TONEMAPPING, fog_fragment: SHIPPED.fog_fragment };
-  expect(installFogFirst(half)).toBe('left');
-  expect(half).toEqual({ tonemapping_fragment: FOG_FIRST_TONEMAPPING, fog_fragment: SHIPPED.fog_fragment });
+  expect(chunks).toEqual(first);
+  for (const key of Object.keys(SHIPPED) as (keyof typeof SHIPPED)[]) {
+    for (const changed of [chunks[key], SHIPPED[key] + '\n// another patch']) {
+      const odd = { ...SHIPPED, [key]: changed }, before = { ...odd };
+      expect(installFogFirst(odd)).toBe('left');
+      expect(odd).toEqual(before);
+    }
+  }
 });
 
 test('every three material that fogs declares the fog and tone-maps, then encodes, then fogs (so the patch reaches it)', () => {

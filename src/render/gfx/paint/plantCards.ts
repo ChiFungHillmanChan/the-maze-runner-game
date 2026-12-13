@@ -28,16 +28,16 @@ function line(put: Put, x0: number, y0: number, x1: number, y1: number, w: numbe
 
 /**
  * A filled ellipse centred at (cx, cy): `a` along the angle `rot`, `b` across it. `colour` gives each texel's colour
- * from where it lies in the ellipse's own frame (lx along, ly across).
+ * from where it lies in the ellipse's own frame (lx along, ly across), or null to trim the outline.
  */
-function ellipse(put: Put, cx: number, cy: number, a: number, b: number, rot: number, colour: (lx: number, ly: number) => Rgb): void {
+function ellipse(put: Put, cx: number, cy: number, a: number, b: number, rot: number, colour: (lx: number, ly: number) => Rgb | null): void {
   const c = Math.cos(rot), s = Math.sin(rot), ex = Math.hypot(a * c, b * s), ey = Math.hypot(a * s, b * c);
   for (let y = Math.floor(cy - ey); y <= cy + ey; y++) {
     for (let x = Math.floor(cx - ex); x <= cx + ex; x++) {
       const px = x + 0.5 - cx, py = y + 0.5 - cy, lx = px * c + py * s, ly = -px * s + py * c;
       if ((lx * lx) / (a * a) + (ly * ly) / (b * b) > 1) continue;
       const k = colour(lx, ly);
-      put(x, y, k[0], k[1], k[2]);
+      if (k) put(x, y, k[0], k[1], k[2]);
     }
   }
 }
@@ -50,15 +50,11 @@ const LEAF_LEN: readonly [number, number] = [46, 84];
 const LEAF_PALETTE: readonly Rgb[] = [[70, 98, 42], [88, 112, 46], [60, 84, 38], [104, 116, 52]];
 const TWIG = hex(0x4a3a28);
 const TWIGS = 7;
-/**
- * The leaf's half-width, by its length. The mockup's lens (curves out to 0.42 of its length) covers 0.44 of its length
- * squared; an ellipse this wide covers the same, so the card is as full as the mockup's.
- */
-const LEAF_HALF_WIDTH = 0.28;
-/** How dark the leaf is at its base and how light at its tip (the mockup's gradient), and along its midrib. */
+/** The envelope's half-width as a fraction of its length, before tapering at both ends. */
+const LEAF_HALF_WIDTH = 0.30;
+/** How dark the leaf is at its base and how light at its tip. */
 const LEAF_BASE = 0.7;
 const LEAF_TIP = 1.12;
-const MIDRIB = 0.75;
 /** Segments a twig's curve is drawn in. */
 const TWIG_STEPS = 16;
 
@@ -82,8 +78,7 @@ function twigs(rand: () => number, put: Put): void {
 
 /**
  * Leaf i: the mockup's, in its order of draws from the sequence (where, how long, which way, which green, how bright),
- * a filled ellipse turned outward from the middle, darker toward its base and along its midrib. Leaf 0 lays the twigs
- * first, as the mockup does before its leaves.
+ * turning outward from the middle. Leaf 0 lays the twigs first, as the mockup does before its leaves.
  */
 function leafStamp(i: number, rand: () => number, put: Put): void {
   if (i === 0) twigs(rand, put);
@@ -94,7 +89,16 @@ function leafStamp(i: number, rand: () => number, put: Put): void {
   const dark = shade(c, s * LEAF_BASE), light = shade(c, s * LEAF_TIP);
   const tint: [number, number, number] = [0, 0, 0];
   ellipse(put, x, y, L / 2, L * LEAF_HALF_WIDTH, rot, (lx, ly) => {
-    const t = clamp01((lx + L / 2) / L), rib = Math.abs(ly) <= 0.55 && lx <= L / 2.2 ? MIDRIB : 1;
+    // A broad shoulder and a pointed tip. The angled veins end in tiny
+    // teeth, so the outline and interior agree even on the half-size card.
+    const t = lx / L + 0.5, across = Math.abs(ly) / L;
+    const vein = 6 * (t - across * 0.87), offset = Math.abs(vein - Math.round(vein));
+    const half = LEAF_HALF_WIDTH * 4 * t * (1 - t) * (1.23 - 0.43 * t);
+    if (across > half * (1 - 0.10 * offset)) return null;
+    // Light catches one half of the fold and its ridge. The smaller ribs
+    // turn into mottled colour in the distance without more texture reads.
+    const fold = ly > 0 ? 1.08 : 0.87;
+    const rib = Math.abs(ly) < 0.65 ? 1.3 : fold + Math.max(0, 0.14 - offset);
     for (let k = 0; k < 3; k++) tint[k] = mix(dark[k], light[k], t) * rib;
     return tint;
   });
@@ -114,10 +118,13 @@ const NEEDLE_TWIGS = 15;
 /** The dark mass under the needles, along each twig and down the stem. */
 const UNDER = shade(NEEDLE_PALETTE[2], 0.75);
 
-/** The mockup's 15 twigs, alternating sides, each shorter than the one above: [x0, y0, x1, y1]. */
+/** Twigs alternate along a narrowing bough. Stagger the spacing, angle and
+ * length to break up straight rows of parallel needles. */
 const BOUGH: readonly (readonly [number, number, number, number])[] = Array.from({ length: NEEDLE_TWIGS }, (_, i) => {
-  const cx = NEEDLE_W / 2, y = NEEDLE_H * (0.05 + i * 0.061), side = i % 2 ? 1 : -1, L = NEEDLE_W * (0.44 - i * 0.02);
-  return [cx, y, cx + side * L, y + L * 0.5] as const;
+  const cx = NEEDLE_W / 2, side = i % 2 ? 1 : -1;
+  const y = NEEDLE_H * (0.05 + i * 0.061 + 0.017 * Math.sin(i * 2.3));
+  const L = NEEDLE_W * (0.42 - i * 0.019) * (0.94 + 0.11 * Math.cos(i * 1.4));
+  return [cx, y, cx + side * L, y + L * (0.58 + 0.25 * Math.sin(i * 2.7))] as const;
 });
 
 /** The mockup's `fat`: n pairs of needles along a twig, 2.6 texels wide, shorter toward its end. */
@@ -126,9 +133,10 @@ function needles(rand: () => number, put: Put, x0: number, y0: number, x1: numbe
   for (let i = 0; i < n; i++) {
     const t = i / n, x = mix(x0, x1, t), y = mix(y0, y1, t);
     for (const side of [-1, 1]) {
-      const a = ang + side * (0.6 + rand() * 0.5), l = L * (0.7 + rand() * 0.5) * (1 - t * 0.4);
+      const a = ang + side * (0.53 + rand() * 0.71 - 0.31 * t), l = L * (0.58 + rand() * 0.72) * (1 - t * 0.28);
       const c = NEEDLE_PALETTE[(rand() * NEEDLE_PALETTE.length) | 0];
-      line(put, x, y, x + Math.cos(a) * l, y + Math.sin(a) * l, 2.6, shade(c, 0.75 + rand() * 0.5));
+      // Pale new growth at the ends of older, darker branches.
+      line(put, x, y, x + Math.cos(a) * l, y + Math.sin(a) * l, 2.6, shade(c, 0.62 + rand() * 0.5 + 0.25 * t));
     }
   }
 }
@@ -156,7 +164,7 @@ function needleStamp(i: number, rand: () => number, put: Put): void {
 }
 
 const needle: CardSet = {
-  kind: 'card', size: NEEDLE_W, height: NEEDLE_H, count: 2 * NEEDLE_TWIGS + 2, seed: 6, flat: [49, 70, 40], stamp: needleStamp,
+  kind: 'card', size: NEEDLE_W, height: NEEDLE_H, count: 2 * NEEDLE_TWIGS + 2, seed: 6, flat: [48, 70, 40], stamp: needleStamp,
 };
 
 export const PLANT_CARDS: Readonly<Record<string, SetSpec>> = { leaf, needle };

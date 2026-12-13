@@ -1,5 +1,5 @@
 import { MASK_SPAN, MASK_TEXELS, grassShare } from './baseMask';
-import { fbm, mix, smooth, vnoise } from './noise';
+import { fbm, hash2, mix, smooth, vnoise, wrap } from './noise';
 import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 
 // The ground's texture sets: paths, soil, bark, the yard's grass mask and the ending's meadow.
@@ -9,24 +9,42 @@ import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 type Rgb = readonly [number, number, number];
 
 /**
- * Compacted clay. Drift the gravel with the silt so individual stones don't line up on the noise grid. Fine grit
- * collects in the hollows, hairline cracks show in drier patches, and the occasional exposed stone has a dark lip
- * where it meets the soil. The height profile rounds over that lip so glancing light doesn't give every chip a halo.
+ * Compacted clay. A drifting lattice carries individual chips, each with its own size, tilt and mineral tint.
+ * The largest chip and its contact ring fit inside their cell, so we need just one candidate per texel. The
+ * colour follows the broken outline while the rounder height rolls off over the dirt pressed up against it.
  */
 const dirtPaint: TexelPainter = (u, v, o) => {
   const dry = fbm(u, v, 5, 4, 3, 51) - 0.5, silt = fbm(u, v, 19, 15, 3, 55) - 0.5;
-  const x = u + 0.036 * dry, y = v + 0.014 * silt;
+  const x = u + 0.043 * dry, y = v + 0.018 * silt;
   const grain = vnoise(u, v, 211, 213, 53) - 0.5, grit = vnoise(x, y, 96, 87, 59);
-  const stone = vnoise(x, y, 38, 43, 57) + 0.1 * grain - 0.13 * silt;
-  const pebble = smooth(0.76, 0.93, stone), lip = smooth(0.7, 0.8, stone) * (1 - pebble);
-  const fleck = smooth(0.77, 0.94, grit - 0.19 * silt);
-  const crack = (1 - smooth(0, 0.035, Math.abs(silt))) * smooth(-0.07, 0.23, dry);
-  const tone = 1 + 0.38 * dry + 0.32 * silt + 0.14 * (grit - 0.5) + 0.16 * grain - 0.13 * lip - 0.16 * crack;
-  const mineral = Math.max(pebble, 0.7 * fleck), dust = 0.44 + 0.15 * silt + 0.14 * dry + 0.09 * grain;
-  o.r = mix(0.46 * tone, dust + 0.042, mineral);
-  o.g = mix(0.38 * tone, dust, mineral);
-  o.b = mix(0.29 * tone - 0.023 * dry, dust - 0.047, mineral);
-  o.h = 0.45 + 0.18 * dry + 0.18 * silt + 0.078 * grain + 0.064 * grit + 0.14 * pebble + 0.057 * fleck - 0.034 * crack;
+  const sx = x * 19, sy = y * 18, ix = Math.floor(sx), iy = Math.floor(sy);
+  const a = wrap(ix, 19), b = wrap(iy, 18), size = hash2(a, b, 57);
+  let chip = 0, raised = 0, lip = 0, mineral = 0;
+  if (size > 0.4) {
+    const radius = 0.072 + 0.188 * size * size;
+    const dx = (sx - ix - 0.5 + 0.26 * (hash2(a, b, 71) - 0.5)) / radius;
+    const dy = (sy - iy - 0.5 + 0.26 * (hash2(a, b, 72) - 0.5)) / radius;
+    const tilt = hash2(a, b, 73) - 0.5, skew = dx + tilt * dy;
+    // Break one corner off the oval. Bend the height around that facet too, so the light turns with it.
+    const facet = skew + (tilt > 0 ? dy : -dy);
+    const d2 = Math.max(skew * skew + (1.05 + Math.abs(tilt)) * dy * dy, 1.25 * facet - 0.24);
+    if (d2 < 1.7) { // outside 1.35 plus at most 0.34 of edge breakup, even the contact ring is clear
+      const edge = d2 + 0.48 * (grit - 0.5) + 0.2 * grain;
+      chip = 1 - smooth(0.42, 1, edge);
+      lip = (1 - chip) * (1 - smooth(0.8, 1.35, edge));
+      raised = (1 - smooth(0.04, 1.35, d2)) * (0.1 + 0.11 * size);
+      mineral = 0.34 + 0.18 * hash2(a, b, 74) + 0.14 * grain + 0.07 * facet;
+    }
+  }
+  // Coarse grains catch beside the finer particles. Dry clay splits along the boundaries of the silt.
+  const fleck = smooth(0.72, 0.93, grit - 0.28 * silt + 0.18 * grain);
+  const crack = (1 - smooth(0, 0.034, Math.abs(silt))) * smooth(-0.06, 0.21, dry);
+  const tone = 1 + 0.41 * dry + 0.34 * silt + 0.18 * (grit - 0.5) + 0.2 * grain - 0.23 * lip - 0.27 * crack;
+  const dust = 0.445 + 0.15 * silt + 0.14 * dry + 0.09 * grain;
+  o.r = mix(mix(0.46 * tone, dust + 0.042, 0.72 * fleck), mineral + 0.036, chip);
+  o.g = mix(mix(0.38 * tone, dust, 0.72 * fleck), mineral, chip);
+  o.b = mix(mix(0.29 * tone - 0.035 * dry, dust - 0.047, 0.72 * fleck), mineral - 0.039, chip);
+  o.h = 0.45 + 0.18 * dry + 0.18 * silt + 0.085 * grain + 0.076 * grit + raised + 0.06 * fleck - 0.047 * crack;
 };
 
 /** The mockup's barkP: ridges between furrows, its grain along v. */
