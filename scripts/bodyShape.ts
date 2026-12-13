@@ -1,5 +1,6 @@
 import { PROPORTIONS, type BodyTemplate } from '../src/render/characters';
 import { drape } from './garments';
+import { groom } from './groom';
 
 function ramp(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -54,4 +55,5 @@ export function fitBody(t: BodyTemplate): void {
   }
   // The file carries fresh attributes. Discard the upload version set by computeVertexNormals.
   g.setAttribute('normal', g.getAttribute('normal').clone());
+  groom(t);
 }

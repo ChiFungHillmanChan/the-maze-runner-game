@@ -112,6 +112,9 @@ export type ShotName =
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
   | 'portrait-front' | 'portrait-turn' | 'hand-rest' | 'hand-work'
   | 'dusk-west' | 'dawn-east' | 'coat-close' | 'seat-close'
+  | 'hut-eaves' | 'cook-eaves' | 'hut-eaves-dusk' | 'cook-eaves-dusk'
+  | 'portrait-eyes' | 'portrait-profile' | 'portrait-beard' | 'portrait-dusk'
+  | 'portrait-shade' | 'portrait-night'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
@@ -554,6 +557,9 @@ export const SHOTS: readonly ShotName[] = [
   'people-dusk', 'people-sit', 'people-night', 'people-scream', 'people-crown',
   'portrait-front', 'portrait-turn', 'hand-rest', 'hand-work',
   'dusk-west', 'dawn-east', 'coat-close', 'seat-close',
+  'hut-eaves', 'cook-eaves', 'hut-eaves-dusk', 'cook-eaves-dusk',
+  'portrait-eyes', 'portrait-profile', 'portrait-beard', 'portrait-dusk',
+  'portrait-shade', 'portrait-night',
   ...HUSK_FAR_VIEWS,
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
@@ -3089,11 +3095,11 @@ const trio = (tp: TimePoint): View => (game) => peopleAt(game, tp, () => {
   stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, 0);
 });
 
-/** Same daylight and lens as the trio, near enough to see the rims of the eyelids and the lip seam. */
-const portrait = (id: NpcId, turn: number): View => (game) => peopleAt(game, AFTERNOON_POINT, () => {
-  const [pose] = lineUp(PEOPLE_AT, PEOPLE_AT.yaw, [id], 0.96, 0);
+/** Same lens as the trio, near enough to see the rims of the eyelids and the lip seam. */
+const portrait = (id: NpcId, turn: number, distance = 0.96, pitch = -0.18, tp = AFTERNOON_POINT): View => (game) => peopleAt(game, tp, () => {
+  const [pose] = lineUp(PEOPLE_AT, PEOPLE_AT.yaw, [id], distance, 0);
   game.peopleSystem.stage('scene', [{ ...pose, yaw: pose.yaw + turn }]);
-  stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, -0.18);
+  stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, pitch);
 });
 
 /** Whether the page asked for the dusk run (?dusk=1, Task 5) instead of the views. */
@@ -4227,6 +4233,16 @@ function views(): Record<ShotName, View> {
     }),
     'people-day': trio(AFTERNOON),
     'portrait-front': portrait('tamsin', 0),
+    'portrait-eyes': portrait('tamsin', -0.21, 0.53, -0.27),
+    'portrait-profile': portrait('mara', 1.14, 0.70),
+    'portrait-beard': portrait('rook', -0.24, 0.53, -0.17),
+    'portrait-dusk': portrait('tamsin', 0.36, 0.76, -0.18, DUSK),
+    'portrait-shade': portrait('cass', -0.18, 0.59, -0.23),
+    'portrait-night': portrait('cass', -0.18, 0.59, -0.23, NIGHT),
+    'hut-eaves': roomView('hut1', [-5.6, 6.5], [0, 0], .31, AFTERNOON),
+    'cook-eaves': roomView('cookhouse', [8, 10], [0, 0], .28, AFTERNOON),
+    'hut-eaves-dusk': roomView('hut1', [-5.6, 6.5], [0, 0], .31, DUSK),
+    'cook-eaves-dusk': roomView('cookhouse', [8, 10], [0, 0], .28, DUSK),
     'dusk-west': async game => {
       await jump(game, DUSK);
       stand(game, FIRESIDE.x, FIRESIDE.z, -Math.PI / 2, .24);

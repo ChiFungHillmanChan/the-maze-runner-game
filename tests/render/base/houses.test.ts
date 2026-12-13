@@ -75,6 +75,32 @@ const bodyTop = (p: BaseProp): number => {
 };
 
 describe('the houses', () => {
+  test('the jambs, lintel and four window reveals still close each opening behind the oak frame', () => {
+    for (const kind of WALLED) {
+      const p = first(kind), f = HOUSE_FORMS[kind], reach = reachIn(p);
+      const z = p.d / 2 - INSET - f.wallT / 2;
+      for (const sign of [-1, 1]) expect(reach([0, 1, z], [sign, 0, 0])).toBeCloseTo(f.door.w / 2, 4);
+      expect(reach([0, 1, z], [0, 1, 0])).toBeCloseTo(f.door.head - 1, 4);
+      for (const w of f.windows.filter(w => w.side === 'front')) for (const sign of [-1, 1]) {
+        expect(reach([w.u, w.y, z], [sign, 0, 0])).toBeCloseTo(w.w / 2, 4);
+        expect(reach([w.u, w.y, z], [0, sign, 0])).toBeCloseTo(w.h / 2, 4);
+      }
+    }
+  });
+
+  test('rafter tails carry the underside of both eaves and leave the door clear', () => {
+    for (const kind of WALLED) {
+      const p = first(kind), f = HOUSE_FORMS[kind], reach = reachIn(p);
+      const d = p.d / 2 - INSET, pitch = Math.atan2(f.rise, d);
+      const underside = f.ceiling - .18 * Math.tan(pitch) - .132 / Math.cos(pitch);
+      for (const sign of [-1, 1]) {
+        const y = reach([p.w / 2 - INSET - .07, 2, sign * (d + .18)], [0, 1, 0]) + 2;
+        expect(y, kind).toBeCloseTo(underside, 4);
+        expect(y).toBeGreaterThan(f.door.head);
+      }
+    }
+  });
+
   test('the low oak rails end at the door posts, clear of the opening and flush with the frame', () => {
     for (const kind of ['cookhouse', 'healer', 'chartHouse', 'hut'] as const) {
       const p = first(kind), wall = p.d / 2 - INSET, reach = reachIn(p);
@@ -166,14 +192,20 @@ describe('the houses', () => {
 
   test("the chimney stacks stand as the mockup's do, well over the ridge, and their tops are where the smoke starts", () => {
     // The cookhouse's and the Chart House's ridges are both 5.8 m (plinth 0.55, walls 2.85 or 3.05, rise 2.4 or 2.2): the
-    // stone stack rises 1.5 m over the ridge, its cap 0.1 m and its pots 0.22 m more, to 7.62 m.
+    // stone stack rises 1.41 m over the ridge, its cap 0.1 m and its pots 0.31 m more, to 7.62 m.
     expect(chimneyTops().map((c) => c.y)).toEqual([expect.closeTo(7.62, 6), expect.closeTo(7.62, 6)]);
     for (const kind of ['cookhouse', 'chartHouse'] as const) {
-      const p = first(kind), [c] = chimneysOn(p), ridge = bodyTop(p) - 0.12 - 0.07; // the ridge roll's top less its radius and lift
-      expect(ridge, kind).toBeCloseTo(5.8, 1);
+      const p = first(kind), [c] = chimneysOn(p), ridge = bodyTop(p) - .213 - .021; // tile crown less its profile and overlap
+      expect(ridge, kind).toBeCloseTo(5.8, 2);
       const stack = (vertsOf(p).stone ?? []).filter((q) => Math.hypot(q.p.x - c.x, q.p.z - c.z) < 0.8); // the stack's and cap's corners
       expect(Math.max(...stack.map((q) => q.p.y)) - 5.8, kind).toBeGreaterThanOrEqual(1.5);
       expect(c.y, kind).toBeLessThan(10);
+      const reach = reachIn(p);
+      for (const sign of [-1, 1]) {
+        const x = c.x + sign * .265;
+        expect(reach([x, c.y + 1, c.z], [0, -1, 0])).toBeGreaterThan(1.25);
+        expect(reach([x, c.y + 1, c.z + .13], [0, -1, 0])).toBeCloseTo(1, 4);
+      }
     }
   });
 

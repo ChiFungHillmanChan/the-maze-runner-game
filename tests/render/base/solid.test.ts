@@ -37,6 +37,38 @@ function volume(m: THREE.Mesh): number {
 }
 
 describe('the solid kit', () => {
+  test('a wall split into bays keeps a closed shell and continuous UVs without any internal caps', () => {
+    const s = new Solid(), uvOf = [-1, 1, 0, 2, -.2, 0] as const;
+    for (const x of [-.5, .5]) for (const y of [0, 1]) {
+      const buried = { left: x > 0, right: x < 0, top: y === 0, bottom: y === 1 };
+      s.box('plaster', x, y, -.1, 1, 1, .2, { uvOf, buried });
+    }
+    const [wall] = s.meshes(mats);
+    expect(closed(wall)).toBe(true);
+    expect(volume(wall)).toBeCloseTo(.8);
+    expect(s.triangles).toBe(32);
+    const uv = wall.geometry.getAttribute('uv'), normal = wall.geometry.getAttribute('normal');
+    points(wall).forEach((p, i) => {
+      if (normal.getZ(i) !== 1) return;
+      expect(uv.getX(i)).toBeCloseTo(p.x + 1);
+      expect(uv.getY(i)).toBeCloseTo(p.y);
+    });
+  });
+
+  test('weathering subdivisions preserve the whole tile pattern in metres on both slopes', () => {
+    const [roof] = new Solid().roof('tile', 0, 3, 0, 7.3, 8, 3, { topGrid: [4, 2] }).meshes(mats);
+    const uv = roof.geometry.getAttribute('uv'), normal = roof.geometry.getAttribute('normal');
+    const spans = new Set<string>();
+    points(roof).forEach((p, i) => {
+      if (normal.getY(i) < .79) return;
+      const sign = Math.sign(p.z);
+      expect(uv.getX(i)).toBeCloseTo(4 + sign * p.x);
+      expect(uv.getY(i)).toBeCloseTo(5.5 - (Math.abs(p.z) - .14 * .6) / .8);
+      spans.add([sign, uv.getX(i), uv.getY(i)].join());
+    });
+    expect(spans.size).toBe(2 * 5 * 3);
+  });
+
   test('a tint sees the turned vertex in its local frame and starts fresh on every face', () => {
     const s = new Solid().at(new THREE.Matrix4().makeTranslation(0, 10, 0));
     const shade = { rot: [0, 0, Math.PI / 2] as const, tint: (p: { y: number }, c: THREE.Color) => c.multiplyScalar(.25 * p.y) };

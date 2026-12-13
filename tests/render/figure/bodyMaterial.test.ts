@@ -236,12 +236,55 @@ test('folds follow the bind pose and fade at a distance without an extra map', (
   expect(f.match(/\btexture\w*\s*\(/g)).toHaveLength(3);
 });
 
+test('groom coordinates follow the full length of each lock, including the mirrored nape and whiskers', () => {
+  let whiskers = 0;
+  for (const [id, t] of kitBodies()) {
+    const g = t.mesh.geometry, p = g.getAttribute('position'), part = g.getAttribute('part'), index = g.index!;
+    const groom = g.getAttribute('groom');
+    expect(groom.array, id).toBeInstanceOf(Uint8Array);
+    expect(groom.count, id).toBe(p.count);
+    expect(groom.itemSize, id).toBe(3);
+    let invalid = 0, jump = 0, chin = 0, scalp = 0;
+    for (let i = 0; i < p.count; i++) {
+      const role = t.parts[part.getX(i)];
+      const u = groom.getX(i), v = groom.getY(i), shade = groom.getZ(i);
+      if (role === 'Hair') {
+        if (!u || !v || v === 255) invalid++;
+        if (p.getY(i) < 2.45 && p.getZ(i) > 0.4 && Math.abs(p.getX(i)) < 0.19) {
+          // Split from the centre of the lip. A curl that hangs in front
+          // of a cheek must retain its own path instead.
+          if (id === 'Chef_Male' || id === 'OldClassy_Male') {
+            if (v !== 1 + Math.round(84 * Math.abs(p.getX(i)))) invalid++;
+            whiskers++;
+          }
+        }
+      } else if (u || v || (role !== 'Skin' && shade)) invalid++;
+      if (role === 'Skin' && p.getY(i) > 2.6 && shade > 0) scalp++;
+      if (role === 'Skin' && p.getY(i) < 2.18 && shade > 80) chin++;
+      if (shade > 204) invalid++; // avoid the seam near zero in the shared channel
+    }
+    for (let i = 0; i < index.count; i++) {
+      const a = index.getX(i), b = index.getX(i % 3 === 2 ? i - 2 : i + 1);
+      jump = Math.max(jump, Math.abs(groom.getY(a) - groom.getY(b)));
+    }
+    expect(invalid, id).toBe(0);
+    expect(jump, id).toBeLessThanOrEqual(16);
+    expect(chin, id).toBeGreaterThan(0);
+    expect(scalp > 0, id).toBe(t.parts.includes('Hair'));
+  }
+  expect(whiskers).toBeGreaterThan(100);
+});
+
 test('hair uses the filtered strands and tangent frame already available to the body', () => {
   const { vertexShader: v, fragmentShader: f } = compiled(bodyMaterial(kitBodies().get('OldClassy_Male')!, layeredStub()));
-  expect(v).toContain('vBodyPos.x += lip * head.x');
+  expect(v).toContain('attribute vec3 groom;');
+  expect(v).toContain('( groom.x - 128.0 ) / 600.0, ( groom.y - 1.0 ) / 84.0');
+  expect(v).toContain('vDrape.w -= groom.z * ( 1.0 / 255.0 )');
+  expect(f).toContain('hairMask * root');
+  expect(f).toContain('float hairLight = hairMask * vDrape.w;');
   expect(f).toContain(`float hairMask = float( bodyRole == ${ROLE_INDEX.hair} )`);
   expect(f).toContain('dot( bodyB * bodyS, geometryViewDir )');
-  expect(f).toContain('hairMask * openDay');
+  expect(f).toContain('hairLight * openDay');
   expect(f.match(/\btexture\w*\s*\(/g)).toHaveLength(3);
 });
 
@@ -352,6 +395,11 @@ test('dressPerson gives the person its own material and keeps the shared geometr
   expect(t.mesh.geometry.hasAttribute('hem')).toBe(false);
   expect(ga.getAttribute('color')).not.toBe(gb.getAttribute('color')); // each person's colours, as makePerson painted them
   expect(compiled(da).uniforms.uRoleOfPart.value).toEqual(roleTable(t.parts));
+  const skin = ga.getAttribute('part').array.indexOf(t.parts.indexOf('Skin'));
+  for (const [material, g] of [[da, ga], [db, gb]] as const) {
+    const tint = new THREE.Vector3().fromBufferAttribute(g.getAttribute('color'), skin);
+    expect(compiled(material).uniforms.uScalp.value).toEqual(tint);
+  }
   expect(() => dressPerson(new THREE.Group(), t, maps)).toThrow();
 });
 
@@ -645,8 +693,8 @@ test('dressPerson gives each person the body depth material; it is freed with th
 
 /** The body program with tailored folds, garment edges, strand highlights and skin lighting (Casual_Male, three r187). */
 const BODY_TEXT_HASH = {
-  vertex: 'bf1a67b57447a82493e5c00bfc58c1531844b562765a38499f99722fcf8b91ef',
-  fragment: '3428ef1767f11a2ed7ba05c95e4704febfc9bda3651b276cdf8bb636879065e7',
+  vertex: 'b2eca8bb9c9e6fff07caeab3f5867e8c3dc1e508e6f23486fc32289e4a6454c6',
+  fragment: '563635932b4c073d1c44dfbd2862ffe852feead59dffe7f6d8d091da64b9db88',
 } as const;
 
 test("the tailored body shader stays stable apart from the chase fade and light probe", () => {

@@ -101,6 +101,11 @@ test('the lip seam opens between two joined rims, leaving both corners fixed', (
   expect(middle.length).toBeGreaterThanOrEqual(7);
   expect(d.getW(middle[0])).toBe(1);
   expect(d.getW(middle.at(-1)!)).toBe(0);
+  // Both rims meet the skin in a paler edge than the coloured lip just inside it.
+  expect(p.getY(middle.at(-1)!) - p.getY(middle[0])).toBeGreaterThan(0.044);
+  for (const [edge, inside] of [[middle[0], middle[2]], [middle.at(-1)!, middle.at(-3)!]]) {
+    expect(d.getY(edge) / d.getX(edge)).toBeGreaterThan(d.getY(inside) / d.getX(inside));
+  }
   expect(Math.min(...middle.map(i => d.getX(i)))).toBeLessThan(0.1);
   for (let j = 1; j < middle.length; j++) {
     expect(p.getY(middle[j])).toBeGreaterThan(p.getY(middle[j - 1]));
@@ -139,6 +144,52 @@ function frontSurface(x: number, y: number, kind: number): number {
   }
   return front;
 }
+
+/** Approximate the tint on a patch without depending on the order of the pieces or their vertices. */
+function tintAt(kind: number, x: number, y: number) {
+  const p = attr('position'), k = kinds();
+  let nearest = -1, distance = Infinity;
+  for (let i = 0; i < p.count; i++) {
+    if (k[i] !== kind) continue;
+    const d = Math.hypot(x - p.getX(i), y - p.getY(i));
+    if (d < distance) { nearest = i; distance = d; }
+  }
+  expect(distance).toBeLessThan(0.01);
+  return v3(attr('faceDetail'), nearest);
+}
+
+test('the cheek and nasal wings project from the face, with warmth over the cheek and shade inside the nostril', () => {
+  const skin = (x: number, y: number) => frontSurface(x, y, FACE_KIND.skin);
+  expect(skin(0.17, 2.438)).toBeGreaterThan(skin(0.17, 2.365) + 0.006);
+  expect(skin(0.055, 2.35)).toBeGreaterThan(skin(0.055, 2.326) + 0.02);
+  expect(skin(0.001, 2.34)).toBeGreaterThan(skin(0.04, 2.34));
+  const cheek = tintAt(FACE_KIND.skin, 0.175, 2.43);
+  expect(cheek.x).toBeGreaterThan(1.25 * cheek.y);
+  expect(tintAt(FACE_KIND.skin, 0.04, 2.328).x).toBeLessThan(0.5 * tintAt(FACE_KIND.skin, 0, 2.374).x);
+});
+
+test('the iris has a dark rim, a warm inner ring and shade under the upper eyelid on both eyes', () => {
+  for (const side of [-1, 1]) {
+    const upper = tintAt(FACE_KIND.iris, side * 0.154, 2.569);
+    const lower = tintAt(FACE_KIND.iris, side * 0.154, 2.522);
+    const rim = tintAt(FACE_KIND.iris, side * 0.185, 2.523);
+    expect(lower.x).toBeGreaterThan(lower.z);
+    expect(lower.y).toBeGreaterThan(1.5 * upper.y);
+    expect(rim.y).toBeLessThan(0.5 * lower.y);
+  }
+});
+
+test('both brows follow the skin, face forward and taper off towards the temples', () => {
+  for (const side of [-1, 1]) {
+    const x = side * 0.16;
+    const depth = frontSurface(x, 2.647, FACE_KIND.brow) - frontSurface(x, 2.647, FACE_KIND.skin);
+    expect(depth).toBeGreaterThan(0);
+    expect(depth).toBeLessThan(0.012);
+    const crest = tintAt(FACE_KIND.brow, x, 2.647);
+    const tail = tintAt(FACE_KIND.brow, side * 0.26, 2.62);
+    expect(tail.y).toBeLessThan(0.5 * crest.y);
+  }
+});
 
 test('the iris stays inside the lids during a glance and the pupil stays visible', () => {
   // The expression shader moves iris and pupil by up to 0.01 across and 0.005 up or down.

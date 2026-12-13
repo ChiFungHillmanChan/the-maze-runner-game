@@ -179,14 +179,22 @@ describe("No Walls' walls (render/flatWalls)", () => {
 
   test('down in the floor, rising, and standing again with what others hid still hidden', () => {
     const m = meshes(), w = new FlatWalls(m);
+    const cached = m.fixed[0]!;
+    cached.matrixAutoUpdate = false;
     w.set(0);
+    cached.updateMatrixWorld();
+    expect(cached.matrixWorld.elements[13]).toBeCloseTo(-33);
     expect(m.fixed.every((f) => !f.visible && f.position.y < -30)).toBe(true);
     expect([m.gateLeaves[0]!.visible, m.coreDoor.visible, m.locks.mesh.visible]).toEqual([false, false, false]);
     w.set(0.5);
+    cached.updateMatrixWorld();
+    expect(cached.matrixWorld.elements[13]).toBeCloseTo(-16.5);
     expect(m.fixed[0]!.visible).toBe(true);
     expect(m.fixed[0]!.position.y).toBeCloseTo(-16.5, 9);
     expect(m.ivy[0]!.visible).toBe(false); // hidden before: stays hidden
     w.set(1);
+    cached.updateMatrixWorld();
+    expect(cached.matrixWorld.elements[13]).toBe(0);
     expect(m.fixed.every((f) => f.visible && f.position.y === 0)).toBe(true);
     expect([m.gateLeaves[0]!.visible, m.coreDoor.visible, m.ivy[0]!.visible]).toEqual([true, true, false]);
     expect(w.now).toBe(1);

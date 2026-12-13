@@ -17,6 +17,12 @@ The wet floor reflects the environment and the visible strip of sky. With High e
 
 Wall shadows share the contact atlas with the floor. The wall geometry and shadow shapes use the same beam and opening positions in `insideWall`. Firelight is attenuated at the edges of the hearth opening. The walls and furniture cast fixed contact shadows while the window projection varies with the sun.
 
+## Close views
+
+Compare `portrait-shade` and `portrait-night` for the same backlit face. A broad reflection of the available sky light shapes the brow and cheeks as daylight fades. It falls away at a room probe and goes dark with the light. Check the eyelid and cheek in `portrait-eyes` and the direction of the highlights in `portrait-profile` and `portrait-beard`. The hair follows strips of the original mesh. Run `npm run bake:kit` after changing the comb direction or root shading in `scripts/groom.ts`.
+
+Use `hut-eaves`, `cook-eaves` and their `-dusk` variants to inspect the thatch repairs, tile ends and roof shadows. These details share the building meshes. Only fully covered wall and timber faces should be removed. Check both sides of every window and door when changing the joins.
+
 ## Rebuilding the light
 
 Run `npm run bake:lighting` after changing the house forms, openings, large furniture, lamps or the solver. The full `npm run bake` includes this step. Keep the generated `src/render/base/irradiance.json` with its inputs. No external modelling software is needed.
@@ -39,4 +45,4 @@ node scripts/shots.mjs --port 5194 --size 1280,720 --presets low,high --only coo
 
 For the optional compute path, use `--query 'webgpu=1&verifyShaders=1'` on a compatible device. Look for the WebGPU horizon message. Compare the same views, especially the floor under people, the daylight beside the hearth, corners of the maze and the lantern at night. Character poses and moving effects can vary.
 
-The visibility mask changes when the eye changes cell or the blocking layout changes. It leaves moving passages open for culling and keeps occluded chunks in the sun's shadow pass. Overhead and special story views can bypass the mask. A drop in submitted triangles or draw calls shows less scene work. Use the [device profiler](performance.md) to check frame intervals and sustained play separately.
+The visibility mask changes when the eye changes cell or the blocking layout changes. It leaves moving passages open for culling and keeps occluded chunks in the sun's shadow pass. Recesses, vine curtains and burrow marks follow the same padded cell mask. Overhead and special story views can bypass the mask. The batches cache local transforms, so the No Walls sequence refreshes them when the wall level changes. The scene skips hidden people and updates their full bone hierarchy on the first visible frame. A drop in submitted triangles or draw calls shows less scene work. Use the [device profiler](performance.md) to check frame intervals and sustained play separately.
