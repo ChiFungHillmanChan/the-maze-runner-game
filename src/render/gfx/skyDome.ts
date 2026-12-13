@@ -112,7 +112,8 @@ float yardSilhouette( vec3 eye, vec3 ray ) {
     float blur = 0.16 + 0.82 * smoothstep( fogFar, fogFar * 1.5, distanceToWall );
     // The wall's last row stays opaque. Veil the sky immediately above it in
     // the same coloured air, even where geometry ends before the far corner.
-    float veil = twilight * min( 11.0, distanceToWall * 0.19 );
+    float veil = twilight * min( 11.0, distanceToWall * 0.19 )
+        + daylightAmount( skyAirDensity ) * smoothstep( fogFar * 0.88, fogFar * 1.3, distanceToWall ) * 3.5;
     return onWall * smoothstep( fogFar * 0.78, fogFar * 0.95, distanceToWall )
         * ( 1.0 - smoothstep( rim - blur, rim + blur + veil, height ) );
 }`;
@@ -179,6 +180,12 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
     if ( showSunDisc > 0.5 ) {
         float hollow = smoothstep( 0.04, 0.38, depth ) * clamp( 0.64 - 1.3 * relief, 0.0, 1.0 );
         cloudColor *= mix( vec3( 1.0 ), vec3( 0.42, 0.51, 0.64 ), hollow );
+        // Light on thin edges facing the sun, blue-grey undersides in the
+        // deep banks. Reuse the existing samples, even in the fine wisps.
+        float facing = max( 0.0, dot( direction, vSunDirection ) );
+        float bank = smoothstep( 0.08, 0.47, depth - 0.24 * relief );
+        cloudColor *= mix( vec3( 1.0 ), vec3( 0.48, 0.58, 0.76 ), bank * ( 1.0 - 0.7 * facing ) );
+        cloudColor += ( 1.0 - bank ) * facing * facing * sunColor * vec3( 0.28, 0.17, 0.05 );
     }`);
   f = patch(f, 'gl_FragColor = vec4( texColor, 1.0 );', [
     '}', // day sky
@@ -187,6 +194,8 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
     '\t\t\tif ( night > 0.0 ) texColor += nightSky( direction ) * night; // a uniform branch: no night sky to pay for by day',
     '\t\t\t// The haze\'s colour: the placed fog\'s low down, the Sky\'s from SKY_HAZE_LOW_TO up (Task 15).',
     '\t\t\tvec3 hazeHere = mix( hazeLow, hazeColor, smoothstep( SKY_HAZE_LOW_FROM, SKY_HAZE_LOW_TO, direction.y ) );',
+    '\t\t\tfloat dayAir = showSunDisc * daylightAmount( skyAirDensity );',
+    '\t\t\tif ( dayAir > 0.0 ) hazeHere = daylightAir( hazeHere, direction.y, dayAir );',
     '\t\t\tif ( twilight > 0.0 ) hazeHere = twilightAir( hazeHere, direction, twilight );',
     '\t\t\ttexColor = mix( texColor, hazeHere, hazeMask( direction.y, haze ) );',
     // Above the silhouette, light catches the lower faces of the high clouds.

@@ -105,6 +105,31 @@ describe('plateSpot', () => {
 });
 
 describe('HuskPlates', () => {
+  test('only visible plates need dimensions, read once for every plate in a frame', () => {
+    const ui = root(), plates = new HuskPlates(ui as unknown as HTMLElement), layer = ui.kids[0];
+    let reads = 0, height = 321;
+    Object.defineProperties(layer, {
+      clientWidth: { get() { reads++; return 569; } },
+      clientHeight: { get() { reads++; return height; } },
+    });
+    const cam = camera(), poses = [pose(), pose({ id: 5, x: 1.23 })];
+    plates.update([], cam, null, false, () => text());
+    plates.update(poses, cam, null, true, () => text());
+    plates.update(poses, cam, new Uint8Array(EDGE_COUNT).fill(1), false, () => text());
+    expect(reads).toBe(0);
+    plates.update(poses, cam, null, false, () => text());
+    expect(reads).toBe(2);
+    for (const [i, p] of poses.entries()) {
+      const at = { x: 0, y: 0, alpha: 0 };
+      expect(plateSpot(p, cam, 569, height, null, at)).toBe(true);
+      expect(layer.kids[i].style.transform).toBe(`translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -100%)`);
+    }
+    height = 0;
+    plates.update(poses, cam, null, false, () => text());
+    expect(layer.kids.every(k => k.hidden)).toBe(true);
+    expect(reads).toBe(4);
+  });
+
   test('a plate a Husk in view, its text and look written; put away when hidden or out of view', () => {
     const ui = root(), plates = new HuskPlates(ui as unknown as HTMLElement);
     expect(ui.kids[0].className).toBe('husk-plates'); // first: under every panel

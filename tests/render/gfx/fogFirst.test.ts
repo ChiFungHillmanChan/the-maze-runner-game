@@ -86,6 +86,7 @@ test('installing twice changes nothing; a set with one chunk altered is left who
   expect(chunks.fog_pars_vertex).toContain('varying vec3 vAirRay;');
   expect(chunks.fog_pars_fragment).toContain('varying vec3 vAirRay;');
   expect(chunks.fog_pars_fragment).toContain(TWILIGHT_GLSL);
+  expect(chunks.tonemapping_fragment).toContain('daylightAir( fogLinear, normalize( vAirRay ).y, dayAir )');
   expect(chunks.tonemapping_fragment).toContain('twilightAir( fogLinear, normalize( vAirRay ), airStrength )');
   const first = { ...chunks };
   expect(installFogFirst(chunks)).toBe('already');

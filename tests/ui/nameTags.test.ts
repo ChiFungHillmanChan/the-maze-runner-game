@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
+import { RemySystem } from '../../src/game/remy';
+import { newRoster, REMY } from '../../src/people/roster';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
+import { REMY_BY_FIRE } from '../../src/story/remy';
 import { NameTags, knownByName, TAG_FADE, TAG_HEIGHT, TAG_OCCLUDERS, TAG_RANGE, blocked, segmentHitsBox, tagSpot, type TagPose, type TagSpot } from '../../src/ui/nameTags';
 
 // The name tags over people's heads (ui/nameTags): where each goes on the view, when it fades or hides, and the layer
@@ -75,15 +78,66 @@ class El {
   hidden = false;
   readonly style: Record<string, string> = {};
   readonly kids: El[] = [];
-  clientWidth = W;
-  clientHeight = H;
+  width = W;
+  height = H;
+  reads = 0;
+  get clientWidth(): number { this.reads++; return this.width; }
+  get clientHeight(): number { this.reads++; return this.height; }
   constructor(readonly ownerDocument: { createElement(): El }) {}
   appendChild(c: El): El {
     this.kids.push(c);
     return c;
   }
   setAttribute(): void {}
+  remove(): void {}
 }
+
+test('measure a layer once when a label projects, using its current size even after a resize', () => {
+  const doc = { createElement: (): El => new El(doc) };
+  const parent = new El(doc), tags = new NameTags(parent as unknown as HTMLElement), layer = parent.kids[0];
+  const at = clearSpot(), cam = cameraAt(at.x, at.z, at.x, at.z - 10);
+  const poses: TagPose[] = [pose(at.x, at.z - 6), { ...pose(at.x, at.z - 8), id: 'bram' }];
+  tags.update(poses, cam, true, () => true);
+  tags.update(poses, cam, false, () => false);
+  tags.update([pose(at.x, at.z + 5)], cam, false, () => true);
+  expect(layer.reads).toBe(0);
+  layer.width = 569;
+  layer.height = 321;
+  tags.update(poses, cam, false, () => true);
+  expect(layer.reads).toBe(2);
+  for (const [i, p] of poses.entries()) {
+    const s = spot();
+    expect(tagSpot(p, cam, layer.width, layer.height, s)).toBe(true);
+    expect(layer.kids[i].style.transform).toBe(`translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`);
+  }
+  layer.width = 0;
+  tags.update(poses, cam, false, () => true);
+  expect(layer.kids.every(k => k.hidden)).toBe(true);
+  expect(layer.reads).toBeLessThanOrEqual(4);
+});
+
+test('Remy only measures the shared layer when his figure and label are in view', () => {
+  const doc = { createElement: (): El => new El(doc) };
+  const layer = new El(doc), roster = newRoster();
+  const remy = new RemySystem({ roster: () => roster, timePoint: () => ({ day: 3, phase: 'day', t: 60 }) },
+    new THREE.Scene(), new Promise(() => {}), layer as unknown as HTMLElement);
+  const { x, z } = REMY_BY_FIRE, cam = cameraAt(x, z + 3, x, z);
+  remy.drawTag(cam, false);
+  roster.slots[3] = { who: REMY, since: 3 };
+  remy.onDawn();
+  remy.drawTag(cam, false);
+  Object.defineProperty(remy.figure, 'ready', { value: true });
+  remy.drawTag(cam, true);
+  remy.drawTag(cameraAt(x, z + 3, x, z + 10), false);
+  expect(layer.reads).toBe(0);
+  remy.drawTag(cam, false);
+  expect(layer.reads).toBe(2);
+  expect(layer.kids[0].style.transform).toContain('translate(640.0px, ');
+  remy.drawTag(cam, true);
+  expect(layer.kids[0].hidden).toBe(true);
+  expect(layer.reads).toBe(2);
+  remy.dispose();
+});
 
 test('the layer shows a tag for each drawn person in view, hides the rest, and every tag while hidden', () => {
   const doc = { createElement: (): El => new El(doc) };

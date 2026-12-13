@@ -210,6 +210,7 @@ export function buildLandmark(kind: string, cell: number, spot: LandmarkSpot): T
   if (kind !== 'tree' && kind !== 'bell' && kind !== 'eye') patina(geometry);
   const mesh = new THREE.Mesh(geometry, landmarkMaterial(kind));
   mesh.name = `landmark-${kind}`;
+  mesh.userData.mazeCell = cell;
   mesh.castShadow = mesh.receiveShadow = true;
   if (spot.length === 1) return placeOnWall(mesh, cell, spot as Dir);
   // In a corner: shrunk, set in toward the corner, its back to it and facing the cell centre.
