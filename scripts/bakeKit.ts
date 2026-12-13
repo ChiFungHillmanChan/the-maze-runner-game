@@ -13,6 +13,7 @@ import { motionClips, prepareBody, type BodyTemplate, type CharacterKit } from '
 import { decodeKit, encodeKit } from '../src/render/kitFile';
 import { firstDifference, printKit } from './kitPrint';
 import { fitBody } from './bodyShape';
+import { fitBoots, rollFeet } from './footwear';
 
 /** The kit's path from the repository root. */
 export const KIT_PATH = 'src/render/baked/kit.bin';
@@ -32,10 +33,13 @@ export async function kitFromGlbs(dir = 'public/characters', bodies: readonly Bo
   const templates = new Map<BodyId, BodyTemplate>();
   for (const id of bodies) {
     const body = prepareBody((await parseGlb(glb(id))).scene);
+    fitBoots(body);
     fitBody(body);
     templates.set(id, body);
   }
-  return { bodies: templates, clips: motionClips(anims.animations) };
+  const clips = motionClips(anims.animations);
+  rollFeet(clips);
+  return { bodies: templates, clips };
 }
 
 /**

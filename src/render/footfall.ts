@@ -13,8 +13,7 @@ export type FootMotion = 'walk' | 'jog' | 'crouchWalk';
  * Where in each stride's cycle (0–1 of its clip) each foot touches down: the left foot's, then the right's (feetOf's
  * order). Measured on the kit's skinned feet (tests/render/footfall: within 0.02 of where each body's foot meets the
  * ground on its way into its longest planted stretch, every body for the walk and the run, the player's two for the
- * crouch). crouchWalk is Walk with the pelvis lowered. The Run's right foot meets the ground at 0.19 and sinks through
- * it to 0.32: it comes down at 0.19. Carrying, you walk and run as ever (R40): there is no carry stride.
+ * crouch). The baked boot roll uses these same contacts. Carrying, you walk and run as ever (R40).
  */
 export const FOOT_DOWN: Readonly<Record<FootMotion, readonly [number, number]>> = Object.freeze({
   walk: [0.567, 0.041],

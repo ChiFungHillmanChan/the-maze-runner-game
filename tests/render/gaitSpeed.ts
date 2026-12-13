@@ -10,7 +10,7 @@ const PALETTE = { skin: 0, hair: 0, shirt: 0, trousers: 0, accent: 0 };
 const SAMPLES = 500;
 /** A foot is planted while its lowest point is within this of its lowest over the cycle (m). */
 const PLANTED = 0.02;
-/** A foot planted for less of the cycle than this does not count: it only dips through the ground (the Run's right foot). */
+/** Exclude a brief dip that does not last through the load-bearing part of a step. */
 const MIN_CONTACT = 0.1;
 
 export interface FootContact {
@@ -75,9 +75,7 @@ export function footContacts(kit: CharacterKit, body: BodyId, motion: Motion): F
       if (n > length) [start, length] = [s, n];
     }
     const from = mid[k][start], to = mid[k][(start + length - 1) % SAMPLES];
-    // It touched down where it first met the ground on the way into that run: back from the run's start while the samples
-    // before stand at or under the ground. The same as the run's start for a foot set down and held, but the Run's right
-    // foot meets the ground and then sinks through it, its run (within PLANTED of its lowest) only the deepest of that.
+    // Count from the first contact even if the sole sinks further into the ground.
     let met = start;
     for (let n = 0; n < SAMPLES && low[k][(met - 1 + SAMPLES) % SAMPLES] <= 0; n++) met = (met - 1 + SAMPLES) % SAMPLES;
     return { share: length / SAMPLES, speed: length > 1 ? (from - to) / ((length - 1) * dt) : 0, down: met / SAMPLES };

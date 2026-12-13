@@ -68,8 +68,7 @@ export type Stride = Exclude<PlayerMotion, 'idle'>;
 /**
  * Each locomotion clip's natural ground speed (m/s): how fast the ground must pass under the figure for its planted
  * foot to stand still, measured on the kit with the people's proportions on (tests/render/gaitSpeed: the planted foot's
- * backward travel over its contact, the mean of the feet; the Run's right foot only dips through the ground and does
- * not count). The two bodies' speeds differ by under 5% (the woman's stride is 4 to 5% the longer), so these are their
+ * backward travel over its contact, the mean of both soles). The two bodies' speeds differ by under 5%, so these are their
  * mean. crouchWalk is Walk with the pelvis lowered (render/clips), so its feet go nearly as Walk's.
  * tests/render/playerFigure measures the kit and pins these.
  */

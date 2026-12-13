@@ -21,6 +21,8 @@ The offline solver in `scripts/lighting/rooms.ts` uses patches and simplified bl
 
 Run `npm run bake:kit` after changing the body fit, source characters or head proportions. This shapes each character in the T-pose and corrects the normals under the face for the head scale. Commit `src/render/baked/kit.bin` with those changes. Check the eye line and the shadow across the jaw in `portrait-front` and `portrait-turn`.
 
+The same bake fits leather boots to the ankle rings and adjusts the clips for the longer soles. Both boots stay in the body draw. If the foot contact timing changes, rebuild the kit and check `dust-run` with `--query 'view=third&verifyShaders=1'`.
+
 The maze uses a separate grid. Each cell stores four corner samples in one RGBA texel. Two diffuse transfers follow open passages. Gates, edits and sliding walls follow the game's blocking state, including the interval when a slide occupies both edges. The sun and direct shadows still follow the actual geometry. The horizon estimate changes at the blocking boundaries, so its transition can be discrete.
 
 ## Checking a change

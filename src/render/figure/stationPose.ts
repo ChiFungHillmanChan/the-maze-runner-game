@@ -8,6 +8,7 @@ import { TARGET } from './stationTargets';
 // One final step settles a long reach, the feet stay planted through the work, then the stance unwinds.
 // No change to the job's slot, timing, collision or interaction position.
 const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 1);
+const FLAT_INVERSE = new Quaternion(0, .703, .711, 0).normalize().invert();
 const TAU = Math.PI * 2;
 function ease(x: number): number {
   x = Math.max(0, Math.min(1, x));
@@ -63,6 +64,21 @@ export class StationPose {
   private lastStroke = -1;
 
   private constructor(private readonly root: Object3D, private readonly bones: Bones) {}
+
+  /** Blending directly into or out of the last lying key skips the clip's ankle lift.
+   * Sweep each toe and heel over the mattress for those few frames (kit bind units). */
+  clearBed(): void {
+    if (!this.active) this.start();
+    this.rollFoot(this.bones.FootL);
+    this.rollFoot(this.bones.FootR);
+  }
+
+  private rollFoot(foot: Object3D): void {
+    const forward = this.v.copy(Z).applyQuaternion(this.rotation.copy(foot.quaternion).multiply(FLAT_INVERSE));
+    const extent = Math.max(-.30 * forward.y, .105 * forward.y);
+    const thickness = Math.max(.041 * forward.z, -.171 * forward.z);
+    foot.position.y = Math.max(foot.position.y, extent + thickness + .003);
+  }
 
   /** Undo our layer before the next mixer tick, even for a constant track (three can skip an unchanged key). */
   restore(): void {

@@ -67,6 +67,7 @@ export const PART_ROLE: Record<string, PartRole> = {
   Eyebrows: 'hair',
   Face: 'features',
   Eyes: 'keep',
+  Leather: 'keep',
   // Tops: Chef's jacket is Clothes, Doctor's coat Main.
   Shirt: 'shirt',
   Vest: 'shirt',

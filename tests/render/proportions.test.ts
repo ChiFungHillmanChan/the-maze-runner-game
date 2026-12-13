@@ -138,6 +138,44 @@ test('standing idle, everyone is 1.70 to 1.80 m tall', () => {
   }
 });
 
+test('both boots clear the floor through the stride and the mattress as the sleeper turns', () => {
+  const v = new THREE.Vector3();
+  for (const [id, t] of kitBodies()) {
+    const f = posed(t, 'idle'), part = f.mesh.geometry.getAttribute('part');
+    const boots: number[] = [], bounds = [new THREE.Box3(), new THREE.Box3()];
+    for (let i = 0; i < part.count; i++) {
+      if (f.parts[part.getX(i)] !== 'Leather') continue;
+      boots.push(i);
+      f.mesh.getVertexPosition(i, v).applyMatrix4(f.mesh.matrixWorld);
+      bounds[Number(v.x < 0)].expandByPoint(v);
+    }
+    for (const foot of bounds) {
+      const length = foot.getSize(v).z;
+      expect(length, id).toBeGreaterThan(.22);
+      expect(length, id).toBeLessThan(.27);
+      expect(Math.abs(foot.min.y), id).toBeLessThan(.002);
+    }
+    for (const motion of ['walk', 'jog', 'crouchWalk', 'sit', 'lie'] as const) {
+      const clip = kit.clips.get(motion)!;
+      const frames = Math.ceil(clip.duration * 48);
+      let lowest = Infinity, highest = -Infinity;
+      for (let sample = 0; sample <= frames; sample++) {
+        pose(f, motion, sample * clip.duration / frames);
+        let floor = Infinity;
+        for (const i of boots) {
+          f.mesh.getVertexPosition(i, v).applyMatrix4(f.mesh.matrixWorld);
+          floor = Math.min(floor, v.y);
+        }
+        lowest = Math.min(lowest, floor);
+        highest = Math.max(highest, floor);
+      }
+      expect(lowest, id + motion).toBeGreaterThan(-.002);
+      if (motion === 'walk' || motion === 'crouchWalk') expect(highest, id + motion).toBeLessThan(.012);
+      if (motion === 'jog') expect(highest, id).toBeGreaterThan(.08);
+    }
+  }
+});
+
 test('all sixteen fitted skulls are narrower than tall, and the spine does not drift on repeated updates', () => {
   for (const [id, t] of kitBodies()) {
     const f = posed(t, 'idle'), g = f.mesh.geometry;

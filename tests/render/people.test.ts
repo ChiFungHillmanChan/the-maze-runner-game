@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
+import { loadKit } from './playerHead';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { BODY_IDS, type BodyId } from '../../src/people/bodies';
@@ -986,6 +987,34 @@ test('only the current partner opens their mouth, and idle eyes settle between g
   }
   expect(glances.has(0)).toBe(true);
   expect(glances.size).toBeGreaterThan(3);
+});
+
+test('the direct blend into and out of a settled bed keeps the whole boot above its support', () => {
+  const view = new PeopleView(), cam = camera(), actual = loadKit();
+  view.setKit(actual);
+  const hero = view.figure('rook')!, mesh = hero.mesh, parts = mesh.geometry.getAttribute('part');
+  const leather = actual.bodies.get(npcDef('rook').body)!.parts.indexOf('Leather');
+  const boots = Array.from({ length: parts.count }, (_, i) => i).filter(i => parts.getX(i) === leather);
+  expect(boots.length).toBeGreaterThan(0);
+  const awake = standing('rook', 0, -3);
+  const asleep = standing('rook', 0, -3, { onStage: false, asleep: true, lift: .34, activity: 'sleep' });
+  const v = new THREE.Vector3();
+  for (const pose of [awake, asleep, awake]) {
+    let lowest = Infinity;
+    for (let frame = 0; frame < 24; frame++) {
+      view.update([pose], cam, 1 / 60, 'high');
+      view.updateMatrixWorld(true);
+      expect(hero.root.visible).toBe(true);
+      for (const i of boots) {
+        mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
+        lowest = Math.min(lowest, v.y - (pose.lift ?? 0));
+      }
+    }
+    expect(view.clipOf('rook')).toBe(actual.clips.get(pose.asleep ? 'lie' : 'idle'));
+    expect(lowest).toBeGreaterThan(-.002);
+    expect(lowest).toBeLessThan(.012);
+  }
+  view.dispose();
 });
 
 test('a sleeper keeps both eyes closed until waking, even if still lying down', () => {
