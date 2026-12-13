@@ -79,6 +79,7 @@ import * as THREE from 'three';
 import type { MazeMeshes } from '../render/maze';
 import { NEAR_MESH } from '../render/maze/nearDetail';
 import { TUFT_REACH } from '../render/maze/pure/kit';
+import { fireSeat } from '../render/base/yard';
 import { CAMPFIRE, FIRESIDE, GLOW_DAYS, PRESETS, ROOM_BACK, SETTLE_MS, corridorYaw, glowNight, goBelow, heartStand, pastOpening, roomStand, yawToward } from './bench';
 import { MASK_LAYER, maskMeshes, onMaskLayer } from './lookMask';
 
@@ -110,6 +111,7 @@ export type ShotName =
   | 'people-breakfast' | 'people-day' | 'people-talk' | 'people-low' | 'people-cast'
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
   | 'portrait-front' | 'portrait-turn' | 'hand-rest' | 'hand-work'
+  | 'dusk-west' | 'dawn-east' | 'coat-close' | 'seat-close'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
@@ -551,6 +553,7 @@ export const SHOTS: readonly ShotName[] = [
   'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast',
   'people-dusk', 'people-sit', 'people-night', 'people-scream', 'people-crown',
   'portrait-front', 'portrait-turn', 'hand-rest', 'hand-work',
+  'dusk-west', 'dawn-east', 'coat-close', 'seat-close',
   ...HUSK_FAR_VIEWS,
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
@@ -4224,6 +4227,25 @@ function views(): Record<ShotName, View> {
     }),
     'people-day': trio(AFTERNOON),
     'portrait-front': portrait('tamsin', 0),
+    'dusk-west': async game => {
+      await jump(game, DUSK);
+      stand(game, FIRESIDE.x, FIRESIDE.z, -Math.PI / 2, .24);
+    },
+    'dawn-east': async game => {
+      await jump(game, { day: DAY, phase: 'dawn', t: CONFIG.DAWN * .5 });
+      stand(game, FIRESIDE.x, FIRESIDE.z, Math.PI / 2, .24);
+    },
+    'coat-close': game => peopleAt(game, AFTERNOON, () => {
+      const [pose] = lineUp(PEOPLE_AT, PEOPLE_AT.yaw, ['tamsin'], .94, 0);
+      game.peopleSystem.stage('scene', [{ ...pose, yaw: pose.yaw + .28 }]);
+      stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, -.48);
+    }),
+    'seat-close': game => peopleAt(game, AFTERNOON, () => {
+      const seat = fireSeat(0), angle = seat.turn + .85;
+      const x = seat.x + Math.sin(angle) * 1.04, z = seat.z + Math.cos(angle) * 1.04;
+      stand(game, x, z, yawToward(x, z, seat.x, seat.z), -.65);
+      game.player.crouched = true;
+    }),
     'hand-rest': game => peopleAt(game, AFTERNOON_POINT, () => {
       const [pose] = lineUp(PEOPLE_AT, PEOPLE_AT.yaw, ['sol'], .72, 0);
       game.peopleSystem.stage('scene', [{ ...pose, yaw: pose.yaw - 1.3 }]);

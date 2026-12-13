@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BASE_PATHS } from '../../core/baseLayout';
 import { mulberry32 } from '../../core/rng';
 import { makeAware } from '../gfx/aware';
+import { leafLight } from '../gfx/leafLight';
 import { MASK_SPAN } from '../gfx/paint/baseMask';
 import { PAINT_FLAT } from '../gfx/painters';
 import type { GraphicsValues } from '../gfx/settings';
@@ -118,6 +119,17 @@ const DRY_SHARE = 0.7;
 /** Each path for pathDistance: its middle and half its size. */
 const PATHS = BASE_PATHS.map((b) => `vec4(${[(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, (b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2].map(f).join(', ')})`);
 
+// Close blades and flower stems can be narrower than a pixel. Sample their
+// colours and folds inside the covered portion of an MSAA pixel.
+const GRASS_VARYINGS = /* glsl */ `
+centroid varying vec2 vFold;
+centroid varying vec3 vGrassColour;
+centroid varying vec3 vGrassFlower;
+centroid varying float vGrassT;
+centroid varying float vGrassShow;
+centroid varying float vGrassFade;
+`;
+
 const VERTEX_HEAD = /* glsl */ `
 uniform float uTime;
 uniform float uRadius;
@@ -129,12 +141,7 @@ uniform sampler2D uMask;
 uniform sampler2D uTrod;
 attribute vec4 aSeed;   // x and z of the blade's spot in its tile (0..1), its height's hash, its green + its shade
 attribute float aFlower; // 0, or 1 + the flower's colour: a flower candidate
-varying vec2 vFold;
-varying vec3 vGrassColour;
-varying vec3 vGrassFlower;
-varying float vGrassT;
-varying float vGrassShow;
-varying float vGrassFade;
+${GRASS_VARYINGS}
 const float FORWARD = ${f(FORWARD)};
 const float FADE_FROM = ${f(FADE_FROM)};
 const float MASK_SPAN = ${f(MASK_SPAN)};
@@ -239,7 +246,7 @@ float gSin = mix(sin(gYaw), -gToSpot.x, gFlower);
 // Twist the edges of a folded blade toward and away from the sun. The same
 // small rotation curls its silhouette. The seed is stable as the camera turns.
 float gTwist = (fract(aSeed.w) - 0.5) * (1.0 - gFlower);
-float gRoll = (sign(position.x) * 0.16 + gTwist * position.y * 0.65) * (1.0 - gFlower);
+float gRoll = (sign(position.x) * 0.25 + gTwist * position.y * 0.78) * (1.0 - gFlower);
 vec3 objectNormal = vec3(gSin * 0.34, 0.94, gCos * 0.34);
 objectNormal.xz += vec2(gCos, -gSin) * gRoll;
 `;
@@ -260,16 +267,20 @@ if (gFlower > 0.5) {
     : vec3(0.0, gHeight + 0.5 * gHead, 0.0);
   // Reuse the two head triangles for a golden centre surrounded by cooler petals.
   vFold = gT < 0.5 ? vec2(0.0, -1.0) : gT < 0.9 ? vec2(gAcross, 0.0) : vec2(0.0, 1.0);
+  // Let the head nod to one side, about the stem's end.
+  gLocal.x += (fract(aSeed.w) - 0.5) * gHead * (vFold.y + 1.0) * 0.36;
+  gLocal.y -= gLocal.x * (fract(aSeed.w) - 0.5) * 0.62 * step(0.5, gT);
   gT = gLocal.y / max(gHeight + 0.5 * gHead, 1e-4);
 } else {
   // Across it (narrower in the near tier) and along its bend (none on a blade of none); up by its height. A trodden blade
   // keeps its bend as it is pressed down, so it lies over, slanting out its own way: grass trampled flat.
   gLocal = vec3(position.x * mix(1.0, NEAR_WIDTH, gNear), gT * gHeight, position.z * gGrow);
-  // Vary the taper, sideways curl and bend. The foot stays planted and a
-  // masked blade remains flat when it has no growth.
-  gLocal.x *= 0.97 - 0.24 * gT + 0.2 * gTwist;
-  gLocal.x += gTwist * gGrow * (0.14 * gT * gT);
-  gLocal.z *= 1.0 + 0.72 * gTwist;
+  // A slender sheath opens into the blade. Short shoots on bare path edges
+  // narrow with their growth so they don't become broad triangular stumps.
+  float gSheath = 0.33 + 0.58 * smoothstep(0.0, 0.36, gT);
+  gLocal.x *= gSheath * (0.33 + 0.67 * gGrow) * (0.92 + 0.32 * gTwist);
+  gLocal.x += gTwist * gGrow * (0.18 * gT * gT);
+  gLocal.z *= 0.86 + 0.98 * gTwist;
   vFold = vec2(gAcross, 0.0);
 }
 vec3 transformed = vec3(gSpot.x + gCos * gLocal.x + gSin * gLocal.z, gLocal.y, gSpot.y - gSin * gLocal.x + gCos * gLocal.z);
@@ -278,7 +289,13 @@ vec2 gTilt = vec2(${seedHash('tiltX')}, ${seedHash('tiltZ')}) - 0.5;
 transformed.xz += gTilt * (0.35 * gT * gHeight * (1.0 - gFlower));
 // The wind at its foot (windAt), toward +x and a little +z, weighted by the height squared (windGrass): none on a blade of
 // none, and a trodden blade's pressed with its height, so a blade lying down does not sweep the ground.
+vec2 gStill = transformed.xz;
 transformed.xz += vec2(1.0, 0.35) * (windAt(vec3(gSpot.x, 0.0, gSpot.y)) * LEAN * gT * gT * mix(gGrow * gPress, gFade, gFlower));
+// Each blade yields differently to a shared gust. As it leans, its tip
+// drops a little instead of stretching, while a flower keeps its shape.
+vec2 gPush = transformed.xz - gStill;
+transformed.xz += gPush * (vec2(0.42, 0.94) * gTwist - 0.13 * (1.0 - gFlower));
+transformed.y -= min(0.24 * transformed.y, dot(gPush, gPush)) * (1.0 - gFlower);
 // One of the four greens at its shade; in a patch of shorter grass most likely one of the two dry tones.
 float gIdx = floor(aSeed.w);
 float gDry = DRY_SHARE * (1.0 - smoothstep(DRY_FROM, DRY_TO, gSampled));
@@ -287,8 +304,8 @@ gIdx = mix(gIdx, gTone, step(${seedHash('dry')}, gDry) * step(0.001, gDry));
 vGrassColour = PALETTE[int(gIdx)] * (0.85 + 0.3 * fract(aSeed.w));
 // Grasses growing in the same patch share a little of its colour. The
 // shorter patches dry first. Warm the translucent tips above the root shade.
-vGrassColour *= mix(vec3(1.18, 0.94, 0.80), vec3(0.84, 0.98, 1.13), gSampled);
-vGrassColour *= mix(vec3(0.47, 0.55, 0.58), vec3(1.35, 1.19, 0.92), gT * gT);
+vGrassColour *= mix(vec3(1.20, 0.89, 0.76), vec3(0.92, 0.87, 1.17), gSampled);
+vGrassColour *= mix(vec3(0.57, 0.63, 0.64), vec3(1.34, 1.14, 0.95), gT * gT);
 vGrassFlower = FLOWERS[int(clamp(aFlower - 1.0, 0.0, 2.0))];
 // A flower's head is its vertices 3 to 6: the head's foot on the right (3), its sides and its top.
 vGrassShow = gFlower * step(0.1, position.y) * max(step(0.5, position.y), step(0.0, position.x));
@@ -297,12 +314,7 @@ vGrassFade = gFade;
 `;
 
 const FRAGMENT_HEAD = /* glsl */ `
-varying vec2 vFold;
-varying vec3 vGrassColour;
-varying vec3 vGrassFlower;
-varying float vGrassT;
-varying float vGrassShow;
-varying float vGrassFade;
+${GRASS_VARYINGS}
 // The yard's ground, far off: its grass texture's mean (PAINT_FLAT.grass), which a fading blade turns to.
 const vec3 GROUND = ${vec3Of(groundHex())};
 const float FOOT_SHADE = ${f(FOOT_SHADE)};
@@ -317,11 +329,15 @@ const FRAGMENT_COLOUR = /* glsl */ `
 #include <color_fragment>
 vec3 gBlade = mix(GROUND * FOOT_SHADE, vGrassColour, pow(clamp(vGrassT, 0.0, 1.0), 0.8));
 // Fade the vein away as the blade narrows to a single point at its tip.
-float gRib = (1.0 - smoothstep(0.0, 0.24, abs(vFold.x))) * (1.0 - vGrassT);
-gBlade *= 0.96 + 0.27 * gRib;
+float gRib = (1.0 - smoothstep(0.0, 0.23, abs(vFold.x))) * (1.0 - smoothstep(0.64, 1.0, vGrassT));
+gBlade *= 0.94 + 0.32 * gRib + 0.13 * clamp(vFold.x, -1.0, 1.0);
 if (vGrassShow > 0.0) {
-  float pollen = 1.0 - smoothstep(0.03, 0.15, dot(vFold, vFold));
-  vec3 petal = mix(vGrassFlower * (0.93 + 0.19 * vFold.y), vec3(0.87, 0.37, 0.042), pollen);
+  float radius2 = dot(vFold, vFold);
+  float pollen = 1.0 - smoothstep(0.02, 0.13, radius2);
+  float crease = 1.0 - smoothstep(0.0, 0.22, abs(abs(vFold.x) - abs(vFold.y)));
+  vec3 petal = vGrassFlower * (0.87 + 0.20 * vFold.y - 0.33 * crease);
+  petal = mix(petal, vec3(0.69, 0.28, 0.035), pollen);
+  petal = mix(petal, gBlade, 0.86 * smoothstep(0.44, 1.0, -vFold.y));
   gBlade = mix(gBlade, petal, vGrassShow);
 }
 diffuseColor.rgb *= mix(GROUND, gBlade, vGrassFade);
@@ -376,7 +392,7 @@ export function buildGrass(s: Surfaces = sessionSurfaces(), follows = false): TH
     let fr = patch(shader.fragmentShader, '#include <common>', `#include <common>\n${FRAGMENT_HEAD}`);
     // Both faces keep the blade's normal (the mockup's keepNormals): it reads as a soft sward, not a lit and a dark side.
     fr = patch(fr, '#include <normal_fragment_begin>', patch(THREE.ShaderChunk.normal_fragment_begin, 'gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
-    shader.fragmentShader = patch(fr, '#include <color_fragment>', FRAGMENT_COLOUR);
+    shader.fragmentShader = leafLight(patch(fr, '#include <color_fragment>', FRAGMENT_COLOUR), 'vGrassT * vGrassFade');
   };
   mat.customProgramCacheKey = () => GRASS_KEY;
   mat.userData.grass = uniforms;

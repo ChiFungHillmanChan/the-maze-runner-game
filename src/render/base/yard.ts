@@ -442,7 +442,8 @@ function seatLog(s: Solid, i: number, r: number): void {
   const section = (j: number, side: number): Vec3 => {
     const a = (j + 0.5) * Math.PI / 4;
     const shrink = 0.93 - 0.074 * jitter(3 * i + side, j % 8);
-    return { x: side * (end - 0.003), y: r * Math.cos(a), z: r * Math.sin(a) * shrink };
+    const lip = j === 0 || j === 7 ? 0.0047 : 0.002;
+    return { x: side * (end - lip), y: r * Math.cos(a), z: r * Math.sin(a) * shrink };
   };
   // Each strip has a single UV chart from end to end. Vary the grain across the eight facets.
   const left = Array.from({ length: 8 }, (_, j) => section(j, -1));
@@ -450,36 +451,64 @@ function seatLog(s: Solid, i: number, r: number): void {
   for (let j = 0; j < 8; j++) {
     const k = (j + 1) % 8;
     const tone = j === 7 ? 0xfff3de : shade(tint, j === 3 ? 0.54 : 0.76 + 0.24 * jitter(i, j + 34));
-    const band = 0.044 + 0.4 * ((i + j) % 5) + 0.097 * jitter(i, j + 44);
-    s.quad('wood', [left[k], right[k], right[j], left[j]], { color: tone, band: [band, band + 0.197] });
+    // Keep the bark clear of the timber atlas's plank gaps.
+    const band = 0.037 + 0.4 * ((i + j) % 5) + 0.105 * jitter(i, j + 44);
+    const width = (j === 7 ? 0.095 : 0.15) + 0.046 * jitter(i, j + 45);
+    s.quad('wood', [left[k], right[k], right[j], left[j]], {
+      color: tone, band: [band, band + width],
+      // Bleached on the rubbed seat, darker near the damp soil.
+      tint: (p, c) => c.multiplyScalar(j === 7 ? 1.55 : 1.08 + 0.43 * p.y / r),
+    });
     // Broken bark ridges on the two flanks. The upper face stays smooth at sitting height.
     if (j === 0 || j === 1 || j === 5 || j === 6) {
       const a = (j + 1) * Math.PI / 4;
-      const start = 0.05 + 0.5 * jitter(i, j + 54), len = 0.17 + 0.19 * jitter(i, j + 23);
+      // Stagger the two sides towards opposite ends of the trunk.
+      const offset = 0.04 + 0.14 * jitter(i, 54 + Math.min(j, 6 - j));
+      const len = 0.17 + 0.19 * jitter(i, j + 23);
+      const start = 0.5 + (j < 3 ? offset : -offset) - 0.32 * len;
       const bark = (u: number, v: number, lift: number): Vec3 => {
         const z = (p: Vec3, q: Vec3): number => p.z * (1 - v) + q.z * v;
-        return { x: (2 * u - 1) * (end - 0.003), y: left[k].y * (1 - v) + left[j].y * v,
+        return { x: (2 * u - 1) * (end - 0.005), y: left[k].y * (1 - v) + left[j].y * v,
           z: z(left[k], left[j]) * (1 - u) + z(right[k], right[j]) * u + Math.sin(a) * lift };
       };
       s.quad('wood', [bark(start, 0.38, 0.004), bark(start + len, 0.21, 0.005),
         bark(start + len * 0.72, 0.41, 0.007), bark(start + len * 0.19, 0.68, 0.006)],
         { color: shade(tone, 0.64 + 0.25 * jitter(i, j + 66)), band: PLANK_BAND });
+      // A short curl breaking away from the ridge catches grazing light.
+      s.quad('wood', [bark(start, 0.38, 0.004), bark(start + len * 0.19, 0.68, 0.006),
+        bark(start + len * 0.15, 0.75, 0.004), bark(start + len * 0.02, 0.48, 0.002)],
+        { color: 0xf5d7ab, band: PLANK_BAND });
     }
   }
   for (const e of [-1, 1]) {
-    const cap = e > 0 ? right : left.slice().reverse();
+    const rim = e > 0 ? right : left.slice().reverse();
+    const cap = rim.slice();
+    // Chamfer the worn upper edge, tapering back to the original shoulders.
+    for (const j of [0, 7]) {
+      const drop = 0.004 + 0.009 * jitter(i + e, 70 + j);
+      cap[j] = { x: e * (end - 0.002), y: rim[j].y - drop, z: rim[j].z * 0.93 };
+    }
+    const edge = { color: 0xffe1ba, band: PLANK_BAND };
+    s.triangle('wood', [rim[6], rim[7], cap[7]], edge);
+    s.quad('wood', [rim[7], rim[0], cap[0], cap[7]], edge);
+    s.triangle('wood', [rim[0], rim[1], cap[0]], edge);
     const face = shade(0xffedcb, 0.91 + 0.09 * jitter(i, e + 28));
     for (let j = 1; j < 7; j += 2) {
-      s.quad('wood', [cap[0], cap[j], cap[j + 1], cap[j + 2]], { color: face, band: PLANK_BAND });
+      // Exposed sapwood is paler than the dark base map. Preserve directional
+      // shading by applying the correction to the albedo in linear light.
+      s.quad('wood', [cap[0], cap[j], cap[j + 1], cap[j + 2]], {
+        color: face, band: PLANK_BAND, tint: (p, c) => c.multiplyScalar(2.8 + 0.82 * p.y / r),
+      });
     }
     // The growth rings drift off centre with the pith. A tapered radial check runs in towards it from one edge.
-    const pith = (jitter(i, 57) - 0.5) * 0.14;
+    const pith = (jitter(i, 57) - 0.5) * 0.12;
     const grain = (j: number, k: number, x = end - 0.001): Vec3 => {
-      const a = j * Math.PI / 4, radius = r * k * (0.9 + jitter(i, (j % 8) + 4) * 0.16);
+      const a = j * Math.PI / 4 + i * 0.39, radius = r * k * (0.9 + jitter(i, (j % 8) + 4) * 0.16);
       return { x: e * x, y: radius * Math.cos(a), z: e * (radius * Math.sin(a) + r * pith) };
     };
-    for (const k of [0.34, 0.68]) for (let j = 0; j < 8; j++) {
-      s.quad('wood', [grain(j, k), grain(j + 1, k), grain(j + 1, k - 0.05), grain(j, k - 0.05)], { color: 0xac7046 });
+    for (const k of [0.25 + 0.12 * jitter(i, 58), 0.58 + 0.09 * jitter(i, 59)]) for (let j = 0; j < 8; j++) {
+      const w = 0.016 + 0.016 * jitter(i, j + 60);
+      s.quad('wood', [grain(j, k), grain(j + 1, k), grain(j + 1, k - w), grain(j, k - w)], { color: 0xac7046 });
     }
     const cut = Math.floor(jitter(i, e + 7) * 8);
     const check = (j: number, k: number): Vec3 => {

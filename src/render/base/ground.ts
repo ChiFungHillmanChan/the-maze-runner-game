@@ -40,7 +40,7 @@ export const EARTH_SHADE = 0.82;
 /** How much of worn-through ground is earth: the rest is the grass that still grows there. */
 export const EARTH_SHARE = 0.78;
 /** How much of the grass texture's light and dark the earth keeps: its grain. */
-export const EARTH_GRAIN = 0.45;
+export const EARTH_GRAIN = 0.76;
 /**
  * How far the grass texture's dark moves the mask's share before the cut, so the worn ground's edge is ragged and not
  * the mask's smooth line. Under WORN_CUT[0]: ground the mask says nothing of never shows earth, however dark its texel.
@@ -96,6 +96,7 @@ const float GRASS_GREEN = ${f(+linear(PAINT_FLAT.grass).g.toFixed(6))};
 
 /** The earth through the grass where the ground is worn: after map_fragment, on the grass texel. */
 const FRAGMENT_WEAR = /* glsl */ `
+float yDamp = 0.0;
 if (uWear > 0.5) {
   // The grass texel's light and dark, about 1: its grain.
   float yGrain = diffuseColor.g / GRASS_GREEN;
@@ -105,8 +106,13 @@ if (uWear > 0.5) {
   // headings and scales, so their crests don't meet at the two-metre repeat of the ground map.
   vec3 yPatch = abs(2.0 * fract(vPatchPhase) - 1.0);
   float yDry = dot(smoothstep(0.0, 1.0, yPatch), vec3(0.4, 0.33, 0.27)) - 0.5;
+  // The low, cooler roots hold moisture where the grass has been pressed into the clay. Dry straw
+  // (more red in the grass texel) breaks up that damp line even where the wear mask is solid.
+  float yStraw = diffuseColor.r - 0.45 * diffuseColor.g;
+  yDamp = yWorn * (1.0 - smoothstep(-0.31, 0.12, yDry + 5.0 * yStraw + 0.48 * (yGrain - 1.0)));
   diffuseColor.rgb *= 1.0 + vec3(0.93, 0.48, 0.11) * yDry;
   diffuseColor.rgb = mix(diffuseColor.rgb, EARTH * mix(1.0, yGrain, EARTH_GRAIN), EARTH_SHARE * yWorn);
+  diffuseColor.rgb *= 1.0 + vec3(0.16, 0.1, 0.04) * yWorn - vec3(0.42, 0.35, 0.25) * yDamp;
 }
 `;
 
@@ -130,7 +136,8 @@ export function yardGround<T extends THREE.Mesh>(mesh: T, map: THREE.Texture): T
     const v = patch(shader.vertexShader, '#include <common>', `#include <common>\n${VERTEX_HEAD}`);
     shader.vertexShader = patch(v, '#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_UV}`);
     const fr = patch(shader.fragmentShader, '#include <common>', `#include <common>\n${FRAGMENT_HEAD}`);
-    shader.fragmentShader = patch(fr, '#include <map_fragment>', `#include <map_fragment>\n${FRAGMENT_WEAR}`);
+    const worn = patch(fr, '#include <map_fragment>', `#include <map_fragment>\n${FRAGMENT_WEAR}`);
+    shader.fragmentShader = patch(worn, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor -= 0.39 * yDamp;');
   };
   mat.customProgramCacheKey = () => GROUND_KEY;
   mat.userData.ground = uniforms;

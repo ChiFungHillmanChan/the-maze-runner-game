@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TWILIGHT_GLSL } from './twilight';
 
 // Fog first (Task 4, ruling R4-1): the fog is mixed in linear light, before the tone mapping, on every route, so Low (the
 // canvas) and Medium and up (the scene target) run the same arithmetic. three's materials end with tone mapping, then
@@ -51,6 +52,10 @@ export const FOG_FIRST_TONEMAPPING = [
   '\t// three hands fogColor over in the output space (WebGLMaterials.refreshFogUniforms): decoded when that is not linear.',
   '\tvec3 fogLinear = fogColor;',
   '\tif ( linearToOutputTexel( vec4( 0.5 ) ).r != 0.5 ) fogLinear = sRGBTransferEOTF( vec4( fogColor, 1.0 ) ).rgb;',
+  '\t#ifdef FOG_EXP2',
+  '\t\tfloat airStrength = twilightAmount( fogDensity );',
+  '\t\tif ( airStrength > 0.0 ) fogLinear = twilightAir( fogLinear, normalize( vAirRay ), airStrength );',
+  '\t#endif',
   '\tgl_FragColor.rgb = mix( gl_FragColor.rgb, fogLinear, fogFactor );',
   '#endif',
   STOCK_TONEMAPPING,
@@ -59,18 +64,36 @@ export const FOG_FIRST_TONEMAPPING = [
 /** fog_fragment, fog first: nothing left to do. */
 export const FOG_FIRST_FOG = '// fog: mixed before tone mapping (gfx/fogFirst)';
 
-/**
- * Patches `chunks` (three's ShaderChunk) for fog first. Both or neither: only when both chunks are exactly three
- * 0.187's are they patched ('patched'); when both are patched already nothing happens ('already'); otherwise both are
- * left as they are ('left'), and the routes would part: the stock-text test fails a three upgrade first. Call it before
- * the first program compiles.
- */
+// A camera-relative world vector, interpolated before normalizing. Normalizing
+// at each vertex would visibly bend the gradient across long wall triangles.
+const RAY = 'varying vec3 vAirRay;';
+const expFog = (code: string): string => '\n#if defined( USE_FOG ) && defined( FOG_EXP2 )\n' + code + '\n#endif';
+const STOCK = {
+  tonemapping_fragment: STOCK_TONEMAPPING,
+  fog_fragment: STOCK_FOG,
+  fog_pars_vertex: '#ifdef USE_FOG\n\tvarying float vFogDepth;\n#endif',
+  fog_vertex: '#ifdef USE_FOG\n\tvFogDepth = - mvPosition.z;\n#endif',
+  fog_pars_fragment: [
+    '#ifdef USE_FOG', '\tuniform vec3 fogColor;', '\tvarying float vFogDepth;',
+    '\t#ifdef FOG_EXP2', '\t\tuniform float fogDensity;', '\t#else',
+    '\t\tuniform float fogNear;', '\t\tuniform float fogFar;', '\t#endif', '#endif',
+  ].join('\n'),
+};
+const PATCHED = {
+  tonemapping_fragment: FOG_FIRST_TONEMAPPING,
+  fog_fragment: FOG_FIRST_FOG,
+  fog_pars_vertex: STOCK.fog_pars_vertex + expFog(RAY),
+  fog_vertex: STOCK.fog_vertex + expFog('vAirRay = mvPosition.xyz * mat3( viewMatrix );'),
+  fog_pars_fragment: STOCK.fog_pars_fragment + expFog(RAY + '\n' + TWILIGHT_GLSL),
+};
+const KEYS = Object.keys(STOCK) as (keyof typeof STOCK)[];
+
+/** Install all five chunks together before compilation. Leave unknown Three revisions entirely alone. */
 export function installFogFirst(
-  chunks: { tonemapping_fragment: string; fog_fragment: string } = THREE.ShaderChunk,
+  chunks: typeof STOCK = THREE.ShaderChunk,
 ): 'patched' | 'already' | 'left' {
-  if (chunks.tonemapping_fragment === FOG_FIRST_TONEMAPPING && chunks.fog_fragment === FOG_FIRST_FOG) return 'already';
-  if (chunks.tonemapping_fragment !== STOCK_TONEMAPPING || chunks.fog_fragment !== STOCK_FOG) return 'left';
-  chunks.tonemapping_fragment = FOG_FIRST_TONEMAPPING;
-  chunks.fog_fragment = FOG_FIRST_FOG;
+  if (KEYS.every(k => chunks[k] === PATCHED[k])) return 'already';
+  if (!KEYS.every(k => chunks[k] === STOCK[k])) return 'left';
+  Object.assign(chunks, PATCHED);
   return 'patched';
 }

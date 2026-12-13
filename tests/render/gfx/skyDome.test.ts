@@ -4,7 +4,8 @@ import { CONFIG } from '../../../src/config';
 import { SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
 import { HAZE_LOW_FROM, HAZE_LOW_TO } from '../../../src/render/gfx/placedFog';
 import { presetValues } from '../../../src/render/gfx/settings';
-import { CLOUD_COVERAGE, hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
+import { CLOUD_COVERAGE, fogDensity, hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
+import { TWILIGHT_GLSL } from '../../../src/render/gfx/twilight';
 import { heldSunset, skyAt } from '../../../src/render/sky';
 
 const blank = (): SkyParams => ({
@@ -66,8 +67,27 @@ test('the distant yard silhouette follows the eye only in the visible dome, neve
   expect(f.indexOf('float wallCover =')).toBeGreaterThan(f.indexOf('vec3 direction = normalize( vWorldPosition );'));
   expect(f.indexOf('vec3 direction = normalize( vWorldPosition );')).toBeGreaterThan(f.indexOf('void main() {'));
   expect(f).toContain('yardSilhouette( cameraPosition, direction )');
+  expect(f.indexOf('if ( distanceToWall <= 0.0 ) return 0.0;')).toBeGreaterThan(f.indexOf('float distanceToWall ='));
+  expect(f.indexOf('float veil =')).toBeGreaterThan(f.indexOf('if ( distanceToWall <= 0.0 )'));
   expect(f.indexOf('texColor = mix( texColor, hazeHere, wallCover )')).toBeGreaterThan(f.indexOf('hazeHere = mix('));
   expect(f.indexOf('texColor = mix( texColor, hazeHere, wallCover )')).toBeLessThan(f.indexOf('texColor *= skyDim'));
+  d.dispose();
+});
+
+test('twilight shares the scene fog gradient, with cloud relief restricted to the visible sky', () => {
+  const d = new SkyDome(), { uniforms: u, fragmentShader: f } = d.dayMaterial;
+  for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
+    const sky = skyAt({ day: 1, phase, t: phase === 'dusk' ? CONFIG.DUSK / 3 : 3 });
+    d.set(sky);
+    expect(u.skyAirDensity.value).toBe(fogDensity(sky.fogFar));
+    expect(u.skyFogFar.value).toBe(sky.fogFar);
+  }
+  expect(f).toContain(TWILIGHT_GLSL);
+  expect(f).toContain('showSunDisc * twilightAmount( skyAirDensity )');
+  expect(f).toContain('twilightAir( hazeHere, direction, twilight )');
+  expect(f.indexOf('float openSky =')).toBeGreaterThan(f.indexOf('if ( twilight > 0.0 && wallCover < 1.0'));
+  expect(f.indexOf('float fold = noise( p *')).toBeGreaterThan(f.lastIndexOf('if ( cloudCoverage > 0.0 )'));
+  expect(f.indexOf('texColor = mix( texColor, bank')).toBeLessThan(f.indexOf('texColor = mix( texColor, hazeHere, wallCover'));
   d.dispose();
 });
 

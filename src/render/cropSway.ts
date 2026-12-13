@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { leafLight } from './gfx/leafLight';
 import { WIND, WIND_GLSL } from './gfx/wind';
 
 // The sway of what grows in the fields (base detail part 5): an instanced mesh's plants bend with the session's wind
@@ -24,12 +25,15 @@ const SWAY_VERTEX = /* glsl */ `
 #ifdef USE_INSTANCING
 {
   vec3 swFoot = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
-  float swScale2 = dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz);
-  // The vertex's height over its foot in metres (its own y times the instance's scale), squared, at SWAY_LEAN a metre.
-  float swUp = max(transformed.y, 0.0) * sqrt(swScale2);
+  // Height squared in world units contributes scale squared, cancelling the
+  // divisor in the inverse rotation/scale below. Keep the height local.
+  float swUp = max(transformed.y, 0.0);
   vec3 swWorld = vec3(1.0, 0.0, 0.35) * (windAt(swFoot) * uSwayLean * swUp * swUp);
-  // Back into the instance's frame: a rotation times one scale, so its inverse is its transpose over the scale squared.
-  transformed += (transpose(mat3(instanceMatrix)) * swWorld) / swScale2;
+  // Adjacent plants take the same gust, with a little more give at the outer
+  // leaves. Use their existing turn and radius, also in the depth pass.
+  float swSpan2 = dot(transformed.xz, transformed.xz);
+  swWorld *= 0.90 + 0.08 * clamp(instanceMatrix[0].x, -1.0, 1.0) + min(swSpan2 * 3.0, 0.25);
+  transformed += transpose(mat3(instanceMatrix)) * swWorld;
 }
 #endif
 `;
@@ -47,6 +51,15 @@ function patch(src: string, chunk: string, by: string): string {
   return src.replace(chunk, by);
 }
 
+// Only leafy greens, leaving the bean poles, squash and dry stubble alone.
+// Lift the leaf normals slightly skyward so the undersides catch soft fill.
+const LEAF_SHADE = /* glsl */ `
+#include <normal_fragment_begin>
+float leafGreen = smoothstep(0.0, 0.07, diffuseColor.g - diffuseColor.r);
+normal = normalize(normal + viewMatrix[1].xyz * (0.34 * leafGreen));
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.96, 0.77, 1.04), leafGreen);
+`;
+
 /** The sway's uniforms, the same objects for good: the wind's time is WIND's, the lean is the session's one value. */
 const SWAY_UNIFORMS = { uTime: WIND.uTime, uSwayLean: { value: SWAY_LEAN } };
 
@@ -55,6 +68,9 @@ export function swaying<M extends THREE.Material>(m: M): M {
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, SWAY_UNIFORMS);
     shader.vertexShader = patch(patch(shader.vertexShader, '#include <common>', SWAY_HEAD), '#include <begin_vertex>', SWAY_VERTEX);
+    if (m instanceof THREE.MeshStandardMaterial) {
+      shader.fragmentShader = leafLight(patch(shader.fragmentShader, '#include <normal_fragment_begin>', LEAF_SHADE), 'leafGreen');
+    }
   };
   m.customProgramCacheKey = () => SWAY_KEY;
   return m;

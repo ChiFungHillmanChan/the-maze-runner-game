@@ -34,6 +34,26 @@ test('the seat has an unbroken run of grain on each facet from one cut to the ot
   expect(solid.triangles).toBeLessThanOrEqual(PLACE_SLOTS.campfire * 120);
 });
 
+test('both worn end bevels catch light above the cut, with no slivers of zero area', () => {
+  const solid = new Solid();
+  addSeats(solid);
+  const g = solid.geometry('wood')!, pos = g.getAttribute('position'), tint = g.getAttribute('color'), idx = g.index!;
+  const normals = g.getAttribute('normal');
+  let edges = 0;
+  for (let i = 0; i < idx.count; i += 3) {
+    const first = idx.getX(i);
+    const [a, b, c] = [first, idx.getX(i + 1), idx.getX(i + 2)].map(k => new THREE.Vector3().fromBufferAttribute(pos, k));
+    const normal = b.sub(a).cross(c.sub(a));
+    // Every triangle, including both halves of each bark curl, faces out.
+    expect(normal.dot(new THREE.Vector3().fromBufferAttribute(normals, first)), 'triangle ' + i / 3).toBeGreaterThan(0);
+    if (new THREE.Color().fromBufferAttribute(tint, first).getHex() !== 0xffe1ba) continue;
+    expect(normal.y).toBeGreaterThan(1e-6);
+    expect(Math.hypot(normal.x, normal.z)).toBeGreaterThan(1e-6);
+    edges++;
+  }
+  expect(edges).toBe(PLACE_SLOTS.campfire * 2 * 4);
+});
+
 test('the two growth rings on each end are inset from the bark and vary from seat to seat', () => {
   const solid = new Solid();
   addSeats(solid);

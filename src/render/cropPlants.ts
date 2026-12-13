@@ -149,12 +149,16 @@ export function leaf(sh: Shape, s: LeafShape): void {
       y += Math.sin(a) * step;
       z += Math.cos(a) * step;
     }
-    const half = (s.width / 2) * widthAt(s.outline, t), c = lerp(s.foot, s.tip, t), ce = lerp(c, [1, 1, 0.85], edge);
+    const half = (s.width / 2) * widthAt(s.outline, t), c = lerp(s.foot, s.tip, t);
+    // Softer yellow-green rims thin toward the tip. A slightly lighter
+    // central ridge uses the vertices already shaping the leaf's cup.
+    const rim = lerp(c, [0.42, 0.49, 0.16], edge * (0.55 + t * 0.65));
+    const rib = lerp(c, [0.49, 0.57, 0.20], edge * (0.75 - t * 0.5));
     const wave = (s.wave ?? 0) * Math.sin(t * 9) * (half > 0.005 ? 1 : 0);
     rows.push([
-      sh.vert(-half, y + half * cup + wave, z, ce, true),
-      sh.vert(0, y, z, c, true),
-      sh.vert(half, y + half * cup - wave, z, ce, true),
+      sh.vert(-half, y + half * cup + wave, z, rim, true),
+      sh.vert(0, y, z, rib, true),
+      sh.vert(half, y + half * cup - wave, z, rim, true),
     ]);
   }
   for (let i = 0; i < segs; i++) {

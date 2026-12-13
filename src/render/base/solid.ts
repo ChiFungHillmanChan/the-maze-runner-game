@@ -88,8 +88,17 @@ export class Solid {
 
   /** A flat or bent four-cornered face, counter-clockwise seen from outside, corners in the frame. */
   quad(slot: Slot, corners: readonly [Vec3, Vec3, Vec3, Vec3], o: ShapeOpts = {}): this {
+    return this.polygon(slot, corners, o);
+  }
+
+  /** The tapered end of a bevel. Same winding and metred UVs as quad. */
+  triangle(slot: Slot, corners: readonly [Vec3, Vec3, Vec3], o: ShapeOpts = {}): this {
+    return this.polygon(slot, corners, o);
+  }
+
+  private polygon(slot: Slot, corners: readonly Vec3[], o: ShapeOpts): this {
     const pts = corners.map((c) => new THREE.Vector3(c.x, c.y, c.z));
-    const mid = pts.reduce((s, q) => s.add(q), new THREE.Vector3()).multiplyScalar(0.25);
+    const mid = pts.reduce((s, q) => s.add(q), new THREE.Vector3()).multiplyScalar(1 / corners.length);
     this.face(slot, pts, spin(o, mid.x, mid.y, mid.z), o);
     return this;
   }

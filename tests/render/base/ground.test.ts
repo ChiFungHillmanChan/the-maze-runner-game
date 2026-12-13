@@ -90,6 +90,16 @@ test('the grass runs across the paths at its original scale and the larger dry p
   expect(drift).toBeLessThan(fragmentShader.indexOf('EARTH_SHARE * yWorn'));
 });
 
+test('dampness follows the exposed earth, stays off at Low and affects both colour and roughness', () => {
+  const f = shadersOf(plane()).fragmentShader;
+  expect(f.indexOf('float yDamp = 0.0;')).toBeGreaterThan(f.indexOf('#include <map_fragment>'));
+  expect(f.indexOf('float yDamp = 0.0;')).toBeLessThan(f.indexOf('if (uWear > 0.5)'));
+  expect(f.indexOf('yDamp = yWorn *')).toBeGreaterThan(f.indexOf('float yWorn ='));
+  expect(f.indexOf('* yDamp;')).toBeGreaterThan(f.indexOf('EARTH_SHARE * yWorn'));
+  expect(f.indexOf('* yDamp;')).toBeLessThan(f.indexOf('#include <color_fragment>'));
+  expect(f.indexOf('roughnessFactor -= 0.39 * yDamp;')).toBeGreaterThan(f.indexOf('#include <roughnessmap_fragment>'));
+});
+
 test("the earth is the dirt's own colour, shaded: of the paths' family, darker than the dirt and far from the grass's green", () => {
   const f = shadersOf(plane()).fragmentShader;
   const dirt = GROUND_SETS.dirt.flat, earth = new THREE.Color().setRGB((dirt[0] * EARTH_SHADE) / 255, (dirt[1] * EARTH_SHADE) / 255, (dirt[2] * EARTH_SHADE) / 255, THREE.SRGBColorSpace);

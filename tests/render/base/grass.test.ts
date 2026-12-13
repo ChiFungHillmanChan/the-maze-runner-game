@@ -332,9 +332,13 @@ test('blade folds and flower centres share the existing seven vertices and need 
   expect(v).toContain('varying vec2 vFold;');
   expect(v).toContain('float gTwist = (fract(aSeed.w) - 0.5)');
   expect(v).toContain('gLocal.x += gTwist * gGrow');
+  expect(v).toContain('gLocal.x *= gSheath');
+  expect(v).toContain('dot(gPush, gPush)');
   expect(v).toContain('vFold = vec2(gAcross, 0.0);');
   expect(f).toContain('abs(vFold.x)');
   expect(f).toContain('dot(vFold, vFold)');
+  expect(f).toContain('reflectedLight.directDiffuse *=');
+  expect(f).toContain('leafBack * leafBack * (vGrassT * vGrassFade)');
   expect(f).not.toMatch(/texture(Lod)?\(|discard/);
   expect(v.match(/textureLod\(/g)).toHaveLength(2);
   expect(v.match(/texelFetch\(/g)).toHaveLength(1);

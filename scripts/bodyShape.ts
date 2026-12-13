@@ -1,4 +1,5 @@
 import { PROPORTIONS, type BodyTemplate } from '../src/render/characters';
+import { drape } from './garments';
 
 function ramp(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -41,6 +42,7 @@ export function fitBody(t: BodyTemplate): void {
       y + 0.135 * waist - 0.13 * sleeve * (y - 1.88),
       z * (1 - 0.21 * neck - 0.09 * waist - 0.12 * sleeve));
   }
+  drape(t);
   g.computeVertexNormals();
   // Three's skinned normals take the bone scale, while the instanced face uses its inverse transpose.
   // Precompensate the rigid head vertices so the cheek, brow and jaw catch the same light at the seam.

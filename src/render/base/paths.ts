@@ -156,7 +156,13 @@ class Lay {
     const inner = Math.min(...seats.map(p => p.r)), outer = Math.max(...seats.map(p => p.r));
     const centre = this.vertex(fire.x, fire.z, 0, 0.5, 0.21);
     let was: number[] | null = null;
-    for (const r of [0.91, 1.26, inner - 0.27, inner, (inner + outer) / 2, outer, FIRE_RING - EDGE_BAND]) {
+    // Sample the soft edge at either side of the bark. A single sample per row of logs spreads its shadow
+    // right across the 30 cm to the next ring of vertices, especially on the outside of the seats.
+    const rings = [
+      0.91, 1.26, inner - 0.27, inner - 0.125, inner, inner + 0.125, (inner + outer) / 2,
+      outer - 0.125, outer, outer + 0.125, FIRE_RING - EDGE_BAND,
+    ];
+    for (const r of rings) {
       const now = band.map((b) => {
         // Duplicate the rim's inner row at constant UV. Interpolating its outer chart's 26 m of u across
         // the last 25 cm of dirt picks the coarsest alpha mip and exposes a ring of grass through the seats.
@@ -165,12 +171,13 @@ class Lay {
         const x = fire.x + (b.x - fire.x) * f, z = fire.z + (b.z - fire.z) * f;
         // A soot-darkened fringe outside the hearth. Further out, a soft shadow for each log, tapering past the cuts.
         let light = r < 1 ? 0.18 + 0.14 * noise3(x * 4, z * 4, 1) : r < 1.5 ? 0.84 : 1;
-        if (r >= inner) for (const p of seats) {
+        if (r >= inner - 0.27) for (const p of seats) {
           const dx = x - p.x, dz = z - p.z;
-          const u = Math.max(0, Math.abs(dx * p.c - dz * p.s) - LOG_LENGTH * 0.38);
-          const v = dx * p.s + dz * p.c;
+          const u = Math.max(0, Math.abs(dx * p.c - dz * p.s) - LOG_LENGTH * 0.46);
+          // The underside of the octagonal log rests on a flat about 9.6 cm wide.
+          const v = Math.max(0, Math.abs(dx * p.s + dz * p.c) - 0.048);
           const d2 = u * u + v * v;
-          if (d2 < 0.12) light *= 1 - 0.8 * Math.exp(-d2 / 0.022);
+          if (d2 < 0.12) light *= 1 - 0.8 * Math.exp(-d2 / 0.0125);
         }
         return this.vertex(x, z, 0, 0.5, light);
       });
@@ -253,6 +260,35 @@ export function bandOf({ id, core, out }: Plot): BandStep[] {
 }
 
 /**
+ * Keep the dirt's colour and relief together across every intersection. Turning both maps off the path axes
+ * breaks the two-metre repeat down the sightline. Leave the soft edge on its own uv1 chart.
+ */
+const PATH_UV = /* glsl */ `
+const mat2 pathTurn = mat2(0.94604, -0.32404, 0.32404, 0.94604);
+vMapUv = pathTurn * vMapUv;
+vNormalMapUv = pathTurn * vNormalMapUv;
+`;
+
+/**
+ * The blue-red difference is the moisture tint painted into each ribbon's edges (zero on the plots).
+ * Darker silt pockets catch the damp before the pale chips. Vary that line with three broad drifts in
+ * world space, then carry the same wetness into the roughness. No new texture or varying.
+ */
+const PATH_DAMP = /* glsl */ `
+vec3 pathPhase = vMapUv.x * vec3(0.29, 0.47, 1.71) + vMapUv.y * vec3(-0.17, 0.76, -0.57);
+vec3 pathDrift = abs(2.0 * fract(pathPhase) - 1.0);
+float pathHollow = dot(smoothstep(0.0, 1.0, pathDrift), vec3(0.36, 0.37, 0.27)) - 0.5;
+float pathVerge = clamp(6.0 * (vColor.b - vColor.r), 0.0, 1.0);
+float pathWet = smoothstep(0.08, 0.50, pathHollow + 0.52 * pathVerge + 3.4 * (0.116 - diffuseColor.g));
+diffuseColor.rgb *= 1.04 - vec3(0.36, 0.32, 0.26) * pathWet;
+`;
+
+function after(src: string, chunk: string, code: string): string {
+  if (!src.includes(chunk)) throw new Error(`the yard paths' shader patch found no ${chunk}`);
+  return src.replace(chunk, chunk + '\n' + code);
+}
+
+/**
  * The yard's paths and plots, 'basePaths': one mesh at y 0.006, of `dirt` on UVs in world metres shaded in patches
  * (dirtShade, its vertex colours), its edges' alpha `pathedge` on uv1 (u along in metres, v across, clamped),
  * transparent, writing no depth, drawn over the ground by a polygon offset and before every other see-through thing
@@ -278,6 +314,12 @@ export function buildPaths(s: Surfaces = sessionSurfaces()): THREE.Mesh {
     map: dirt.map, normalMap: dirt.normalMap, roughness: dirt.rough, vertexColors: true, alphaMap: edge.map, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   }));
+  mesh.material.onBeforeCompile = (shader) => {
+    shader.vertexShader = after(shader.vertexShader, '#include <begin_vertex>', PATH_UV);
+    const frag = after(shader.fragmentShader, '#include <map_fragment>', PATH_DAMP);
+    shader.fragmentShader = after(frag, '#include <roughnessmap_fragment>', 'roughnessFactor -= 0.46 * pathWet;');
+  };
+  mesh.material.customProgramCacheKey = () => 'yardPaths';
   mesh.name = 'basePaths';
   // First of the see-through things: the fire's haze, smoke and sparks, drawn after it, lie over the dirt.
   mesh.renderOrder = -1;

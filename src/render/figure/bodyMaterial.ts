@@ -182,6 +182,7 @@ const VERTEX_DECLARATIONS = /* glsl */ `
 attribute float part;
 attribute float hem;
 varying float vHem;
+varying vec4 vDrape;
 uniform vec4 uFrame;
 uniform float uRoleOfPart[ ${PART_SLOTS} ];
 uniform float uFaceOfPart[ ${PART_SLOTS} ];
@@ -195,6 +196,7 @@ const VERTEX_BEGIN = /* glsl */ `
 int bodyPart = clamp( int( part + 0.5 ), 0, ${PART_SLOTS - 1} );
 vRole = uRoleOfPart[ bodyPart ];
 vHem = hem * 0.2;
+vDrape = vec4( 0.0, 0.0, 0.0, 1.0 );
 vBodyPos = position; // the bind pose: the cloth stays on the body as it moves
 if ( vRole == 1.0 ) {
   // Sweep the locks over the crown and down the nape, instead of projecting vertically across the forehead.
@@ -209,14 +211,34 @@ if ( vRole == 1.0 ) {
   vBodyPos.x += lip * head.x * ( head.y - 1.46 ) * 7.0 / uFrame.w;
 }
 if ( vRole == 2.0 || vRole == 3.0 ) {
-  // Offset the cut for each dye so the same fold won't line up on every shirt.
-  vBodyPos.y += dot( color.rgb, vec3( 0.71, 0.43, 0.19 ) ) / uFrame.w;
-  // Arms run along x in the kit's bind pose. Keep the projection at shoulder width and feed the length down each
-  // sleeve, or the same handful of threads on the chest are stretched all the way to the wrist.
-  float sleeve = max( 0.0, abs( position.x - uFrame.x ) - 0.19 / uFrame.w )
-    * smoothstep( 0.9, 1.02, ( position.y - uFrame.z ) * uFrame.w );
-  vBodyPos.x -= sign( position.x - uFrame.x ) * sleeve;
-  vBodyPos.y -= sleeve;
+  // Project the fabric around each limb's own axis. Feed the length down the
+  // sleeve and offset the weave for each dye, all in the unanimated T-pose.
+  float x = abs( position.x ), y = position.y, z = position.z;
+  float sleeve = smoothstep( 0.36, 0.57, x ) * smoothstep( 1.52, 1.69, y );
+  float leg = 1.0 - smoothstep( 0.84, 1.15, y );
+  float dye = dot( color.rgb, vec3( 0.71, 0.43, 0.19 ) );
+  vBodyPos.x -= sign( position.x ) * ( 0.27 - 0.04 * y ) * leg;
+  vBodyPos.z = mix( vBodyPos.z, uFrame.y + z + 0.034, leg );
+  vBodyPos = mix( vBodyPos, vec3( uFrame.x + sign( position.x ) * ( y - 1.87 ), 2.37 - x, uFrame.y + z ), sleeve );
+  vBodyPos.y += dye / uFrame.w;
+
+  // Two compression lines converge where the cloth bunches at the waist,
+  // knee and elbow. The other channels carry tension and the side seam.
+  float slant = position.x * 0.14 + 0.08 * z;
+  vec2 creases = vec2( y - 1.35 - 0.46 * x + slant, y - 1.77 + 0.43 * x - slant );
+  // Count down the legs, up the body. Both distances are negative at the
+  // hips, so interpolation can't draw a phantom pleat across the seat.
+  creases = mix( creases, vec2( 0.56 - y + 0.4 * ( x - 0.25 ) - 0.21 * z,
+    0.35 - y - 0.62 * ( x - 0.25 ) + 0.33 * z ) + slant, leg );
+  creases = mix( creases, vec2( 0.87 - x + 0.46 * z, 0.72 - x - 0.34 * z )
+    + vec2( -0.54, 0.49 ) * ( y - 1.87 ) + 0.05 * position.x, sleeve );
+  float tension = smoothstep( 0.01, 0.25, x ) * ( 1.0 - smoothstep( 0.26, 0.4, x ) );
+  tension += 0.85 * smoothstep( 0.52, 0.77, x );
+  vDrape.xy = ( creases + vec2( 0.093, -0.064 ) * dye ) * uFrame.w;
+  vDrape.z = mix( tension, -0.74, leg );
+  // A set-in sleeve seam meets the side stitching under the arm.
+  float join = smoothstep( 1.54, 1.73, y );
+  vDrape.w = mix( z + 0.04, 0.35 - x - 0.57 * ( y - 1.82 ), join ) * uFrame.w;
 }`;
 
 /** After skinning: the model's face features fold to the origin while the face layer is fully in, so their triangles have no area. */
@@ -233,6 +255,7 @@ uniform sampler2DArray uAttireRough;
 uniform vec4 uFrame; // cx, cz, y0, km
 uniform float uMetres;
 varying float vHem;
+varying vec4 vDrape;
 varying float vRole;
 varying vec3 vBodyPos;
 ${floats('ROLE_LAYERED', ROLE_LOOK.map((_, i) => (i < LAYERED_ROLES ? 1 : 0)))}
@@ -265,6 +288,7 @@ vec2 bodyGy = vec2( bodyDa.y, dFdy( bodyUv.y ) );
 vec3 bodyQ0 = dFdx( - vViewPosition );
 vec3 bodyQ1 = dFdy( - vViewPosition );
 float hemPixel = fwidth( vHem );
+vec3 panelPixel = fwidth( vDrape.xyw );
 // Only a short chase arm fades the player. Keep the face's pixels and opaque depth.
 if ( opacity < 1.0 && opacity < faceDoor( gl_FragCoord.xy ) ) discard;
 // The look, by role: no branch, every map read with the derivatives above. The role is an interpolated float, not an
@@ -289,7 +313,29 @@ float hemDetail = 1.0 - smoothstep( 0.003, 0.022, hemPixel );
 float hemSeam = 1.0 - smoothstep( 0.001, 0.006, abs( vHem - 0.021 ) );
 float hemThread = 1.0 - smoothstep( 0.001, 0.004, abs( vHem - 0.014 ) );
 diffuseColor.rgb *= 1.0 - 0.165 * hemBand + hemDetail * ( 0.275 * hemThread - 0.32 * hemSeam );
-bodyRough -= 0.065 * hemBand;`;
+bodyRough -= 0.065 * hemBand;
+
+// The sewn panel presses down the weave where the grain changes direction.
+float seam = abs( vDrape.w );
+bodyMapN.xy *= 0.36 + 0.64 * smoothstep( 0.0, 0.075, seam );
+// Taper the trough and lifted shoulder of each fold. The slopes act in the
+// weave's tangent frame, under the same light as the large baked folds.
+vec2 pinch = vDrape.xy * vec2( 27.0, 34.0 );
+vec2 fold = max( 1.0 - pinch * pinch, 0.0 );
+vec2 ease = ( 1.0 - smoothstep( vec2( 0.01 ), vec2( 0.055 ), panelPixel.xy ) ) * abs( vDrape.z );
+vec2 raised = max( 1.0 - ( pinch - 0.92 ) * ( pinch - 0.92 ), 0.0 );
+float crease = dot( ease, fold * fold );
+float exposed = dot( ease, raised * raised );
+bodyMapN.y += sign( vDrape.z ) * dot( ease, 0.57 * pinch * fold - 0.34 * ( pinch - 0.92 ) * raised );
+float stitch = 1.0 - smoothstep( 0.001, 0.006, abs( seam - 0.008 ) );
+float welt = ( 1.0 - smoothstep( 0.002, 0.012, panelPixel.z ) )
+  * ( 0.17 * stitch - 0.29 * ( 1.0 - smoothstep( 0.001, 0.007, seam ) ) );
+// A little dye wears off the proud fibres. Reuse the filtered weave so the
+// wear follows its grain and disappears with the relief in the distance.
+float worn = exposed * clamp( 1.0 + 2.0 * ( bodyAlbedo.g - 0.9 ), 0.3, 1.2 );
+diffuseColor.rgb *= 1.0 - 0.19 * crease + 0.11 * worn + welt;
+diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.4, 0.36, 0.31 ), 0.024 * worn );
+bodyRough += 0.035 * crease - 0.05 * worn;`;
 
 /** Spread the skin highlight equally on the lit face and the surrounding skull. */
 export const SKIN_ROUGHNESS_LIFT = 0.14;

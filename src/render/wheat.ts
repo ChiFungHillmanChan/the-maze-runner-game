@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { leafLight } from './gfx/leafLight';
 import { WIND, WIND_GLSL } from './gfx/wind';
 
 // The wheat (base detail part 5), drawn by a shader as the yard's grass is (render/base/grass): one instanced geometry
@@ -60,7 +61,7 @@ const LEAF_AT = 0.3;
  * The template every stalk is drawn from: `position` holds (across, along, strip) and `aKind` which part it is (0 the
  * stalk, 1 the leaf, 2 the ear). Across is a share of the part's width (−0.5..0.5); along its share of its length.
  */
-function template(): THREE.InstancedBufferGeometry {
+function template(look: WheatLook): THREE.InstancedBufferGeometry {
   const pos: number[] = [], kind: number[] = [], idx: number[] = [];
   const strip = (rows: readonly number[], k: number, s: number): void => {
     const base = pos.length / 3;
@@ -74,9 +75,12 @@ function template(): THREE.InstancedBufferGeometry {
     }
   };
   strip(STALK_ROWS, 0, 0);
-  strip(LEAF_ROWS, 1, 0);
-  strip(EAR_ROWS, 2, 0);
-  strip(EAR_ROWS, 2, 1);
+  // Don't submit zero-area ears for shoots or leaves for cut stubble.
+  if (look.leaf > 0) strip(LEAF_ROWS, 1, 0);
+  if (look.ear > 0) {
+    strip(EAR_ROWS, 2, 0);
+    strip(EAR_ROWS, 2, 1);
+  }
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('aKind', new THREE.Float32BufferAttribute(kind, 1));
@@ -84,10 +88,18 @@ function template(): THREE.InstancedBufferGeometry {
   return g;
 }
 
-/** Triangles a stalk is drawn with. */
+/** Triangles in a full ripe stalk. */
 export const STALK_TRIANGLES = (STALK_ROWS.length - 1) * 2 + (LEAF_ROWS.length - 1) * 2 + (EAR_ROWS.length - 1) * 4;
 
 const f = (x: number): string => (Number.isInteger(x) ? x.toFixed(1) : String(x));
+
+// A very thin stalk can cover a sample but miss the pixel centre. Interpolate
+// inside the strip to avoid extrapolated colours and sparkling edges on MSAA.
+const WHEAT_VARYINGS = /* glsl */ `
+centroid varying vec3 vWheat;
+centroid varying float vWheatUp;
+centroid varying vec3 vStrip;
+`;
 
 const VERTEX_HEAD = /* glsl */ `
 uniform float uTime;
@@ -102,8 +114,7 @@ uniform vec3 uLeafTip;
 attribute vec4 aSpot;  // x, z, yaw, height
 attribute vec4 aLook;  // lean x, lean z, tone, leaf turn
 attribute float aKind;
-varying vec3 vWheat;
-varying float vWheatUp;
+${WHEAT_VARYINGS}
 ${WIND_GLSL}
 // Integrate a tangent (cos(a), sin(a)) with elevation a above the ground. A negative turn bends the tip down.
 vec3 wheatArc(vec3 start, vec2 dir, float a0, float d, float len, float s) {
@@ -122,6 +133,9 @@ vec3 wheatStalk(float t, vec2 bend) {
 const VERTEX_NORMAL = /* glsl */ `
 float whYaw = aSpot.z;
 vec3 objectNormal = vec3(sin(whYaw) * 0.34, 0.94, cos(whYaw) * 0.34);
+// Turn the normal across a stem or folded leaf, and along the nodding ear.
+objectNormal.xz += vec2(cos(whYaw), -sin(whYaw)) * position.x * 0.56;
+objectNormal.xz += vec2(sin(whYaw), cos(whYaw)) * (step(1.5, aKind) * (0.28 - position.y * 0.48));
 `;
 
 /** The vertex in the world (the mesh stands at the origin), and its colour: in place of begin_vertex. */
@@ -129,7 +143,8 @@ const VERTEX_SHAPE = /* glsl */ `
 float whC = cos(aSpot.z), whS = sin(aSpot.z);
 vec2 whAcross = vec2(whC, -whS);  // the stalk's face, across
 vec2 whFacing = vec2(whS, whC);   // the way it faces: its ear nods and its leaf arches this way
-vec2 whBend = aLook.xy + vec2(1.0, 0.35) * (windAt(vec3(aSpot.x, 0.0, aSpot.y)) * uWheatLean * aSpot.w * aSpot.w);
+float whFlex = 0.79 + 0.31 * aLook.w;
+vec2 whBend = aLook.xy + vec2(1.0, 0.35) * (windAt(vec3(aSpot.x, 0.0, aSpot.y)) * uWheatLean * aSpot.w * aSpot.w * whFlex);
 vec3 transformed;
 float whUp;
 vec3 whColour;
@@ -167,22 +182,28 @@ if (aKind < 0.5) {
   transformed = at + side * (position.x * w);
   whUp = 1.0;
   // Shade the base under the grains, with a pale tip and a lighter edge on the folded husk.
-  whColour = mix(uEarColour * vec3(0.59, 0.51, 0.40), uTop * vec3(1.13, 1.12, 1.03), s);
-  whColour *= 1.0 + 0.26 * position.x - 0.11 * position.z;
+  whColour = mix(uEarColour * vec3(0.58, 0.50, 0.39), uTop * vec3(1.04, 1.02, 0.96), s);
+  whColour *= 1.0 + 0.18 * position.x - 0.06 * position.z;
 }
-vWheat = whColour * (0.86 + 0.28 * aLook.z);
+vStrip = vec3(position.x * 2.0, position.y, aKind);
+vWheat = whColour * (0.76 + 0.32 * aLook.z);
 vWheatUp = whUp;
-`;
-
-const FRAGMENT_HEAD = /* glsl */ `
-varying vec3 vWheat;
-varying float vWheatUp;
 `;
 
 /** The stalk's colour, darker at its foot where the crop shades itself. */
 const FRAGMENT_COLOUR = /* glsl */ `
 #include <color_fragment>
-diffuseColor.rgb *= vWheat * mix(0.5, 1.0, smoothstep(0.0, 0.45, vWheatUp));
+float whAcross = min(1.0, abs(vStrip.x));
+float whAlong = vStrip.y * 6.0;
+// Fade the staggered rows of grain before they become subpixel flicker.
+float whDetail = 1.0 - smoothstep(0.22, 0.70, fwidth(whAlong));
+float whFold = 1.08 - 0.31 * whAcross * whAcross;
+if (vStrip.z > 1.5) {
+  float course = abs(fract(whAlong - 0.38 * whAcross + 0.24 * vStrip.x) - 0.5);
+  float grain = smoothstep(0.0, 0.19, whAcross) * (1.0 - smoothstep(0.22, 0.48, course));
+  whFold *= 1.0 + whDetail * (0.44 * grain - 0.23);
+}
+diffuseColor.rgb *= vWheat * whFold * mix(0.63, 1.0, smoothstep(0.0, 0.50, vWheatUp));
 `;
 
 function patch(src: string, chunk: string, by: string): string {
@@ -220,10 +241,10 @@ export function wheatMaterials(look: WheatLook, footY: number): { material: THRE
     let v = patch(shader.vertexShader, '#include <common>', `#include <common>\n${VERTEX_HEAD}`);
     v = patch(v, '#include <beginnormal_vertex>', VERTEX_NORMAL);
     shader.vertexShader = patch(v, '#include <begin_vertex>', VERTEX_SHAPE);
-    let fr = patch(shader.fragmentShader, '#include <common>', `#include <common>\n${FRAGMENT_HEAD}`);
+    let fr = patch(shader.fragmentShader, '#include <common>', `#include <common>\n${WHEAT_VARYINGS}`);
     // Both faces keep the stalk's normal (the grass's keepNormals): a crop, not a lit and a dark side.
     fr = patch(fr, '#include <normal_fragment_begin>', patch(THREE.ShaderChunk.normal_fragment_begin, 'gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
-    shader.fragmentShader = patch(fr, '#include <color_fragment>', FRAGMENT_COLOUR);
+    shader.fragmentShader = leafLight(patch(fr, '#include <color_fragment>', FRAGMENT_COLOUR), '0.58 * vWheatUp');
   };
   material.customProgramCacheKey = () => WHEAT_KEY;
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
@@ -252,8 +273,8 @@ export interface Stalk {
  * The stalks as a mesh: the template instanced once a stalk, in the order given (so the first `n` are what a thinner
  * density draws: geometry.instanceCount), on `material`. `sphere` is the field's, in the world: its frustum's.
  */
-export function wheatMesh(name: string, stalks: readonly Stalk[], material: THREE.Material, sphere: THREE.Sphere): THREE.Mesh {
-  const g = template();
+export function wheatMesh(name: string, stalks: readonly Stalk[], material: THREE.Material, sphere: THREE.Sphere, stageLook: WheatLook): THREE.Mesh {
+  const g = template(stageLook);
   const spot = new Float32Array(stalks.length * 4), look = new Float32Array(stalks.length * 4);
   stalks.forEach((s, i) => {
     spot.set([s.x, s.z, s.yaw, s.height], i * 4);

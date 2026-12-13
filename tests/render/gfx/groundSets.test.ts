@@ -51,7 +51,7 @@ const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
  * keeps a set's bytes under its key and PAINT_VERSION (paintCache), so moving a pin needs a PAINT_VERSION bump, or the
  * old bytes are served from the cache.
  */
-const PINS: Record<string, number> = { dirt: 2937450944, soil: 121758748, bark: 2373882808, meadow: 3829133285 };
+const PINS: Record<string, number> = { dirt: 2302965890, soil: 1585725267, bark: 2373882808, meadow: 3829133285 };
 
 describe.each(['dirt', 'soil', 'bark', 'meadow'])('%s', (name) => {
   const { w, h, maps } = paintShape(`${name}@64`), px = paintAll(`${name}@64`), n = w * h * 4;
@@ -135,6 +135,27 @@ test.each([256, 512])('at %i the paths have isolated embedded stones and a shall
   expect(grain / n).toBeGreaterThan(0.08);
   expect(light / n).toBeLessThan(0.025);
   expect(dark / n).toBeGreaterThan(0.03);
+});
+
+test('the neutral stone faces stand above the nearby clay in the height map', () => {
+  const paint = (GROUND_SETS.dirt as TexelSet).paint, face = texel(), near = texel();
+  const side = 128;
+  let count = 0, rise = 0, higher = 0;
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+    const u = (x + 0.5) / side, v = (y + 0.5) / side;
+    paint(u, v, face);
+    if (face.g - face.b > 0.043) continue; // skip amber clay and its fine dust
+    for (const step of [-0.015, 0.015]) {
+      paint(u + step, v, near); // 3 cm left or right of a face, past the usual contact rim
+      count++;
+      rise += face.h - near.h;
+      if (face.h > near.h) higher++;
+    }
+  }
+  expect(count).toBeGreaterThan(200);
+  expect(higher / count).toBeGreaterThan(0.9);
+  expect(rise / count).toBeGreaterThan(0.1);
+  expect(rise / count).toBeLessThan(0.21);
 });
 
 test("the paths have fewer tall chips than the mockup, the fields keep the clay under uneven furrows, and bark follows u", () => {
@@ -317,7 +338,7 @@ test('a path edge is solid in the middle, clear at both edges, and tiles along t
 });
 
 /** The cards' bytes at High, from the first green run. Moving one needs a PAINT_VERSION bump, as for the surfaces. */
-const CARD_PINS: Record<string, number> = { leaf: 3476812927, needle: 3879451757 };
+const CARD_PINS: Record<string, number> = { leaf: 3737902207, needle: 4149106138 };
 
 test.each([
   ['leaf', 512, 512, 0.35, 0.8],
