@@ -17,7 +17,7 @@ import { VIEW_FOV } from '../../src/render/scene';
 import { headOf, segmentToTriangles } from './playerHead';
 import { synthBody } from './synthBody';
 
-// The proportions (ruling F6): the Head bone at 0.68 and both Fist bones at 0.8, set after the mixer, on the committed
+// The proportions (ruling F6): the narrower head, extended spine and both fists, set after the mixer, on the committed
 // kit's grown bodies. What they move is measured here and pinned: how tall a person stands, the eye line standing and
 // sitting (EYE_LINE), where the eyes fall in the talk view, and the culling sphere.
 
@@ -98,8 +98,8 @@ const IDLE_SAMPLES = 6;
 
 test('every body has a Head and two fists, and the scales hold through a mixer step', () => {
   const expectScales = (b: ProportionBones, id: string) => {
-    expect(b.head.scale.toArray(), id).toEqual([0.68, 0.68, 0.68]);
-    for (const fist of b.fists) expect(fist.scale.toArray(), `${id} ${fist.name}`).toEqual([0.8, 0.8, 0.8]);
+    expect(b.head.scale.toArray(), id).toEqual([0.396, 0.48, 0.43]);
+    for (const fist of b.fists) expect(fist.scale.toArray(), `${id} ${fist.name}`).toEqual([0.72, 0.72, 0.72]);
   };
   /** Head and fists at full size (the kit holds 1 as float32). */
   const fullSize = (b: ProportionBones, id: string) => {
@@ -138,6 +138,31 @@ test('standing idle, everyone is 1.70 to 1.80 m tall', () => {
   }
 });
 
+test('all sixteen fitted skulls are narrower than tall, and the spine does not drift on repeated updates', () => {
+  for (const [id, t] of kitBodies()) {
+    const f = posed(t, 'idle'), g = f.mesh.geometry;
+    const skull = new THREE.Box3(), n = g.getAttribute('normal');
+    const head = f.mesh.skeleton.bones.indexOf(f.bones.head);
+    const joints = g.getAttribute('skinIndex'), weights = g.getAttribute('skinWeight');
+    let i = 0, worst = 0;
+    const v = new THREE.Vector3();
+    for (const [point, name] of vertices(f)) {
+      worst = Math.max(worst, Math.abs(v.fromBufferAttribute(n, i).length() - 1));
+      if (name === 'Skin' && joints.getX(i) === head && weights.getX(i) > 0.99) skull.expandByPoint(point);
+      i++;
+    }
+    expect(worst, id).toBeLessThan(0.001);
+    const { x, y } = skull.getSize(v);
+    expect(x, id).toBeGreaterThan(0.21);
+    expect(x, id).toBeLessThan(0.26);
+    expect(y / x, id).toBeGreaterThan(1.2);
+    expect(y, id).toBeLessThan(0.33);
+    const pivot = f.bones.head.getWorldPosition(v).clone();
+    for (let frame = 0; frame < 120; frame++) applyProportions(f.bones);
+    expect(f.bones.head.getWorldPosition(v).distanceTo(pivot), id).toBeLessThan(1e-6);
+  }
+});
+
 test('the eye line, standing and sitting, is within 8 cm of every body\'s', () => {
   // 8 cm (ruling F-5): Worker_Female's cap makes her the smallest body (prepareBody fits the whole bind box, cap and
   // all), her eye line about 8 cm under the mean.
@@ -166,8 +191,8 @@ function ndcY(y: number, d: number): number {
 }
 
 test('talking, the eyes are just below the middle of the frame, at every distance the player can talk from', () => {
-  // Above −0.5 (ruling F-6): close up, the player's level eye (CONFIG.PLAYER.eye) is 21 cm over the eye line.
-  // As briefed, this projects EYE_LINE over the person's feet. The posed faces stand about 0.2 m nearer the camera, so
+  // Above −0.5 (ruling F-6): close up, the player's level eye (CONFIG.PLAYER.eye) is 13 cm over the eye line.
+  // As briefed, this projects EYE_LINE over the person's feet. The posed faces stand about 0.15 m nearer the camera, so
   // they fall lower on the screen close up; the close-talk framing of the real faces is judged in pictures (Task 11).
   for (const d of [0.8, 1.2, CONFIG.PEOPLE.talkReach]) {
     expect(ndcY(EYE_LINE.stand, d), `${d} m`).toBeGreaterThan(-0.5);
@@ -212,7 +237,7 @@ test('a body with no Head bone has none to scale', () => {
   expect(b.head.name).toBe('Head');
   expect(b.fists).toEqual([]);
   applyProportions(b);
-  expect(b.head.scale.toArray()).toEqual([0.68, 0.68, 0.68]);
+  expect(b.head.scale.toArray()).toEqual([0.396, 0.48, 0.43]);
 });
 
 // ---- The talk's two-shot from the side (R16): it sees past your real head, and holds both heads in the frame.
@@ -248,14 +273,14 @@ test('the talk is a two-shot from the side: 2.0 m from the midpoint, talk.angle 
   }
 });
 
-test('talking in third person, the sight line to the partner\'s eyes clears your real head by 0.1 m, either side, both bodies, from the nearest talk to the farthest, at the smallest 5° angle that does (R16)', () => {
-  // Your head: the kit's, hair and all, with the proportions on (playerHead). The partner's eyes: FACE_UP.stand up, 0.2 m
+test('talking in third person, the sight line to the partner\'s eyes clears your real head by 0.25 m, either side, both bodies, from the nearest talk to the farthest, at the smallest 5° angle that does (R16)', () => {
+  // Your head: the kit's, hair and all, with the proportions on (playerHead). The partner's eyes: FACE_UP.stand up, 0.15 m
   // in front of their feet toward you (game/people FACE_AHEAD). The distance: segment to triangles.
-  const CLEAR = 0.1, eyesAt = (d: number) => new THREE.Vector3(0, FACE_UP.stand, d - 0.2);
+  const CLEAR = 0.25, eyesAt = (d: number) => new THREE.Vector3(0, FACE_UP.stand, d - 0.15);
   const heads = Object.values(PLAYER_BODY).map((id) => [id, headOf(kit, id)] as const);
   for (const [id, h] of heads) {
     expect(h.tris.length, id).toBeGreaterThan(1000); // the head's mesh, not a stand-in
-    expect(h.box.max.z - h.box.min.z, `${id}: hair and all, front to back`).toBeGreaterThan(0.5);
+    expect(h.box.max.z - h.box.min.z, `${id}: hair and all, front to back`).toBeGreaterThan(0.30);
   }
   const clearance = (camera: THREE.Vector3, d: number): number => Math.min(...heads.map(([, h]) => segmentToTriangles(camera, eyesAt(d), h.tris)));
   for (const d of TALK_DS) {

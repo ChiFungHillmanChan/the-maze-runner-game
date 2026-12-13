@@ -787,7 +787,7 @@ test('the chase camera hides a person only up to HIDE_OVER_HEAD over their head 
 });
 
 test('the height bound follows the person\'s pose: a sitter\'s head top is lower, a lier\'s lower still (R19, round 4)', () => {
-  expect(HEAD_TOP).toEqual({ stand: CONFIG.CHASE.headTop, sit: 1.55, lie: 0.49 });
+  expect(HEAD_TOP).toEqual({ stand: CONFIG.CHASE.headTop, sit: 1.54, lie: 0.41 });
   const v = new PeopleView();
   v.setKit(kit([], { rig: true }));
   // Sitting by the fire (motionFor: 'sit'), lying hurt ('lie'), and standing, each with the chase camera 0.2 m off their axis.
@@ -799,7 +799,7 @@ test('the height bound follows the person\'s pose: a sitter\'s head top is lower
   };
   expect(motionFor(sitter)).toBe('sit');
   expect(motionFor(lier)).toBe('lie');
-  // Seated: a camera at 1.9 m is over the sitter's head by more than HIDE_OVER_HEAD (1.55 + 0.3 = 1.85), so they are
+  // Seated: a camera at 1.9 m is over the sitter's head by more than HIDE_OVER_HEAD (1.54 + 0.3 = 1.84), so they are
   // drawn; at 1.5 m it is inside them, so they are not. Standing, 1.9 m is inside the head: not drawn.
   expect(shownFrom(sitter, 1.9)).toBe(true);
   expect(shownFrom(sitter, 1.5)).toBe(false);

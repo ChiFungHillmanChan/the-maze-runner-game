@@ -9,13 +9,17 @@ The same Three.js scene runs in the browser and in the offline game. WebGL draws
 - **High** combines High effects and Far detail for directional sky reflections in damp paving and scattering in low sun. **Ultra** strengthens the sun glint and raises the existing shadow and resolution budgets. Custom settings can mix these controls.
 - **Detailed skylight (WebGPU)** under Settings → Graphics is optional on supported devices. It lasts for this session. The same option can be requested with `?webgpu=1`. A 48-direction compute pass estimates sky visibility for the maze. Moving through a corridor does not dispatch it again. The game keeps drawing the CPU estimate while waiting for a changed layout. Turning it off releases the GPU job. A missing adapter or failed job leaves CPU lighting available.
 
-The reflections sample the environment and the strip of visible sky. They cannot show an exact mirror image of a passing character. The shafts approximate light passing through real openings without tracing moving objects. Small props and people can move independently of the bake.
+The wet floor reflects the environment and the visible strip of sky. With High effects and Far detail it also looks up the nearest wall in the reflection direction, checking up to five cells within 12 metres. The wall mask follows the same gates and slides as the maze lighting. This approximation reuses the masonry texture and cannot mirror a passing character. Low and Medium skip the wall search. The shafts approximate light passing through real openings without tracing moving objects.
+
+Wall shadows share the contact atlas with the floor. The wall geometry and shadow shapes use the same beam and opening positions in `insideWall`. Firelight is attenuated at the edges of the hearth opening. The walls and furniture cast fixed contact shadows while the window projection varies with the sun.
 
 ## Rebuilding the light
 
 Run `npm run bake:lighting` after changing the house forms, openings, large furniture, lamps or the solver. The full `npm run bake` includes this step. Keep the generated `src/render/base/irradiance.json` with its inputs. No external modelling software is needed.
 
 The offline solver in `scripts/lighting/rooms.ts` uses patches and simplified blockers to compute three diffuse bounces. Each grid stores independent sky, lamp and hearth RGB contributions. Six huts share one grid. The game samples the results when building room meshes and interpolates at chest height for moving figures. Body and face share a sample. Contact shadows under objects come from an atlas. Nearby bodies and planted feet share one small instanced draw.
+
+Run `npm run bake:kit` after changing the body fit, source characters or head proportions. This shapes each character in the T-pose and corrects the normals under the face for the head scale. Commit `src/render/baked/kit.bin` with those changes. Check the eye line and the shadow across the jaw in `portrait-front` and `portrait-turn`.
 
 The maze uses a separate grid. Each cell stores four corner samples in one RGBA texel. Two diffuse transfers follow open passages. Gates, edits and sliding walls follow the game's blocking state, including the interval when a slide occupies both edges. The sun and direct shadows still follow the actual geometry. The horizon estimate changes at the blocking boundaries, so its transition can be discrete.
 

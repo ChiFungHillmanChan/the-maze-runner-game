@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { roomAt } from '../../core/baseLayout';
 import { HOUSE_FORMS } from '../../core/houseForm';
+import { HEARTHS, HEARTH_TOP, roomLights } from '../../core/houseRooms';
 import { APERTURES, type InteriorShared } from './interior';
 import generated from './irradiance.json';
 import { CHANNELS, PROBE_GRIDS } from './pure/probeGrid';
@@ -13,12 +14,38 @@ const probes = PROBE_GRIDS.map(g => {
   const kind = g.p.kind;
   if (!fields.has(kind)) {
     const bytes = atob(generated[kind]);
-    fields.set(kind, Float32Array.from(bytes, c => (c.charCodeAt(0) / 255) ** 2));
+    // Lift diffuse skylight in deep rooms while leaving the direct window spots alone.
+    fields.set(kind, Float32Array.from(bytes, (c, i) =>
+      Math.min(1, (c.charCodeAt(0) / 255) ** 2 * (i % CHANNELS < 3 ? 1.48 : 1))));
   }
   return fields.get(kind)!;
 });
 const inverse = PROBE_GRIDS.map(g => frameOf(g.p).invert());
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
+
+/** Width of the firebox's stone side walls, in the same frame as the hearth mesh. */
+export const CHEEK = { cookhouse: .3, chartHouse: .2 };
+const mouths = PROBE_GRIDS.map(({ p }) => {
+  if (p.kind !== 'cookhouse' && p.kind !== 'chartHouse') return null;
+  const hearth = HEARTHS[p.kind], lamp = roomLights(p.id, p.kind).find(l => l.fire)!;
+  const x = hearth.open < 0 ? hearth.x0 : hearth.x1;
+  return {
+    x, sign: hearth.open, depth: Math.abs(x - lamp.x), y: lamp.y,
+    width: (hearth.z1 - hearth.z0) / 2 - CHEEK[p.kind],
+    bottom: p.kind === 'cookhouse' ? HEARTH_TOP : .12, top: hearth.h - .24,
+  };
+});
+
+/** Intersect the ray to the fire with its opening. The nearer the shadow falls to the
+ * jambs, the sharper the edge. Inside, the lit faces of the firebox see the whole source. */
+export function fireShare(h: number, p: THREE.Vector3): number {
+  const m = mouths[h];
+  if (!m) return 0;
+  const t = m.depth / (m.depth + Math.max(0, (p.x - m.x) * m.sign));
+  const y = m.y + (p.y - m.y) * t;
+  const edge = Math.min(m.width - Math.abs(p.z * t), y - m.bottom, m.top - y);
+  return smooth(.5 + (edge + .035) / (.06 + .4 * (1 - t)));
+}
 
 /** Indirect irradiance in the room's frame, in RGB triplets for sky, hearth and lamp. */
 export function readBounce(h: number, x: number, y: number, z: number, out: Float32Array): void {
@@ -87,7 +114,7 @@ export function sampleRoomLight(s: InteriorShared, x: number, y: number, z: numb
   readBounce(h, p.x, p.y, p.z, light);
   const day = skyShare(h, p), sky = s.uDayCol.value;
   const fire = s.uLamp.value[2 * h], lamp = s.uLamp.value[2 * h + 1], warm = s.uWarm.value;
-  const direct = .52 * (fire.w / (1 + .55 * distance2(fire, x, y, z)) + lamp.w / (1 + .55 * distance2(lamp, x, y, z)));
+  const direct = .52 * (fireShare(h, p) * fire.w / (1 + .55 * distance2(fire, x, y, z)) + lamp.w / (1 + .55 * distance2(lamp, x, y, z)));
   out.setRGB(
     sky.r * (.78 * day + light[0]) + warm.r * (direct + fire.w * light[3] + lamp.w * light[6]),
     sky.g * (.96 * day + light[1]) + warm.g * (direct + fire.w * light[4] + lamp.w * light[7]),

@@ -105,9 +105,9 @@ export const HIDE_OVER_HEAD = 0.3;
 /**
  * A person's head top in metres above their feet, by the motion they play: sitting (SitDown, held), lying (Death, held),
  * else standing (CHASE.headTop). Each is the tallest of the sixteen bodies' posed tops, proportions on, to a centimetre
- * (tests/render/proportions): 1.756 m standing, 1.547 m sitting, 0.487 m lying.
+ * (tests/render/proportions): 1.755 m standing, 1.539 m sitting, 0.405 m lying.
  */
-export const HEAD_TOP = { stand: CONFIG.CHASE.headTop, sit: 1.55, lie: 0.49 } as const;
+export const HEAD_TOP = { stand: CONFIG.CHASE.headTop, sit: 1.54, lie: 0.41 } as const;
 
 /**
  * How a figure `dist` m from the eye is drawn on graphics `tier`: hidden out of view or past draw.far; within

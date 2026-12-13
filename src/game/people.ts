@@ -147,8 +147,8 @@ export const gunToast = (name: string): string => `${name} keeps away from the g
 /** Real seconds now: the talk's clock (TalkSession), since the talk pause holds the game's. */
 const realNow = (): number => performance.now() / 1000;
 
-/** Metres a person's face stands ahead of the feet it is drawn over (stage 4 Task 7 measured about 0.2), which a talk's look aims at. */
-const FACE_AHEAD = 0.2;
+/** Metres a person's face stands ahead of the feet it is drawn over (about 0.15 with the fitted heads), which a talk's look aims at. */
+const FACE_AHEAD = 0.15;
 /** Allow for an eye line 8 cm below average and an open lower lip another 14 cm down. */
 const LOWEST_LIP = EYE_LINE.stand - 0.08 - 0.14;
 /** Radians below centre. At 70 degrees vertical this is 57% down the frame, above the panel starting at 60%. */

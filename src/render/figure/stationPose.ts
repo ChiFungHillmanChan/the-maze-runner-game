@@ -215,7 +215,7 @@ export class StationPose {
     if (p.lift !== undefined && (p.asleep || p.activity === 'hurt')) {
       this.start();
       for (let i = -1; i <= 1; i += 2) {
-        const lap = this.target.copy(this.root.position).addScaledVector(this.forward, .492).addScaledVector(this.side, .286 * i);
+        const lap = this.target.copy(this.root.position).addScaledVector(this.forward, .607).addScaledVector(this.side, .300 * i);
         lap.y += .115;
         this.reach(i > 0, lap, -1.75, 1, 0, 0, true);
       }

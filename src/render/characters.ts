@@ -105,17 +105,16 @@ export interface BodyTemplate {
 }
 
 /**
- * The figure's proportions. `head` and `fist`: the scale the Head bone and both Fist bones take, set on them after the
- * mixer (ruling F6). `grow`: the bind pose stands this many times CONFIG.PEOPLE.height, baked (prepareBody's default
- * height). It is measured so that, with the head and fists shrunk, the sixteen bodies stand 1.75 m on average in the
- * Idle clip's first frame (ruling F-4; tests/render/characterFiles): 1.1 left them 1.684 m, below the player's eye.
+ * Width, height and depth of the head, then the scale of the hands. The original bind scale (grow) preserves
+ * the reach of the legs and where a sitter meets a seat. Fit the upper body to each outfit below.
  */
-export const PROPORTIONS = { head: 0.68, fist: 0.8, grow: 1.143 } as const;
+export const PROPORTIONS = { head: 0.396, crown: 0.48, depth: 0.43, fist: 0.72, grow: 1.143 } as const;
 
-/** The bones of one person the proportions scale (proportionBones). */
+/** Bones and target offsets, measured once on the unposed rig when the person is built. */
 export interface ProportionBones {
   readonly head: THREE.Bone;
   readonly fists: readonly THREE.Bone[];
+  readonly spine: { abdomen: THREE.Bone; torso: THREE.Bone; waist: number; chest: number } | null;
 }
 
 /** The Fist bones' names, as the option-4 mockup lists them: three's loader keeps the dot in some and drops it from others. */
@@ -135,7 +134,17 @@ export function rightFist(b: ProportionBones | null): THREE.Bone | null {
 export function proportionBones(person: THREE.Object3D): ProportionBones | null {
   const bones = person.getObjectsByProperty('isBone', true) as THREE.Bone[];
   const head = bones.find((b) => b.name === 'Head');
-  return head ? { head, fists: bones.filter((b) => FIST_BONES.includes(b.name)) } : null;
+  if (!head) return null;
+  const abdomen = bones.find((b) => b.name === 'Abdomen'), torso = bones.find((b) => b.name === 'Torso');
+  // Redistribute the height lost from the previous uniform 0.68 head to the spine. In bind space, the head
+  // pivot is 2.167 up and the sole 0.018 below zero. Taller hats need a longer correction. In the kit clips
+  // the two spinal joints turn but their translations are constant. Keep the pelvis and foot targets fixed.
+  const bindHeight = CONFIG.PEOPLE.height * PROPORTIONS.grow / person.scale.x;
+  const rise = (0.68 - PROPORTIONS.crown) * (bindHeight - 2.185);
+  const spine = abdomen && torso ? {
+    abdomen, torso, waist: abdomen.position.y + 0.42 * rise, chest: torso.position.y + 0.58 * rise,
+  } : null;
+  return { head, fists: bones.filter((b) => FIST_BONES.includes(b.name)), spine };
 }
 
 /**
@@ -144,18 +153,20 @@ export function proportionBones(person: THREE.Object3D): ProportionBones | null 
  * and makes nothing: it runs every frame.
  */
 export function applyProportions(b: ProportionBones): void {
-  b.head.scale.setScalar(PROPORTIONS.head);
+  b.head.scale.set(PROPORTIONS.head, PROPORTIONS.crown, PROPORTIONS.depth);
+  if (b.spine) {
+    b.spine.abdomen.position.y = b.spine.waist;
+    b.spine.torso.position.y = b.spine.chest;
+  }
   for (let i = 0; i < b.fists.length; i++) b.fists[i].scale.setScalar(PROPORTIONS.fist);
 }
 
 /**
  * Metres from the feet to the middle of the face (the Face part's posed box), proportions on: standing idle, and held
  * on SitDown. Each is in centimetres, within a centimetre of the measured mean of the bodies (tests/render/proportions),
- * and chosen so that every body is within 8 cm of it (ruling F-5). The standing mean is 1.497; it is written 1.49, not
- * 1.50, because Worker_Female, the smallest body (her cap counts in prepareBody's fit), is 1.418, which is 8.2 cm under
- * 1.50. The sitting mean is 1.310.
+ * and chosen so that every body is within 8 cm of it. Means with the fitted heads are 1.570 and 1.370 m.
  */
-export const EYE_LINE: { readonly stand: number; readonly sit: number } = { stand: 1.49, sit: 1.31 };
+export const EYE_LINE: { readonly stand: number; readonly sit: number } = { stand: 1.57, sit: 1.37 };
 
 /** A body's one material: smooth-shaded, coloured by its vertices. Each body has its own; the kit (render/kitFile) makes it so too. */
 export function figureMaterial(): THREE.MeshStandardMaterial {

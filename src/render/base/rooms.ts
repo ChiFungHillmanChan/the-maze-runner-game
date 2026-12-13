@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
-import { FLOOR_Y, HOUSE_FORMS, PLINTH_H, SIDES, TOWER_CEILING, outerHalf, sideFrame, type Side, type WalkInKind } from '../../core/houseForm';
+import { FLOOR_Y, HOUSE_FORMS, PLINTH_H, SIDES, TOWER_CEILING, outerHalf, sideFrame, type WalkInKind } from '../../core/houseForm';
 import { FURNITURE_MODEL, HEARTHS, HEARTH_TOP, roomItems, roomLights, type FurnitureKind, type RoomItem } from '../../core/houseRooms';
 import { fitModel, type FitMode } from '../propsFit';
-import { contactUV, TOPS } from './contact';
+import { contactUV, TOPS, wallUV } from './contact';
+import { insideWall, POST } from './pure/insideWall';
 import { buildItem } from './furniture';
 import { CHANNELS } from './pure/probeGrid';
-import { readBounce, skyShare } from './roomLight';
+import { CHEEK, fireShare, readBounce, skyShare } from './roomLight';
 import { OAK } from './materials';
 import { dressRoom } from './roomDetails';
 import { Solid, frameOf, type Slot } from './solid';
@@ -23,9 +24,6 @@ import { Solid, frameOf, type Slot } from './solid';
 const SKIN = 0.012;
 /** The longest side of a cell the floors, walls and ceilings are cut into, so their baked light and shade read. */
 const CELL = 0.55;
-/** A beam's and a post's sizes. */
-const POST = 0.16;
-const PROUD = 0.05;
 /** The plank floors' and the flags' tints. */
 const FLOOR_PLANKS = 0xfff0dc;
 const FLOOR_FLAGS = 0xf4ece0;
@@ -33,7 +31,6 @@ const PLASTER = 0xf4ece0;
 const BOARDS = 0xc8b4a0;
 const SOOT = 0x3a3430;
 const HEARTH_STONE = 0xd0c4b0;
-const EMBER = 0xff7a30;
 
 /** One house's inside measures, in its own frame. */
 export interface RoomForm {
@@ -104,11 +101,12 @@ export class Build {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    // Recover 14 bytes per vertex from the five former float flags. Including
-    // the new RGB coefficients, finish and contact UVs, vertex storage is unchanged.
+    // Recover 15 bytes per vertex from the five former float flags for the RGB
+    // coefficients, finish, fire visibility and contact UVs.
     g.setAttribute('aHouse', new THREE.BufferAttribute(new Uint8Array(this.house), 1));
     g.setAttribute('aDay', new THREE.BufferAttribute(new Uint8Array(this.count), 1, true));
-    g.setAttribute('aGlow', new THREE.BufferAttribute(Int16Array.from(this.glow, v => Math.round(v * 32767)), 1, true));
+    // A signed byte is sufficient for ember and lamp intensity. Its other byte now holds fire visibility.
+    g.setAttribute('aGlow', new THREE.BufferAttribute(Int8Array.from(this.glow, v => Math.round(v * 127)), 1, true));
     g.setAttribute('aTex', new THREE.BufferAttribute(new Uint8Array(this.tex), 1));
     g.setAttribute('aPull', new THREE.Float32BufferAttribute(this.pull, 3));
     // Every vertex writer pushes one of each: a short attribute would be read past its end on the GPU (6b's shells went missing so).
@@ -143,18 +141,33 @@ class Planes {
 
   /**
    * The plane o + a·A + b·B over the cells between `as` and `bs` (sorted breaks), less those `skip` says, facing A × B;
-   * its uvs (a, b) in metres from `uv0`.
+   * its uvs (a, b) in metres.
    */
-  grid(o: THREE.Vector3, A: THREE.Vector3, B: THREE.Vector3, as: readonly number[], bs: readonly number[], color: number, skip?: (a: number, b: number) => boolean, uv0: readonly [number, number] = [0, 0], glow = 0): void {
+  grid(o: THREE.Vector3, A: THREE.Vector3, B: THREE.Vector3, as: readonly number[], bs: readonly number[], color: number, skip?: (a: number, b: number) => boolean): void {
     const c = new THREE.Color(color), n = new THREE.Vector3().crossVectors(A, B).normalize();
     for (let i = 0; i + 1 < as.length; i++) for (let j = 0; j + 1 < bs.length; j++) {
       const a0 = as[i], a1 = as[i + 1], b0 = bs[j], b1 = bs[j + 1];
       if (skip?.((a0 + a1) / 2, (b0 + b1) / 2)) continue;
       const base = this.b.count;
       for (const [a, b] of [[a0, b0], [a1, b0], [a1, b1], [a0, b1]] as const) {
-        this.vert(o.x + a * A.x + b * B.x, o.y + a * A.y + b * B.y, o.z + a * A.z + b * B.z, n, a + uv0[0], b + uv0[1], c, glow);
+        this.vert(o.x + a * A.x + b * B.x, o.y + a * A.y + b * B.y, o.z + a * A.z + b * B.z, n, a, b, c, 0);
       }
       this.b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+  }
+
+  /** A hot core, banked out into broken pockets of embers and a cool ash rim. */
+  embers(x: number, y: number, half: number): void {
+    const up = new THREE.Vector3(0, 1, 0), hot = new THREE.Color(0xdf5717), ash = new THREE.Color(0x322626);
+    const start = this.b.count, steps = 9;
+    this.vert(x, y + .04, 0, up, 0, 0, hot, .47);
+    for (let i = 0; i < steps; i++) {
+      const angle = 2 * Math.PI * i / steps, dx = .31 * Math.cos(angle), z = -half * Math.sin(angle);
+      const r = .6 + .15 * Math.cos(i * 4);
+      this.vert(x + dx * r, y + .02, z * r, up, 0, 0, hot, .19 + .14 * Math.sin(i * 2));
+      this.vert(x + dx, y + .006, z, up, 0, 0, ash, .006);
+      const a = start + 1 + i * 2, b = start + 1 + ((i + 1) % steps) * 2;
+      this.b.idx.push(start, a, b, a, a + 1, b, b, a + 1, b + 1);
     }
   }
 
@@ -179,16 +192,6 @@ export function breaks(a0: number, a1: number, cuts: readonly number[] = []): nu
   return out;
 }
 
-/** An opening in a wall, in that wall's u (to the right seen from outside) and y. */
-interface Hole { readonly u0: number; readonly u1: number; readonly y0: number; readonly y1: number }
-
-/** The openings in one wall of house kind `k`: its windows, and on the front its door. */
-function holesOf(k: WalkInKind, side: Side): Hole[] {
-  const f = HOUSE_FORMS[k], out: Hole[] = f.windows.filter((w) => w.side === side).map((w) => ({ u0: w.u - w.w / 2, u1: w.u + w.w / 2, y0: w.y - w.h / 2, y1: w.y + w.h / 2 }));
-  if (side === 'front') out.push({ u0: -f.door.w / 2, u1: f.door.w / 2, y0: 0, y1: f.door.head });
-  return out;
-}
-
 /** The walls' inside: plaster from the floor to the top, cut round the openings, with its timber (posts, plates, sills). */
 function walls(r: RoomForm, plaster: Planes, s: Solid): void {
   const k = r.prop.kind;
@@ -197,7 +200,7 @@ function walls(r: RoomForm, plaster: Planes, s: Solid): void {
     const ends = side === 'left' || side === 'right', half = ends ? r.iz : r.ix, inset = (ends ? r.ix : r.iz) - SKIN;
     const sf = sideFrame(side, 1, 1), ux = sf.ux, uz = sf.uz, nx = -sf.nx, nz = -sf.nz;
     const o = new THREE.Vector3(-nx * inset, 0, -nz * inset); // the face's middle at the floor's level
-    const holes = holesOf(k, side);
+    const { holes, beams } = insideWall(k, side, half, r.top);
     // Seen from inside, the face's a runs against u (so A × up faces into the room).
     const A = new THREE.Vector3(-ux, 0, -uz), B = new THREE.Vector3(0, 1, 0);
     const as = breaks(-half, half, holes.flatMap((h) => [-h.u1, -h.u0]));
@@ -205,24 +208,9 @@ function walls(r: RoomForm, plaster: Planes, s: Solid): void {
     plaster.grid(o, A, B, as, bs, PLASTER, (a, b) => holes.some((h) => -a > h.u0 && -a < h.u1 && b > h.y0 && b < h.y1));
     // Its timber, in the wall's frame (u along it, w out from its face into the room).
     const at = (u: number, w: number): [number, number] => [-nx * inset + ux * u + nx * w, -nz * inset + uz * u + nz * w];
-    const beam = (u0: number, u1: number, y0: number, y1: number, deep: number): void => {
-      const [x0, z0] = at(u0, 0), [x1, z1] = at(u1, deep);
-      s.box('wood', (x0 + x1) / 2, y0, (z0 + z1) / 2, Math.abs(x1 - x0) || deep, y1 - y0, Math.abs(z1 - z0) || deep, { color: OAK });
-    };
-    const clear = (u: number, y0: number, y1: number): boolean => holes.every((h) => u + POST / 2 < h.u0 - 0.06 || u - POST / 2 > h.u1 + 0.06 || y1 < h.y0 || y0 > h.y1);
-    // The wall plate under the ceiling, and a sole plate along the floor but at the door.
-    beam(-half, half, r.top - 0.18, r.top, PROUD + 0.06);
-    for (const [u0, u1] of side === 'front' ? [[-half, -HOUSE_FORMS[k].door.w / 2 - 0.15], [HOUSE_FORMS[k].door.w / 2 + 0.15, half]] : [[-half, half]]) beam(u0, u1, FLOOR_Y, FLOOR_Y + 0.12, 0.03);
-    // Posts, about every 1.8 m, where no opening is.
-    const n = Math.max(1, Math.round((2 * half) / 1.8));
-    for (let i = 1; i < n; i++) {
-      const u = -half + (i * 2 * half) / n;
-      if (clear(u, FLOOR_Y, r.top)) beam(u - POST / 2, u + POST / 2, FLOOR_Y, r.top - 0.18, PROUD);
-    }
-    // The openings' frames inside: a lintel over each, a sill under each window.
-    for (const h of holes) {
-      beam(h.u0 - 0.1, h.u1 + 0.1, h.y1, h.y1 + 0.14, PROUD);
-      if (h.y0 > 0.1) beam(h.u0 - 0.06, h.u1 + 0.06, h.y0 - 0.05, h.y0, 0.12);
+    for (const { u0, u1, y0, y1, depth } of beams) {
+      const [x0, z0] = at(u0, 0), [x1, z1] = at(u1, depth);
+      s.box('wood', (x0 + x1) / 2, y0, (z0 + z1) / 2, Math.abs(x1 - x0) || depth, y1 - y0, Math.abs(z1 - z0) || depth, { color: OAK });
     }
   }
   // The corner posts.
@@ -296,12 +284,13 @@ function hearth(r: RoomForm, stone: Planes, s: Solid): void {
   if (kind !== 'cookhouse' && kind !== 'chartHouse') return;
   const h = HEARTHS[kind], dir = h.open, wall = dir < 0 ? r.ix - SKIN : -(r.ix - SKIN), mouth = dir < 0 ? h.x0 : h.x1;
   const lo = Math.min(wall, mouth), hi = Math.max(wall, mouth), slab0 = Math.min(h.slab, wall), slab1 = Math.max(h.slab, wall);
-  const top = kind === 'cookhouse' ? HEARTH_TOP : 0.12, cheek = kind === 'cookhouse' ? 0.3 : 0.2, apex = ceilingAt(r, 0), backT = 0.22;
+  const top = kind === 'cookhouse' ? HEARTH_TOP : 0.12, cheek = CHEEK[kind], apex = ceilingAt(r, 0), backT = 0.22;
   const grey = { color: HEARTH_STONE }, dark = { color: SOOT };
   s.box('stone', (slab0 + slab1) / 2, FLOOR_Y, 0, slab1 - slab0, top - FLOOR_Y, h.z1 - h.z0 + 0.4, grey);
   // The firebox's back, sooted, and its cheeks.
-  const back0 = dir < 0 ? hi - backT : lo, back1 = dir < 0 ? hi : lo + backT;
-  s.box('stone', (back0 + back1) / 2, top, 0, backT, h.h - top, h.z1 - h.z0, dark);
+  // Keep the rear vertices between the cheeks so the base catches the fire's direct light.
+  const back = wall + dir * backT / 2;
+  s.box('stone', back, top, 0, backT, h.h - top, h.z1 - h.z0 - 2 * cheek, dark);
   for (const sz of [-1, 1]) {
     s.box('stone', (lo + hi) / 2, top, sz * ((h.z1 - h.z0) / 2 - cheek / 2), hi - lo, h.h - top, cheek, grey);
     s.box('stone', (lo + hi) / 2 - dir * 0.01, top, sz * ((h.z1 - h.z0) / 2 - cheek - 0.005), hi - lo - 0.02, h.h - top - 0.05, 0.01, dark);
@@ -310,10 +299,12 @@ function hearth(r: RoomForm, stone: Planes, s: Solid): void {
   s.box('wood', mouth + dir * 0.06, h.h - 0.24, 0, 0.18, 0.26, h.z1 - h.z0 + 0.2, { color: 0x9a8270 });
   s.box('stone', (lo + hi) / 2, h.h, 0, hi - lo, apex - h.h, h.z1 - h.z0, grey);
   s.box('stone', (lo + hi) / 2, h.h - 0.05, 0, hi - lo - 0.1, 0.05, h.z1 - h.z0 - 2 * cheek, dark);
-  // Logs on the embers.
-  const fx = (back0 + back1) / 2 + dir * (kind === 'cookhouse' ? 0.55 : 0.35), fw = (h.z1 - h.z0) / 2 - cheek - 0.08;
-  for (let k = 0; k < 3; k++) s.cyl('wood', fx + dir * (k - 1) * 0.1, top + 0.08, -fw * 0.8, 0.06, fw * 1.6, 6, { color: 0x4a3423, rot: [Math.PI / 2, 0.3 * (k - 1), 0] });
-  stone.grid(new THREE.Vector3(fx, top + 0.006, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), breaks(-0.3, 0.3), breaks(-fw, fw), EMBER, undefined, [0, 0], 0.28);
+  const fx = mouth - dir * (kind === 'cookhouse' ? .74 : .52), fw = (h.z1 - h.z0) / 2 - cheek - .08;
+  // Solid rotates round the cylinder's centre. Rest both charred logs on the slab.
+  const half = fw * .81;
+  for (const sign of [-1, 1]) s.cyl('wood', fx + sign * .14, top + .061 - half, 0, .06, half * 2, 6,
+    { color: 0x643620, rot: [Math.PI / 2, 0, .17 * sign] });
+  stone.embers(fx, top, fw);
 }
 
 /** The room's shells, by slot: plaster, timber and stone, each one geometry for every house. */
@@ -341,7 +332,7 @@ export function buildShells(): Shells {
     stone.absorb(s.geometry('stone'), 1, 0);
   }
   const out = { plaster: plaster.geometry()!, wood: wood.geometry()!, stone: stone.geometry()! };
-  for (const g of Object.values(out)) bake(g, false);
+  for (const g of Object.values(out)) bake(g, false, [], g === out.plaster);
   return out;
 }
 
@@ -461,7 +452,8 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
     dressRoom(details, r, items, itemFrame);
     ph.absorb(details.geometry('wood'), 1, 0);
     ph.absorb(details.geometry('plaster'), 0, 0);
-    ph.absorb(details.geometry('glass'), 0, .115);
+    // The kitchen's clinkers glow through the cracks, with a cooler crust on top.
+    ph.absorb(details.geometry('glass'), 0, y => Math.max(.008, .21 - 2.3 * (y - HEARTH_TOP)));
     spans.placeholders.push([at[0], ph.idx.length - at[0]]);
     spans.models.push([at[1], md.idx.length - at[1]]);
   }
@@ -480,11 +472,12 @@ const FINISH: Partial<Record<FurnitureKind, number>> = {
 };
 
 /** Attach the three offline irradiance fields as normalized bytes. The shader only scales
- * these by the current source colours. The fourth daylight byte holds the material finish. */
-export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly FurnitureKind[] = []): void {
+ * these by the current source colours. The fourth daylight byte holds the material finish,
+ * and the fourth hearth byte is the visibility of direct firelight through the opening. */
+export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly FurnitureKind[] = [], plaster = false): void {
   const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), col = g.getAttribute('color'), house = g.getAttribute('aHouse'), day = g.getAttribute('aDay');
   const p = new THREE.Vector3(), n = new THREE.Vector3(), rot = new THREE.Matrix3(), rgb = new Float32Array(CHANNELS);
-  const indirect = new Uint8Array(4 * pos.count), fire = new Uint8Array(3 * pos.count), lamp = new Uint8Array(3 * pos.count);
+  const indirect = new Uint8Array(4 * pos.count), fire = new Uint8Array(4 * pos.count), lamp = new Uint8Array(3 * pos.count);
   const contact = new Uint16Array(2 * pos.count);
   for (let i = 0; i < pos.count; i++) {
     const h = Math.round(house.getX(i)), r = ROOM_FORMS[h], kind = kinds[i];
@@ -494,12 +487,14 @@ export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly F
     readBounce(h, p.x, p.y, p.z, rgb);
     for (let k = 0; k < 3; k++) {
       indirect[i * 4 + k] = Math.round(rgb[k] * 255);
-      fire[i * 3 + k] = Math.round(rgb[k + 3] * 255);
+      fire[i * 4 + k] = Math.round(rgb[k + 3] * 255);
       lamp[i * 3 + k] = Math.round(rgb[k + 6] * 255);
     }
     indirect[i * 4 + 3] = Math.round((FINISH[kind] ?? 0) * 255);
+    fire[i * 4 + 3] = Math.round(fireShare(h, p) * 255);
     // UVs cover whole triangles even on the curved atlas models. Orientation is masked per pixel.
-    if ((!things && p.y <= FLOOR_Y + .001 && n.y > .9) || kind === 'rug') contactUV(h, p.x, p.z, false, contact, i);
+    if (plaster) wallUV(h, p, n, contact, i);
+    else if ((!things && p.y <= FLOOR_Y + .001 && n.y > .9) || kind === 'rug') contactUV(h, p.x, p.z, false, contact, i);
     if (TOPS.has(kind) || (!things && Math.abs(p.y - HEARTH_TOP) < .001 && n.y > .9))
       contactUV(h, p.x, p.z, true, contact, i);
     // The shade: near the floor and each wall, a vertex not on it.
@@ -517,7 +512,7 @@ export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly F
     col.setXYZ(i, col.getX(i) * ao, col.getY(i) * ao, col.getZ(i) * ao);
   }
   g.setAttribute('aIndirect', new THREE.BufferAttribute(indirect, 4, true));
-  g.setAttribute('aFire', new THREE.BufferAttribute(fire, 3, true));
+  g.setAttribute('aFire', new THREE.BufferAttribute(fire, 4, true));
   g.setAttribute('aLamp', new THREE.BufferAttribute(lamp, 3, true));
   g.setAttribute('aContact', new THREE.BufferAttribute(contact, 2, true));
   day.needsUpdate = col.needsUpdate = true;

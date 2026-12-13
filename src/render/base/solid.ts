@@ -13,6 +13,8 @@ export const SLOTS: readonly Slot[] = ['plaster', 'wood', 'tile', 'thatch', 'sto
 export interface ShapeOpts {
   /** The vertex colour, 0xRRGGBB as written (sRGB). White when omitted. */
   color?: number;
+  /** Tint the linear colour once at build time. Both arguments are scratch values. The point is in the current frame after the shape's turn. */
+  tint?: (point: Vec3, colour: THREE.Color) => void;
   /** A turn about the shape's own vertical axis, radians, after `rot`. */
   turnY?: number;
   /** For a face's short side to map into v0..v1 (its long side stays in metres): a beam cut from one plank. Ignored on `cyl`. */
@@ -50,6 +52,7 @@ const NO_BAND: readonly [number, number] | undefined = undefined;
 const _p = new THREE.Vector3(), _n = new THREE.Vector3(), _b = new THREE.Vector3();
 const _a = new THREE.Vector3(), _c = new THREE.Vector3(), _u = new THREE.Vector3(), _v = new THREE.Vector3();
 const _e = new THREE.Euler(), _q = new THREE.Quaternion();
+const _tint = new THREE.Color();
 
 export class Solid {
   private readonly bufs: Record<Slot, Buf> = Object.fromEntries(SLOTS.map((s) => [s, { pos: [], nor: [], uv: [], col: [], idx: [], tag: [] } as Buf])) as Record<Slot, Buf>;
@@ -127,8 +130,8 @@ export class Solid {
     for (let i = 0; i <= n; i++) {
       const phi = (Math.PI * 2 * i) / n, c = Math.cos(phi), s = Math.sin(phi), v = i * arc; // grain along u: the axis, in metres
       _n.set(c * nr, ny, s * nr);
-      this.vert(buf, _p.set(x + r * c, y, z + r * s), _n, M, 0, v, col);
-      this.vert(buf, _p.set(x + rt * c, y + h, z + rt * s), _n, M, slant, v, col);
+      this.vert(buf, _p.set(x + r * c, y, z + r * s), _n, M, 0, v, col, o.tint);
+      this.vert(buf, _p.set(x + rt * c, y + h, z + rt * s), _n, M, slant, v, col, o.tint);
     }
     for (let i = 0; i < n; i++) {
       const b0 = base + 2 * i, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;
@@ -239,15 +242,19 @@ export class Solid {
         u += su;
         v += sv;
       }
-      this.vert(buf, pts[i], nrm, M, u, v, col);
+      this.vert(buf, pts[i], nrm, M, u, v, col, o.tint);
     }
     for (let i = 1; i + 1 < k; i++) { buf.idx.push(base, base + i, base + i + 1); this.tris++; }
   }
 
   /** Append one vertex: `p` and `n` in the frame before `M`; `M`, then the frame, take them to the world. */
-  private vert(buf: Buf, p: THREE.Vector3, n: THREE.Vector3, M: THREE.Matrix4 | null, u: number, v: number, col: THREE.Color): void {
+  private vert(buf: Buf, p: THREE.Vector3, n: THREE.Vector3, M: THREE.Matrix4 | null, u: number, v: number, col: THREE.Color, tint?: ShapeOpts['tint']): void {
     _v.copy(p); _u.copy(n);
     if (M) { _v.applyMatrix4(M); _u.transformDirection(M); }
+    if (tint) {
+      col = _tint.copy(col);
+      tint(_v, col);
+    }
     _b.copy(_v).applyMatrix4(this.toProp);
     this.bound.push(_b.x, _b.y, _b.z);
     _v.applyMatrix4(this.frame); _u.transformDirection(this.frame);

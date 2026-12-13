@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { BASE_PROPS, SHELTER, shelterWalls, type BaseProp } from '../../../src/core/baseLayout';
+import { HOUSE_FORMS } from '../../../src/core/houseForm';
 import {
   BELL_PIVOT, DOOR_H, FLOWERS, HOUSE_KINDS, PARCHMENT, SIGN_GREEN, THRESHOLD, addHouse, chartSheet, chimneyTops, glassAware, type HouseKind,
 } from '../../../src/render/base/houses';
@@ -74,6 +75,61 @@ const bodyTop = (p: BaseProp): number => {
 };
 
 describe('the houses', () => {
+  test('the low oak rails end at the door posts, clear of the opening and flush with the frame', () => {
+    for (const kind of ['cookhouse', 'healer', 'chartHouse', 'hut'] as const) {
+      const p = first(kind), wall = p.d / 2 - INSET, reach = reachIn(p);
+      const jamb = HOUSE_FORMS[kind].door.w / 2 + .14;
+      for (const sign of [-1, 1]) for (const y of [.65, 1.13]) {
+        expect(reach([sign * (jamb + .04), y, wall + .5], [0, 0, -1]), kind).toBeCloseTo(.46, 3);
+      }
+    }
+  });
+
+  test('the exterior wash varies with shelter and damp, without staining the inside or filling a window', () => {
+    const p = first('hut'), d = p.d / 2 - INSET, v = vertsOf(p);
+    const face = v.plaster!.filter(q => Math.abs(q.p.z - d) < 1e-5 && q.p.x < -.5);
+    const values = face.map(q => q.c.r);
+    expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(.22);
+    const inside = v.plaster!.filter(q => Math.abs(q.p.z - d + .2) < 1e-5 && Math.abs(q.p.x) < p.w / 2 - .3);
+    expect(inside.length).toBeGreaterThan(0);
+    expect(inside.every(q => sameColour(q.c, 0xf2ead8))).toBe(true);
+    const foot = v.stone!.filter(q => Math.abs(q.p.z - d - .12) < 1e-5 && Math.abs(q.p.x) > 1.5);
+    expect(foot.some(q => q.p.y < .01 && q.c.g < .75)).toBe(true);
+    expect(foot.some(q => q.p.y > .5 && q.c.g > .92)).toBe(true);
+    expect(reachIn(p)([1.3, 1.6, d + .5], [0, 0, -1])).toBeCloseTo(.48, 4);
+  });
+
+  test('the tower corner blocks alternate direction and keep the mortar height of the wall', () => {
+    const tower = first('bellTower'), w = tower.w / 2 - INSET, d = tower.d / 2 - INSET;
+    const g = built(tower).geometry('stone')!, uv = g.getAttribute('uv'), pos = g.getAttribute('position');
+    const inv = frameOf(tower).invert(), n = g.getAttribute('normal'), rows = new Map<number, number>();
+    for (let i = 0; i < pos.count; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(inv);
+      if (p.x < w - .7 || p.z < d + .03 || p.z > d + .06 || p.y < .54 || p.y > 9.5) continue;
+      if (new THREE.Vector3().fromBufferAttribute(n, i).transformDirection(inv).z < .99) continue;
+      expect(uv.getY(i)).toBeCloseTo(p.y - .55, 4);
+      const row = Math.round((p.y - .55) / .8);
+      if (p.x < w) rows.set(row, w - p.x);
+    }
+    expect(rows.size).toBeGreaterThan(8);
+    expect(rows.get(0)!).toBeGreaterThan(rows.get(1)! + .2);
+  });
+
+  test('vertical door boards use five different grains and darken towards the wet threshold', () => {
+    const g = new HouseDoors(new THREE.MeshStandardMaterial()).leaves.geometry;
+    const p = g.getAttribute('position'), c = g.getAttribute('color'), uv = g.getAttribute('uv');
+    const cuts = new Set<number>();
+    for (let i = 0; i < p.count; i++) {
+      if (g.getAttribute('aPart').getX(i) !== 0 || p.getZ(i) <= 0) continue;
+      if (p.getY(i) > 2) expect(c.getX(i)).toBe(1);
+      if (p.getY(i) < .01) {
+        cuts.add(Math.floor(uv.getY(i) / .4));
+        expect(c.getX(i)).toBeLessThan(.95);
+      }
+    }
+    expect(cuts.size).toBe(5);
+  });
+
   test('six different repairs, trims and straw edges in local space reproduce on a second build', () => {
     const huts = HOUSES.filter(p => p.kind === 'hut');
     const signature = (p: BaseProp) => {

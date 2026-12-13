@@ -37,6 +37,19 @@ function volume(m: THREE.Mesh): number {
 }
 
 describe('the solid kit', () => {
+  test('a tint sees the turned vertex in its local frame and starts fresh on every face', () => {
+    const s = new Solid().at(new THREE.Matrix4().makeTranslation(0, 10, 0));
+    const shade = { rot: [0, 0, Math.PI / 2] as const, tint: (p: { y: number }, c: THREE.Color) => c.multiplyScalar(.25 * p.y) };
+    s.box('wood', 0, 1, 0, 2, 1, 1, shade);
+    s.cyl('wood', 0, 1, 0, .7, 1, 6, shade);
+    s.box('wood', 0, 5, 0, 1, 1, 1);
+    const g = s.geometry('wood')!, p = g.getAttribute('position'), c = g.getAttribute('color');
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i) - 10;
+      expect(c.getX(i)).toBeCloseTo(y >= 5 ? 1 : .25 * y, 5);
+    }
+  });
+
   test('a wall is UV-mapped in metres with unit outward normals', () => {
     const [m] = new Solid().box('plaster', 0, 0, 0, 4, 2, 0.3).meshes(mats);
     const uv = m.geometry.getAttribute('uv'), n = m.geometry.getAttribute('normal');

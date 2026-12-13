@@ -1,12 +1,71 @@
 import * as THREE from 'three';
-import { roomItems, type FurnitureKind, type RoomItem } from '../../core/houseRooms';
+import { HOUSE_FORMS, SIDES, sideFrame, WALKIN_KINDS, type Side } from '../../core/houseForm';
+import { HEARTHS, isSolidFurniture, itemBox, roomItems, type FurnitureKind, type RoomItem } from '../../core/houseRooms';
+import { insideWall, POST } from './pure/insideWall';
 import { PROBE_GRIDS } from './pure/probeGrid';
 
 // A single R8 atlas shared by all three shell slots and both versions of the furniture.
-// Upper half for floor shadows, lower half for objects on counters, benches and chest lids.
+// Two bands per house for floors and worktops, then a row of four walls per house type.
+// All six huts share the same wall layout. Their belongings only differ on the horizontal maps.
 const W = 128, H = 96, COLS = 4, ROWS = Math.ceil(PROBE_GRIDS.length / COLS);
-const WIDTH = COLS * W, HEIGHT = ROWS * 2 * H;
+const WIDTH = COLS * W, WALL_H = 48, WALL_START = ROWS * 2 * H, HEIGHT = WALL_START + WALKIN_KINDS.length * WALL_H;
+export const WALL_BAND = WALL_START / HEIGHT;
 let atlas: THREE.DataTexture | null = null;
+
+const walls = PROBE_GRIDS.map(({ p, ix, iz, top }) => SIDES.map((side, i) => {
+  const end = side === 'left' || side === 'right';
+  return {
+    ...sideFrame(side, ix, iz), half: end ? iz : ix,
+    height: top + (end ? HOUSE_FORMS[p.kind].rise : 0),
+    x: W * i, y: WALL_START + WALL_H * WALKIN_KINDS.indexOf(p.kind),
+  };
+}));
+
+/** The plaster's inward normal selects one wall. Keep the filter footprint inside its own tile. */
+export function wallUV(h: number, p: THREE.Vector3, n: THREE.Vector3, target: Uint16Array, i: number): void {
+  const side: Side = n.z < -.5 ? 'front' : n.z > .5 ? 'back' : n.x > 0 ? 'left' : 'right';
+  const w = walls[h][SIDES.indexOf(side)];
+  const u = .5 + (w.ux * p.x + w.uz * p.z) / (2 * w.half);
+  target[2 * i] = Math.round((w.x + Math.min(W - .51, Math.max(.51, u * W))) * 65535 / WIDTH);
+  target[2 * i + 1] = Math.round((w.y + Math.min(WALL_H - .51, Math.max(.51, p.y / w.height * WALL_H))) * 65535 / HEIGHT);
+}
+
+/** Project the shallow frame and the backs of the furniture onto the plaster once at load.
+ * Further from the plaster, a shadow gets wider and weaker. The work stays local to each footprint. */
+function wallShade(data: Uint8Array, h: number, items: readonly RoomItem[]): void {
+  const { p, top } = PROBE_GRIDS[h];
+  for (const [index, wall] of walls[h].entries()) {
+    const { half, height, ux, uz, nx, nz } = wall;
+    const du = 2 * half / W, dy = height / WALL_H;
+    const cast = (u0: number, u1: number, y0: number, y1: number, width: number, opacity: number) => {
+      const lo = Math.max(0, Math.floor((half + u0 - 2 * width) / du)), hi = Math.min(W, Math.ceil((half + u1 + 2 * width) / du));
+      const start = Math.max(0, Math.floor((y0 - 2 * width) / dy)), end = Math.min(WALL_H, Math.ceil((y1 + 2 * width) / dy));
+      for (let j = start; j < end; j++) {
+        const y = (j + .5) * dy, b = Math.max(y0 - y, y - y1, 0);
+        let at = (wall.y + j) * WIDTH + wall.x + lo;
+        for (let i = lo; i < hi; i++, at++) {
+          const u = (i + .5) * du - half, a = Math.max(u0 - u, u - u1, 0);
+          data[at] = Math.round(data[at] * (1 - opacity * Math.exp(-(a * a + b * b) / (width * width))));
+        }
+      }
+    };
+    const { beams } = insideWall(p.kind, SIDES[index], half, top);
+    for (const b of beams) cast(b.u0, b.u1, b.y0, b.y1, .063 + b.depth, .48);
+    for (const s of [-1, 1]) cast(s * half - POST, s * half + POST, 0, top, .24, .55);
+    if (p.kind === 'cookhouse' || p.kind === 'chartHouse') {
+      const hearth = HEARTHS[p.kind];
+      if (nx === -hearth.open) cast(hearth.z0, hearth.z1, 0, height, .3, .71);
+    }
+    for (const item of items) {
+      if (!isSolidFurniture(item.kind) && item.kind !== 'pegsClothes' && item.kind !== 'toolWall') continue;
+      const b = itemBox(item), dist = nx ? nx * (wall.ox - (nx > 0 ? b.x1 : b.x0)) : nz * (wall.oz - (nz > 0 ? b.z1 : b.z0));
+      if (dist > .42) continue;
+      const u = ux * item.x + uz * item.z, radius = (ux ? b.x1 - b.x0 : b.z1 - b.z0) / 2;
+      const gap = Math.max(0, dist);
+      cast(u - radius, u + radius, item.y, item.y + item.size[2], .16 + gap, .45 * Math.exp(-gap * 6));
+    }
+  }
+}
 
 export function contactUV(h: number, x: number, z: number, elevated: boolean, target: Uint16Array, i: number): void {
   const { ix, iz } = PROBE_GRIDS[h];
@@ -54,8 +113,12 @@ function stamp(data: Uint8Array, h: number, item: RoomItem): void {
 export function roomContacts(): THREE.DataTexture {
   if (atlas) return atlas;
   const data = new Uint8Array(WIDTH * HEIGHT).fill(255);
+  const ready = new Set<string>();
   PROBE_GRIDS.forEach(({ p }, h) => {
-    for (const item of roomItems(p.id, p.kind)) stamp(data, h, item);
+    const items = roomItems(p.id, p.kind);
+    for (const item of items) stamp(data, h, item);
+    if (!ready.has(p.kind)) wallShade(data, h, items);
+    ready.add(p.kind);
   });
   data[0] = 255; // (0, 0) is reserved for surfaces that receive no contact shadows
   atlas = new THREE.DataTexture(data, WIDTH, HEIGHT, THREE.RedFormat, THREE.UnsignedByteType);

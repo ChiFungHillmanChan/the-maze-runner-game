@@ -274,7 +274,7 @@ test("the people's fists are the same bone objects every frame, and the view's h
   view.dispose();
 });
 
-test('a tool follows the fist: its matrix is the fist\'s world matrix times 1 / 0.8 times its grip', () => {
+test('a tool follows the fist: its matrix is the fist\'s world matrix times the inverse fist scale times its grip', () => {
   const { held, mesh, crowd, you, duty } = built();
   const entry = props().entries.find((e) => e.id === 'hoe')!;
   const grip = gripMatrix(entry, m4());

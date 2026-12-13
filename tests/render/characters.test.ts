@@ -56,7 +56,7 @@ test('prepareBody merges a body into one skinned draw', () => {
 });
 
 test('a body is smooth-shaded, and its bind pose stands PROPORTIONS.grow times the people height', () => {
-  expect(PROPORTIONS).toEqual({ head: 0.68, fist: 0.8, grow: 1.143 });
+  expect(PROPORTIONS).toEqual({ head: 0.396, crown: 0.48, depth: 0.43, fist: 0.72, grow: 1.143 });
   expect(figureMaterial().flatShading).toBe(false);
   expect(figureMaterial().vertexColors).toBe(true);
   const t = prepareBody(synthBody(['Skin', 'Shirt', 'Pants']));

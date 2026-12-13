@@ -36,10 +36,10 @@ function kitchen(s: Solid, items: readonly RoomItem[]): void {
   band(s, POT.x, top + .003, POT.z, .35, .36, .49, 0x57412c);
   band(s, POT.x, top + .005, POT.z, .304, .29, .7, 0x382d24);
   // The fire's burnt oak and split clinkers break up the straight edge of the ember bed.
-  for (let i = 0; i < 22; i++) {
-    const a = i * 2.4, r = Math.sqrt((i + 1) / 22);
-    s.box('glass', x + .66 + .34 * r * Math.cos(a), top + .009, .63 * r * Math.sin(a),
-      .12, .055 + .019 * (i % 3), .09, { rot: [.1, a, .18], color: i % 3 ? 0x763419 : 0xe16b29 });
+  for (let i = 0; i < 19; i++) {
+    const a = i * 2.4, r = Math.sqrt((i + 1) / 19);
+    s.box('glass', x + .74 + .32 * r * Math.cos(a), top + .009, .63 * r * Math.sin(a),
+      .074 + .017 * (i % 4), .045 + .019 * (i % 3), .09, { rot: [.1, a, .18], color: i % 3 ? 0x642913 : 0xe16b29 });
   }
   const lintel = hearth.h - .24;
   s.box('plaster', x - .056, lintel - .009, 0, .174, .01, 1.51, { color: 0x221d1b });

@@ -41,7 +41,17 @@ function leafGeometry(): THREE.BufferGeometry {
   const parts: [Solid, Part][] = [[new Solid(), 0], [new Solid(), 1], [new Solid(), 2]];
   const [all, one, two] = parts.map(([s]) => s);
   const n = 5, pw = LEAF_W / n;
-  for (let i = 0; i < n; i++) all.box('wood', (i + 0.5) * pw, 0, LEAF_T / 2 - (i % 2) * 0.004, pw, LEAF_H, LEAF_T - (i % 2) * 0.008, { band: [0.03 + 0.03 * (i % 3), 0.17], color: 0xffffff });
+  // Cut each board from a different plank in the timber set. The foot has taken up moisture
+  // unevenly, with a little extra at the hinge and a paler edge on the side people grasp.
+  for (let i = 0; i < n; i++) {
+    const v = .4 * ((i * 3) % n);
+    all.box('wood', (i + .5) * pw, 0, LEAF_T / 2 - (i % 2) * .004, pw, LEAF_H, LEAF_T - (i % 2) * .008, {
+      band: [.03 + v, .32 + v],
+      tint: (p, c) => {
+        if (p.y < .01) c.multiplyScalar(.54 + .32 * (p.x / LEAF_W) + .055 * (i % 2));
+      },
+    });
+  }
   const ledges = (s: Solid, z0: number, z1: number): void => {
     const yb = 0.35, yt = LEAF_H - 0.45;
     for (const y of [yb, yt]) s.box('wood', LEAF_W / 2, y, (z0 + z1) / 2, LEAF_W - 0.12, 0.14, z1 - z0, { color: OAK, band: PLANK_BAND });
@@ -49,7 +59,14 @@ function leafGeometry(): THREE.BufferGeometry {
     s.box('wood', (x0 + x1) / 2, (y0 + yt) / 2 - 0.07, (z0 + z1) / 2, len, 0.14, (z1 - z0) * 0.9, { color: OAK, band: PLANK_BAND, rot: [0, 0, Math.atan2(yt - y0, x1 - x0)] });
   };
   ledges(all, -0.035, 0);
-  for (const y of [0.45, LEAF_H - 0.45]) one.box('stone', 0.03 + LEAF_W * 0.36, y - 0.03, LEAF_T + 0.006, LEAF_W * 0.72, 0.06, 0.014, { color: IRON });
+  for (const y of [.45, LEAF_H - .45]) {
+    one.box('stone', .03 + LEAF_W * .36, y - .03, LEAF_T + .002, LEAF_W * .72, .06, .022, { color: IRON });
+    const z = LEAF_T + .017;
+    for (const x of [.11, .55, .77]) {
+      one.quad('stone', [{ x: x - .022, y, z }, { x, y: y - .022, z }, { x: x + .022, y, z }, { x, y: y + .022, z }],
+        { color: 0xf2dda7 });
+    }
+  }
   one.cyl('stone', LEAF_W * 0.8, LEAF_H * 0.47, LEAF_T + 0.012, 0.055, 0.016, 10, { color: IRON, rot: [Math.PI / 2, 0, 0] });
   one.box('stone', LEAF_W * 0.8, LEAF_H * 0.47 + 0.05, LEAF_T + 0.01, 0.03, 0.06, 0.02, { color: IRON });
   ledges(two, LEAF_T, LEAF_T + 0.035);

@@ -625,13 +625,13 @@ test('in any pose, on every body of the kit, an anchored face moves as the body\
     person.position.set(-1, 0, 4);
     person.rotation.y = -2.1;
     const [mesh] = skinnedMeshes(person);
-    // The pack's rest pose, the head turned and nodding and the neck bent, and the proportions on (the head 0.68).
+    // The pack's rest pose, the head turned and nodding and the neck bent, and the proportions on (the narrower head).
     const head = person.getObjectByName('Head')!, neck = person.getObjectByName('Neck')!;
     head.rotation.x += 0.4;
     head.rotation.y -= 0.6;
     neck.rotation.z += 0.3;
     applyProportions(proportionBones(person)!);
-    expect(head.scale.x, id).toBe(0.68);
+    expect(head.scale.x, id).toBe(0.396);
     person.updateMatrixWorld(true);
     // Every Face vertex is the Head bone's alone, which is what lets one matrix carry the face.
     const g = mesh.geometry, part = g.getAttribute('part'), pos = g.getAttribute('position'), face = t.parts.indexOf('Face');
