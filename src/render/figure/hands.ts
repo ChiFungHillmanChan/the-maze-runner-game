@@ -4,9 +4,9 @@ import type { Motion } from '../characters';
 // The kit is bound around the existing grip. Only relax the digits for empty
 // hands. Nothing here moves the wrist or the frame that locates a carried prop.
 function digits(bones: readonly Bone[], side: 'R' | 'L') {
-  const joint = (name: string) => bones.find(b => b.name === name + side);
-  const finger = joint('Finger'), curl = joint('Curl'), tip = joint('Tip');
-  const thumb = joint('Thumb'), pad = joint('Pad');
+  const joint = (left: string, right: string) => bones.find(b => b.name === (side === 'L' ? left : right));
+  const finger = joint('FingerL', 'FingerR'), curl = joint('CurlL', 'CurlR'), tip = joint('TipL', 'TipR');
+  const thumb = joint('ThumbL', 'ThumbR'), pad = joint('PadL', 'PadR');
   if (!finger || !curl || !tip || !thumb || !pad) return null;
   const sign = side === 'R' ? 1 : -1;
   let open = -1;
