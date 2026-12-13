@@ -3,11 +3,9 @@ import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 
 // The maze's texture sets, by name: the walls' coursed ashlar, the floor's flagstones and the dressed rock of caps,
 // plinths and rubble, each a relief set (pbr.ts: a mask, a normal with its height for parallax, cavity and roughness);
-// and the noise the maze's shaders weather the stone with. Look C's, ported line for line from the approved mockup's
-// worker (mockup-maze.html: courses, wallPainter, flagPainter, rockPainter, detail, and paint for the relief) with the
-// sizes, seeds and reliefs it paints them at; the tests run the mockup's own source against these, byte for byte. Two
-// changes, neither in a texel painted: a painter's `o.m` is `o.a`, and the courses wrap in Y as they do in X, so a
-// painter is the same a copy over in v. The wall and the flagstones are 1024 px over 4 m at High, the rock 512 over
+// and the noise the maze's shaders weather the stone with. The base layers match mockup-maze.html byte for byte.
+// The game finishes the faces in the same paint job, before normals and cavities are derived. The courses wrap in Y
+// as they do in X. The wall and the flagstones are 1024 px over 4 m at High, the rock 512 over
 // 1.5 m; all square (P19).
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
@@ -88,7 +86,7 @@ const LICHEN_YELLOW: Rgb = [0.72, 0.68, 0.48], LICHEN_GREY: Rgb = [0.74, 0.74, 0
  * Coursed ashlar: flat-dressed faces with fine grain, crisp arrises chipped here and there, and dark lime joints recessed
  * behind them. A few spalls and lichen colonies; value varies block to block far more than hue (the mockup's wallPainter).
  */
-export function wallPainter(seed: number): TexelPainter {
+export function wallPainter(seed: number, finish: 'plain' | 'weathered' = 'plain'): TexelPainter {
   const M = TILE, find = wallCourses(seed), c = block(), pal = WALL_PALETTE;
   return (u, v, o) => {
     find(u * M, v * M, c);
@@ -152,6 +150,28 @@ export function wallPainter(seed: number): TexelPainter {
     o.h = mix(jh, h, jt);
     o.ro = mix(0.97, 0.82 + 0.1 * surf + 0.06 * grain, jt);
     o.a = smooth(jw, jw + 0.006, d0) * (1 - pitD * 0.6);
+    if (finish === 'weathered') {
+      // Bedding follows the original cut of each block. Its slope and offset restart at the mortar.
+      // Use the block's wrapped coordinates so even a cut across the texture seam stays continuous.
+      const bed = c.dy0 + id + c.dx0 * (id2 - 0.5) * 0.27 + 0.09 * surf + 0.025 * med;
+      const layers = vnoise(u, bed / M, 9, 92, seed + 25);
+      const wear = (1 - smooth(0.01, 0.045 + 0.065 * cn, d0)) * smooth(0.31, 0.68, er + 0.16 * (fine - 0.5));
+      const seam = smooth(0.64, 0.84, layers + 0.22 * (fine - 0.5)) * (0.35 + 0.65 * id3);
+      const scale = o.a * (0.18 * (layers - 0.5) + 0.17 * (med - 0.5) - 0.21 * wear - 0.16 * seam);
+      o.r *= 1 + scale;
+      o.g *= 1 + scale * 0.94;
+      o.b *= 1 + scale * 0.88;
+      o.h += o.a * ((layers - 0.5) * 0.045 - 0.028 * seam - 0.11 * wear);
+      // Lichen grows in broken islands. Raised, pale growing margins surround a rough olive centre.
+      const colony = ly * 0.56 + lc * 0.24 + fine * 0.13 + grain * 0.07;
+      const crust = o.a * smooth(0.7, 0.76, colony);
+      const rim = crust * (1 - smooth(0.76, 0.8, colony));
+      o.r = mix(o.r, 0.45 + 0.22 * grain, crust * 0.61) + 0.09 * rim;
+      o.g = mix(o.g, 0.48 + 0.24 * grain, crust * 0.61) + 0.09 * rim;
+      o.b = mix(o.b, 0.31 + 0.19 * grain, crust * 0.61) + 0.08 * rim;
+      o.h += 0.045 * crust + 0.018 * rim;
+      o.ro = mix(o.ro, 0.99, Math.max(crust, wear * o.a));
+    }
   };
 }
 
@@ -161,7 +181,7 @@ const FLAG_PALETTE: readonly Rgb[] = [[0.53, 0.51, 0.47], [0.56, 0.52, 0.46], [0
  * Flagstones in random-length rows: flat, foot-polished slabs with narrow worn arrises, slight tilts, a few hairline
  * cracks and stains, and soil, grit and moss packed in the joints (the mockup's flagPainter).
  */
-export function flagPainter(seed: number): TexelPainter {
+export function flagPainter(seed: number, finish: 'plain' | 'worn' = 'plain'): TexelPainter {
   const M = TILE, find = courses(mulberry32(seed), M, 5, 0.6, 0.45, 0.75, 0.8), c = block(), pal = FLAG_PALETTE;
   return (u, v, o) => {
     find(u * M, v * M, c);
@@ -238,6 +258,19 @@ export function flagPainter(seed: number): TexelPainter {
     o.h = mix(jh, h, jt);
     o.ro = mix(1, 0.86 + 0.08 * fine - 0.13 * smooth(0.08, 0.3, d0) * (0.6 + 0.4 * surf), jt);
     o.a = (1 - crack * 0.8) * smooth(jw - 0.002, jw + 0.004, e);
+    if (finish === 'worn') {
+      // Flakes break off the sloped shoulders of a slab. The high spots in the walking surface
+      // catch a polish, while deeper pits gather dark sediment. Reuse the stone's own grain.
+      const flake = (1 - worn) * smooth(0.42, 0.72, 0.6 * med + 0.4 * fine);
+      const sediment = smooth(0.54, 0.74, 0.7 * (1 - surf) + 0.3 * med) * (1 - 0.45 * worn);
+      const polish = worn * smooth(0.47, 0.74, surf * 0.72 + med * 0.28) * (1 - pitD);
+      const scale = o.a * (0.18 * (fine - 0.5) + 0.1 * polish - 0.31 * flake - 0.22 * sediment);
+      o.r *= 1 + scale;
+      o.g *= 1 + scale;
+      o.b *= 1 + scale * 0.9;
+      o.h -= o.a * (0.1 * flake + 0.028 * sediment);
+      o.ro = mix(o.ro, 0.56, o.a * polish);
+    }
   };
 }
 
@@ -305,8 +338,8 @@ export const relief = (
 
 export const MAZE_SETS: Readonly<Record<string, SetSpec>> = {
   // The walls' ashlar and the floor's flagstones, 4 m a copy; Low paints them at 512.
-  mazewall: relief(1024, TILE, 0.026, [1.8, 0.9], 0.9, [154, 146, 133], wallPainter(WALL_SEED)),
-  mazeflags: relief(1024, TILE, 0.05, [1.4, 1.0], 0.87, [115, 110, 99], flagPainter(9)),
+  mazewall: relief(1024, TILE, 0.026, [1.8, 0.9], 0.9, [154, 146, 133], wallPainter(WALL_SEED, 'weathered')),
+  mazeflags: relief(1024, TILE, 0.05, [1.4, 1.0], 0.83, [115, 110, 99], flagPainter(9, 'worn')),
   // Caps, plinths, quoins and rubble: dressed stone with no joints, 1.5 m a copy.
   mazerock: relief(512, 1.5, 0.022, [1.2, 1.0], 0.87, [158, 151, 137], rockPainter(5)),
   // The shaders' weathering noise: data, the same 512 at every quality. Its alpha is a channel of noise too, so it stands

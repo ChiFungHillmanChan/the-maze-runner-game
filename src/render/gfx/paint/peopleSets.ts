@@ -1,13 +1,11 @@
-import { fbm, vnoise, wrap } from './noise';
+import { fbm, smooth, vnoise, wrap } from './noise';
 import type { LayerStandIn, SetSpec, Texel, TexelPainter, TexelSet } from './pbr';
 
 // The people's texture set: what the eighteen wear, as one set of five layers (ruling F2). Each is a 512² tile of one
 // 512 × 2560 image, top to bottom: skin, hair, a plain weave, a twill and leather, painted and wrapped on its own, so
-// each map's bytes are five texture-array layers back to back. The painters are the people mockup's, line for line
-// (mockup-people.html: skinP, hairP, clothP, leatherP), with the parameters its peopleTextures() gives them, painted in
-// grey for the palette to tint; the tests run the mockup's own source against these, texel for texel. The mockup's small
-// maths is the world mockup's, so noise.ts serves. SETS (sets.ts) takes every family's sets. A name is a plain word, in
-// one family only. Pure: no three.js, no DOM, no clock, no Math.random.
+// each map's bytes are five texture-array layers back to back. The original mockup's weave and palette remain the base.
+// Varying colour and roughness together gives the materials depth even when the finest threads fade out in mipmaps.
+// Pure: no three.js, no DOM, no clock, no Math.random.
 
 /** The layers of attire, top to bottom: a texel of layer i is in tile i. */
 export const ATTIRE_LAYERS = ['skin', 'hair', 'weave', 'twill', 'leather'] as const;
@@ -20,30 +18,33 @@ export interface ClothParams {
   seed?: number;
 }
 
-/** Plain weave (or twill) cloth over 0.25 m, with soft folds running down it (the mockup's clothP). */
+/** Plain weave (or twill) cloth over 0.25 m, with soft folds running down it. */
 export function clothP({ threads = 44, twill = false, seed = 201 }: ClothParams = {}): TexelPainter {
   return (u, v, o) => {
     const x = u * threads, y = v * threads, cx = Math.floor(x), cy = Math.floor(y), fx = x - cx, fy = y - cy;
     const over = twill ? wrap(cx + cy, 4) < 2 : wrap(cx + cy, 2) === 0;
     const thread = over ? Math.sin(Math.PI * fx) : Math.sin(Math.PI * fy);
     const folds = fbm(u, v, 2, 1, 4, seed), slub = vnoise(u, v, threads, 4, seed + 3);
+    // A broader band of wear follows the folds. The exposed yarn catches light and loses a little dye.
+    const crease = 1 - smooth(0.095, 0.405, vnoise(u + 0.38 * folds, v, 5, 2, seed + 4));
     o.h = thread * 0.18 + folds * 1.4;
-    const val = 0.86 + 0.1 * thread + (slub - 0.5) * 0.1 - (0.5 - folds) * 0.18;
+    const val = 0.882 + 0.1 * thread + (slub - 0.5) * 0.1 - (0.5 - folds) * 0.18 - 0.105 * crease;
     o.r = o.g = o.b = val;
-    o.ro = 0.86 + 0.08 * (1 - thread);
+    o.ro = 0.846 + 0.08 * (1 - thread) + 0.07 * crease;
   };
 }
 
-/** Leather: a fine grain, creases, and a slow wear across it (the mockup's leatherP). */
+/** Rounded creases in leather retain dye and a rougher grain as the ridges wear smooth. */
 export const leatherP: TexelPainter = (u, v, o) => {
   const g = vnoise(u, v, 96, 96, 211), c = vnoise(u, v, 40, 40, 213), w = fbm(u, v, 3, 3, 3, 215);
-  o.h = g * 0.25 + (c > 0.7 ? 0.0 : 0.15) + w * 0.6;
-  const val = 0.85 + 0.2 * w + (g - 0.5) * 0.1;
+  const crease = smooth(0.54, 0.84, c);
+  o.h = g * 0.25 + (1 - crease) * 0.15 + w * 0.6;
+  const val = 0.88 + 0.2 * w + (g - 0.5) * 0.1 - 0.14 * crease;
   o.r = o.g = o.b = val;
-  o.ro = 0.42 + 0.25 * g + 0.15 * (1 - w);
+  o.ro = 0.39 + 0.25 * g + 0.15 * (1 - w) + 0.14 * crease;
 };
 
-/** Skin: fine pores over a soft unevenness, a touch warm (the mockup's skinP). */
+/** Skin keeps the character's own colour. Rougher pores sit between smoother, broader highlights. */
 export const skinP: TexelPainter = (u, v, o) => {
   const p = vnoise(u, v, 160, 160, 221), q = fbm(u, v, 6, 6, 3, 223);
   o.h = p * 0.3 + q * 0.4;
@@ -51,12 +52,14 @@ export const skinP: TexelPainter = (u, v, o) => {
   o.r = val;
   o.g = val * 0.99;
   o.b = val * 0.98;
-  o.ro = 0.48 + 0.15 * p;
+  // Keep mean roughness at 0.5548, shared with the instanced nose and eyelids.
+  o.ro = 0.7369 - 0.15 * p - 0.2 * q;
 };
 
-/** Hair: strands running along v, in clumps (the mockup's hairP). */
+/** Hair: fine strands along v, with the broader ridges bending around each clump. */
 export const hairP: TexelPainter = (u, v, o) => {
-  const s = vnoise(u, v, 220, 3, 231), s2 = vnoise(u, v, 90, 2, 233), clump = fbm(u, v, 12, 1, 3, 235);
+  const clump = fbm(u, v, 12, 1, 3, 235);
+  const s = vnoise(u, v, 220, 3, 231), s2 = vnoise(u + 0.04 * (clump - 0.5), v, 90, 2, 233);
   o.h = s * 0.4 + s2 * 0.3 + clump * 0.6;
   const val = 0.72 + 0.4 * s + 0.15 * clump;
   o.r = o.g = o.b = val;
@@ -71,11 +74,11 @@ export const hairP: TexelPainter = (u, v, o) => {
 const LAYER: Record<(typeof ATTIRE_LAYERS)[number], { paint: TexelPainter; strength: number; standIn: LayerStandIn }> = {
   skin: { paint: skinP, strength: 0.8, standIn: { flat: [241, 238, 236], rough: 0.5548 } },
   hair: { paint: hairP, strength: 3, standIn: { flat: [244, 244, 244], rough: 0.5012 } },
-  weave: { paint: clothP({ threads: 44 }), strength: 2.4, standIn: { flat: [223, 223, 223], rough: 0.8889 } },
+  weave: { paint: clothP({ threads: 44 }), strength: 2.4, standIn: { flat: [222, 222, 222], rough: 0.8924 } },
   twill: {
-    paint: clothP({ threads: 56, twill: true, seed: 205 }), strength: 2.4, standIn: { flat: [234, 234, 234], rough: 0.8887 },
+    paint: clothP({ threads: 56, twill: true, seed: 205 }), strength: 2.4, standIn: { flat: [235, 235, 235], rough: 0.8848 },
   },
-  leather: { paint: leatherP, strength: 2, standIn: { flat: [240, 240, 240], rough: 0.6282 } },
+  leather: { paint: leatherP, strength: 2, standIn: { flat: [238, 238, 238], rough: 0.6307 } },
 };
 const PAINT = ATTIRE_LAYERS.map((name) => LAYER[name].paint), STRENGTH = ATTIRE_LAYERS.map((name) => LAYER[name].strength);
 /** Each layer's stand-in, in ATTIRE_LAYERS order: the set's layerStandIns, made once and frozen. */
@@ -88,8 +91,8 @@ const STAND_INS: readonly LayerStandIn[] = Object.freeze(ATTIRE_LAYERS.map((name
  * order.
  */
 const attire: TexelSet = {
-  kind: 'texels', maps: 3, size: 512, height: 2560, layers: ATTIRE_LAYERS.length, metres: 0.25, strength: 1, rough: 0.6924,
-  flat: [236, 236, 235], layerStandIns: STAND_INS,
+  kind: 'texels', maps: 3, size: 512, height: 2560, layers: ATTIRE_LAYERS.length, metres: 0.25, strength: 1, rough: 0.6928,
+  flat: [236, 235, 235], layerStandIns: STAND_INS,
   paint: (u: number, v: number, o: Texel, layer = 0) => {
     PAINT[layer](u, v, o);
     o.h *= STRENGTH[layer];

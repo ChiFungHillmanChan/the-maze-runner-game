@@ -4,10 +4,10 @@ import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 // The buildings' texture sets, by name: masonry, plaster, timber, roof tile and thatch. Look C's ("tiled houses"), ported
 // line for line from the approved mockup's painters (mockup-world.html: stoneP, plasterP, woodP, tileP, thatchP) with
 // the parameters its materialsBC('c') gives them, so they paint what the user approved; the tests run the mockup's own
-// source against these, texel for texel. Each is 512 px at High, square (P19). A wall's set covers 2 m (S3: look C's
+// source against these base painters, texel for texel. Each is 512 px at High, square (P19). A wall's set covers 2 m (S3: look C's
 // stone is 1024 px over 4 m; this keeps the same density); a roof's, the mockup's roof scale (roof tile 1.2 m, thatch
 // 1 m). The timber is the one change: its grain runs along u, as the solid kit lays u along a beam, a post and a log
-// (the mockup's planks run along v, and it turns the texture for its beams).
+// (the mockup's planks run along v, and it turns the texture for its beams). Weathering bends that grain round the knots.
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
 
@@ -96,15 +96,15 @@ export function plasterP({ base = [0.83, 0.78, 0.69] as Rgb, seed = 61 } = {}): 
 }
 
 /** The mockup's woodP as it wrote it: planks side by side along u, their grain along v. */
-function woodAlongV({ planks = 4, gaps = true, base = [0.42, 0.29, 0.18] as Rgb, grey = 0, seed = 71 }): TexelPainter {
+function woodAlongV({ planks = 4, gaps = true, base = [0.42, 0.29, 0.18] as Rgb, grey = 0, seed = 71, knots = true }): TexelPainter {
   return (u, v, o) => {
     const x = u * planks, i = Math.floor(x), fx = x - i, id = hash2(wrap(i, planks), 0, seed);
     const warp = fbm(u, v, 4, 2, 3, seed + 1);
     const grain = 0.5 + 0.5 * Math.sin((fx * 5 + warp * 3 + id * 7) * Math.PI * 2);
-    const fine = vnoise(u, v, 256, 6, seed + 2), knot = vnoise(u, v, 6, 3, seed + 3);
+    const fine = vnoise(u, v, 256, 6, seed + 2);
     const gap = gaps ? Math.min(fx, 1 - fx) : 1;
     let val = 0.85 + (id - 0.5) * 0.3 + (grain - 0.5) * 0.22 + (fine - 0.5) * 0.3;
-    if (knot > 0.86) val *= 0.75;
+    if (knots && vnoise(u, v, 6, 3, seed + 3) > 0.86) val *= 0.75;
     let h = 0.55 + grain * 0.15 + fine * 0.2;
     if (gap < 0.02) {
       val *= 0.3;
@@ -129,9 +129,46 @@ function woodAlongV({ planks = 4, gaps = true, base = [0.42, 0.29, 0.18] as Rgb,
  * Timber: `planks` planks stacked across v, gaps between them, the grain along u (the mockup's woodP with u and v
  * swapped). Plank i fills v from i / planks to (i + 1) / planks; a beam cut from one plank takes a band inside it.
  */
-export function timberP(p: { planks?: number; gaps?: boolean; base?: Rgb; grey?: number; seed?: number } = {}): TexelPainter {
+export function timberP(p: { planks?: number; gaps?: boolean; base?: Rgb; grey?: number; seed?: number; knots?: boolean } = {}): TexelPainter {
   const wood = woodAlongV(p);
   return (u, v, o) => wood(v, u, o);
+}
+
+/** Five oak planks. The first is also the narrow strip cut for the house beams, so keep its knot inside their band. */
+function weatheredTimber(): TexelPainter {
+  // Knot centres and radii in UV over the two metre repeat. Tilt is the rise along the grain.
+  const knots = [
+    { u: 0.32, v: 0.092, rx: 0.028, ry: 0.014, tilt: -0.12 },
+    { u: 0.76, v: 0.335, rx: 0.018, ry: 0.011, tilt: 0.16 },
+    { u: 0.99, v: 0.481, rx: 0.034, ry: 0.019, tilt: 0.07 },
+    { u: 0.49, v: 0.665, rx: 0.015, ry: 0.009, tilt: -0.19 },
+    { u: 0.14, v: 0.924, rx: 0.024, ry: 0.016, tilt: 0.05 },
+  ];
+  const oak = timberP({ planks: knots.length, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75, knots: false });
+  return (u, v, o) => {
+    const row = v * knots.length, i = Math.floor(row), k = knots[wrap(i, knots.length)];
+    const face = smooth(0.07, 0.12, Math.min(row - i, i + 1 - row));
+    if (!face) return oak(u, v, o);
+    const du = u - k.u - Math.round(u - k.u), dv = v - Math.floor(v) - k.v;
+    const drift = vnoise(u, v, 39, 61, 87) - 0.5;
+    const x = du / k.rx, y = (dv - du * k.tilt) / k.ry + 0.45 * drift;
+    const radius = Math.sqrt(x * x + y * y);
+    // Pull the sampling coordinate in toward the centre to curl the long fibres around the heart.
+    // The pull ends inside the plank, leaving both the gap and its bevel at the original coordinates.
+    const grainV = v + 0.0015 * drift * face - k.ry * y * 0.79 * smooth(3.1, 0.75, radius);
+    oak(u, grainV, o);
+    const heart = smooth(0.93, 0.42, radius);
+    const rim = smooth(0.28, 0.04, Math.abs(radius - 0.95));
+    const fibres = vnoise(u, grainV, 12, 151, 88);
+    const split = face * smooth(0.8, 0.94, fibres + 0.15 * drift);
+    const wear = face * smooth(0.34, 0.04, fibres) * (0.6 + drift);
+    const shade = 1 + 0.14 * wear + 0.14 * drift * face - 0.36 * heart - 0.32 * rim - 0.32 * split;
+    o.r *= shade;
+    o.g *= shade;
+    o.b *= shade;
+    o.h = Math.max(0, o.h - 0.08 * heart - 0.15 * rim - 0.16 * split);
+    o.ro = Math.min(1, o.ro - 0.06 * wear - 0.21 * heart + 0.13 * (rim + split));
+  };
 }
 
 /**
@@ -205,7 +242,7 @@ export const BUILDING_SETS: Readonly<Record<string, SetSpec>> = {
     lichen: 0.38, streak: 0.28, seed: 2,
   })),
   plaster: set(2, 1.6, 0.9, [199, 187, 166], plasterP()),
-  timber: set(3, 3, 0.83, [88, 72, 56], timberP({ planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 })),
+  timber: set(3, 3, 0.83, [88, 72, 56], weatheredTimber()),
   // Six courses a copy, so the stagger repeats across the seam (P21; the mockup's five break it there): 0.2 m each.
   rooftile: set(3, 4, 0.75, [114, 63, 40], tileP({ rows: 6 }), TILE_METRES),
   thatch: set(2, 2.5, 0.95, [202, 160, 89], thatchP(), THATCH_METRES),

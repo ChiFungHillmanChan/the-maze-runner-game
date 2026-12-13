@@ -6,9 +6,7 @@ import { SETS, setKey } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
-// The people's texture set: skin, hair, a plain weave, a twill and leather, five 512² tiles of one painted set, ported
-// from the people mockup's painters (mockup-people.html: skinP, hairP, clothP, leatherP) with the parameters and the
-// normal strengths its peopleTextures() gives them (ruling F-9).
+// Keep the mockup as an independent reference for the PBR packing, palette, thread crossings and facial details.
 
 const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-people.html', import.meta.url), 'utf8');
 const cut = (from: string, to: string): string => {
@@ -44,8 +42,12 @@ const THEIRS: Record<Layer, { paint: TexelPainter; strength: number }> = {
   leather: { paint: mockup.leatherP, strength: 2 },
 };
 
-/** The FNV-1a hash of attire painted at 64, from the first green run: any change to a painter shows here. */
-const PIN = 0x436ed244;
+const PAINTERS: Record<Layer, TexelPainter> = {
+  skin: skinP, hair: hairP, weave: clothP(), twill: clothP({ threads: 56, twill: true, seed: 205 }), leather: leatherP,
+};
+
+/** FNV-1a hash of the five finished layers at 64. */
+const PIN = 0x3aecb08f;
 
 const fresh = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
 /** Layer `layer`'s painter, as attire's job calls it. */
@@ -63,7 +65,7 @@ test('attire is five 512 tiles at High and five 256 tiles at Low', () => {
   expect(ATTIRE_LAYERS).toEqual(['skin', 'hair', 'weave', 'twill', 'leather']);
   expect(Object.keys(PEOPLE_SETS)).toEqual(['attire']);
   expect(SETS.attire).toBe(PEOPLE_SETS.attire);
-  expect(attire).toMatchObject({ kind: 'texels', maps: 3, size: 512, height: 2560, layers: 5, metres: 0.25, strength: 1, rough: 0.6924 });
+  expect(attire).toMatchObject({ kind: 'texels', maps: 3, size: 512, height: 2560, layers: 5, metres: 0.25, strength: 1, rough: 0.6928 });
   expect(attire.layerStandIns?.length).toBe(5);
   expect(attire.relief).toBeUndefined();
   expect(attire.fixed).toBeUndefined();
@@ -147,11 +149,11 @@ test('the weave reads as threads and the twill as diagonals', () => {
   expect(twill([1, -1])).toBeGreaterThan(twill([0, 1]) + 0.1);
 });
 
-test("each layer is what the mockup's pbr() paints for it at its strength: the albedo and roughness byte for byte, the normal within 1", () => {
+test("the mockup's pbr() packs the new surfaces identically at their original strengths", () => {
   // Here each layer's height is multiplied by its strength and the set's is 1; the mockup paints each at its own strength.
   // Both scale the slope by w / 512, so the normals agree but for float rounding.
   ATTIRE_LAYERS.forEach((name, layer) => {
-    const theirs = mockup.pbr(side, THEIRS[name].paint, THEIRS[name].strength);
+    const theirs = mockup.pbr(side, PAINTERS[name], THEIRS[name].strength);
     expect([...tileOf(0, layer)], `${name} albedo`).toEqual([...theirs.map]);
     expect([...tileOf(2, layer)], `${name} roughness`).toEqual([...theirs.roughnessMap]);
     const normal = tileOf(1, layer);
@@ -165,32 +167,59 @@ test("each layer is what the mockup's pbr() paints for it at its strength: the a
   });
 });
 
-test("the painters are the mockup's, texel for texel, and each layer is its painter at its strength", () => {
-  const factories: [TexelPainter, TexelPainter][] = [
-    [clothP({ threads: 44 }), mockup.clothP({ threads: 44 })],
-    [clothP({ threads: 56, twill: true, seed: 205 }), mockup.clothP({ threads: 56, twill: true, seed: 205 })],
-    [clothP(), mockup.clothP()],
-    [clothP({ threads: 30, twill: true, seed: 9 }), mockup.clothP({ threads: 30, twill: true, seed: 9 })],
-    [leatherP, mockup.leatherP],
-    [skinP, mockup.skinP],
-    [hairP, mockup.hairP],
-  ];
+test('thread crossings, skin colours and hair tints still match the original palette', () => {
+  const extra = clothP({ threads: 32, twill: true, seed: 9 }), original = mockup.clothP({ threads: 32, twill: true, seed: 9 });
   for (let i = 0; i < 400; i++) {
     const u = ((i * 37 + 0.5) % 401) / 401, v = ((i * 113 + 0.25) % 397) / 397;
-    for (const [mine, theirs] of factories) {
+    const custom = fresh(), old = fresh();
+    extra(u, v, custom);
+    original(u, v, old);
+    expect(custom.h).toBe(old.h);
+    ATTIRE_LAYERS.forEach((name) => {
       const a = fresh(), b = fresh();
-      mine(u, v, a);
-      theirs(u, v, b);
-      expect(a, `at ${u}, ${v}`).toEqual(b);
-    }
-    ATTIRE_LAYERS.forEach((name, layer) => {
-      const a = fresh(), b = fresh();
-      attire.paint(u, v, a, layer);
+      PAINTERS[name](u, v, a);
       THEIRS[name].paint(u, v, b);
-      b.h *= THEIRS[name].strength;
-      expect(a, `${name} at ${u}, ${v}`).toEqual(b);
+      if (name === 'skin' || name === 'hair') expect([a.r, a.g, a.b]).toEqual([b.r, b.g, b.b]);
+      if (name === 'weave' || name === 'twill' || name === 'skin') expect(a.h).toBe(b.h);
+      if (name === 'hair') expect(a.ro).toBe(b.ro);
     });
   }
+});
+
+test('cloth and leather wear darkens sheltered creases and splits their highlights from the exposed surface', () => {
+  for (const name of ['weave', 'twill', 'leather'] as const) {
+    let dim = 0, polished = 0;
+    for (let i = 0; i < 4096; i++) {
+      const u = (i % 64 + 0.5) / 64, v = (Math.floor(i / 64) + 0.5) / 64;
+      const now = fresh(), before = fresh();
+      PAINTERS[name](u, v, now);
+      THEIRS[name].paint(u, v, before);
+      if (now.r < before.r - 0.035 && now.ro > before.ro + 0.02) dim++;
+      if (now.r > before.r + 0.005 && now.ro < before.ro - 0.005) polished++;
+    }
+    expect(dim, name).toBeGreaterThan(200);
+    expect(polished, name).toBeGreaterThan(600);
+  }
+});
+
+test('skin breaks up the highlight over both larger regions and pores without tinting the face', () => {
+  // A quarter of the tile is a 6.25 cm square, much wider than the pore spacing.
+  const averages: number[] = [];
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    let sum = 0, min = 1, max = 0;
+    for (let k = 0; k < 256; k++) {
+      const o = fresh();
+      skinP((x * 16 + k % 16 + 0.5) / 64, (y * 16 + Math.floor(k / 16) + 0.5) / 64, o);
+      sum += o.ro;
+      min = Math.min(min, o.ro);
+      max = Math.max(max, o.ro);
+    }
+    averages.push(sum / 256);
+    expect(min).toBeGreaterThan(0.35);
+    expect(max).toBeLessThan(0.76);
+    expect(max - min).toBeGreaterThan(0.1);
+  }
+  expect(Math.max(...averages) - Math.min(...averages)).toBeGreaterThan(0.03);
 });
 
 test.each([...ATTIRE_LAYERS])('%s wraps: a texel and the same texel a copy over are the same', (name) => {
@@ -224,11 +253,11 @@ test("attireStandIns() is the set's own stand-ins: one frozen table, the same ev
   expect(attireStandIns()).toBe(table); // nothing made per call
   expect(Object.isFrozen(table)).toBe(true);
   expect(table.map((s) => [...s.flat, s.rough])).toEqual([
-    [241, 238, 236, 0.5548], [244, 244, 244, 0.5012], [223, 223, 223, 0.8889], [234, 234, 234, 0.8887], [240, 240, 240, 0.6282],
+    [241, 238, 236, 0.5548], [244, 244, 244, 0.5012], [222, 222, 222, 0.8924], [235, 235, 235, 0.8848], [238, 238, 238, 0.6307],
   ]);
 });
 
-test("each tile stands in at its painted mean at 512, and the set at the mean of all five: colour within 12, roughness within 0.03", () => {
+test("the layer and set stand-ins are the painted means at 512", () => {
   // At 512, where the stand-ins were measured (a paint of about a quarter of a second).
   const big = paintAll('attire@512'), n = 512 * 2560, t = 512 * 512;
   const all = [0, 0, 0, 0];
@@ -240,11 +269,11 @@ test("each tile stands in at its painted mean at 512, and the set at the mean of
       sum[3] += big[(2 * n + layer * t + i) * 4];
     }
     for (let k = 0; k < 4; k++) all[k] += sum[k];
-    for (let k = 0; k < 3; k++) expect(Math.abs(sum[k] / t - standIn.flat[k]), `${name} channel ${k}`).toBeLessThanOrEqual(12);
-    expect(Math.abs(sum[3] / t / 255 - standIn.rough), `${name} roughness`).toBeLessThanOrEqual(0.03);
+    for (let k = 0; k < 3; k++) expect(Math.round(sum[k] / t), `${name} channel ${k}`).toBe(standIn.flat[k]);
+    expect(sum[3] / t / 255, `${name} roughness`).toBeCloseTo(standIn.rough, 4);
   });
-  for (let k = 0; k < 3; k++) expect(Math.abs(all[k] / n - attire.flat[k]), `channel ${k}`).toBeLessThanOrEqual(12);
-  expect(Math.abs(all[3] / n / 255 - attire.rough)).toBeLessThanOrEqual(0.03);
+  for (let k = 0; k < 3; k++) expect(Math.round(all[k] / n), `channel ${k}`).toBe(attire.flat[k]);
+  expect(all[3] / n / 255).toBeCloseTo(attire.rough, 4);
   // The set's roughness stands in at the byte its painted mean rounds to (0.69 would stand in a byte under it).
   expect(standIns(attire)[2]).toEqual([Math.round(all[3] / n), Math.round(all[3] / n), Math.round(all[3] / n), 255]);
 });

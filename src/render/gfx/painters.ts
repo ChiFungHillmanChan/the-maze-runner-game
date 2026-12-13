@@ -12,8 +12,9 @@ import { setSpec } from './paint/sets';
 /**
  * The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's
  * stone and root. 4: the yard's mask keeps grass off the runner test's start line. 5: and off the foot of the base's walls.
+ * 6: weathered masonry, timber, foliage and character surfaces.
  */
-export const PAINT_VERSION = 5;
+export const PAINT_VERSION = 6;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 
@@ -53,7 +54,7 @@ export const PAINT_FLAT: Record<PaintName, readonly [number, number, number, num
   grass: [63, 102, 34, 255],
   groove: [35, 36, 37, 255],
   burrow: [88, 67, 49, 0],
-  vine: [149, 174, 135, 0],
+  vine: [149, 173, 135, 0],
   paper: [200, 185, 152, 255],
 };
 
@@ -292,20 +293,31 @@ const VINE_STRANDS = 11;
  */
 function paintVine(w: number, h: number): PaintJob {
   const data = new Uint8Array(w * h * 4);
-  const put = (x: number, y: number, val: number) => {
+  // The entire crown is one paint step. Round and clamp directly into the same buffer.
+  const pixels = new Uint8ClampedArray(data.buffer);
+  const put = (x: number, y: number, val: number, warmth = 0) => {
     if (x < 0 || x >= w || y < 0 || y >= h) return;
-    const i = (y * w + x) * 4;
-    data[i] = Math.round(clamp01(val * 0.86) * 255);
-    data[i + 1] = Math.round(clamp01(val) * 255);
-    data[i + 2] = Math.round(clamp01(val * 0.78) * 255);
-    data[i + 3] = 255;
+    const i = (y * w + x) * 4, light = val * 255;
+    pixels[i] = light * (0.86 + warmth);
+    pixels[i + 1] = light;
+    pixels[i + 2] = light * (0.78 - warmth);
+    pixels[i + 3] = 255;
   };
-  const leaf = (cx: number, cy: number, r: number, shade: number) => {
+  const leaf = (cx: number, cy: number, r: number, shade: number, side = 0) => {
+    // This card doubles as the player's view through a hiding place. Keep the ellipse and all gaps in the
+    // strands intact. Aim the folded midrib away from its stem without advancing the placement sequence.
+    const tilt = hash(cx, cy, 101);
+    const angle = side ? side * (0.45 + 0.9 * tilt) : (tilt - 0.5) * 2.8;
+    const alongX = Math.sin(angle), alongY = Math.cos(angle), warmth = (hash(cx, cy, 103) - 0.5) * 0.2;
     for (let y = Math.floor(cy - r); y <= cy + r; y++) {
       for (let x = Math.floor(cx - r); x <= cx + r; x++) {
         const dx = (x - cx) / r, dy = (y - cy) / (r * 0.8);
         const d2 = dx * dx + dy * dy;
-        if (d2 <= 1) put(x, y, shade * (1 - 0.35 * d2));
+        if (d2 > 1) continue;
+        const along = dx * alongX + dy * alongY, across = dx * alongY - dy * alongX;
+        const vein = Math.max(0, 1 - Math.abs(across) * r);
+        const fold = (across > 0 ? 0.14 : -0.14) * (1 - d2);
+        put(x, y, shade * (0.94 - 0.24 * d2 + 0.12 * along + fold + 0.22 * vein), warmth);
       }
     }
   };
@@ -324,7 +336,7 @@ function paintVine(w: number, h: number): PaintJob {
       put(Math.round(x) + 1, y, 0.45);
       if (y % 7 === 0) {
         const side = rnd() < 0.5 ? -1 : 1;
-        leaf(x + side * (3 + rnd() * 6), y, 5 + rnd() * 6 * (1 - y / len) + 2, 0.65 + rnd() * 0.35);
+        leaf(x + side * (3 + rnd() * 6), y, 5 + rnd() * 6 * (1 - y / len) + 2, 0.65 + rnd() * 0.35, side);
       }
     }
   };

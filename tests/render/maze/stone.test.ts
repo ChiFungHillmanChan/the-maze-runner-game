@@ -141,6 +141,24 @@ describe('the patch', () => {
     }
   });
 
+  test('wall moss follows the stone and its facing, with no additional detail samples', () => {
+    for (const material of [M.wall, M.riding]) {
+      const shader = compiled(material).fragmentShader;
+      expect(shader).toContain('Nw.xz * 0.31');
+      expect(shader).toContain('sampledDiffuseColor.g - 0.285');
+      expect(shader).toContain('fringe = damp * side');
+      expect(shader.match(/texture2D\( tDetail,/g)).toHaveLength(5);
+    }
+  });
+
+  test('paving drains at gaps and moss, with two existing noise samples and day shine only on polished presets', () => {
+    const shader = compiled(M.floor).fragmentShader;
+    expect(shader.match(/texture2D\( tDetail,/g)).toHaveLength(2);
+    expect(shader).toContain('basin ) * mask * ( 1.0 - m ) * ( 1.0 - centre * 0.68 )');
+    expect(shader).toContain('sheet * max( uWet, 0.63 * uDaylight * min( 1.0, uPolish ) )');
+    expect(shader).toContain('if (uPolish > 0.5 && wetAmt > 0.12)');
+  });
+
   test('the third map is the roughness and the cavity both, read once', () => {
     const f = compiled(M.wall).fragmentShader;
     expect(f.match(/roughnessMap, pUv/g)).toHaveLength(1);

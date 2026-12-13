@@ -18,6 +18,6 @@ export const PINNED = {
   grass: 0xc9b43ed4,
   groove: 0x1718e2e3,
   burrow: 0x4ab317be,
-  vine: 0x649b8e84,
+  vine: 0x209d5cc8,
   paper: 0x3a9c4bad,
 } as const;

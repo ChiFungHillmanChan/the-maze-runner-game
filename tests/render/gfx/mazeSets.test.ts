@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { MAZE_SETS, WALL_COURSE, WALL_GRID, courses, detailPainter, flagPainter, rockPainter, wallPainter, type Block } from '../../../src/render/gfx/paint/mazeSets';
 import { mulberry32 } from '../../../src/render/gfx/paint/noise';
-import { standIns, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
+import { setJob, standIns, type Texel, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { setKey, setKeys } from '../../../src/render/gfx/paint/sets';
 import { paintAll, paintShape } from '../../../src/render/gfx/painters';
 import { WORKER_PAINT_MS, paintWait } from '../../../src/render/gfx/textureBank';
@@ -81,8 +81,8 @@ function lineSteps(px: Uint8Array, w: number, h: number, along: 'u' | 'v'): numb
  * job shows here. Moving a pin changes bytes players have cached, so it needs a PAINT_VERSION bump (painters.ts).
  */
 const PINS: Record<Name, number> = {
-  mazewall: 0x11ae0bc0,
-  mazeflags: 0xaa49c696,
+  mazewall: 0x6d97cb90,
+  mazeflags: 0x2932591a,
   mazerock: 0x34a1728e,
   mazenoise: 0x34f6d0ba,
 };
@@ -309,12 +309,35 @@ function differing(a: Uint8Array, b: Uint8Array): number {
   return d;
 }
 
-test.each(RELIEF)('%s paints what the mockup paints, byte for byte: albedo and mask, normal and height, cavity and roughness', (name) => {
+test.each(RELIEF)('%s base layer matches the mockup before weathering, with unchanged joint masks after it', (name) => {
   const m = WORKER[name], theirs = mockup.paint(128, m.painter(m.seed), m.depth, m.tile, m.aoK);
-  const ours = at128(name), n = 128 * 128 * 4;
+  const spec = MAZE_SETS[name] as TexelSet;
+  const plain = { mazewall: wallPainter, mazeflags: flagPainter, mazerock: rockPainter }[name];
+  const job = setJob({ ...spec, paint: plain(m.seed) }, 128, 128);
+  while (job.step()) { /* finish all maps */ }
+  const ours = job.out, n = 128 * 128 * 4;
   expect(differing(ours.subarray(0, n), theirs.albedo)).toBe(0);
   expect(differing(ours.subarray(n, 2 * n), theirs.normal)).toBe(0);
   expect(differing(ours.subarray(2 * n, 3 * n), theirs.orm)).toBe(0);
+  const finished = at128(name);
+  let rougher = 0, polished = 0, reliefChanges = 0;
+  for (let i = 0; i < n; i += 4) {
+    if (finished[i + 3] !== ours[i + 3]) throw new Error(`joint mask changed at texel ${i / 4}`);
+    if (ours[i + 3] === 0) {
+      expect(finished.subarray(i, i + 3)).toEqual(ours.subarray(i, i + 3));
+      expect(finished[2 * n + i + 1]).toBe(ours[2 * n + i + 1]);
+    }
+    const delta = finished[2 * n + i + 1] - ours[2 * n + i + 1];
+    if (delta > 6) rougher++;
+    if (delta < -12) polished++;
+    if (Math.abs(finished[n + i + 3] - ours[n + i + 3]) > 4) reliefChanges++;
+  }
+  if (name === 'mazerock') expect(differing(ours, finished)).toBe(0);
+  else {
+    expect(reliefChanges).toBeGreaterThan(300);
+    if (name === 'mazewall') expect(rougher).toBeGreaterThan(300);
+    else expect(polished).toBeGreaterThan(300);
+  }
 });
 
 test('mazerock at 512 paints what the mockup paints, byte for byte: its blurs at radii 3 and 13, as w / 200 and w / 40 give', () => {
