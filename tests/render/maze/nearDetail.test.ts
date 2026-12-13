@@ -406,6 +406,20 @@ describe('its meshes', () => {
     expect(seen).toBeGreaterThan(500); expect(byWall).toBeGreaterThan(200);
   });
 
+  test('the six fern arches catch light from above and vary in height without leaving the kit envelope', () => {
+    const fern = fernGeo(), p = fern.getAttribute('position'), n = fern.getAttribute('normal');
+    const tips: number[] = [], each = p.count / 6;
+    for (let i = 0; i < p.count; i++) {
+      expect(p.getY(i)).toBeGreaterThanOrEqual(0);
+      expect(p.getY(i)).toBeLessThanOrEqual(PLANT_TOP);
+      expect(n.getY(i)).toBeGreaterThan(0);
+      expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1);
+      if (i % each === each - 1) tips.push((p.getY(i) + p.getY(i - 1)) / 2);
+    }
+    expect(Math.max(...tips) - Math.min(...tips)).toBeGreaterThan(0.15);
+    expect(new Set(tips.map((y) => Math.round(y * 100))).size).toBeGreaterThanOrEqual(4);
+  });
+
   test('every rock stands on the floor, set a little into it, and under RUBBLE_MAX, by its own vertices', () => {
     const n = near(); n.eye(0, -16);
     const m = mesh(n, 'nearRocks'), geo = m.geometry, v = new THREE.Vector3(), mat = new THREE.Matrix4();
@@ -423,6 +437,12 @@ describe('its meshes', () => {
 
   test('a leaf is the quad of the ivy leaf\'s box, its UVs ivyLeafUV\'s with v flipped, its blade\'s base at the origin', () => {
     const g = leafGeo(), p = g.getAttribute('position'), uv = g.getAttribute('uv'), box = ivyLeafUV();
+    const n = g.getAttribute('normal');
+    for (let i = 0; i < n.count; i++) {
+      expect(n.getX(i) * p.getX(i)).toBeLessThan(0); // both sides turn in toward the midrib
+      expect(n.getZ(i)).toBeGreaterThan(0.8);
+      expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1);
+    }
     g.computeBoundingBox();
     const { min, max } = g.boundingBox!;
     expect([min.x, min.y, min.z, max.z]).toEqual([-LEAF_BOX.w / 2, 0, 0, 0]);

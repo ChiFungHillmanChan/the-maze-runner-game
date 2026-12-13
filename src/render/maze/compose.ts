@@ -52,7 +52,7 @@ export function mazeLook(layout: MazeLayout, s: Surfaces = sessionSurfaces()): M
   const near = canyonAware(new NearDetail(layout, {
     rocks: materials.rock, stones: materials.stones, tufts: materials.tuft, plants: materials.plant, leaves: materials.leaf,
     mist: mistMaterial(s.set('mazenoise').map),
-  }, owned));
+  }, owned, map.light.contacts));
   return Object.freeze({ layout, light: map.light, materials, ivy: Object.freeze(ivy), near, wallDepth });
 }
 

@@ -65,10 +65,13 @@ function pinna(put: Put, cx: number, cy: number, a: number, b: number, rot: numb
       work.ticks++;
       const px = x + 0.5 - cx, py = y + 0.5 - cy, lx = px * co + py * si, ly = -px * si + py * co;
       if ((lx * lx) / (a * a) + (ly * ly) / (b * b) > 1) continue;
-      // Darker at the base, with a pale seam and a sky-facing fold on each side of the frond.
-      const tip = -lx / a, ridge = Math.max(0, 1 - Math.abs(ly) * 0.8);
-      const light = 0.98 + 0.19 * tip + 0.22 * ridge + (ly * co < 0 ? 0.09 : -0.09);
-      put(x, y, c[0] * (light + 0.06 * tip), c[1] * light, c[2] * light);
+      // Side veins fan out from the rib. Warm the tips exposed to the sky
+      // and cool the shaded bases where the neighbouring pinnae overlap.
+      const tip = -lx / a, across = Math.abs(ly), ridge = Math.max(0, 1 - across * 0.8);
+      const phase = (lx + across * 0.72) * 0.23;
+      const vein = Math.max(0, 1 - Math.abs(phase - Math.round(phase)) * 4);
+      const light = 0.93 + 0.23 * tip + 0.31 * ridge + 0.13 * vein + (ly * co < 0 ? 0.1 : -0.1);
+      put(x, y, c[0] * (light + 0.19 * tip + 0.12 * ridge), c[1] * light, c[2] * (light - 0.22 * tip));
     }
   }
 }
@@ -83,7 +86,10 @@ function fillRow(put: Put, pts: readonly number[], y: number, colour: Colour): v
     const y0 = pts[2 * j + 1], y1 = pts[2 * i + 1];
     if (y0 <= yc !== y1 <= yc) xs.push(pts[2 * j] + ((yc - y0) / (y1 - y0)) * (pts[2 * i] - pts[2 * j]));
   }
-  xs.sort((p, q) => p - q);
+  // Most rows cross a single leaf twice, so skip a full sort there.
+  if (xs.length === 2) {
+    if (xs[1] < xs[0]) [xs[0], xs[1]] = [xs[1], xs[0]];
+  } else if (xs.length > 2) xs.sort((p, q) => p - q);
   work.ticks += n;
   for (let k = 0; k + 1 < xs.length; k += 2) {
     for (let x = Math.ceil(xs[k] - 0.5); x + 0.5 < xs[k + 1]; x++) {
@@ -171,9 +177,9 @@ const IVY_CENTRE = 128;
 const LEAF_REACH = 116;
 const LEAF_CORE = 16;
 const IVY_BASE = 160; // the veins start here, the petiole's end
-const IVY_DEEP = hex(0x2a4a1e);
-const IVY_LIGHT = hex(0x41682a);
-const VEIN = hex(0x96aa6e); // rgba(150, 170, 110, 0.75)
+const IVY_DEEP = hex(0x25452e);
+const IVY_LIGHT = hex(0x608448);
+const VEIN = hex(0xb3c689);
 const VEIN_ALPHA = 0.75;
 const PETIOLE = hex(0x4a5a2a);
 
@@ -224,11 +230,14 @@ const leafColour: Colour = (x, y) => {
   // Side veins sweep toward the tip, fading before the next lobe. The fold reads through small mips.
   const phase = (along - width * (0.48 + 0.018 * width)) / (nearest.span * 0.16);
   const branch = Math.max(0, 1 - Math.abs(phase - Math.round(phase)) * 9);
-  const light = Math.max(0, 1 - width / 23) * ((across > 0 ? 0.13 : -0.13) + branch * 0.34);
+  const light = Math.max(0, 1 - width / 23) * ((across > 0 ? 0.16 : -0.16) + branch * 0.38);
+  // The oldest part of the blade is a cooler green. Short ochre streaks
+  // follow each side vein out toward the thinner growing edge.
+  const margin = clamp01(along / nearest.span + width * 0.017 - 0.57) * (0.8 + branch);
   between(IVY_LIGHT, IVY_DEEP, leafStop(x, y));
-  scratch[0] += light * 75;
-  scratch[1] += light * 86;
-  scratch[2] += light * 42;
+  scratch[0] += light * 76 + 52 * margin;
+  scratch[1] += light * 93 + 36 * margin;
+  scratch[2] += light * 46 - 12 * margin;
   return scratch;
 };
 
@@ -289,7 +298,7 @@ export function ivyLeafUV(): { u0: number; v0: number; u1: number; v1: number } 
 }
 
 const ivyLeaf: CardSet = {
-  kind: 'card', size: IVY_SIZE, count: IVY_SIZE + VEIN_STRIDE * LOBES.length + 1, seed: 1, flat: [66, 99, 44], stamp: ivyLeafStamp,
+  kind: 'card', size: IVY_SIZE, count: IVY_SIZE + VEIN_STRIDE * LOBES.length + 1, seed: 1, flat: [89, 120, 66], stamp: ivyLeafStamp,
 };
 
 // --- The ivy mass: 70 leaves round the middle of a 512 card, on 7 stems (ivyClusterTex) ------------------------------------
@@ -338,7 +347,8 @@ const CURTAIN_STEMS = 9;
 const CURTAIN_LEAVES = 520;
 /** Stamps to a stem or a leaf: a step paints two leaves (see `paced`). */
 const CURTAIN_STRIDE = 4;
-const CURTAIN_PALETTE: readonly Rgb[] = [[44, 72, 34], [56, 86, 40], [38, 62, 30], [66, 94, 46], [50, 80, 36]];
+const CURTAIN_PALETTE: readonly Rgb[] = [[47, 80, 56], [71, 101, 44], [36, 64, 40], [92, 112, 45], [48, 89, 48]];
+const BRONZE: Rgb = [128, 94, 47];
 const CURTAIN_STEM = hex(0x3e3a30);
 
 /** The leaf's outline in its own frame: its tip at -L / 2 and its base at L / 2. */
@@ -370,16 +380,23 @@ export function curtainStamp(ht: number): CardSet['stamp'] {
       return;
     }
     const x = W / 2 + ((rand() + rand() + rand() - 1.5) / 1.5) * W * 0.52, y = rand() * ht, L = 30 + rand() * 26, rot = (rand() - 0.5) * 2.2 + Math.PI;
-    const c = CURTAIN_PALETTE[(rand() * CURTAIN_PALETTE.length) | 0], sc = 0.75 + rand() * 0.45;
-    const tip = shade(c, sc * 1.15), base = shade(c, sc * 0.7), vein = shade(c, sc * 1.5), outline = curtainOutline(L);
+    // The first leaves sit behind the later ones. Keep their centres in
+    // shade, leaving occasional older bronze leaves between the fresh tips.
+    const age = rand(), depth = (i - CURTAIN_STEMS) / CURTAIN_LEAVES;
+    const c = age < 0.038 ? BRONZE : CURTAIN_PALETTE[(age * CURTAIN_PALETTE.length) | 0];
+    const sc = 0.53 + 0.31 * depth + rand() * 0.45;
+    const tip = shade(c, sc * 1.29), base = shade(c, sc * 0.54), vein = shade(c, sc * 1.48), outline = curtainOutline(L);
     for (const dy of [-ht, 0, ht]) {
       if (!(y + dy > -40 && y + dy < ht + 40)) continue;
       turned(put, x, y + dy, rot, outline, (lx, ly) => {
         // Paint in leaf space so its two sides and the veins meet across the vertical wrap.
         const t = 0.5 - ly / L, side = Math.abs(lx) / L;
+        // A pair of notches either side of the growing tip. Darken the
+        // recessed parts over the layer beneath without opening new gaps.
+        const notch = Math.min(1, Math.max(0, (side - 0.17 - Math.abs(t - 0.67) * 0.88) * 6));
         const arc = t - side * (0.35 + 0.45 * side);
-        const vein = Math.max(0, 1 - Math.min(Math.abs(arc - 0.24), Math.abs(arc - 0.52)) * L);
-        return between(base, tip, t + (1 - side * 1.7) * ((lx > 0 ? 0.28 : -0.28) + 0.43 * vein));
+        const rib = Math.max(0, 1 - Math.min(Math.abs(arc - 0.22), Math.abs(arc - 0.46)) * L * 0.66);
+        return between(base, tip, t + (1 - side * 1.6) * ((lx > 0 ? 0.24 : -0.21) + 0.8 * rib) - 0.61 * notch);
       });
       rib(put, x, y + dy, rot, 0, L / 2, 0, -L / 2.4, 1, vein);
     }
@@ -390,7 +407,7 @@ export function curtainStamp(ht: number): CardSet['stamp'] {
 export const CURTAIN_STAMPS = CURTAIN_STRIDE * (CURTAIN_STEMS + CURTAIN_LEAVES);
 
 const ivyCurtain: CardSet = {
-  kind: 'card', size: CURTAIN_W, height: CURTAIN_H, count: CURTAIN_STAMPS, seed: 21, flat: [47, 72, 34],
+  kind: 'card', size: CURTAIN_W, height: CURTAIN_H, count: CURTAIN_STAMPS, seed: 21, flat: [55, 79, 40],
   stamp: curtainStamp(CURTAIN_H),
 };
 
@@ -424,7 +441,7 @@ function fernUnit(i: number, rand: () => number, put: Put): void {
 }
 
 const fern: CardSet = {
-  kind: 'card', size: FERN_W, height: FERN_H, count: FERN_STRIDE * (FERN_T.length + 1), seed: 4, flat: [77, 115, 44], stamp: paced(FERN_STRIDE, fernUnit),
+  kind: 'card', size: FERN_W, height: FERN_H, count: FERN_STRIDE * (FERN_T.length + 1), seed: 4, flat: [77, 114, 44], stamp: paced(FERN_STRIDE, fernUnit),
 };
 
 // --- The weed: a toothed leaf on a 64 × 256 card, its base at the bottom (weedLeafTex) -----------------------------------

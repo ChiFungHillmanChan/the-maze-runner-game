@@ -19,6 +19,12 @@ Wall shadows share the contact atlas with the floor. The wall geometry and shado
 
 ## Close views
 
+Use `stone-rake`, `stone-corner` and `stone-lantern` to check how the course edges, cracks and mineral seams catch light. Fixed wall returns shade indirect light in the corner. The floor uses the spare layout byte to find nearby wall ends without reading neighbouring cells. During No Walls the new foot shading fades with the first metre of exposed wall. Old stains stay on the flags.
+
+Check `paving-close`, `paving-glint` and `paving-lantern` while crossing a cell boundary. Rocks and fern roots shade the paving from their actual placement. The single-channel 192 × 192 contact map covers the central nine cells and updates on cell or detail changes. It fades out between 3 and 3.9 metres. Pooled water smooths the same surface normal for direct light and reflections. The extra wall search still requires High effects and Far detail.
+
+Compare `gate-close-lantern`, `shift-iron-day` and `shift-track` with the open gate. Both sides of a leaf carry fittings within the existing collision slab. Its mesh stops submitting the fittings inside the wall pocket. Check `hide-day`, `hide-close`, `hide-lantern`, `ivy-close`, `ivy-up` and `fern-close` for leaf spacing and the sightline into a hiding place.
+
 Compare `portrait-shade` and `portrait-night` for the same backlit face. A broad reflection of the available sky light shapes the brow and cheeks as daylight fades. It falls away at a room probe and goes dark with the light. Check the eyelid and cheek in `portrait-eyes` and the direction of the highlights in `portrait-profile` and `portrait-beard`. The hair follows strips of the original mesh. Run `npm run bake:kit` after changing the comb direction or root shading in `scripts/groom.ts`.
 
 Use `hut-eaves`, `cook-eaves` and their `-dusk` variants to inspect the thatch repairs, tile ends and roof shadows. These details share the building meshes. Only fully covered wall and timber faces should be removed. Check both sides of every window and door when changing the joins.

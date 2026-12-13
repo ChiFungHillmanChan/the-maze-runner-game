@@ -226,6 +226,34 @@ describe('props', () => {
     expect(g.children.length).toBe(2 * new Set(W.hideSpots.map((h) => chunkOfCell(h.cell))).size);
   });
 
+  test('hide vines overlap in three separate layers and soften their crowns with the original map', () => {
+    const g = buildHideSpots(W.hideSpots, tex);
+    const vines = g.children.find((o) => o.name.startsWith('hideVines')) as THREE.InstancedMesh;
+    const material = vines.material as THREE.MeshStandardMaterial, geo = vines.geometry;
+    expect(geo.index!.count).toBe(18);
+    expect(material.map).toBe(tex.vine);
+    expect(material.transparent).toBe(false);
+    const p = geo.getAttribute('position'), uv = geo.getAttribute('uv'), heights = new Set<number>();
+    let far = 0.012; // front of the stone recess
+    for (let layer = 0; layer < 3; layer++) {
+      let next = far;
+      for (let i = 4 * layer; i < 4 * layer + 4; i++) {
+        expect(p.getZ(i)).toBeGreaterThan(far);
+        expect(Math.abs(p.getX(i))).toBeLessThan(1);
+        if (uv.getY(i) === 1) heights.add(p.getY(i));
+        next = Math.max(next, p.getZ(i));
+      }
+      far = next;
+    }
+    expect(heights.size).toBe(6);
+    const program = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    material.onBeforeCompile(program as never, null as never);
+    expect(program.fragmentShader).toContain('sampledDiffuseColor.g');
+    expect(program.fragmentShader).not.toContain('texture2D(');
+    expect(program.fragmentShader.indexOf('float crown')).toBeGreaterThan(program.fragmentShader.indexOf('#include <map_fragment>'));
+    expect(program.fragmentShader.indexOf('float crown')).toBeLessThan(program.fragmentShader.indexOf('#include <alphatest_fragment>'));
+  });
+
   test("hide spots in look C: the recess is the walls' stone in 'shade', lit and shadowed as its wall, never the flat black of before", () => {
     const g = buildHideSpots(W.hideSpots, tex);
     const recess = (g.children as THREE.InstancedMesh[]).filter((o) => o.name.startsWith('hideRecess'));

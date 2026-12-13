@@ -62,10 +62,10 @@ const texel = (px: Uint8Array, w: number, x: number, y: number): number[] => [..
 
 /** The bytes of each card at High. Moving one needs a PAINT_VERSION bump (painters.ts). */
 const PINS: Record<Card | 'mazepuff', number> = {
-  mazeivyleaf: 0x08b05a97,
+  mazeivyleaf: 0x053d16b7,
   mazeivymass: 0xaa3ada76,
-  mazeivycurtain: 0xa412a2d0,
-  mazefern: 0x4ad55b26,
+  mazeivycurtain: 0x3cfd042c,
+  mazefern: 0xf97180b0,
   mazeweed: 0x2ee69b84,
   mazepuff: 0x8395a2c5,
 };
@@ -153,6 +153,24 @@ test('the curtain wraps top to bottom and is densest down its middle', () => {
   const third = Math.floor(w / 3), mid = cover(third, w - third);
   expect(mid).toBeGreaterThan(cover(0, third));
   expect(mid).toBeGreaterThan(cover(w - third, w));
+});
+
+test('the curtain carries older bronze leaves among cool shaded and pale exposed growth at both sizes', () => {
+  for (const quality of ['low', 'high'] as const) {
+    const px = paintAll(setKey('mazeivycurtain', quality));
+    let leaves = 0, bronze = 0, cool = 0, pale = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] === 0) continue;
+      leaves++;
+      if (px[i] > px[i + 1] && px[i + 1] > px[i + 2]) bronze++;
+      if (px[i + 2] > px[i]) cool++;
+      if (px[i + 1] > 118) pale++;
+    }
+    expect(bronze / leaves).toBeGreaterThan(0.01);
+    expect(bronze / leaves).toBeLessThan(0.08);
+    expect(cool / leaves).toBeGreaterThan(0.1);
+    expect(pale / leaves).toBeGreaterThan(0.05);
+  }
 });
 
 test("the ivy leaf's stalk meets the bottom centre; the fern and the weed stand on theirs", () => {

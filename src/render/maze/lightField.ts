@@ -1,10 +1,13 @@
 import { DataTexture, RedFormat, RGBAFormat, UnsignedByteType } from 'three';
 import { N, worldToCell, toGrid, type Walls } from '../../core/grid';
 import { IrradianceGrid } from './pure/irradiance';
+import { PavingContacts } from './pavingContacts';
 
 // Even prior to the first world update (look page and Auto) a neutral field is bound. The baseline is
 // always computed synchronously. A failed or stale optional compute bake cannot block a frame or a save.
 export class MazeLightField {
+  /** Fraction of the first metre of the inner walls above the flags during No Walls. */
+  readonly wallFoot = { value: 1 };
   readonly grid = new IrradianceGrid();
   readonly texture = new DataTexture(this.grid.bytes, N, N, RGBAFormat, UnsignedByteType);
   // One byte per cell for the floor reflection. Includes moving barriers, unlike the static layout map.
@@ -16,6 +19,12 @@ export class MazeLightField {
   private gpu?: GPU;
   private failed = false;
   private job?: import('./gpuHorizon').HorizonJob;
+  private paving?: PavingContacts;
+
+  /** A recess or a stand-alone wall shares this light model without a floor. */
+  get contacts(): PavingContacts {
+    return this.paving ??= new PavingContacts();
+  }
 
   constructor() {
     this.grid.bytes.fill(128);
@@ -96,5 +105,6 @@ export class MazeLightField {
     this.reset();
     this.texture.dispose();
     this.wallMask.dispose();
+    this.paving?.texture.dispose();
   }
 }

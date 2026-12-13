@@ -15,12 +15,14 @@ export class FlatWalls {
   /** Each moved piece's own visibility, kept while the walls are down; null while they stand. */
   private kept: Map<THREE.Object3D, boolean> | null = null;
   private level = 1;
+  private readonly wallFoot: { value: number };
   /** The instanced walls that sink and rise: the inner walls, the shift walls, their grooves and the ivy. */
   private readonly sinks: readonly THREE.Object3D[];
   /** The pieces shown only once the walls stand again (applyPoses places them each frame): gates, doors, locks, glyphs. */
   private readonly hides: readonly THREE.Object3D[];
 
   constructor(m: MazeMeshes) {
+    this.wallFoot = m.walls.look.light.wallFoot;
     this.sinks = [...m.fixed, ...m.shift.meshes, ...m.grooves, ...m.ivy];
     this.hides = [...m.gateLeaves, ...m.vaultDoors, m.coreDoor, m.locks.mesh, ...[...m.vaultGlyphs, m.coreGlyph].flatMap((g) => [g.group, g.inner]), m.near];
   }
@@ -49,6 +51,7 @@ export class FlatWalls {
   }
 
   private moveTo(y: number): void {
+    this.wallFoot.value = Math.min(1, Math.max(0, CONFIG.WALL_H + y));
     for (const o of this.sinks) {
       o.position.y = y;
       o.updateMatrix(); // MazeVisibility caches the otherwise fixed local transforms.
