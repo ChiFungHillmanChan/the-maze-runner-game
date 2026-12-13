@@ -129,6 +129,7 @@ uniform sampler2D uMask;
 uniform sampler2D uTrod;
 attribute vec4 aSeed;   // x and z of the blade's spot in its tile (0..1), its height's hash, its green + its shade
 attribute float aFlower; // 0, or 1 + the flower's colour: a flower candidate
+varying vec2 vFold;
 varying vec3 vGrassColour;
 varying vec3 vGrassFlower;
 varying float vGrassT;
@@ -235,8 +236,12 @@ float gYaw = 6.2831853 * ${seedHash('yaw')};
 vec2 gToSpot = normalize(gSpot - cameraPosition.xz + vec2(1e-4, 0.0));
 float gCos = mix(cos(gYaw), -gToSpot.y, gFlower);
 float gSin = mix(sin(gYaw), -gToSpot.x, gFlower);
-// The mockup's normal, turned with it (a flower's toward the eye).
+// Twist the edges of a folded blade toward and away from the sun. The same
+// small rotation curls its silhouette. The seed is stable as the camera turns.
+float gTwist = (fract(aSeed.w) - 0.5) * (1.0 - gFlower);
+float gRoll = (sign(position.x) * 0.16 + gTwist * position.y * 0.65) * (1.0 - gFlower);
 vec3 objectNormal = vec3(gSin * 0.34, 0.94, gCos * 0.34);
+objectNormal.xz += vec2(gCos, -gSin) * gRoll;
 `;
 
 /** The blade's (or flower's) vertex in the world (the mesh stands at the world's origin), and its colours: in place of begin_vertex. */
@@ -253,11 +258,19 @@ if (gFlower > 0.5) {
     : gT < 0.5 ? vec3(0.0, gHeight - 0.5 * gHead, 0.0)
     : gT < 0.9 ? vec3(gAcross * 0.5 * gHead, gHeight, 0.0)
     : vec3(0.0, gHeight + 0.5 * gHead, 0.0);
+  // Reuse the two head triangles for a golden centre surrounded by cooler petals.
+  vFold = gT < 0.5 ? vec2(0.0, -1.0) : gT < 0.9 ? vec2(gAcross, 0.0) : vec2(0.0, 1.0);
   gT = gLocal.y / max(gHeight + 0.5 * gHead, 1e-4);
 } else {
   // Across it (narrower in the near tier) and along its bend (none on a blade of none); up by its height. A trodden blade
   // keeps its bend as it is pressed down, so it lies over, slanting out its own way: grass trampled flat.
   gLocal = vec3(position.x * mix(1.0, NEAR_WIDTH, gNear), gT * gHeight, position.z * gGrow);
+  // Vary the taper, sideways curl and bend. The foot stays planted and a
+  // masked blade remains flat when it has no growth.
+  gLocal.x *= 0.97 - 0.24 * gT + 0.2 * gTwist;
+  gLocal.x += gTwist * gGrow * (0.14 * gT * gT);
+  gLocal.z *= 1.0 + 0.72 * gTwist;
+  vFold = vec2(gAcross, 0.0);
 }
 vec3 transformed = vec3(gSpot.x + gCos * gLocal.x + gSin * gLocal.z, gLocal.y, gSpot.y - gSin * gLocal.x + gCos * gLocal.z);
 // A blade's tilt of its own, as the mockup turns each blade up to 0.17 rad about x and z (a flower stands straight).
@@ -272,6 +285,10 @@ float gDry = DRY_SHARE * (1.0 - smoothstep(DRY_FROM, DRY_TO, gSampled));
 float gTone = 4.0 + step(0.5, ${seedHash('tone')});
 gIdx = mix(gIdx, gTone, step(${seedHash('dry')}, gDry) * step(0.001, gDry));
 vGrassColour = PALETTE[int(gIdx)] * (0.85 + 0.3 * fract(aSeed.w));
+// Grasses growing in the same patch share a little of its colour. The
+// shorter patches dry first. Warm the translucent tips above the root shade.
+vGrassColour *= mix(vec3(1.18, 0.94, 0.80), vec3(0.84, 0.98, 1.13), gSampled);
+vGrassColour *= mix(vec3(0.47, 0.55, 0.58), vec3(1.35, 1.19, 0.92), gT * gT);
 vGrassFlower = FLOWERS[int(clamp(aFlower - 1.0, 0.0, 2.0))];
 // A flower's head is its vertices 3 to 6: the head's foot on the right (3), its sides and its top.
 vGrassShow = gFlower * step(0.1, position.y) * max(step(0.5, position.y), step(0.0, position.x));
@@ -280,6 +297,7 @@ vGrassFade = gFade;
 `;
 
 const FRAGMENT_HEAD = /* glsl */ `
+varying vec2 vFold;
 varying vec3 vGrassColour;
 varying vec3 vGrassFlower;
 varying float vGrassT;
@@ -298,7 +316,14 @@ const float FOOT_SHADE = ${f(FOOT_SHADE)};
 const FRAGMENT_COLOUR = /* glsl */ `
 #include <color_fragment>
 vec3 gBlade = mix(GROUND * FOOT_SHADE, vGrassColour, pow(clamp(vGrassT, 0.0, 1.0), 0.8));
-gBlade = mix(gBlade, vGrassFlower, vGrassShow);
+// Fade the vein away as the blade narrows to a single point at its tip.
+float gRib = (1.0 - smoothstep(0.0, 0.24, abs(vFold.x))) * (1.0 - vGrassT);
+gBlade *= 0.96 + 0.27 * gRib;
+if (vGrassShow > 0.0) {
+  float pollen = 1.0 - smoothstep(0.03, 0.15, dot(vFold, vFold));
+  vec3 petal = mix(vGrassFlower * (0.93 + 0.19 * vFold.y), vec3(0.87, 0.37, 0.042), pollen);
+  gBlade = mix(gBlade, petal, vGrassShow);
+}
 diffuseColor.rgb *= mix(GROUND, gBlade, vGrassFade);
 `;
 

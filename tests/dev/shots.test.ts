@@ -881,10 +881,11 @@ test('addedPrograms names the programs made since `before` (by identity), each b
 test("stage 3 Task 15's views come next: the dusk deep in a corridor, level and looking up, through a gate, the Yard's wall tops, a north-south corridor at noon and morning, the rescue's dawn at the scene's dark and lighter, and a long corridor's dusk clear of every door", () => {
   expect(S3_T15_VIEWS).toEqual([
     'maze-dusk', 'maze-dusk-up', 'gate-dusk', 'yard-dusk-tops', 'corridor-ns-noon', 'corridor-ns-morning', 'rescue-dawn-30', 'rescue-dawn-70',
-    'corridor-dusk-deep',
+    'gate-day', 'corridor-dusk-deep',
   ]);
   expect(SHOTS.slice(-S3_T15_VIEWS.length - tail(), -tail())).toEqual(S3_T15_VIEWS); // stage 5 Part B's and Part C's blocks follow
   expect(shotsWanted('?shots=1&only=gate-dusk,maze-dusk')).toEqual(['maze-dusk', 'gate-dusk']);
+  expect(shotsWanted('?shots=1&only=gate-day')).toEqual(['gate-day']);
   // the rescue's dawn is dawnSafe as the story plays it: its lights cue 0.3, then 0.7 (story/scenes/act2.ts)
   const src = source('dev/shots.ts');
   expect(src).toContain("'rescue-dawn-30': rescueDawn(0.3),");
@@ -1007,6 +1008,7 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     expect(deep).not.toBeNull();
     expect(full(deep.cell)).toBe(true);
     expect(gateView(world.base.gateEdges, dusk, GATE_DUSK_SEEN)).not.toBeNull();
+    expect(gateView(world.base.gateEdges, at('day', CONFIG.DAY * 0.7), GATE_DUSK_SEEN)).not.toBeNull();
     for (const t of [CONFIG.DAY * 0.1, CONFIG.DAY * 0.5]) expect(nsCorridor(at('day', t), from, 4, 3)).not.toBeNull();
     const dawn = at('dawn', 0);
     const cache = rescueCache(dawn, from, 2, (c) => trapCellOk(world, dawn, c));

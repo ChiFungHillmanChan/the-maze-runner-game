@@ -166,6 +166,28 @@ describe('the beds, drawn by look (render/crops)', () => {
     v.dispose();
   });
 
+  test('the ears rise from the straw then turn down, with the same arc and lean in the shadow pass', () => {
+    const v = new BedsView();
+    const ripe = v.mesh(CROPS.indexOf('wheat'), 'ripe');
+    function shape(material: THREE.Material, lib: typeof THREE.ShaderLib.standard) {
+      const shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader,
+        uniforms: THREE.UniformsUtils.clone(lib.uniforms) } as THREE.WebGLProgramParametersWithUniforms;
+      material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+      const source = shader.vertexShader;
+      // Elevation is measured from the horizontal. At PI/2 the tangent must point up, not sideways.
+      expect(source).toContain('float outward = len * (sin(a0 + dd * s) - sin(a0)) / dd;');
+      expect(source).toContain('float up = len * (cos(a0) - cos(a0 + dd * s)) / dd;');
+      expect(source).toContain('wheatArc(top, dir, a0, -droop, uShape.w, s)');
+      const start = source.indexOf('float whC =');
+      const end = source.indexOf('vWheatUp = whUp;');
+      expect(end).toBeGreaterThan(start);
+      return source.slice(start, end);
+    }
+    expect(shape(ripe.material as THREE.Material, THREE.ShaderLib.standard))
+      .toBe(shape(ripe.customDepthMaterial!, THREE.ShaderLib.depth));
+    v.dispose();
+  });
+
   test('the instance counts: every plant of the layout at High, and enough of each to read as a crop', () => {
     const v = new BedsView();
     FIELDS.forEach((_, f) => {

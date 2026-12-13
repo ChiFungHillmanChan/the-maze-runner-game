@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, footprint, type BaseBox } from '../../../src/core/baseLayout';
+import { PLACE_SLOTS, placeSpot } from '../../../src/people/places';
+import { SEAT } from '../../../src/render/characters';
 import { EDGE_BAND, FIRE_OUT, FIRE_RING, PATH_OUT, PLOTS, RIBBONS, bandOf, buildPaths, dirtShade } from '../../../src/render/base/paths';
 import { FIRE_CLEAR, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
@@ -154,6 +156,7 @@ test('a plot\'s band meets itself all round: u runs on round its corners and clo
       const a = band[i - 1], b = band[i];
       // u grows by the middle of the band's own step, give or take the rounding to a whole metre.
       const step = Math.hypot((a.x + a.ox) / 2 - (b.x + b.ox) / 2, (a.z + a.oz) / 2 - (b.z + b.oz) / 2);
+      expect(step, plot.id).toBeGreaterThan(1e-5);
       expect(b.u - a.u, plot.id).toBeGreaterThanOrEqual(step * 0.95);
       expect(b.u - a.u, plot.id).toBeLessThanOrEqual(step * 1.05 + 1e-9);
     }
@@ -171,11 +174,24 @@ test('a plot\'s band meets itself all round: u runs on round its corners and clo
 test('the dirt is shaded in patches larger than its 2 m copy, so a long path shows no checker', () => {
   expect((paths.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
   const c = paths.geometry.getAttribute('color'), pos = paths.geometry.getAttribute('position');
+  const fire = BASE_PROPS.find(p => p.kind === 'campfire')!;
   let lo = Infinity, hi = -Infinity, sum = 0;
   for (let i = 0; i < c.count; i++) {
-    expect(c.getY(i)).toBe(c.getX(i)); expect(c.getZ(i)).toBe(c.getX(i)); // light and dark, not a tint
-    expect(c.getX(i)).toBeCloseTo(dirtShade(pos.getX(i), pos.getZ(i)), 6);
-    lo = Math.min(lo, c.getX(i)); hi = Math.max(hi, c.getX(i)); sum += c.getX(i);
+    const x = pos.getX(i), z = pos.getZ(i), base = dirtShade(x, z);
+    const r = c.getX(i), g = c.getY(i), b = c.getZ(i);
+    expect((r + b) / 2).toBeCloseTo(g, 6);
+    if (Math.hypot(x - fire.x, z - fire.z) < FIRE_RING - EDGE_BAND) {
+      expect(g / base).toBeGreaterThanOrEqual(0.17);
+      expect(g / base).toBeLessThanOrEqual(1.000001);
+    } else {
+      // Verify the original broad dirt variation still drives each vertex under the additional damp tint.
+      const damp = (1 - r / g) / 0.12;
+      expect(damp).toBeGreaterThanOrEqual(0);
+      expect(damp).toBeLessThanOrEqual(1);
+      if (r === g && Math.abs(g - base) < 0.001) expect(g).toBeCloseTo(base, 6);
+      else expect(g / (1.04 - 0.38 * damp)).toBeCloseTo(base, 5);
+    }
+    lo = Math.min(lo, base); hi = Math.max(hi, base); sum += base;
   }
   expect(lo).toBeGreaterThanOrEqual(0.84); expect(hi).toBeLessThanOrEqual(1.16);
   expect(hi - lo).toBeGreaterThan(0.15);
@@ -187,6 +203,60 @@ test('the dirt is shaded in patches larger than its 2 m copy, so a long path sho
   // Its cells are at most CELL (1 m) along a path, so the shade follows the patches.
   const a = under(-0.3, 30.25)!, b = under(-0.3, 30.75)!;
   expect(a).not.toBeNull(); expect(b).not.toBeNull();
+});
+
+test('the edges are cooler than the compacted strip, with different alpha patterns at metre intervals', () => {
+  const c = paths.geometry.getAttribute('color'), pos = paths.geometry.getAttribute('position');
+  const phases = new Set<number>(), edge = RIBBONS[0].box.minX;
+  for (let i = 0; i < pos.count; i++) {
+    if (Math.abs(pos.getX(i) - edge) > 1e-5 || pos.getZ(i) < 10) continue;
+    if (paths.geometry.getAttribute('uv1').getY(i) !== 0) continue;
+    expect(c.getX(i)).toBeLessThan(c.getZ(i));
+    expect(c.getY(i)).toBeLessThan(dirtShade(edge, pos.getZ(i)));
+    phases.add(Math.round((paths.geometry.getAttribute('uv1').getX(i) - pos.getZ(i)) * 10));
+  }
+  expect(phases.size).toBeGreaterThan(4);
+});
+
+test('each seat has a baked contact directly under the log, clear between seats even on Low', () => {
+  const fire = BASE_PROPS.find(p => p.kind === 'campfire')!;
+  const c = paths.geometry.getAttribute('color'), pos = paths.geometry.getAttribute('position');
+  const low = buildPaths(new Surfaces('low', null));
+  expect(low.geometry.getAttribute('color').array).toEqual(c.array);
+  expect(low.geometry.getAttribute('position').array).toEqual(pos.array);
+  expect(drawCost(low)).toMatchObject({ draws: 1, casting: 0 });
+  const light = (x: number, z: number): number => {
+    let nearest = Infinity, k = -1;
+    for (let i = 0; i < pos.count; i++) {
+      const d = Math.hypot(pos.getX(i) - x, pos.getZ(i) - z);
+      if (d < nearest) { nearest = d; k = i; }
+    }
+    expect(nearest).toBeLessThan(1e-5);
+    return c.getY(k) / dirtShade(x, z);
+  };
+  for (let i = 0; i < PLACE_SLOTS.campfire; i++) {
+    const sp = placeSpot('campfire', i);
+    const x = sp.x - Math.sin(sp.yaw) * SEAT.behind, z = sp.z + Math.cos(sp.yaw) * SEAT.behind;
+    expect(light(x, z)).toBeCloseTo(0.2, 5);
+    const a = 2 * Math.PI * (i + 1) / PLACE_SLOTS.campfire, r = Math.hypot(x - fire.x, z - fire.z);
+    expect(light(fire.x + r * Math.cos(a), fire.z + r * Math.sin(a))).toBeCloseTo(1, 5);
+  }
+  expect(light(fire.x + 0.91, fire.z)).toBeLessThan(0.35);
+  expect(light(fire.x + 1.26, fire.z)).toBeCloseTo(0.84, 5);
+});
+
+test('the opaque fire plot uses constant edge-mask UVs all the way to the rim to avoid grass leaking through distant mips', () => {
+  const fire = BASE_PROPS.find(p => p.kind === 'campfire')!;
+  const pos = paths.geometry.getAttribute('position'), edge = paths.geometry.getAttribute('uv1'), index = paths.geometry.index!;
+  let rim = 0;
+  for (let j = 0; j < index.count; j += 3) {
+    const tri = [index.getX(j), index.getX(j + 1), index.getX(j + 2)];
+    const radii = tri.map(k => Math.hypot(pos.getX(k) - fire.x, pos.getZ(k) - fire.z));
+    if (Math.max(...radii) > FIRE_RING - EDGE_BAND + 1e-5) continue;
+    if (Math.max(...radii) > FIRE_RING - EDGE_BAND - 1e-5) rim++;
+    for (const k of tri) expect([edge.getX(k), edge.getY(k)]).toEqual([0, 0.5]);
+  }
+  expect(rim).toBeGreaterThan(0);
 });
 
 test('nothing beyond the base\'s walls, and nothing but flat ground', () => {

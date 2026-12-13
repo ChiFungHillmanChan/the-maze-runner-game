@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PROBE_GLSL } from './probe';
+import { FIGURE_DAY, PROBE_GLSL } from './probe';
 import type { Palette } from '../../people/bodies';
 import type { BodyTemplate } from '../characters';
 import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
@@ -101,6 +101,7 @@ export { SCREEN_DOOR } from './screenDoor';
 
 /** The looks' fixed colours (sRGB hex), handed to the shader in linear light. */
 const FACE_UNIFORMS = {
+  uFigureDay: FIGURE_DAY,
   uFaceWhite: { value: new THREE.Color(0xe6e0d6) },
   uFacePupil: { value: new THREE.Color(0x050403) },
   uFaceLip: { value: new THREE.Color(0x8a3a34) },
@@ -155,6 +156,7 @@ const VERTEX_BLINK = /* glsl */ `
 
 const FRAGMENT_PARS = /* glsl */ `
 varying vec4 personLight;
+uniform float uFigureDay;
 varying vec3 vFaceColour;
 varying float vFaceKind;
 varying float vFaceFade;
@@ -179,6 +181,14 @@ const FRAGMENT_LOOK = /* glsl */ `
 
 const FRAGMENT_ROUGH = /* glsl */ `
 	roughnessFactor = FACE_ROUGH[ faceKindAt ];`;
+
+/** A small sky reflection on the wet eye. The hemisphere light carries story fades. */
+export const EYE_GLINT = /* glsl */ `
+	if ( faceKindAt == ${FACE_KIND.pupil} ) {
+		vec3 halfEye = normalize( geometryViewDir + vec3( -0.17, 0.21, 0.96 ) );
+		float glint = smoothstep( 0.993, 0.9999, dot( normal, halfEye ) );
+		reflectedLight.indirectSpecular += 0.88 * openDay * glint * irradiance;
+	}`;
 
 /** After three's own: the kind's clearcoat, sheen and specular, with three 0.187's clamps (lights_physical_fragment). */
 const FRAGMENT_LAYERS = /* glsl */ `
@@ -220,7 +230,7 @@ function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
   f = after(f, '#include <color_fragment>', FRAGMENT_LOOK);
   f = after(f, '#include <roughnessmap_fragment>', FRAGMENT_ROUGH);
   f = after(f, '#include <lights_physical_fragment>', FRAGMENT_LAYERS);
-  f = after(f, '#include <aomap_fragment>', PROBE_GLSL);
+  f = after(f, '#include <aomap_fragment>', PROBE_GLSL + EYE_GLINT);
   shader.vertexShader = v;
   shader.fragmentShader = f;
 }

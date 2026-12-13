@@ -74,6 +74,15 @@ test('the flames glow, by luminance (what the bloom reads): one card is under 2.
   expect(3 * lum).toBeGreaterThan(2.5);
 });
 
+test('fire tongues rise and break up on the existing cards without extra texture reads or fragment trigonometry', () => {
+  const flames = mat(named(fx, 'fireFlames'));
+  expect(flames.vertexShader).toContain('fract( uTime * vec3(');
+  expect(flames.fragmentShader).toContain('- vTint.yzw');
+  expect(flames.fragmentShader).toContain('t.a * tongue');
+  expect(flames.fragmentShader.match(/texture2D\(/g)).toHaveLength(1);
+  expect(flames.fragmentShader).not.toMatch(/\b(?:sin|cos)\s*\(/);
+});
+
 test('the mist is gone by day, and a quarter at night', () => {
   const noon = skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 }), night = skyAt({ day: 1, phase: 'night', t: 60 });
   tellSky(fx, noon);

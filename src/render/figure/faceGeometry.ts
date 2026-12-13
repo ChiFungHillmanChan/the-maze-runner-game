@@ -11,8 +11,8 @@ export const FACE_KIND = { white: 0, iris: 1, pupil: 2, skin: 3, brow: 4, lip: 5
 type FaceKind = (typeof FACE_KIND)[keyof typeof FACE_KIND];
 
 /**
- * Each blob's sphere: 16 × 10 segments, 288 triangles, where the mockup's 28 × 18 make 952 (ruling F8). Seventeen
- * blobs and the lip tube make 5,152 triangles a face.
+ * Each sphere: 16 × 10 segments, 288 triangles. Thirteen of these, the lip tube and the 1,120-triangle
+ * skin surface together cost 5,120 triangles, below the original 5,152 (ruling F8).
  */
 const SPHERE = { width: 16, height: 10 } as const;
 /** The upper lip: a tube on a Bezier, as the mockup's. */
@@ -38,7 +38,94 @@ function blob(kind: FaceKind, x: number, y: number, z: number, sx: number, sy: n
   return { geometry: unitSphere().applyMatrix4(blobMatrix(x, y, z, sx, sy, sz, rz)), kind, closed: null };
 }
 
-/** The face's shapes, each side's from `sd = ±1`, in addFace's order and numbers. */
+// All sixteen skulls share a shallow curve from z = 0.491 at the nose to z = 0.473 at x = ±0.20.
+// Fold one sheet into that plane at the temples, forehead and under the chin. Raised cheeks flow into
+// the bridge of the nose, with a hollow under each nostril. All this runs once on the shared mesh.
+const widthAt = (y: number) => Math.min(1, (y - 2.1) / 0.26);
+function skinDepth(x: number, y: number): number {
+  const a = Math.abs(x);
+  const lobe = (cx: number, cy: number, rx: number, ry: number) =>
+    Math.exp(-(((a - cx) / rx) ** 2 + ((y - cy) / ry) ** 2));
+  const jaw = Math.max(0, 2.25 - y);
+  const base = 0.496 - 0.47 * a * a - 1.86 * Math.max(0, a - 0.16) ** 2 - 1.7 * Math.max(0, y - 2.64) ** 2
+    - 8.0 * jaw * jaw - 1.8 * a * jaw - 0.036 * (a / (0.36 * widthAt(y))) ** 8;
+  const bone = 0.012 * lobe(0.21, 2.421, 0.126, 0.091) + 0.016 * lobe(0.235, 2.655, 0.126, 0.06)
+    + 0.018 * lobe(0, 2.18, 0.12, 0.04) - 0.01 * lobe(0, 2.225, 0.115, 0.03);
+  const bridge = 0.043 * lobe(0, 2.446, 0.061, 0.145) + 0.045 * lobe(0, 2.362, 0.041, 0.041);
+  const wings = 0.028 * lobe(0.055, 2.35, 0.026, 0.025) - 0.015 * lobe(0.039, 2.327, 0.016, 0.014);
+  return base + bone + bridge + wings;
+}
+
+/** Closest spacing on the bridge and at the tip. Mirror the diagonals as well as the vertices. */
+function contours(): Piece {
+  const right = [0, 0.014, 0.027, 0.04, 0.054, 0.069, 0.086, 0.11, 0.145, 0.178, 0.21, 0.24, 0.277, 0.314, 0.36];
+  const rows = [2.14, 2.16, 2.18, 2.21, 2.236, 2.267, 2.29, 2.31, 2.326, 2.34, 2.356, 2.373, 2.395,
+    2.427, 2.46, 2.495, 2.55, 2.6, 2.635, 2.667, 2.742];
+  const half = right.length - 1, width = 2 * half + 1;
+  const position = new Float32Array(3 * width * rows.length), normal = new Float32Array(position.length);
+  const index: number[] = [], n = new THREE.Vector3();
+  for (let row = 0; row < rows.length; row++) {
+    for (let col = -half; col <= half; col++) {
+      const i = row * width + col + half, y = rows[row], x = Math.sign(col) * right[Math.abs(col)] * widthAt(y);
+      position.set([x, y, skinDepth(x, y)], 3 * i);
+      // Use the skull's smooth shading at the edge where the sheet sinks through it. The
+      // normal of that inward turn would otherwise leave a line across the forehead and jaw.
+      const h = 0.004;
+      n.set(skinDepth(x - h, y) - skinDepth(x + h, y), skinDepth(x, y - h) - skinDepth(x, y + h), 2 * h);
+      n.normalize();
+      const a = Math.abs(x);
+      const nx = 1.17 * x + 1.55 * Math.sign(x) * Math.max(0, a - 0.215);
+      const ny = 0.77 * Math.max(0, y - 2.59) - (2.12 + 5.1 * a) * Math.max(0, 2.344 - y);
+      const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+      const bridge = Math.exp(-((a / 0.122) ** 4 + ((y - 2.423) / 0.161) ** 4));
+      const cheek = 0.24 * Math.exp(-(((a - 0.153) / 0.069) ** 2 + ((y - 2.45) / 0.087) ** 2));
+      const t = Math.min(1, bridge + cheek);
+      n.set(nx * (1 - t) + n.x * t, ny * (1 - t) + n.y * t, nz * (1 - t) + n.z * t).normalize().toArray(normal, 3 * i);
+      if (row === 0 || col === -half) continue;
+      const lowerLeft = i - width - 1, lowerRight = i - width, upperLeft = i - 1;
+      if (col > 0) index.push(lowerLeft, lowerRight, i, i, upperLeft, lowerLeft);
+      else index.push(lowerLeft, lowerRight, upperLeft, lowerRight, i, upperLeft);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(index), 1));
+  return { geometry, kind: FACE_KIND.skin, closed: null };
+}
+
+/** Lift the skin at both corners, leaving the full iris visible between them. */
+function lowerLid(ex: number, ey: number): Piece {
+  const lid = blob(FACE_KIND.skin, ex, ey - 0.05, 0.474, 0.088, 0.018, 0.04);
+  const p = lid.geometry.getAttribute('position'), n = lid.geometry.getAttribute('normal');
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    const u = (p.getX(i) - ex) / 0.088;
+    p.setY(i, p.getY(i) + 0.032 * u * u);
+    v.set(n.getX(i) - (0.064 * u / 0.088) * n.getY(i), n.getY(i), n.getZ(i)).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  return lid;
+}
+
+/** Narrow the outer brow and arch it back round the temples. */
+function eyebrow(side: number): Piece {
+  const geometry = unitSphere();
+  const p = geometry.getAttribute('position'), n = geometry.getAttribute('normal');
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getX(i) * side, x = side * (0.229 + 0.098 * u);
+    const h = 0.016 - 0.005 * u, y = 2.67 - 0.019 * u * u - 0.002 * u + h * p.getY(i);
+    const z = skinDepth(x, y) + 0.002 + 0.012 * p.getZ(i);
+    const slope = (skinDepth(x + 0.002, y) - skinDepth(x - 0.002, y)) / 0.004;
+    v.set(p.getX(i) / 0.098 - slope * p.getZ(i) / 0.012, p.getY(i) / h, p.getZ(i) / 0.012).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+    p.setXYZ(i, x, y, z);
+  }
+  return { geometry, kind: FACE_KIND.brow, closed: null };
+}
+
+/** Keep the eyelids and blink targets in the original face space. */
 function pieces(): Piece[] {
   const out: Piece[] = [];
   for (const sd of [-1, 1]) {
@@ -51,13 +138,10 @@ function pieces(): Piece[] {
     const upper = blob(FACE_KIND.skin, ex, ey + 0.044, 0.476, 0.094, 0.034, 0.05, 0.08 * sd);
     upper.closed = unitSphere().applyMatrix4(blobMatrix(ex, ey, 0.478, 0.092, 0.06, 0.054, 0.08 * sd)).getAttribute('position') as THREE.BufferAttribute;
     out.push(upper);
-    out.push(blob(FACE_KIND.skin, ex, ey - 0.05, 0.474, 0.088, 0.018, 0.04, -0.05 * sd)); // the lower lid
-    out.push(blob(FACE_KIND.brow, 0.245 * sd, 2.665, 0.5, 0.085, 0.017, 0.016, -0.12 * sd));
+    out.push(lowerLid(ex, ey));
+    out.push(eyebrow(sd));
   }
-  // The nose: its ridge, its tip and the two nostrils.
-  out.push(blob(FACE_KIND.skin, 0, 2.43, 0.494, 0.046, 0.115, 0.05));
-  out.push(blob(FACE_KIND.skin, 0, 2.345, 0.518, 0.05, 0.035, 0.04));
-  for (const sd of [-1, 1]) out.push(blob(FACE_KIND.skin, 0.042 * sd, 2.352, 0.5, 0.028, 0.024, 0.03));
+  out.push(contours());
   // The mouth: the upper lip's tube and the lower lip.
   const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-0.078, 2.248, 0.494), new THREE.Vector3(0, 2.236, 0.505), new THREE.Vector3(0.078, 2.248, 0.494));
   out.push({ geometry: new THREE.TubeGeometry(curve, LIP_TUBE.segments, LIP_TUBE.radius, LIP_TUBE.round, false), kind: FACE_KIND.lip, closed: null });

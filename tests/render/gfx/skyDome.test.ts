@@ -5,7 +5,7 @@ import { SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
 import { HAZE_LOW_FROM, HAZE_LOW_TO } from '../../../src/render/gfx/placedFog';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { CLOUD_COVERAGE, hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
-import { skyAt } from '../../../src/render/sky';
+import { heldSunset, skyAt } from '../../../src/render/sky';
 
 const blank = (): SkyParams => ({
   turbidity: 0, rayleigh: 0, mieCoefficient: 0, mieDirectionalG: 0, scale: 0, cloudTime: 0, nightDriftX: 0, nightDriftY: 0, stars: 0,
@@ -53,6 +53,32 @@ test('the day dome is three\'s Sky, patched: it still carries the scale and the 
   expect(d.dayMaterial.vertexShader).toMatch(/mat3\( viewMatrix \)/);
   expect(d.dayMaterial.vertexShader).toMatch(/gl_Position\.z = gl_Position\.w/);
   expect(f).not.toMatch(/vWorldPosition - cameraPosition/);
+});
+
+test('the distant yard silhouette follows the eye only in the visible dome, never across the held sunset', () => {
+  const d = new SkyDome(), m = d.dayMaterial, f = m.fragmentShader;
+  const day = skyAt({ day: 1, phase: 'day', t: 20 });
+  for (const s of [day, heldSunset(day), day]) {
+    d.set(s);
+    expect(m.uniforms.yardHorizon.value).toBe(s.heldSun ? 0 : 1);
+  }
+  expect(f).toContain('showSunDisc * yardHorizon');
+  expect(f.indexOf('float wallCover =')).toBeGreaterThan(f.indexOf('vec3 direction = normalize( vWorldPosition );'));
+  expect(f.indexOf('vec3 direction = normalize( vWorldPosition );')).toBeGreaterThan(f.indexOf('void main() {'));
+  expect(f).toContain('yardSilhouette( cameraPosition, direction )');
+  expect(f.indexOf('texColor = mix( texColor, hazeHere, wallCover )')).toBeGreaterThan(f.indexOf('hazeHere = mix('));
+  expect(f.indexOf('texColor = mix( texColor, hazeHere, wallCover )')).toBeLessThan(f.indexOf('texColor *= skyDim'));
+  d.dispose();
+});
+
+test('visible daylight has wind-sheared cloud detail, but the environment keeps its calibrated cloud field', () => {
+  const d = new SkyDome(), f = d.dayMaterial.fragmentShader;
+  expect(f).toContain('if ( showSunDisc > 0.5 )');
+  expect(f).toContain('fbm( cloudUV * 1000.0, evolve )');
+  expect(f).toContain('skyScale > 0.0 && direction.y > 0.0');
+  expect(f.indexOf('cloudDetail( cloudUV')).toBeGreaterThan(f.indexOf('cloudCoverage > 0.0'));
+  expect(f).not.toMatch(/sampler2D/);
+  d.dispose();
 });
 
 test('one dome, one shader: day, night and haze summed before tone mapping, opaque, capped at SKY_MAX', () => {

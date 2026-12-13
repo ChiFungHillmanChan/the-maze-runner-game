@@ -74,6 +74,22 @@ test('the shader: the mask where the blades read it, one fetch and only while th
   }
 });
 
+test('the grass runs across the paths at its original scale and the larger dry patches follow the yard without another texture', () => {
+  const { vertexShader, fragmentShader } = shadersOf(plane());
+  const rotation = /vMapUv = mat2\(([^)]+)\) \* vMapUv/.exec(vertexShader)![1].split(',').map(Number);
+  const [a, b, c, d] = rotation;
+  expect(Math.abs(b)).toBeGreaterThan(0.2);
+  expect(a).toBe(d);
+  expect(c).toBe(-b);
+  expect(a * d - b * c).toBeCloseTo(1, 4);
+  expect(vertexShader).toContain('vPatchPhase = vYardUv.x');
+  const samplers = (s: string): string[] => (s.match(/uniform sampler2D \w+;/g) ?? []).sort();
+  expect(samplers(fragmentShader)).toEqual([...samplers(THREE.ShaderLib.standard.fragmentShader), 'uniform sampler2D uTrod;'].sort());
+  const drift = fragmentShader.indexOf('fract(vPatchPhase)');
+  expect(drift).toBeGreaterThan(fragmentShader.indexOf('if (uWear > 0.5)'));
+  expect(drift).toBeLessThan(fragmentShader.indexOf('EARTH_SHARE * yWorn'));
+});
+
 test("the earth is the dirt's own colour, shaded: of the paths' family, darker than the dirt and far from the grass's green", () => {
   const f = shadersOf(plane()).fragmentShader;
   const dirt = GROUND_SETS.dirt.flat, earth = new THREE.Color().setRGB((dirt[0] * EARTH_SHADE) / 255, (dirt[1] * EARTH_SHADE) / 255, (dirt[2] * EARTH_SHADE) / 255, THREE.SRGBColorSpace);

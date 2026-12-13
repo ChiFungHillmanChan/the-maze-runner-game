@@ -208,7 +208,8 @@ void main() {
 	float ph = aSeed.w * 10.0;
 	// The mockup's flicker of each card, and the fire's own (pure/flicker.ts) over all.
 	float k = ( 0.75 + 0.25 * sin( uTime * 9.0 + ph ) + 0.12 * sin( uTime * 23.0 + ph * 2.0 ) ) * fireFlicker( uTime );
-	float w = 0.5 * aScale * ( 0.9 + 0.2 * k ), h = 1.15 * aScale * k;
+	// Keep some flame visible above the raised logs even as all six cards dip.
+	float w = 0.56 * aScale * ( 0.9 + 0.2 * k ), h = aScale * ( 0.37 + 0.93 * k );
 	vec3 base = ( modelMatrix * vec4( aSeed.xyz, 1.0 ) ).xyz;
 	// The foot sways a little; the tip wavers more, the higher up the card.
 	float tip = position.y;
@@ -217,7 +218,8 @@ void main() {
 	vec4 mvPosition = viewMatrix * vec4( world, 1.0 );
 	gl_Position = projectionMatrix * mvPosition;
 	vUv = uv;
-	vTint = vec4( k, 0.0, 0.0, 1.0 );
+	// Pass three upwards-moving phases to this card. Higher frequencies travel faster.
+	vTint = vec4( k, fract( uTime * vec3( 1.45, 2.57, 3.84 ) + ph * vec3( 0.27, 1.19, 0.83 ) ) );
 	// An unlit fire (uLit 0) draws no flames.
 	if ( uLit <= 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
 	#include <fog_vertex>
@@ -229,9 +231,20 @@ varying vec2 vUv;
 varying vec4 vTint;
 #include <fog_pars_fragment>
 void main() {
-	vec4 t = texture2D( uMap, vUv );
-	// The flame's own colour times the glow, brighter as it flares.
-	gl_FragColor = vec4( t.rgb * uColor * ( 0.7 + 0.3 * vTint.x ), t.a );
+	// Rounded waves with different slopes break each tongue into smaller rising curls.
+	// The UV displacement vanishes at the card edges, with one sample and no per-pixel trigonometry.
+	float x = vUv.x - 0.5, h = vUv.y;
+	vec3 p = fract( h * vec3( 1.6, 2.54, 3.18 ) + x * vec3( 0.17, -0.61, 1.42 ) - vTint.yzw );
+	vec3 wave = 8.0 * p * ( 1.0 - p ) - 1.0;
+	float bend = h * ( 1.0 - 4.0 * x * x ) * ( 0.24 * wave.x + 0.11 * wave.y );
+	float lift = h * ( 1.0 - h ) * ( 0.48 * wave.y + 0.32 * wave.z );
+	vec4 t = texture2D( uMap, vec2( clamp( vUv.x + bend, 0.0, 1.0 ), h + lift ) );
+	// Narrow gaps above the core let small fragments of flame detach from the tips as they rise.
+	float tongue = 1.0 - smoothstep( 0.32, 0.83, h ) * smoothstep( 0.23, 0.98, wave.z );
+	// A yellow-white core low over the coals, cooling to orange at the edges.
+	float hot = t.a * ( 1.0 - h );
+	vec3 heat = vec3( 1.0, 1.0 + 1.8 * hot, 1.0 + 3.5 * hot );
+	gl_FragColor = vec4( t.rgb * uColor * heat * ( 0.7 + 0.3 * vTint.x ), t.a * tongue );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 	#include <fog_fragment>

@@ -105,12 +105,11 @@ attribute float aKind;
 varying vec3 vWheat;
 varying float vWheatUp;
 ${WIND_GLSL}
-// A line from its start, turning from \`a0\` off the vertical by \`d\` over its length \`len\`, out along \`dir\` (on the
-// ground): where it is at share \`s\` of it, and its direction there.
+// Integrate a tangent (cos(a), sin(a)) with elevation a above the ground. A negative turn bends the tip down.
 vec3 wheatArc(vec3 start, vec2 dir, float a0, float d, float len, float s) {
   float dd = abs(d) < 1e-3 ? 1e-3 : d;
-  float outward = len * (cos(a0) - cos(a0 + dd * s)) / dd;
-  float up = len * (sin(a0 + dd * s) - sin(a0)) / dd;
+  float outward = len * (sin(a0 + dd * s) - sin(a0)) / dd;
+  float up = len * (cos(a0) - cos(a0 + dd * s)) / dd;
   return start + vec3(dir.x * outward, up, dir.y * outward);
 }
 // The stalk's bend at share t up it: its lean and the wind's, by t squared.
@@ -159,13 +158,17 @@ if (aKind < 0.5) {
   vec2 lean = whBend / max(aSpot.w, 0.05);
   vec2 dir = normalize(whFacing * 0.6 + lean + vec2(1e-4, 0.0));
   float a0 = 1.5707963 - min(length(lean) * 1.5, 0.6);
-  vec3 at = wheatArc(top, dir, a0, -uEar.y, uShape.w, s);
-  float a = a0 - uEar.y * s;
-  float w = uEar.x * sin(3.1415927 * (0.12 + 0.8 * s)) * step(0.001, uShape.w);
-  vec3 side = position.z < 0.5 ? vec3(whAcross.x, 0.0, whAcross.y) : vec3(dir.x * sin(a), -cos(a), dir.y * sin(a));
+  // A fuller head nods further. The lightest follows the arc used by earRise().
+  float droop = uEar.y * (1.0 + 0.18 * aLook.w);
+  vec3 at = wheatArc(top, dir, a0, -droop, uShape.w, s);
+  float a = a0 - droop * s;
+  float w = uEar.x * (0.59 + 0.26 * aLook.w) * sin(3.1415927 * (0.09 + 0.89 * s)) * step(0.001, uShape.w);
+  vec3 side = position.z < 0.5 ? vec3(dir.y, 0.0, -dir.x) : vec3(dir.x * sin(a), -cos(a), dir.y * sin(a));
   transformed = at + side * (position.x * w);
   whUp = 1.0;
-  whColour = uEarColour;
+  // Shade the base under the grains, with a pale tip and a lighter edge on the folded husk.
+  whColour = mix(uEarColour * vec3(0.59, 0.51, 0.40), uTop * vec3(1.13, 1.12, 1.03), s);
+  whColour *= 1.0 + 0.26 * position.x - 0.11 * position.z;
 }
 vWheat = whColour * (0.86 + 0.28 * aLook.z);
 vWheatUp = whUp;

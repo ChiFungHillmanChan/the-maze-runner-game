@@ -603,6 +603,6 @@ if ( opacity < 1.0 && opacity < faceDoor( gl_FragCoord.xy ) ) discard;
   expect(s.fragmentShader).toContain(fade);
   expect(s.fragmentShader).toContain(SCREEN_DOOR_GLSL);
   expect(s.fragmentShader).toContain(PROBE_GLSL);
-  const stock = s.fragmentShader.replace('uniform vec4 personLight;\n', '').replace('\n' + PROBE_GLSL, '');
+  const stock = s.fragmentShader.replace('uniform vec4 personLight;\nuniform float uFigureDay;\n', '').replace('\n' + PROBE_GLSL, '');
   expect(hash(stock.replace(SCREEN_DOOR_GLSL + '\n', '').replace(fade, ''))).toBe(BODY_TEXT_HASH.fragment);
 });

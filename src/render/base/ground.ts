@@ -64,18 +64,26 @@ const vec3Of = (c: THREE.Color): string => `vec3(${f(+c.r.toFixed(6))}, ${f(+c.g
 
 const VERTEX_HEAD = /* glsl */ `
 varying vec2 vYardUv;
+varying vec3 vPatchPhase;
 const float MASK_SPAN = ${f(MASK_SPAN)};
 `;
 
 /** The mask's uv at this point of the ground (maskUv), from where it lies in the world: after begin_vertex. */
 const VERTEX_UV = /* glsl */ `
 vYardUv = (modelMatrix * vec4(transformed, 1.0)).xz / MASK_SPAN + 0.5;
+vPatchPhase = vYardUv.x * vec3(8.7, -15.2, 32.1) + vYardUv.y * vec3(5.3, 14.1, 10.8);
+#ifdef USE_MAP
+  // The paths follow the yard axes. Lay the grass on the bias so no line of repeating tufts runs down a path.
+  // Rotate only its colour, leaving the wear in world space.
+  vMapUv = mat2(0.92106, 0.38942, -0.38942, 0.92106) * vMapUv;
+#endif
 `;
 
 const FRAGMENT_HEAD = /* glsl */ `
 uniform sampler2D uTrod;
 uniform float uWear;
 varying vec2 vYardUv;
+varying vec3 vPatchPhase;
 const float EARTH_CUT0 = ${f(EARTH_CUT[0])};
 const float EARTH_CUT1 = ${f(EARTH_CUT[1])};
 const float EARTH_SHARE = ${f(EARTH_SHARE)};
@@ -93,6 +101,11 @@ if (uWear > 0.5) {
   float yGrain = diffuseColor.g / GRASS_GREEN;
   // How worn the trodden mask says the ground is here, its dark texels first.
   float yWorn = smoothstep(EARTH_CUT0, EARTH_CUT1, textureLod(uTrod, vYardUv, 0.0).r + EDGE_GRAIN * (1.0 - yGrain));
+  // Broad patches of drier, paler stubble carry past the last upright blades. The three drifts have different
+  // headings and scales, so their crests don't meet at the two-metre repeat of the ground map.
+  vec3 yPatch = abs(2.0 * fract(vPatchPhase) - 1.0);
+  float yDry = dot(smoothstep(0.0, 1.0, yPatch), vec3(0.4, 0.33, 0.27)) - 0.5;
+  diffuseColor.rgb *= 1.0 + vec3(0.93, 0.48, 0.11) * yDry;
   diffuseColor.rgb = mix(diffuseColor.rgb, EARTH * mix(1.0, yGrain, EARTH_GRAIN), EARTH_SHARE * yWorn);
 }
 `;

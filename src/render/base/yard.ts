@@ -23,7 +23,7 @@ export const jitter = (a: number, b: number): number => {
 // Copied from render/base.ts, each pinned to it by a test (P15); LOG_LENGTH is the old fire seats', which base.ts no longer
 // holds (Task 13), pinned to their 0.85 m.
 /** A fire seat's log is LOG_LENGTH long; its radius follows SEAT.height (seatRadius), so it is grounded whatever the seat's height. */
-const LOG_LENGTH = 0.85;
+export const LOG_LENGTH = 0.85;
 /** How far a seat log's flat bottom sinks into the ground, so it never floats. */
 const SEAT_SINK = 0.01;
 /** The landing's stone curb: CURB m wide and CURB_H tall round its deck. */
@@ -48,7 +48,7 @@ const RAIL = 0xfff1de;
 const BOARD = 0xfff4e4;
 const SHED = 0xf3e0c6;
 const SHED_ROOF = 0xd8bea0;
-const CHAR = 0x9a8470;
+const CHAR = 0x806a5b;
 const STONE_TINTS: readonly number[] = [0xd8d0c4, 0xc4bcb0, 0xe4ddd2, 0xb8b0a6];
 
 const HALF_SIDE = Math.PI / 8;
@@ -154,25 +154,57 @@ export function penRails(s: Solid, p: BaseProp, side: -1 | 1, o: { tint?: number
   for (const y of [0.5, 1.0]) rail(s, y, side * (g + (hx - g) / 2), hz, hx - g, true, color);
 }
 
-/** The campfire: a ring of twelve stone blocks round a bed of ash, and four logs crossed over it. The flames are Task 10's. */
-function campfire(s: Solid): void {
-  const R = 0.8;
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2, j = jitter(i, 5), k = jitter(i, 9);
-    s.box('stone', Math.cos(a) * R, 0.03, Math.sin(a) * R, 0.34 + 0.06 * j, 0.2 + 0.08 * k, 0.28, {
-      rot: [(k - 0.5) * 0.25, 0, (j - 0.5) * 0.25], turnY: -a + (j - 0.5) * 0.5, color: STONE_TINTS[i % STONE_TINTS.length],
+/** A fieldstone with a buried foot, broken shoulders and a chipped crown. u points out of the fire and v along its rim. */
+function fireStone(s: Solid, i: number): void {
+  const angle = i * Math.PI / 6 + (jitter(i, 7) - 0.5) * 0.04, c = Math.cos(angle), d = Math.sin(angle);
+  const radius = 0.79 + 0.045 * (jitter(i, 5) - 0.5), height = 0.195 + 0.082 * jitter(i, 9);
+  const tint = STONE_TINTS[i % STONE_TINTS.length];
+  const base: Vec3[] = [], shoulder: Vec3[] = [], crown: Vec3[] = [];
+  for (let j = 0; j < 6; j++) {
+    const a = j * Math.PI / 3 + (jitter(i, 11 + j) - 0.5) * 0.22;
+    const u = Math.cos(a) * (0.16 + 0.043 * jitter(i, j + 17));
+    const v = Math.sin(a) * (0.205 + 0.03 * jitter(i, j + 23));
+    const at = (k: number, y: number): Vec3 => ({
+      x: c * (radius + u * k) - d * v * k, z: d * (radius + u * k) + c * v * k, y,
     });
+    base.push(at(1, -0.008));
+    shoulder.push(at(0.91 + 0.12 * jitter(i, j + 31), height * (0.45 + 0.31 * jitter(i, j + 37))));
+    crown.push(at(0.55 + 0.19 * jitter(i, j + 43), height * (0.9 + 0.1 * jitter(i, j + 49))));
   }
+  // The inner face catches soot; the lower seam stays darker even in direct sun.
+  for (let j = 0; j < 6; j++) {
+    const k = (j + 1) % 6, inward = j === 2 || j === 3;
+    s.quad('stone', [base[k], base[j], shoulder[j], shoulder[k]], { color: shade(tint, inward ? 0.48 : 0.78) });
+    s.quad('stone', [shoulder[k], shoulder[j], crown[j], crown[k]], { color: shade(tint, inward ? 0.69 : 0.92) });
+  }
+  s.quad('stone', [crown[0], crown[5], crown[4], crown[3]], { color: tint });
+  s.quad('stone', [crown[0], crown[3], crown[2], crown[1]], { color: tint });
+}
+
+/** Twelve fieldstones around a bed of grey ash, black clinker and four crossed logs. */
+function campfire(s: Solid): void {
+  for (let i = 0; i < 12; i++) fireStone(s, i);
   s.cyl('stone', 0, 0, 0, 0.7, 0.04, 14, { top: 0.62, color: ASH });
-  // Pale flakes on the cooler outer bed and darker coals under the crossed logs.
-  const coal = [0x76635a, 0xa79b89, 0x49302a, 0xb75429];
-  for (let i = 0; i < 23; i++) {
-    const theta = i * 2.4, hot = i % 2, d = 0.42 + 0.055 * jitter(i, 38) - 0.19 * hot;
-    s.cyl('stone', Math.cos(theta) * d, 0.039, Math.sin(theta) * d, 0.035 + jitter(i, 11) * 0.046,
-      0.013 + 0.007 * jitter(i, 25), 5, { top: 0.018, color: coal[hot * 2 + (i % 4 < 2 ? 0 : 1)], turnY: theta });
+  // Brittle flakes of ash gather on the cooler outer edge. The embers' glow comes from fireFx alone.
+  const coal = [0x654945, 0x423635, 0x332727, 0x97583e];
+  for (let i = 0; i < 16; i++) {
+    const a = i * 2.4, d = 0.14 + 0.3 * jitter(i, 38);
+    s.cyl('stone', Math.cos(a) * d, 0.037, Math.sin(a) * d, 0.055 + jitter(i, 11) * 0.064,
+      0.013 + 0.01 * jitter(i, 25), 4, { top: 0.021 + 0.03 * jitter(i, 14), color: coal[i % 4], turnY: a });
+  }
+  for (let i = 0; i < 34; i++) {
+    const a = i * 2.4, d = 0.32 + 0.20 * jitter(i, 18), c = Math.cos(a), t = Math.sin(a);
+    const at = (u: number, v: number, y: number): Vec3 => ({ x: (d + u) * c - v * t, z: (d + u) * t + v * c, y });
+    s.quad('stone', [at(-0.03, -0.023, 0.039), at(-0.02, 0.045, 0.046), at(0.043, 0.032, 0.042), at(0.017, -0.05, 0.039)],
+      { color: shade(0xc9bcaf, 0.45 + jitter(i, 10) * 0.54) });
   }
   // Two crossed pairs: each log rises toward one end, so the pair makes an X seen from the side.
-  for (let k = 0; k < 4; k++) lying(s, 0, 0.23 + 0.07 * (k % 2), 0, 0.08, 1.1, 7, { tilt: 0.25, turnY: 0.3 + (k * Math.PI) / 2, color: CHAR });
+  for (let k = 0; k < 4; k++) {
+    const len = 1.05 + 0.08 * jitter(k, 60), tilt = 0.22 + 0.13 * (k % 2) + 0.04 * jitter(k, 61);
+    const cy = 0.102 + Math.sin(tilt) * len / 2;
+    lying(s, 0, cy, 0, 0.08, len, 7, { tilt, turnY: 0.3 + k * Math.PI / 2 + jitter(k, 63) * 0.27,
+      color: shade(CHAR, 0.86 + jitter(k, 64) * 0.35) });
+  }
 }
 
 /**
@@ -395,37 +427,77 @@ export function addYardThing(s: Solid, p: BaseProp): void {
   build(s, p);
 }
 
-/**
- * The fire ring's seats (ruling P2-R15): a log under every campfire slot's sitter, SEAT.behind back from their feet and across
- * their back, so the held sit pose rests on it, its flat top SEAT.height up. Not solid: collision and the walk graph never hear of them.
- */
+/** Position on the actual sitter's axis, shared by the log and the dirt that takes its contact shadow. */
+export function fireSeat(i: number): { x: number; z: number; turn: number } {
+  const sp = placeSpot('campfire', i);
+  return {
+    x: sp.x - Math.sin(sp.yaw) * SEAT.behind, z: sp.z + Math.cos(sp.yaw) * SEAT.behind,
+    turn: -sp.yaw + (jitter(i, 17) - 0.5) * 0.12,
+  };
+}
+
+/** A log cut flat on top and below. Keep the bark inside the sitter's eight-sided collision envelope. */
+function seatLog(s: Solid, i: number, r: number): void {
+  const end = LOG_LENGTH / 2, tint = LOG_TINTS[i % LOG_TINTS.length];
+  const section = (j: number, side: number): Vec3 => {
+    const a = (j + 0.5) * Math.PI / 4;
+    const shrink = 0.93 - 0.074 * jitter(3 * i + side, j % 8);
+    return { x: side * (end - 0.003), y: r * Math.cos(a), z: r * Math.sin(a) * shrink };
+  };
+  // Each strip has a single UV chart from end to end. Vary the grain across the eight facets.
+  const left = Array.from({ length: 8 }, (_, j) => section(j, -1));
+  const right = Array.from({ length: 8 }, (_, j) => section(j, 1));
+  for (let j = 0; j < 8; j++) {
+    const k = (j + 1) % 8;
+    const tone = j === 7 ? 0xfff3de : shade(tint, j === 3 ? 0.54 : 0.76 + 0.24 * jitter(i, j + 34));
+    const band = 0.044 + 0.4 * ((i + j) % 5) + 0.097 * jitter(i, j + 44);
+    s.quad('wood', [left[k], right[k], right[j], left[j]], { color: tone, band: [band, band + 0.197] });
+    // Broken bark ridges on the two flanks. The upper face stays smooth at sitting height.
+    if (j === 0 || j === 1 || j === 5 || j === 6) {
+      const a = (j + 1) * Math.PI / 4;
+      const start = 0.05 + 0.5 * jitter(i, j + 54), len = 0.17 + 0.19 * jitter(i, j + 23);
+      const bark = (u: number, v: number, lift: number): Vec3 => {
+        const z = (p: Vec3, q: Vec3): number => p.z * (1 - v) + q.z * v;
+        return { x: (2 * u - 1) * (end - 0.003), y: left[k].y * (1 - v) + left[j].y * v,
+          z: z(left[k], left[j]) * (1 - u) + z(right[k], right[j]) * u + Math.sin(a) * lift };
+      };
+      s.quad('wood', [bark(start, 0.38, 0.004), bark(start + len, 0.21, 0.005),
+        bark(start + len * 0.72, 0.41, 0.007), bark(start + len * 0.19, 0.68, 0.006)],
+        { color: shade(tone, 0.64 + 0.25 * jitter(i, j + 66)), band: PLANK_BAND });
+    }
+  }
+  for (const e of [-1, 1]) {
+    const cap = e > 0 ? right : left.slice().reverse();
+    const face = shade(0xffedcb, 0.91 + 0.09 * jitter(i, e + 28));
+    for (let j = 1; j < 7; j += 2) {
+      s.quad('wood', [cap[0], cap[j], cap[j + 1], cap[j + 2]], { color: face, band: PLANK_BAND });
+    }
+    // The growth rings drift off centre with the pith. A tapered radial check runs in towards it from one edge.
+    const pith = (jitter(i, 57) - 0.5) * 0.14;
+    const grain = (j: number, k: number, x = end - 0.001): Vec3 => {
+      const a = j * Math.PI / 4, radius = r * k * (0.9 + jitter(i, (j % 8) + 4) * 0.16);
+      return { x: e * x, y: radius * Math.cos(a), z: e * (radius * Math.sin(a) + r * pith) };
+    };
+    for (const k of [0.34, 0.68]) for (let j = 0; j < 8; j++) {
+      s.quad('wood', [grain(j, k), grain(j + 1, k), grain(j + 1, k - 0.05), grain(j, k - 0.05)], { color: 0xac7046 });
+    }
+    const cut = Math.floor(jitter(i, e + 7) * 8);
+    const check = (j: number, k: number): Vec3 => {
+      const a = (cut + j) * Math.PI / 4;
+      return { x: e * end, y: r * k * Math.cos(a), z: e * r * k * Math.sin(a) };
+    };
+    s.quad('wood', [check(0, 0.82), check(0.1, 0.82), check(0.21, 0.27), check(0.17, 0.27)], { color: 0x51372c });
+  }
+}
+
+/** The fire ring's seats (P2-R15), across each sitter's back. Collision and the walk graph never hear of them. */
 export function addSeats(s: Solid): void {
   s.at(new THREE.Matrix4());
-  // An eight-sided log turned half a side about its axis lies flat on top and flat below, 2 r cos(pi/8) apart. Its top is the
-  // seat; its radius is such that its bottom sinks SEAT_SINK into the ground, so it is grounded at any SEAT (0.22 or 0.251).
   const r = (SEAT.height + SEAT_SINK) / (2 * Math.cos(HALF_SIDE)), cy = SEAT.height - r * Math.cos(HALF_SIDE);
   for (let i = 0; i < PLACE_SLOTS.campfire; i++) {
-    const sp = placeSpot('campfire', i);
-    // Their facing is (sin yaw, -cos yaw); the log lies across it, turned a little either way so the ring looks laid by hand.
-    const frame = new THREE.Matrix4().makeRotationY(-sp.yaw + (jitter(i, 17) - 0.5) * 0.12);
-    frame.setPosition(sp.x - Math.sin(sp.yaw) * SEAT.behind, cy, sp.z + Math.cos(sp.yaw) * SEAT.behind);
-    s.at(frame, true);
-    lying(s, 0, 0, 0, r, LOG_LENGTH - 0.01, 8, { color: LOG_TINTS[i % LOG_TINTS.length], spin: HALF_SIDE });
-    for (const e of [-1, 1]) {
-      lying(s, e * (LOG_LENGTH / 2 - 0.005), 0, 0, r * 0.92, 0.006, 8, { color: LOG_END, spin: HALF_SIDE });
-      // A pair of uneven annual rings on the sawn face. Neither rim reaches the flat sitting surface.
-      const grain = (j: number, k: number) => {
-        const a = j * Math.PI / 4, radius = r * k * (0.9 + jitter(i, (j % 8) + 4) * 0.16);
-        return { x: e * LOG_LENGTH / 2, y: radius * Math.cos(a), z: e * radius * Math.sin(a) };
-      };
-      for (const k of [0.34, 0.68]) for (let j = 0; j < 8; j++) {
-        s.quad('wood', [grain(j, k), grain(j + 1, k), grain(j + 1, k - 0.08), grain(j, k - 0.08)], { color: 0xac7046 });
-      }
-      // Scales on the two vertical facets. Mirror pairs about the log's centre to keep the sitter centred.
-      const x = e * (jitter(i, 21) - 0.5) * 0.42, z = e * (r * Math.cos(HALF_SIDE) + 0.002);
-      const flake = (u: number, v: number) => ({ x: x + e * u, y: v * r, z });
-      s.quad('wood', [flake(-0.16, -0.15), flake(0.11, -0.26), flake(0.18, 0.08), flake(-0.06, 0.22)], { color: 0xad8766 });
-    }
+    const { x, z, turn } = fireSeat(i);
+    s.at(new THREE.Matrix4().makeRotationY(turn).setPosition(x, cy, z), true);
+    seatLog(s, i, r);
   }
   s.at(new THREE.Matrix4(), true);
 }

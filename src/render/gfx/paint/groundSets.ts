@@ -2,45 +2,32 @@ import { MASK_SPAN, MASK_TEXELS, grassShare } from './baseMask';
 import { fbm, mix, smooth, vnoise } from './noise';
 import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 
-// The ground's texture sets, by name: dirt, soil, bark, the paths' edge and the yard's grass mask, ported from look C's
-// mockup (mockup-world.html: dirtP, barkP, pathAlpha); and the ending's meadow, which the mockup does not have.
+// The ground's texture sets: paths, soil, bark, the yard's grass mask and the ending's meadow.
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
 
 type Rgb = readonly [number, number, number];
 
-/** The mockup's dirtP: brown earth with stones large and small and a few dark cracks. */
-function dirtP({ base = [0.45, 0.36, 0.26] as Rgb, stone = [0.56, 0.53, 0.48] as Rgb, seed = 51 } = {}): TexelPainter {
-  return (u, v, o) => {
-    const g = fbm(u, v, 4, 4, 5, seed), f = vnoise(u, v, 128, 128, seed + 2), c = fbm(u, v, 16, 16, 3, seed + 4);
-    let val = 0.78 + 0.42 * g + (f - 0.5) * 0.14, h = g * 0.4 + f * 0.08;
-    let r = base[0], gg = base[1], b = base[2];
-    const s1 = vnoise(u, v, 40, 40, seed + 6), s2 = vnoise(u, v, 90, 90, seed + 8);
-    if (s1 > 0.76) {
-      const t = smooth(0.76, 0.8, s1);
-      h += t * 0.7;
-      r = mix(r, stone[0], t);
-      gg = mix(gg, stone[1], t);
-      b = mix(b, stone[2], t);
-    }
-    if (s2 > 0.8) {
-      const t = smooth(0.8, 0.83, s2);
-      h += t * 0.3;
-      r = mix(r, stone[0] * 0.9, t);
-      gg = mix(gg, stone[1] * 0.9, t);
-      b = mix(b, stone[2] * 0.9, t);
-    }
-    if (Math.abs(c - 0.5) < 0.012) {
-      val *= 0.75;
-      h -= 0.1;
-    }
-    o.r = r * val;
-    o.g = gg * val;
-    o.b = b * val;
-    o.h = h;
-    o.ro = 0.9;
-  };
-}
+/**
+ * Compacted clay. Drift the gravel with the silt so individual stones don't line up on the noise grid. Fine grit
+ * collects in the hollows, hairline cracks show in drier patches, and the occasional exposed stone has a dark lip
+ * where it meets the soil. The height profile rounds over that lip so glancing light doesn't give every chip a halo.
+ */
+const dirtPaint: TexelPainter = (u, v, o) => {
+  const dry = fbm(u, v, 5, 4, 3, 51) - 0.5, silt = fbm(u, v, 19, 15, 3, 55) - 0.5;
+  const x = u + 0.036 * dry, y = v + 0.014 * silt;
+  const grain = vnoise(u, v, 211, 213, 53) - 0.5, grit = vnoise(x, y, 96, 87, 59);
+  const stone = vnoise(x, y, 38, 43, 57) + 0.1 * grain - 0.13 * silt;
+  const pebble = smooth(0.76, 0.93, stone), lip = smooth(0.7, 0.8, stone) * (1 - pebble);
+  const fleck = smooth(0.77, 0.94, grit - 0.19 * silt);
+  const crack = (1 - smooth(0, 0.035, Math.abs(silt))) * smooth(-0.07, 0.23, dry);
+  const tone = 1 + 0.38 * dry + 0.32 * silt + 0.14 * (grit - 0.5) + 0.16 * grain - 0.13 * lip - 0.16 * crack;
+  const mineral = Math.max(pebble, 0.7 * fleck), dust = 0.44 + 0.15 * silt + 0.14 * dry + 0.09 * grain;
+  o.r = mix(0.46 * tone, dust + 0.042, mineral);
+  o.g = mix(0.38 * tone, dust, mineral);
+  o.b = mix(0.29 * tone - 0.023 * dry, dust - 0.047, mineral);
+  o.h = 0.45 + 0.18 * dry + 0.18 * silt + 0.078 * grain + 0.064 * grit + 0.14 * pebble + 0.057 * fleck - 0.034 * crack;
+};
 
 /** The mockup's barkP: ridges between furrows, its grain along v. */
 function barkP({ base = [0.3, 0.25, 0.2] as Rgb, seed = 91 } = {}): TexelPainter {
@@ -55,7 +42,6 @@ function barkP({ base = [0.3, 0.25, 0.2] as Rgb, seed = 91 } = {}): TexelPainter
   };
 }
 
-const dirtPaint = dirtP();
 /** The fields' and the herb bed's soil: the dirt at this share of its colour, ridged in furrows. */
 const SOIL_SHADE = 0.72;
 /** Furrows a copy, running along v, and how high they rise. */
@@ -63,10 +49,13 @@ const FURROWS = 8;
 const FURROW_RISE = 0.35;
 const soilPaint: TexelPainter = (u, v, o) => {
   dirtPaint(u, v, o);
-  o.r *= SOIL_SHADE;
-  o.g *= SOIL_SHADE;
-  o.b *= SOIL_SHADE;
-  o.h += FURROW_RISE * Math.sin(2 * Math.PI * FURROWS * u);
+  // The rows meander slightly. The ridges dry before the troughs, so they still read under cloudy light.
+  const row = FURROWS * u + 0.15 * (vnoise(u, v, 4, 7, 83) - 0.5);
+  const ridge = Math.sin(2 * Math.PI * row), shade = SOIL_SHADE * (1 + 0.115 * ridge);
+  o.r *= shade;
+  o.g *= shade;
+  o.b *= shade;
+  o.h += FURROW_RISE * ridge;
 };
 
 const barkMockup = barkP({ base: [0.42, 0.35, 0.28] });
@@ -109,8 +98,8 @@ const meadowPaint: TexelPainter = (u, v, o) => {
  * edges over 0.4 of the way in (`edge` is 0 at an edge and 1 in the middle). Its noise has PATH_CELLS cells along a copy
  * (a metre) and across, and wraps along u. The mockup's paths curved and varied in width; these are straight, so the
  * fall wanders twice as far (PATH_WANDER of the noise, not half), from a little further in. It never starts nearer the
- * edge than PATH_CLEAR, so the outer rows are clear at High and at Low, nor ends past 0.95, so the middle is whole; the
- * mockup's faint speckle over the middle is left out for the same reason.
+ * edge than PATH_CLEAR, so the outer rows are clear at High and at Low, nor ends past 0.95, so the middle is whole.
+ * Small clumps and exposed grit break up only the transition, keeping the middle intact.
  */
 const PATH_CELLS = 4;
 const PATH_WANDER = 1;
@@ -121,7 +110,9 @@ const PATH_SEED = 7;
 const pathEdge: TexelPainter = (u, v, o) => {
   const edge = Math.min(v, 1 - v) * 2, n = fbm(v, u, PATH_CELLS, PATH_CELLS, 4, PATH_SEED) - 0.5;
   const lo = Math.min(0.95 - PATH_FALL, Math.max(PATH_CLEAR, PATH_START + PATH_WANDER * n));
-  o.r = o.g = o.b = smooth(lo, lo + PATH_FALL, edge);
+  const cover = smooth(lo, lo + PATH_FALL, edge);
+  const clumps = vnoise(u, v, 17, 27, 87), grit = vnoise(u, v, 101, 57, 89);
+  o.r = o.g = o.b = cover + cover * (1 - cover) * (0.96 * (clumps - 0.5) + 0.85 * (grit - 0.5));
 };
 
 /** grassShare over the MASK_SPAN square, u east (+x) and v south (+z), centred on the yard. */
@@ -130,7 +121,7 @@ const maskPaint: TexelPainter = (u, v, o) => {
 };
 
 /** Paths' dirt: 2 m a copy, as the mockup lays it along its paths (its pbr's 3 is the normal's strength, not metres). */
-const dirt: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 2, strength: 3, rough: 0.95, flat: [117, 97, 75], paint: dirtPaint };
+const dirt: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 2, strength: 3, rough: 0.95, flat: [116, 97, 76], paint: dirtPaint };
 /** The fields' and the herb bed's furrowed soil: 4 m a copy. */
 const soil: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 4, strength: 3, rough: 1, flat: [84, 70, 54], paint: soilPaint };
 /** The ending's slope: short grass, 8 m a copy, so no repeat shows down the slope; its normal low. */
