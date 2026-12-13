@@ -26,7 +26,7 @@ import type { Tier } from './quality';
 // skipped. One hand holds one thing, the right (R9).
 //
 // THE GRIP (R11). An instance's matrix is its fist bone's world matrix with the bone's scale taken out whole (its
-// PROPORTIONS.fist, 0.8, and the figure's own: the kit's bones are about 0.6 m to their unit), so the tool is in metres
+// PROPORTIONS.fist, 0.72, and the figure's own: the kit's bones are about 0.6 m to their unit), so the tool is in metres
 // in the fist's frame, then the tool's grip (gripMatrix). The fist's frame, the bone's own (so the same in every
 // motion), measured on the committed kit's bodies (all alike) and read against Idle and bench, is:
 //   +Y  from the wrist along the hand to the knuckles (Idle: the arm hangs, so it points down);

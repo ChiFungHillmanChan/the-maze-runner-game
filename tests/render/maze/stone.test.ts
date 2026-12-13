@@ -151,12 +151,54 @@ describe('the patch', () => {
     }
   });
 
-  test('paving drains at gaps and moss, with two existing noise samples and day shine only on polished presets', () => {
+  test('paving drains at gaps and moss, with two existing noise samples and a cheap sheen on lower presets', () => {
     const shader = compiled(M.floor).fragmentShader;
     expect(shader.match(/texture2D\( tDetail,/g)).toHaveLength(2);
-    expect(shader).toContain('basin ) * mask * ( 1.0 - m ) * ( 1.0 - centre * 0.68 )');
-    expect(shader).toContain('sheet * max( uWet, 0.63 * uDaylight * min( 1.0, uPolish ) )');
-    expect(shader).toContain('if (uPolish > 0.5 && wetAmt > 0.12)');
+    expect(shader).toContain('float clear = mask * (1.0 - m);');
+    expect(shader).toContain('filmCoverage = smoothstep(0.475, 0.505, pool) * clear;');
+    expect(shader).toContain('float puddle = smoothstep(0.425, 0.49, pool) * clear;');
+    const low = shader.split('else if (uPolish < 0.5) {')[1].split('}')[0];
+    expect(low).toContain('filmCoverage * uDaylight * uDim * probeSky');
+    expect(low).not.toMatch(/reflectedCanyon|texture|texelFetch/);
+  });
+
+  test('only a nearby polished film looks up blocking edges and the existing wall paint', () => {
+    const floor = compiled(M.floor);
+    expect(floor.uniforms.tBlocking.value).toBe(lt.light.wallMask);
+    expect(floor.uniforms.tFacingStone.value).toBe(M.wall.map);
+    const src = floor.fragmentShader;
+    const start = src.indexOf('vec3 reflectedCanyon(');
+    const code = src.slice(start, src.indexOf('\n}', start));
+    expect(code).toContain('for (int i = 0; i < 5; i++)');
+    expect(code).toContain('texelFetch(tBlocking');
+    expect(code).toContain('textureLod(tFacingStone');
+    expect(code).not.toMatch(/texture2D\(|dFd[xy]\(|fwidth\(/);
+    const polish = src.indexOf('if (uPolish > 0.5 && wetAmt > 0.12)');
+    const trace = src.lastIndexOf('reflectedCanyon(');
+    expect(polish).toBeGreaterThan(start);
+    expect(trace).toBeGreaterThan(polish);
+    expect(src.slice(polish, trace)).toContain('film > 0.01');
+    const scene = canyonAware(new THREE.Group());
+    for (const value of [LOW, { ...HIGH, detail: 'medium' as const }, HIGH, LOW]) {
+      tell(scene, value);
+      expect(floor.uniforms.uPolish.value).toBe(value === HIGH ? 1 : 0);
+    }
+    tell(scene, HIGH);
+    for (const m of all().filter(m => m !== M.floor)) {
+      const shader = compiled(m);
+      expect(shader.fragmentShader).not.toContain('reflectedCanyon(');
+      expect(shader.uniforms.tBlocking).toBeUndefined();
+      expect(shader.uniforms.tFacingStone).toBeUndefined();
+    }
+  });
+
+  test('the corridor preview reflects the fixture walls before the first live light update', () => {
+    const { layout } = fixtureLayout();
+    const mock = layoutTexture(layout);
+    const mask = mock.light.grid.mask;
+    expect(mask.some(bits => bits !== 0)).toBe(true);
+    expect(mask.every((bits, c) => bits === (layout.cells[c * 4] & 15))).toBe(true);
+    mock.dispose();
   });
 
   test('the third map is the roughness and the cavity both, read once', () => {

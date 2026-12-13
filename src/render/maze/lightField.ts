@@ -1,4 +1,4 @@
-import { DataTexture, RGBAFormat, UnsignedByteType } from 'three';
+import { DataTexture, RedFormat, RGBAFormat, UnsignedByteType } from 'three';
 import { N, worldToCell, toGrid, type Walls } from '../../core/grid';
 import { IrradianceGrid } from './pure/irradiance';
 
@@ -7,6 +7,8 @@ import { IrradianceGrid } from './pure/irradiance';
 export class MazeLightField {
   readonly grid = new IrradianceGrid();
   readonly texture = new DataTexture(this.grid.bytes, N, N, RGBAFormat, UnsignedByteType);
+  // One byte per cell for the floor reflection. Includes moving barriers, unlike the static layout map.
+  readonly wallMask = new DataTexture(this.grid.mask, N, N, RedFormat, UnsignedByteType);
   private last: Walls | null = null;
   private pending = false;
   private revision = 0;
@@ -18,6 +20,7 @@ export class MazeLightField {
   constructor() {
     this.grid.bytes.fill(128);
     this.texture.needsUpdate = true;
+    this.wallMask.needsUpdate = true;
   }
 
   update(walls: Walls): void {
@@ -25,6 +28,7 @@ export class MazeLightField {
     this.last = walls;
     if (!this.grid.update(walls)) return;
     this.texture.needsUpdate = true;
+    this.wallMask.needsUpdate = true;
     this.revision++;
     if (this.gpu) void this.refine();
   }
@@ -91,5 +95,6 @@ export class MazeLightField {
     this.last = null;
     this.reset();
     this.texture.dispose();
+    this.wallMask.dispose();
   }
 }

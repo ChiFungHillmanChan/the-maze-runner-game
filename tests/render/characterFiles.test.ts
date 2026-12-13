@@ -6,7 +6,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { expect, test } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CONFIG } from '../../src/config';
-import { FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, PROPORTIONS, SEAT, makePerson, motionClips, prepareBody } from '../../src/render/characters';
+import { FIGURE_BOUNDS, HOLD_LAST, PART_ROLE, SEAT, applyProportions, proportionBones, makePerson, motionClips, prepareBody } from '../../src/render/characters';
 
 const DIR = 'public/characters';
 /** The pack's 17 clips (P2-R1), spelt as the pack spells them. */
@@ -203,8 +203,7 @@ test('standing idle, the head and fists shrunk, the sixteen stand CONFIG.PEOPLE.
     const mixer = new THREE.AnimationMixer(t.root);
     mixer.clipAction(idle).play();
     mixer.update(0);
-    t.root.getObjectByName('Head')!.scale.setScalar(PROPORTIONS.head);
-    for (const fist of ['FistL', 'FistR']) t.root.getObjectByName(fist)!.scale.setScalar(PROPORTIONS.fist);
+    applyProportions(proportionBones(t.root)!);
     t.root.updateMatrixWorld(true);
     const position = t.mesh.geometry.getAttribute('position');
     let top = -Infinity;

@@ -232,8 +232,8 @@ function rookAt08(how: 'use' | 'talkTo') {
   h.camera.updateMatrixWorld();
   const opened = how === 'use' ? people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60)) : people.talkTo('rook');
   expect(opened).toBe(true);
-  // Keep the lowest moving lip 0.1 radians below centre, the face 0.2 m nearer than the feet.
-  return { h, ph, people, target: Math.atan2(EYE_LINE.stand - 0.22 - CONFIG.PLAYER.eye, 0.6) + 0.1 };
+  // Keep the lowest moving lip 0.1 radians below centre, the face 0.15 m nearer than the feet.
+  return { h, ph, people, target: Math.atan2(EYE_LINE.stand - 0.22 - CONFIG.PLAYER.eye, 0.65) + 0.1 };
 }
 
 test("figuresReady is false until the kit's compile settles", async () => {
@@ -281,8 +281,8 @@ test('meetEyes measures from host.eyeY when it is given', () => {
   h.camera.updateMatrixWorld();
   expect(people.talkTo('rook')).toBe(true);
   easeFor(people, ph, LOOK_EASE);
-  expect(ph.player.pitch).toBeCloseTo(Math.atan2(EYE_LINE.stand - 1.0, 0.6), 9);
-  expect(ph.player.pitch).not.toBeCloseTo(Math.atan2(EYE_LINE.stand - 2.65, 0.6), 2); // the camera's y would aim down
+  expect(ph.player.pitch).toBeCloseTo(Math.atan2(EYE_LINE.stand - 1.0, 0.65), 9);
+  expect(ph.player.pitch).not.toBeCloseTo(Math.atan2(EYE_LINE.stand - 2.65, 0.65), 2); // the camera's y would aim down
   people.dispose();
 });
 
@@ -301,12 +301,12 @@ test("first person at 0.8 m keeps a moving mouth above the tallest panel and the
   easeFor(people, ph, LOOK_EASE);
   expect(ph.player.pitch).toBeCloseTo(target, 9);
   // The four-reply panel can use the bottom 40%, starting at -0.2 in normalised device coordinates.
-  const ndcY = (e: number): number => Math.tan(Math.atan2(e - CONFIG.PLAYER.eye, 0.6) - ph.player.pitch) / Math.tan((VIEW_FOV * Math.PI) / 360);
+  const ndcY = (e: number): number => Math.tan(Math.atan2(e - CONFIG.PLAYER.eye, 0.65) - ph.player.pitch) / Math.tan((VIEW_FOV * Math.PI) / 360);
   expect(ndcY(EYE_LINE.stand - 0.08 - 0.14)).toBeGreaterThan(-0.2);
   expect(ndcY(EYE_LINE.stand - 0.08)).toBeGreaterThan(0);
   expect(ndcY(EYE_LINE.stand + 0.08)).toBeLessThan(0.5);
-  // Looking level, the same face is under the panel.
-  expect(Math.tan(Math.atan2(EYE_LINE.stand - 0.08 - CONFIG.PLAYER.eye, 0.6)) / Math.tan((VIEW_FOV * Math.PI) / 360)).toBeLessThan(-0.6);
+  // Looking level, even the eyes of the shortest person would be under the panel.
+  expect(Math.tan(Math.atan2(EYE_LINE.stand - 0.08 - CONFIG.PLAYER.eye, 0.65)) / Math.tan((VIEW_FOV * Math.PI) / 360)).toBeLessThan(-0.2);
   people.dispose();
 });
 

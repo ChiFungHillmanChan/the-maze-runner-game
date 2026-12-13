@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { SurfaceSet } from '../gfx/surfaces';
 import type { Sky } from '../sky';
-import { roomContacts } from './contact';
+import { roomContacts, WALL_BAND } from './contact';
 import { PROBE_GRIDS } from './pure/probeGrid';
 import { frameOf } from './solid';
 
@@ -64,7 +64,7 @@ uniform vec4 uLamp[${HOUSES * LIGHTS_PER_HOUSE}];
 varying vec2 vUv;
 varying vec2 vContact;
 varying vec3 vCol;
-varying vec3 vN;
+varying vec4 vNormalFire;
 varying vec3 vW;
 varying vec3 vLight;
 varying float vRough;
@@ -79,7 +79,7 @@ ${COMMON}
 attribute float aHouse;
 attribute float aDay;
 attribute vec4 aIndirect;
-attribute vec3 aFire;
+attribute vec4 aFire;
 attribute vec3 aLamp;
 attribute vec2 aContact;
 attribute float aGlow;
@@ -101,11 +101,11 @@ void main() {
   vUv = uv * uTile;
   vContact = aContact;
   vCol = color;
-  vN = normalize(mat3(modelMatrix) * normal);
+  vNormalFire = vec4(normalize(mat3(modelMatrix) * normal), aFire.w);
   vW = w.xyz;
   int k = h * ${LIGHTS_PER_HOUSE};
   vLight = uDayCol * (aIndirect.rgb + aDay * vec3(.78, .96, 1.2))
-         + uWarm * (aFire * uLamp[k].w + aLamp * uLamp[k + 1].w);
+         + uWarm * (aFire.rgb * uLamp[k].w + aLamp * uLamp[k + 1].w);
   vRough = aIndirect.w;
   vGlow = aGlow;
   vTex = aTex;
@@ -163,6 +163,12 @@ vec2 sunlight(int house, float distanceToEye) {
     float penumbra = .045 + .032 * max(depth, 0.0);
     vec2 border = size - abs(p);
     float inside = smoothstep(-penumbra, penumbra, min(border.x, border.y));
+    // The two 5 cm oak glazing bars soften into one pool with distance. Doors have no bars.
+    if (face.z < 1.) {
+      float bar = min(abs(p.x), abs(p.y));
+      float blur = .012 + .033 * max(depth, 0.);
+      inside *= 1. - min(.85, .025 / blur) * (1. - smoothstep(.025 - blur, .025 + blur, bar));
+    }
     result.x += amount * inside * step(0.0, depth);
     vec3 origin = vec3(cam, start), ray = vec3(p, depth) - origin;
     vec3 inv = (step(vec3(0.), ray) * 2. - 1.) / max(abs(ray), vec3(1e-5));
@@ -188,9 +194,10 @@ float sheen(vec3 n, vec3 v, vec3 l, float rough) {
 
 void main() {
   vec3 albedo = vCol * mix(vec3(.82), texture2D(uMap, vUv).rgb, vTex);
-  vec3 n = normalize(vN), toEye = cameraPosition - vW, v = normalize(toEye);
+  vec3 n = normalize(vNormalFire.xyz), toEye = cameraPosition - vW, v = normalize(toEye);
   float rough = uPaint.z;
-  float contact = mix(1., texture2D(uContact, vContact).r, smoothstep(.3, .85, n.y));
+  float receiver = max(smoothstep(.3, .85, n.y), step(${WALL_BAND}, vContact.y));
+  float contact = mix(1., texture2D(uContact, vContact).r, receiver);
   if (uDetail > .5 && uPaint.x > .5) {
     n = relief(n);
     if (uPaint.y > .5) rough = texture2D(uRoughness, vUv).g;
@@ -206,6 +213,7 @@ void main() {
     float r2 = max(dot(d, d), .01);
     vec3 l = d * inversesqrt(r2);
     vec3 radiance = uWarm * source.w / (1. + .55 * r2);
+    if (k == 0) radiance *= vNormalFire.w;
     light += radiance * (.23 + .77 * max(dot(n, l), 0.));
     if (uDetail > .5) {
       specular += radiance * sheen(n, v, l, rough);

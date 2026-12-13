@@ -38,6 +38,35 @@ test('a gate admits bounce only when open, and opening and closing equals a full
   field.dispose();
 });
 
+test('paving sees the same wall masks as the light field, uploaded only on a blocking change', () => {
+  const field = new MazeLightField();
+  const texture = field.wallMask;
+  const start = texture.version;
+  const data = texture.image.data as Uint8Array;
+  expect(data).toBe(field.grid.mask);
+  expect(texture.image.width).toBe(N);
+  expect(texture.image.height).toBe(N);
+  expect(texture.unpackAlignment).toBe(1);
+  const closed = new Uint8Array(EDGE_COUNT);
+  const c = YARD_CENTRE;
+  closed[edgeBetween(c, c + 1)] = 1;
+  field.update(closed);
+  expect(texture.version).toBe(start + 1);
+  expect(data[c]).toBe(2);
+  expect(data[c + 1]).toBe(8);
+  field.update(closed.slice());
+  expect(texture.version).toBe(start + 1);
+  field.update(new Uint8Array(EDGE_COUNT));
+  expect(texture.version).toBe(start + 2);
+  expect(data[c]).toBe(0);
+  expect(data[c + 1]).toBe(0);
+  let released = 0;
+  texture.addEventListener('dispose', () => released++);
+  field.dispose();
+  field.dispose();
+  expect(released).toBe(1);
+});
+
 test('several local shifts in a seeded pattern match a fresh light grid, including corners', () => {
   const walls = Uint8Array.from({length: EDGE_COUNT}, (_,i) => Number((i * 331 % 673) < 320));
   const g = new IrradianceGrid();

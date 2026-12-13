@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest';
 import * as THREE from 'three';
 import { bakeIrradiance } from '../../../scripts/lighting/rooms';
-import { roomItems } from '../../../src/core/houseRooms';
-import { contactUV } from '../../../src/render/base/contact';
+import { HEARTHS, HEARTH_TOP, roomItems } from '../../../src/core/houseRooms';
+import { contactUV, roomContacts, WALL_BAND, wallUV } from '../../../src/render/base/contact';
 import { houseGlass } from '../../../src/render/base/glass';
 import { HouseView } from '../../../src/render/base/houseView';
 import generated from '../../../src/render/base/irradiance.json';
 import { baseMaterials } from '../../../src/render/base/materials';
-import { readBounce } from '../../../src/render/base/roomLight';
+import { fireShare, readBounce } from '../../../src/render/base/roomLight';
 import { ROOM_FORMS, buildFurniture, buildShells } from '../../../src/render/base/rooms';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { skyAt } from '../../../src/render/sky';
@@ -38,6 +38,7 @@ test('shell, fallback and atlas all carry the same three baked sources and autho
     const bytes = Object.entries(g.attributes).filter(([name]) => name.startsWith('a'))
       .reduce((sum, [, attr]) => sum + attr.array.byteLength / attr.count, 0);
     expect(bytes).toBeLessThanOrEqual(20 + 12); // plus the unchanged aPull offset
+    expect(g.getAttribute('aFire').itemSize).toBe(4);
     for (const attr of ['aIndirect', 'aFire', 'aLamp', 'aContact']) {
       const a = g.getAttribute(attr);
       expect(a.count).toBe(g.getAttribute('position').count);
@@ -46,6 +47,54 @@ test('shell, fallback and atlas all carry the same three baked sources and autho
   }
   // The iron pot has a narrower highlight than plaster.
   expect(f.models!.getAttribute('aIndirect').getW(0)).toBeLessThan(.5);
+  const walls = shells.plaster.getAttribute('aContact');
+  let min = 1;
+  for (let i = 0; i < walls.count; i++) min = Math.min(min, walls.getY(i));
+  expect(min).toBeGreaterThan(WALL_BAND);
+});
+
+test('both hearths admit direct light through the mouth, with only bounce outside the stone cheeks', () => {
+  const chart = ROOM_FORMS.find(r => r.prop.kind === 'chartHouse')!;
+  const p = new THREE.Vector3(), bounce = new Float32Array(9);
+  expect(fireShare(cook.index, p.set(3.2, .6, 0))).toBe(1);
+  expect(fireShare(cook.index, p.set(4.25, 2, 0))).toBe(0);
+  expect(fireShare(cook.index, p.set(4.25, .6, 1.5))).toBe(0);
+  readBounce(cook.index, p.x, p.y, p.z, bounce);
+  expect(bounce[3]).toBeGreaterThan(0);
+  expect(fireShare(chart.index, p.set(-2.55, .45, 0))).toBe(1);
+  expect(fireShare(chart.index, p.set(-3.35, .45, 1.1))).toBe(0);
+});
+
+test('the logs rest on the slab and the hearth has a hot core and a dim outer edge', () => {
+  const { wood, stone } = buildShells(), inv = cook.frame.clone().invert();
+  const logs = new THREE.Box3(), p = new THREE.Vector3(), pos = wood.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    if (wood.getAttribute('aHouse').getX(i) !== cook.index) continue;
+    p.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(inv);
+    // Exclude the half-timbered wall behind the firebox.
+    if (p.x > HEARTHS.cookhouse.x0 && p.x < HEARTHS.cookhouse.x1 - .22 && Math.abs(p.z) < .75 && p.y < 1) logs.expandByPoint(p);
+  }
+  expect(logs.min.y).toBeCloseTo(HEARTH_TOP, 1);
+  expect(logs.max.y).toBeLessThan(HEARTH_TOP + .15);
+  expect(logs.max.z - logs.min.z).toBeGreaterThan(.8);
+  const glow = stone.getAttribute('aGlow'), levels = new Set<number>();
+  for (let i = 0; i < glow.count; i++) if (glow.getX(i) > 0) levels.add(glow.getX(i));
+  expect(Math.min(...levels)).toBeLessThan(.02);
+  expect(Math.max(...levels)).toBeGreaterThan(.4);
+});
+
+test('wall contacts share the floor atlas and darken the plaster behind shelves and posts', () => {
+  const { width, height, data } = roomContacts().image;
+  expect(width * height).toBeLessThanOrEqual(512 * 864);
+  expect(data![0]).toBe(255);
+  const back = new THREE.Vector3(0, 0, 1), uv = new Uint16Array(2);
+  const mask = (x: number, y: number) => {
+    wallUV(cook.index, new THREE.Vector3(x, y, -cook.iz), back, uv, 0);
+    return data![Math.floor(uv[1] * height / 65535) * width + Math.floor(uv[0] * width / 65535)];
+  };
+  const clear = mask(.7, 2.45);
+  expect(mask(.7, 1.4)).toBeLessThan(clear);
+  expect(mask(0, 2.45)).toBeLessThan(clear);
 });
 
 test('local room light follows the same sky and fire as the room and fades at its door', () => {

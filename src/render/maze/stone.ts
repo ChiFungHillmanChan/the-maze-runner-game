@@ -8,6 +8,7 @@ import { setSpec } from '../gfx/paint/sets';
 import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
 import { WIND, WIND_GLSL } from '../gfx/wind';
+import { MISSING_RING } from '../ringLooks';
 import type { Sky } from '../sky';
 import { MazeLightField } from './lightField';
 import { LAYOUT_GLSL, type MazeLayout } from './pure/layout';
@@ -25,6 +26,8 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 // - The relief, the canyon's light and the mist follow uniforms alone (Detail distance, the Sky, a scene's dark), so a
 //   setting changed in play never compiles anything. On Low (Detail distance `near`) the relief's loop is skipped by a
 //   uniform branch: the cheap path.
+// - On polished settings a nearby pool follows a reflected ray through up to five cells of the light field. The
+//   blocking mask changes with the maze. Wall paint is shared with the standing walls. No scene capture is needed.
 // - Low (Detail distance `near`) draws no block tone and no cracks, for its frame-time budget, and keeps the far relief and
 //   the weathering: one uniform, uFarDetail (0 on Low, 1 on Medium and High), gates both inside the one program, so it
 //   changes by uniform alone and compiles nothing. Its derivatives (the cracks' fwidth, the relief's dFdx) run before it.
@@ -229,6 +232,8 @@ export function layoutTexture(l: MazeLayout): LayoutTexture {
   const n = l.n, data = new Uint8Array(n * n * 8);
   data.set(l.cells, 0);
   data.set(l.ivy, n * n * 4);
+  // The look page never steps the maze. Supply its fixed sides until a run reports the live ones.
+  for (let c = 0; c < n * n; c++) light.grid.mask[c] = l.cells[c * 4] & 15;
   const tex = new THREE.DataTexture(data, n, 2 * n, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.NearestFilter;
@@ -536,11 +541,12 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   m = clamp( m, 0.0, 1.0 );
   col = mix( col, stoneMoss * mix( 0.45, 1.2, dB.b ), m * 0.92 );
   float damp = clamp( edge * 0.85 + drip * 0.6, 0.0, 1.0 );
-  // Water gathers in broken patches away from the worn path. The porous joints and
-  // moss stay damp but drain the reflective film, so the stones never become one mirror.
-  float basin = 0.48 * dC.g + 0.32 * dB.g + 0.20 * dB.b;
-  float sheet = smoothstep( 0.49, 0.58, basin ) * mask * ( 1.0 - m ) * ( 1.0 - centre * 0.68 );
-  float puddle = sheet * max( uWet, 0.63 * uDaylight * min( 1.0, uPolish ) );
+  // Water gathers at the drip line and drains off the centre. Keep a darker band
+  // of absorbed water around each film. Porous joints and moss break up the shine.
+  float pool = 0.33 * dC.g + 0.33 * dB.g + 0.18 * dB.b + 0.16 * dB.a + 0.045 * drip - 0.025 * centre;
+  float clear = mask * (1.0 - m);
+  filmCoverage = smoothstep(0.475, 0.505, pool) * clear;
+  float puddle = smoothstep(0.425, 0.49, pool) * clear;
   col *= mix( 1.0, 0.62, max( damp, puddle ) );
   diffuseColor.rgb = col;
   mossAmt = m;
@@ -772,6 +778,47 @@ float stoneCrack( vec3 P, vec3 N, float fw, out float halo ) {
   return core;
 }`;
 
+// The cells met by a ray reflected off the water. Stop at the first blocked edge. Paving is
+// rough enough that distant masonry merges into the ambient reflection within a few cells.
+// The branch varies by fragment, so every texture read uses an explicit mip level.
+const PAVING_REFLECTION = `
+uniform sampler2D tBlocking;
+uniform sampler2D tFacingStone;
+float filmCoverage = 0.0;
+vec3 reflectedCanyon(vec2 pos, vec3 ray, vec3 distant) {
+  vec2 cell = layoutGrid(pos);
+  vec2 p = pos - (cell - LAYOUT_MID) * LAYOUT_CELL;
+  vec2 side = mix(vec2(-1.0), vec2(1.0), step(vec2(0.0), ray.xz));
+  vec2 inv = 1.0 / max(abs(ray.xz), vec2(0.0001));
+  vec2 nextEdge = (0.5 * LAYOUT_CELL - p * side) * inv;
+  vec2 bits = vec2(side.x < 0.0 ? LAYOUT_WALL_W : LAYOUT_WALL_E, side.y < 0.0 ? LAYOUT_WALL_N : LAYOUT_WALL_S);
+  for (int i = 0; i < 5; i++) {
+    if (!layoutOnGrid(cell) || min(nextEdge.x, nextEdge.y) > 12.0) break;
+    float walls = floor(texelFetch(tBlocking, ivec2(cell), 0).r * 255.0 + 0.5);
+    bool across = nextEdge.x < nextEdge.y;
+    if (layoutHas(walls, across ? bits.x : bits.y) > 0.5) {
+      // Move back from the edge centre to the face. Match the wall's world UV, including its handedness.
+      float t = max(0.0, min(nextEdge.x, nextEdge.y) - (0.5 * LAYOUT_CELL - LAYOUT_FACE) * (across ? inv.x : inv.y));
+      vec2 hit = pos + ray.xz * t;
+      float along = across ? side.x * hit.y : -side.y * hit.x;
+      float h = t * ray.y;
+      vec2 uv = vec2(along, h) / ${glf((MAZE_SETS.mazewall as TexelSet).metres)};
+      // The outer, unfinished rings have no ashlar. Keep their silhouette without adding masonry.
+      vec2 ring = abs(cell - LAYOUT_MID);
+      vec3 stone = max(ring.x, ring.y) >= ${glf(MISSING_RING)}
+        ? vec3(0.21) : textureLod(tFacingStone, uv, 1.9 + 0.19 * t).rgb;
+      float sun = max(0.0, -(across ? side.x * uSkyDir.x : side.y * uSkyDir.z));
+      vec3 light = vec3(0.55, 0.76, 1.15) + vec3(1.1, 1.0, 0.83) * sun;
+      vec3 wall = stone * light * (0.28 + 0.92 * smoothstep(0.03, 1.3, h));
+      return mix(wall, distant, smoothstep(6.0, 11.5, t));
+    }
+    vec2 axis = across ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    cell += axis * side;
+    nextEdge += axis * LAYOUT_CELL * inv;
+  }
+  return distant;
+}`;
+
 function fragmentPars(o: StoneOpts, k: Kind): string {
   return [
     'varying vec3 vWPos;',
@@ -783,6 +830,7 @@ function fragmentPars(o: StoneOpts, k: Kind): string {
     'uniform vec3 uBounce;\nuniform vec4 uMist;\nuniform vec3 uMistColor;\nuniform vec3 uMossZone[ 7 ];\nuniform sampler2D tDetail;',
     'uniform sampler2D tIrradiance; uniform float uDaylight; uniform float uPolish; uniform vec3 uSkyDir; float probeSky = 0.5;',
     LAYOUT_GLSL,
+    k.weather === 'floor' ? PAVING_REFLECTION : '',
     // What the weathering leaves for the light: the sky's share, how wet, how mossy; whether the canyon is open (the Yard).
     // How far off the stone is (part 7: 0 near, 1 far), and the cell in front of the face, as sCell reads it.
     'float skyVis = 1.0;\nfloat wetAmt = 0.0;\nfloat mossAmt = 0.0;\nfloat stoneOpen = 0.0;\nvec3 stoneMoss = vec3( 0.0 );\nfloat stoneFar = 0.0;\nvec4 stoneCell = vec4( 0.0 );',
@@ -882,6 +930,7 @@ skyVis = mix( skyVis, 1.0, stoneOpen );${stone ? '\ndiffuseColor.a = 1.0; // the
   const [rw, rm] = o.rough ?? [0.3, 0.92];
   fs = swap(fs, '#include <metalnessmap_fragment>', `roughnessFactor = mix( roughnessFactor, ${rw.toFixed(2)}, wetAmt * 0.8 );
 roughnessFactor = mix( roughnessFactor, ${rm.toFixed(2)}, mossAmt );
+${k.weather === 'floor' ? 'roughnessFactor = mix(roughnessFactor, 0.15, filmCoverage);' : ''}
 #include <metalnessmap_fragment>`);
   // Moss and water both fill the stone's grain: wet stone is damp, not hammered (I1). On the wall kinds the far relief
   // bends the normal first, so they flatten it too.
@@ -900,14 +949,23 @@ irradiance += PI * uBounce * ( 1.0 - skyVis ) * uDim * (vec3(0.98,1.0,1.06) + ve
 #endif
 #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
 radiance *= mix( skyVis, 1.0, 0.15 );
-${k.weather === 'floor' ? `// Reflect the narrow strip of sky above damp flagstones. Under a low ceiling the
-// local horizon occludes the sky. Keep the existing prefiltered sky for rough highlights.
+${k.weather === 'floor' ? `// Keep the prefiltered sky on damp stone. A film fills the rough grain and
+// catches the facing wall instead. Three applies the view-dependent Fresnel term afterwards.
 if (uPolish > 0.5 && wetAmt > 0.12) {
-  vec3 reflected = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, normal), viewMatrix);
+  vec3 filmNormal = normalize(mix(normal, nonPerturbedNormal, 0.95 * filmCoverage));
+  vec3 reflected = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, filmNormal), viewMatrix);
   float aperture = smoothstep(0.93 - 0.68 * probeSky, 1.0, reflected.y);
   float glint = pow(max(0.0, dot(reflected, uSkyDir)), 88.0);
-  radiance += wetAmt * wetAmt * uDaylight * uDim * aperture *
-      (vec3(0.40, 0.57, 0.78) + vec3(2.3, 1.95, 1.64) * glint * uPolish);
+  vec3 sky = vec3(0.40, 0.57, 0.78) + vec3(2.3, 1.95, 1.64) * glint * uPolish;
+  radiance += wetAmt * wetAmt * uDaylight * uDim * aperture * sky;
+  float film = filmCoverage * (1.0 - smoothstep(9.0, 16.0, length(vViewPosition))) * uDaylight;
+  if (film > 0.01 && reflected.y > 0.0) {
+    vec3 distant = sky * (0.33 + 0.73 * probeSky + 0.36 * aperture);
+    radiance = mix(radiance, uDim * reflectedCanyon(vWPos.xz, reflected, distant), film);
+  }
+} else if (uPolish < 0.5) {
+  // A soft daylight sheen on Low and Medium. The light field has already been sampled.
+  radiance += vec3(0.24, 0.35, 0.49) * (filmCoverage * uDaylight * uDim * probeSky);
 }` : ''}
 #endif
 #include <lights_fragment_end>`);
@@ -927,6 +985,7 @@ if (uPolish > 0.5 && wetAmt > 0.12) {
  */
 export function stonePatch<M extends THREE.MeshStandardMaterial>(
   mat: M, layout: LayoutTexture, o: StoneOpts = {}, noise: THREE.Texture = sessionSurfaces().set('mazenoise').map,
+  wallPaint?: THREE.Texture,
 ): M {
   if (mat.roughnessMap && mat.aoMap && mat.roughnessMap !== mat.aoMap) {
     throw new Error('stone: a material with both a roughness map and an ao map must have them be one texture (a relief set\'s third map)');
@@ -938,6 +997,10 @@ export function stonePatch<M extends THREE.MeshStandardMaterial>(
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, CANYON, { tLayout: layout.tLayout, uLayoutN: layout.uLayoutN, tIrradiance: { value: layout.light.texture }, tDetail });
+    if (k.weather === 'floor') {
+      shader.uniforms.tBlocking = { value: layout.light.wallMask };
+      shader.uniforms.tFacingStone = { value: wallPaint ?? sessionSurfaces().set('mazewall').map };
+    }
     if (o.wind) shader.uniforms.uTime = WIND.uTime;
     shader.vertexShader = patchVertex(shader.vertexShader, o, k);
     shader.fragmentShader = patchFragment(shader.fragmentShader, o, k, mat);
@@ -1079,7 +1142,7 @@ export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials
       tintOf(zoneColor, m.color);
       return m;
     },
-    floor: patch(reliefMaterial(flags, 1.2), FLOOR),
+    floor: stonePatch(reliefMaterial(flags, 1.2), layout, FLOOR, noise, wallSet.map),
     rock: patch(reliefMaterial(rockSet), { tile: rockSet.metres, scaled: ROCK_UV, weather: 'rubble' }),
     stones: patch(reliefMaterial(rockSet), { tile: rockSet.metres, weather: 'wall' }),
     tuft: patch(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8, metalness: 0 }), { wind: 0.09, keep: true }),

@@ -105,9 +105,9 @@ export const HIDE_OVER_HEAD = 0.3;
 /**
  * A person's head top in metres above their feet, by the motion they play: sitting (SitDown, held), lying (Death, held),
  * else standing (CHASE.headTop). Each is the tallest of the sixteen bodies' posed tops, proportions on, to a centimetre
- * (tests/render/proportions): 1.756 m standing, 1.547 m sitting, 0.487 m lying.
+ * (tests/render/proportions): 1.755 m standing, 1.539 m sitting, 0.405 m lying.
  */
-export const HEAD_TOP = { stand: CONFIG.CHASE.headTop, sit: 1.55, lie: 0.49 } as const;
+export const HEAD_TOP = { stand: CONFIG.CHASE.headTop, sit: 1.54, lie: 0.41 } as const;
 
 /**
  * How a figure `dist` m from the eye is drawn on graphics `tier`: hidden out of view or past draw.far; within
@@ -195,6 +195,7 @@ interface LiveFigure extends Figure {
   /** The bones the proportions scale; null for a body with no Head bone. */
   readonly bones: ProportionBones | null;
   readonly station: StationPose | null;
+  bedFadeEnd: number;
   /** Of those, the right Fist bone, which holds a tool (PersonHand); null for none. */
   readonly fist: THREE.Bone | null;
   /** Its Foot bones, where its steps fall (render/footfall feetOf). */
@@ -367,7 +368,7 @@ export class PeopleView extends THREE.Group {
       );
       this.add(root);
       const f: LiveFigure = {
-        id: def.id, root, mesh, station: StationPose.for(root), mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false, contact: false,
+        id: def.id, root, mesh, station: StationPose.for(root), bedFadeEnd: 0, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false, contact: false,
         posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), asleep: false, dist: Infinity, rankedAt: -1, depth,
         stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0, feet: feetOf(root), pace: null, paceFrom: 0, paceTo: 0,
       };
@@ -413,6 +414,7 @@ export class PeopleView extends THREE.Group {
     const clip = own ?? kit.clips.get('idle');
     if (!clip || clip === f.clip) return;
     const next = f.mixer.clipAction(clip);
+    if ((settled && motion === 'lie') || f.clip === kit.clips.get('lie')) f.bedFadeEnd = f.mixer.time + FADE;
     fadeInto(f.action, next, FADE, own !== undefined && HOLD_LAST.has(motion));
     if (settled && own !== undefined && motion === 'lie') next.time = clip.duration;
     f.action = next;
@@ -529,6 +531,7 @@ export class PeopleView extends THREE.Group {
         // A step may write the bones' scale: the proportions go on after every one (ruling F6).
         if (f.bones) applyProportions(f.bones);
         if (!directed && !unnamed) f.station?.apply(pose, poses, this.seconds, this.truck, how === 'full' ? this.soilDust : undefined, offset, this.faceless);
+        if (f.mixer.time < f.bedFadeEnd) f.station?.clearBed();
       }
       f.shown = true;
       f.asleep = pose.asleep === true;

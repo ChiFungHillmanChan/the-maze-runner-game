@@ -25,7 +25,7 @@ const kinds = () => attr('faceKind').array as Uint8Array;
 const v3 = (a: THREE.BufferAttribute, i: number) => new THREE.Vector3().fromBufferAttribute(a, i);
 
 /** The mockup's eye on side `sd`: its centre, and the shut upper lid's ellipsoid (centre, radii, turn about z). */
-const eye = (sd: number) => ({ ex: 0.235 * sd, ey: 2.55 });
+const eye = (sd: number) => ({ ex: 0.16 * sd, ey: 2.55 });
 const SHUT = (sd: number) => ({ c: new THREE.Vector3(eye(sd).ex, eye(sd).ey, 0.478), r: new THREE.Vector3(0.092, 0.06, 0.054), rz: 0.08 * sd });
 const OPEN_LID = (sd: number) => ({ c: new THREE.Vector3(eye(sd).ex, eye(sd).ey + 0.044, 0.476), r: new THREE.Vector3(0.094, 0.034, 0.05), rz: 0.08 * sd });
 /** |q|² of p in an ellipsoid's own unit-sphere space: 1 on its surface, under 1 inside. */
@@ -62,6 +62,22 @@ test('a face is at most 6,000 triangles, all finite, with unit normals, the same
   expect(outside).toBe(0);
 });
 
+test('ear rims stand clear of the temples and a dark line follows the closed lids', () => {
+  const p = attr('position'), c = attr('closed'), k = kinds(), tint = attr('faceDetail');
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Box3();
+    let crease = 0;
+    for (let i = 0; i < p.count; i++) {
+      if (k[i] !== FACE_KIND.skin || p.getX(i) * side <= 0) continue;
+      if (p.getZ(i) < 0.2) ear.expandByPoint(v3(p, i));
+      if (p.getY(i) > c.getY(i) && c.getY(i) < 2.55 && tint.getX(i) < 0.17) crease++;
+    }
+    expect(Math.max(Math.abs(ear.min.x), Math.abs(ear.max.x))).toBeGreaterThan(0.54);
+    expect(ear.max.y - ear.min.y).toBeGreaterThan(0.22);
+    expect(crease).toBeGreaterThan(2);
+  }
+});
+
 test('the lip seam opens between two joined rims, leaving both corners fixed', () => {
   const p = attr('position'), k = kinds(), d = attr('faceDetail');
   expect(d.array).toBeInstanceOf(Uint8Array);
@@ -75,7 +91,7 @@ test('the lip seam opens between two joined rims, leaving both corners fixed', (
       expect(d.getW(i)).toBe(0);
       continue;
     }
-    if (Math.abs(p.getX(i)) > 0.09) {
+    if (Math.abs(p.getX(i)) > 0.114) {
       expect(d.getW(i)).toBe(0);
       corners++;
     }
@@ -170,9 +186,9 @@ test('the lower lids rise towards both ends of the eye', () => {
     }
     return z;
   };
-  expect(front(0.172)).toBeGreaterThan(0.49);
-  expect(front(0.298)).toBeGreaterThan(0.49);
-  expect(front(0.235)).toBeLessThan(0.51);
+  expect(front(0.097)).toBeGreaterThan(0.49);
+  expect(front(0.223)).toBeGreaterThan(0.49);
+  expect(front(0.16)).toBeLessThan(0.51);
 });
 
 test('the face surface folds inside the kit cheeks and chin on every edge', () => {
@@ -243,8 +259,8 @@ test('the face fits every body\'s head: where its own features were, no more tha
   const whites = [new THREE.Box3(), new THREE.Box3()];
   for (let i = 0; i < p.count; i++) if (k[i] === FACE_KIND.white) whites[p.getX(i) < 0 ? 0 : 1].expandByPoint(v3(p, i));
   const centres = whites.map((b) => b.getCenter(new THREE.Vector3()));
-  expect(centres[0].x).toBeCloseTo(-0.235, 6);
-  expect(centres[1].x).toBeCloseTo(0.235, 6);
+  expect(centres[0].x).toBeCloseTo(-0.16, 6);
+  expect(centres[1].x).toBeCloseTo(0.16, 6);
   expect(kitBodies().size).toBe(BODY_IDS.length);
   for (const [id, t] of kitBodies()) {
     const fit = faceFit(t)!, box = faceBox(t)!;

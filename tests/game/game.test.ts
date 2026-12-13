@@ -5491,8 +5491,8 @@ describe('third person', () => {
     expect(g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame)).toBe(true);
     r.control.pause = 'talk';
     for (let i = 0; i < 4; i++) r.tick(100); // the look's ease, on real seconds
-    // From the eye (1.7 m), not the camera: the talker's eyes, their face 0.2 m nearer than their feet.
-    const along = Math.max(Math.hypot(pose.x - at.x, pose.z - at.z) - 0.2, 0.2);
+    // From the eye (1.7 m), the centre of the fitted face 0.15 m nearer than the feet.
+    const along = Math.max(Math.hypot(pose.x - at.x, pose.z - at.z) - 0.15, 0.15);
     const look = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, along)));
     expect(g.player.pitch).toBeCloseTo(look, 9);
     // The two-shot from the side (nothing near this open spot, so on your right): 2.0 m from the midpoint between you,

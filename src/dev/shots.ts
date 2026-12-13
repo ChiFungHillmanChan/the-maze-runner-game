@@ -4581,8 +4581,9 @@ function views(): Record<ShotName, View> {
     'house-day': houseOut(AFTERNOON_POINT),
     'house-night': houseOut(NIGHT_POINT),
     'house-bed': houseOut(BED_POINT),
-    'room-hut': roomView('hut2', [-1.35, 1.25], [1.4, -1.6], -0.12, AFTERNOON_POINT),
-    'room-hut-dusk': roomView('hut2', [-1.35, 1.25], [1.4, -1.6], -0.12, DUSK_POINT),
+    // Clear the sweep of the inward-opening door, even when a shot catches it partway open.
+    'room-hut': roomView('hut2', [-.85, .6], [1.4, -1.6], -.18, AFTERNOON_POINT),
+    'room-hut-dusk': roomView('hut2', [-.85, .6], [1.4, -1.6], -.18, DUSK_POINT),
     'room-cook': roomView('cookhouse', [-4.9, 3.0], [4.6, -0.4], -0.1, AFTERNOON_POINT),
     'room-workshop': roomView('workshop', [-4.6, 3.3], [1.5, -3.6], -0.12, AFTERNOON_POINT),
     'room-healer': roomView('healer', [-4.0, 2.5], [2.6, -2.2], -0.12, AFTERNOON_POINT),

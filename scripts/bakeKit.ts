@@ -1,8 +1,7 @@
 // The people's kit as the file the page ships (npm run bake:kit writes it, scripts/bake-kit.mjs;
-// tests/render/kitBake.test.ts checks it is up to date). The kit is built as the page built it before the bake: each
-// GLB in public/characters parsed by GLTFLoader, each body made one draw by prepareBody, each motion's clip by
-// motionClips. Then it is written by render/kitFile, which leaves out nothing of a build's own (no ids, uuids or paths),
-// so baking unchanged GLBs and code again gives the same bytes.
+// tests/render/kitBake.test.ts checks it is up to date). GLTFLoader parses the GLBs in public/characters.
+// prepareBody merges each body into one draw, then fitBody shapes the T-pose and corrects the normals.
+// motionClips prepares the clips. render/kitFile omits generated ids, uuids and paths so the bake is repeatable.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -13,6 +12,8 @@ import { BODY_IDS, type BodyId } from '../src/people/bodies';
 import { motionClips, prepareBody, type BodyTemplate, type CharacterKit } from '../src/render/characters';
 import { decodeKit, encodeKit } from '../src/render/kitFile';
 import { firstDifference, printKit } from './kitPrint';
+import { fitBody } from './bodyShape';
+import { fitBoots, rollFeet } from './footwear';
 
 /** The kit's path from the repository root. */
 export const KIT_PATH = 'src/render/baked/kit.bin';
@@ -30,8 +31,15 @@ export async function kitFromGlbs(dir = 'public/characters', bodies: readonly Bo
   const glb = (name: string): string => resolve(ROOT, dir, `${name}.glb`);
   const anims = await parseGlb(glb('anims'));
   const templates = new Map<BodyId, BodyTemplate>();
-  for (const id of bodies) templates.set(id, prepareBody((await parseGlb(glb(id))).scene));
-  return { bodies: templates, clips: motionClips(anims.animations) };
+  for (const id of bodies) {
+    const body = prepareBody((await parseGlb(glb(id))).scene);
+    fitBoots(body);
+    fitBody(body);
+    templates.set(id, body);
+  }
+  const clips = motionClips(anims.animations);
+  rollFeet(clips);
+  return { bodies: templates, clips };
 }
 
 /**

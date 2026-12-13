@@ -202,12 +202,20 @@ export function faceFrame(F: THREE.Matrix4, side: Side, W: number, D: number): T
  * are pieces of the solid block it was (uvOf), so its stone reads as before from outside.
  */
 function plinth(s: Solid, W: number, D: number, door: number, t: number, h = PLINTH): void {
-  const X = W + LEDGE, Z = D + LEDGE, back = D - 0.1, ix = W - t, iz = D - t, whole = { uvOf: [-X, X, 0, h, -Z, back] as const };
+  const X = W + LEDGE, Z = D + LEDGE, back = D - 0.1, ix = W - t, iz = D - t;
+  // Rain splash and lichen darken the exposed foot of the masonry. The cap, threshold and room stay dry.
+  const tint = ({ x, y, z }: Vec3, c: THREE.Color): void => {
+    if (y > 0 || (Math.abs(x) < X - .001 && Math.abs(z) < Z - .001)) return;
+    c.multiplyScalar(.46 + .16 * jitter(x, z));
+    c.r *= .88;
+    c.b *= .69;
+  };
+  const whole = { uvOf: [-X, X, 0, h, -Z, back] as const, tint };
   span(s, 'stone', -X, X, 0, h, -Z, -iz, whole);
   span(s, 'stone', ix, X, 0, h, -iz, back, whole);
   span(s, 'stone', -X, -ix, 0, h, -iz, back, whole);
-  span(s, 'stone', -X, -door, 0, h, back, Z);
-  span(s, 'stone', door, X, 0, h, back, Z);
+  span(s, 'stone', -X, -door, 0, h, back, Z, { tint });
+  span(s, 'stone', door, X, 0, h, back, Z, { tint });
   span(s, 'stone', -door, door, 0, THRESHOLD, back, Z);
   // Under the front wall, behind the outer pieces, to the room's face.
   span(s, 'stone', -ix, -door, 0, h, iz, back);
@@ -222,10 +230,28 @@ function plinth(s: Solid, W: number, D: number, door: number, t: number, h = PLI
 function wallCut(s: Solid, slot: Slot, u0: number, u1: number, y0: number, y1: number, t: number, holes: readonly Area[], o: ShapeOpts, whole: readonly [number, number, number, number, number, number]): void {
   const cuts = holes.map((h): Area => ({ u0: Math.max(u0, h.u0), u1: Math.min(u1, h.u1), y0: Math.max(y0, h.y0), y1: Math.min(y1, h.y1) })).filter((h) => h.u1 > h.u0 && h.y1 > h.y0);
   const us = [...new Set([u0, u1, ...cuts.flatMap((h) => [h.u0, h.u1])])].sort((a, b) => a - b);
+  // Interpolate shelter under the eaves, moisture over the footing and dirt in the corners
+  // of each reveal. The same point always has the same colour where two cut pieces meet.
+  const tint = ({ x, y, z }: Vec3, c: THREE.Color): void => {
+    if (z < -.001) return;
+    const damp = Math.max(0, 1 - (y - y0) / .62);
+    const eave = Math.max(0, 1 - (y1 - y) / .72);
+    const recess = cuts.some(h => x >= h.u0 - .001 && x <= h.u1 + .001 && y >= h.y0 - .001 && y <= h.y1 + .001);
+    const patina = .93 + .07 * jitter(x, y);
+    c.multiplyScalar((1 - .38 * damp - .54 * eave) * (recess ? .68 : 1) * patina);
+    c.b *= 1 - .21 * damp;
+    c.r *= 1 - .09 * damp;
+  };
+  const surface = { ...o, tint, uvOf: whole };
   for (let i = 0; i + 1 < us.length; i++) {
     const a = us[i], b = us[i + 1], m = (a + b) / 2;
     for (const [c, d] of pieces(y0, y1, cuts.filter((h) => h.u0 < m && h.u1 > m).map((h): Range => [h.y0, h.y1]), 1e-3)) {
-      span(s, slot, a, b, c, d, -t, 0, { ...o, uvOf: whole });
+      let low = c;
+      for (const y of [y0 + .56, y1 - .65, d]) {
+        if (y <= low || y > d) continue;
+        span(s, slot, a, b, low, y, -t, 0, surface);
+        low = y;
+      }
     }
   }
 }
@@ -243,13 +269,19 @@ function doorAt(s: Solid, d: Door): Area {
   oakSpan(s, dw / 2, dw / 2 + JAMB, foot, head, -SUNK, 0.08);
   const reach = dw / 2 + JAMB + 0.1;
   oakSpan(s, -reach, reach, head, head + LINTEL, -SUNK, 0.08);
-  return { u0: -reach, u1: reach, y0: foot, y1: head + LINTEL };
+  // The rail and sill butt into the door posts. Only the lintel projects past them.
+  return { u0: -doorHalf(d), u1: doorHalf(d), y0: foot, y1: head + LINTEL };
 }
 
 /** A box of soil and flowers under a window, x0..x1, its top just under `under`; returns its foot. */
 function flowerBox(s: Solid, x0: number, x1: number, under: number): number {
   const y1 = under - 0.02, y0 = y1 - 0.18;
   span(s, 'wood', x0, x1, y0, y1, 0.02, 0.18, oak(x0, y0, 0, 0xb08a68));
+  // Two cleats carry the planter, with iron straps wrapping around its outer corners.
+  for (const x of [x0 + .1, x1 - .1]) {
+    s.box('wood', x, y0 - .15, .073, .074, .183, .073, { ...oak(x, y0, 1), rot: [.73, 0, 0] });
+    s.box('stone', x, y0 - .012, .106, .035, .19, .166, { color: 0x847361 });
+  }
   span(s, 'plaster', x0 + 0.03, x1 - 0.03, y1, y1 + 0.012, 0.05, 0.15, { color: SOIL });
   // Tufts of leaves along it, and flower heads among and over them; all within 0.2 m of the wall, like the sill.
   const n = Math.max(3, Math.round((x1 - x0) / 0.17));
@@ -327,6 +359,14 @@ function frameFace(s: Solid, len: number, top: number, cut: readonly Area[], rai
     if (cut.every((c) => u + STUD / 2 < c.u0 - 0.15 || u - STUD / 2 > c.u1 + 0.15)) studs.push(u);
   }
   for (const u of studs) oakSpan(s, u - STUD / 2, u + STUD / 2, PLINTH + BEAM, top - BEAM, -SUNK, PROUD);
+  // Knee braces slot into the outer posts, a little behind the faces of the oak frame.
+  const run = Math.min(.91, inner * 2 / bays - .23), y = top - BEAM;
+  for (const side of [-1, 1]) {
+    if (cut.some(c => c.y1 > y - run - .1 && (side > 0 ? c.u1 : -c.u0) > inner - run - .1)) continue;
+    const x = side * (inner - run / 2);
+    s.box('wood', x, y - run / 2 - .064, 0, Math.SQRT2 * run + .132, .128, .064,
+      { ...oak(x, y, side, 0xc7af96), rot: [0, 0, -side * Math.PI / 4] });
+  }
   if (!rails) return;
   const uprights = studs.map((u): Range => [u - STUD / 2, u + STUD / 2]);
   for (const [a, b] of pieces(-inner, inner, [...uprights, ...crossing(RAIL[0], RAIL[1])])) oakSpan(s, a, b, RAIL[0], RAIL[1], -SUNK, PROUD);
@@ -341,8 +381,13 @@ function gableTimber(s: Solid, D: number, top: number, rise: number): void {
 }
 
 /** The roof over walls W × D, `top` high: the solid kit's two slabs, a ridge over their notch, and barge boards on tile. */
-function roofOf(s: Solid, c: Cottage, W: number, D: number, top: number): void {
-  const thatch = c.roof === 'thatch', colour = { color: c.roofColor };
+function roofOf(s: Solid, c: Cottage, W: number, D: number, top: number, straw?: number): void {
+  const thatch = c.roof === 'thatch', colour: ShapeOpts = {
+    color: straw === undefined ? c.roofColor : new THREE.Color(straw).lerp(new THREE.Color(0xffffff), .65).getHex(),
+    tint: (point, col) => {
+      if (point.y < top) col.multiplyScalar(thatch ? .8 : .72);
+    },
+  };
   s.roof(c.roof, 0, top, 0, 2 * W, 2 * D, c.rise, { overhang: OVER, thick: thatch ? THATCH_T : TILE_T, ...colour });
   // The ridge: a roll of thatch, or a run of round ridge tiles, lying along it over the slabs' notch.
   const r = thatch ? 0.24 : 0.12, len = 2 * (W + GABLE_OVER) + (thatch ? 0 : 0.05), y = top + c.rise + (thatch ? 0.12 : 0.07);
@@ -406,20 +451,20 @@ function cottage(s: Solid, F: THREE.Matrix4, p: BaseProp, c: Cottage): void {
     }
     f.extra?.(s);
     frameFace(s, side === 'front' || side === 'back' ? 2 * W : 2 * D, top, cut, c.rails ?? true);
-    const stop = side === 'front' ? doorHalf(c.door) + .08 : 0;
     for (const sign of [-1, 1]) {
-      const len = whole - stop;
-      // Rain splash collects along the projecting lip, clear of the threshold.
-      s.box('stone', sign * (stop + len / 2), .02, LEDGE, len, .11, .014, { color: 0x776d58 });
+      // Flush square pegs in the posts. Only the end of each tenon is exposed.
+      const u = sign * (whole - .1), z = PROUD + .006;
       for (const y of [PLINTH + .12, top - .12]) {
-        s.cyl('wood', sign * (whole - .1), y - .04, PROUD + .01, .038, .08, 7, { color: 0xf5c788, rot: [Math.PI / 2, 0, 0] });
+        s.quad('wood', [{ x: u - .034, y: y - .034, z }, { x: u + .034, y: y - .034, z },
+          { x: u + .034, y: y + .034, z }, { x: u - .034, y: y + .034, z }], oak(u, y, z, 0xf5c788));
       }
     }
     if (side === 'front') tradeFront(s, p, top);
     if ((side === 'left' || side === 'right') && c.walls === 'plaster') gableTimber(s, D, top, c.rise);
   }
   s.at(F, true);
-  roofOf(s, c, W, D, top);
+  const straw = p.kind === 'hut' ? REPAIRS[Number(p.id.slice(3)) - 1][2] : undefined;
+  roofOf(s, c, W, D, top, straw);
   if (p.kind === 'hut') mendThatch(s, p, top, W, D, c.rise);
   const chimney = chimneyOf(p, c);
   if (chimney) chimneyAt(s, chimney, top);
@@ -436,17 +481,39 @@ const REPAIRS = [
   [-1.8, 0xb96746, 0xe6c691], [-1.32, 0x8ea15d, 0xffe2a0], [-1.96, 0x775d53, 0xc69c68],
 ] as const;
 
+/** Join the underside, weathered ends and top of the thatch along one uneven edge. Each bundle
+ * shares its cut with the next, so the front is continuous and needs no hidden side walls. */
+function strawEdge(s: Solid, half: number, y: number, z: number, slope: number, thick: number,
+  seed: number, colour: number, patch = Infinity): void {
+  const sign = Math.sign(z), cos = Math.cos(slope), sin = Math.sin(slope), bundles = 33;
+  const cut = (i: number): Quad => {
+    const x = sign * half * (2 * i / bundles - 1);
+    const newStraw = Math.abs(x - patch) < .4;
+    const length = .052 + jitter(seed, i) * .065 + (newStraw ? .024 : 0);
+    const fall = .013 + .035 * jitter(i, seed + 10);
+    const at = (run: number, h: number): Vec3 =>
+      ({ x, y: y - run * sin + h * cos, z: z + sign * (run * cos + h * sin) });
+    return [at(0, 0), at(length, -fall), at(length, thick - fall), at(0, thick)];
+  };
+  let a = cut(0);
+  s.quad('thatch', a, { color: colour });
+  for (let i = 1; i <= bundles; i++) {
+    const b = cut(i), fresh = Math.abs((a[0].x + b[0].x) / 2 - patch) < .4;
+    const straw = { color: fresh ? 0xffefbf : colour };
+    s.quad('thatch', [a[0], b[0], b[1], a[1]], straw);
+    s.quad('thatch', [a[1], b[1], b[2], a[2]], straw);
+    s.quad('thatch', [a[2], b[2], b[3], a[3]], straw);
+    a = b;
+  }
+  s.quad('thatch', [a[3], a[2], a[1], a[0]], { color: colour });
+}
+
 function mendThatch(s: Solid, p: BaseProp, top: number, w: number, d: number, rise: number): void {
   const id = Number(p.id.slice(3)) - 1, [patch, , tint] = REPAIRS[id];
   const a = Math.atan2(rise, d), cos = Math.cos(a), sin = Math.sin(a), half = w + GABLE_OVER;
-  for (const sz of [-1, 1]) for (let k = 0; k < 33; k++) {
-    const pitch = half * 2 / 33, x = -half + (k + .5) * pitch;
-    const fresh = sz === 1 && Math.abs(x - patch) < .4;
-    const run = OVER - .12 + .047 * Math.sin(23 * k + 5 * id) + (fresh ? .06 : 0);
-    const h = .29 + .014 * Math.cos(7 * k), y = top - run * sin + h * cos * .5;
-    s.box('thatch', x, y - h / 2, sz * (d + run * cos + h * sin * .5), pitch * .97, h, .39,
-      { color: fresh ? 0xffefbf : tint, rot: [sz * a, 0, 0] });
-  }
+  const y = top - OVER * sin, z = d + OVER * cos;
+  strawEdge(s, half, y, z, a, THATCH_T, id, tint, patch);
+  strawEdge(s, half, y, -z, a, THATCH_T, id + 6, tint);
   for (const sx of [-1, 1]) {
     const run = -.035;
     s.box('wood', patch + sx * .26, top - run * sin + THATCH_T * cos, d + run * cos + THATCH_T * sin,
@@ -458,11 +525,14 @@ function mendThatch(s: Solid, p: BaseProp, top: number, w: number, d: number, ri
 function tradeFront(s: Solid, p: BaseProp, top: number): void {
   if (p.kind === 'hut') {
     const [u, trim] = REPAIRS[Number(p.id.slice(3)) - 1];
-    const high = p.id === 'hut3' ? top - .19 : 1.96;
-    const x = Math.min(-1.22, u), y = high - .46;
-    s.quad('plaster', [{ x: x - .33, y, z: .009 }, { x: x + .26, y: y + .095, z: .009 },
-      { x: x + .33, y: high, z: .009 }, { x: x - .33, y: high, z: .009 }],
-      { color: p.id === 'hut2' ? 0xffffff : 0xd2b58b });
+    // Lime wash patched where plaster meets the oak. Each strip shares its cut with its neighbour.
+    const patch = Math.min(-1.22, u), z = .006;
+    const edge = (k: number, raised: boolean): Vec3 => {
+      const height = (.12 + .22 * jitter(k, u)) * Math.sin(.2 + k * .39);
+      return { x: patch + .08 * (k - 3.5), y: raised ? RAIL[1] + height : RAIL[1] - .01, z };
+    };
+    const wash = { color: p.id === 'hut2' ? 0xece0c8 : 0xdcc6a1 };
+    for (let k = 0; k < 7; k++) s.quad('plaster', [edge(k, false), edge(k + 1, false), edge(k + 1, true), edge(k, true)], wash);
     s.box('wood', 0, DOOR_HEAD + .026, .068, 1.52, .135, .07, { color: trim });
     for (const side of [-1, 1]) {
       s.box('wood', side * .655, PLINTH, .062, .1, DOOR_HEAD - PLINTH, .055, { color: trim });
@@ -636,6 +706,17 @@ function bellTower(s: Solid, F: THREE.Matrix4, p: BaseProp): void {
   span(s, 'stone', -W, -dw, PLINTH, room, D - t, D, stone);
   span(s, 'stone', dw, W, PLINTH, room, D - t, D, stone);
   span(s, 'stone', -dw, dw, head, room, D - t, D, stone);
+  // Dressed quoins turn each corner, alternating long and short returns. Keep the existing
+  // mortar beds aligned across both faces, even where a block projects further out.
+  for (let row = 0, low = PLINTH; low < shaft; row++, low += .8) {
+    const high = Math.min(low + .8, shaft);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const proud = .034 + .022 * jitter(sx, row + sz);
+      const w = row % 2 ? .38 : .66, d = row % 2 ? .66 : .38;
+      s.box('stone', sx * (W + proud - w / 2), low, sz * (D + proud - d / 2), w, high - low, d,
+        { uvOf: whole, color: row === 0 ? 0xb1ad94 : row % 2 ? 0xe2d6be : 0xfff9e9 });
+    }
+  }
   span(s, 'stone', -W - 0.2, W + 0.2, shaft, floor, -D - 0.2, D + 0.2, tint);
   s.at(faceFrame(F, 'front', W, D), true);
   doorAt(s, door);
@@ -679,6 +760,7 @@ function shelter(s: Solid, p: BaseProp): void {
   for (const sign of [-1, 1]) {
     const x = sign * (hw - .17);
     s.cyl('wood', x, .29, hd - .1, .135, 2.46, 10, { color: OAK });
+    s.box('wood', x - sign * .26, 2.28, hd - .1, .77, .11, .12, { ...oak(x, 2, hd), rot: [0, 0, -sign * Math.PI / 4] });
     for (const y of [.59, 2.35]) for (let j = 0; j < 4; j++)
       s.cyl('plaster', x, y + j * .039, hd - .1, .153, .034, 10, { color: 0xb99a68, rot: [.043, 0, -.033] });
   }
@@ -691,8 +773,23 @@ function shelter(s: Solid, p: BaseProp): void {
     const x0 = sx > 0 ? hw - t : -hw, z0 = sz > 0 ? hd - t : -hd;
     oakSpan(s, x0, x0 + t, foot, under(z0 + t) + 0.01, z0, z0 + t);
   }
-  const planks = { color: PLANKS };
-  span(s, 'wood', -hw + t, hw - t, foot, under(-hd + t) + 0.01, -hd, -hd + t, planks);
+  const planks: ShapeOpts = {
+    color: PLANKS,
+    tint: (q, c) => {
+      const damp = Math.max(0, 1 - (q.y - foot) / .65);
+      c.multiplyScalar(1 - .4 * damp);
+      c.b *= 1 - .24 * damp;
+    },
+  };
+  // Boards cut from different stretches of the same timber, with a slight lap at the joints.
+  const head = under(-hd + t) + .01, lining = -hd + .14;
+  span(s, 'wood', -hw + t, hw - t, foot, head, lining, -hd + t, planks);
+  for (let i = 0, y = foot; y < head; i++, y += PLANK_PITCH) {
+    const offset = jitter(i, 17) * 1.8, inset = .023 * jitter(i, 3);
+    span(s, 'wood', -hw + t, hw - t, y, Math.min(head, y + PLANK_PITCH), -hd - inset, lining, {
+      ...planks, uvOf: [-hw - offset, hw + offset, foot, head, -hd, -hd + t],
+    });
+  }
   // The side walls, their tops rising with the roof: each a prism of quads, counter-clockwise from outside, u along the foot.
   const z0 = -hd + t, z1 = hd - t, y0 = foot, h0 = under(z0) + 0.01, h1 = under(z1) + 0.01, V = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
   for (const sx of [-1, 1]) {
@@ -714,6 +811,7 @@ function shelter(s: Solid, p: BaseProp): void {
   const T = 0.25, a = Math.atan(k), zb = -hd - 0.15, zf = hd + 0.35, zm = (zb + zf) / 2, len = (zf - zb) / Math.cos(a);
   const cy = under(zm) + (T / 2) * Math.cos(a), cz = zm - (T / 2) * Math.sin(a);
   s.box('thatch', 0, cy - T / 2, cz, 2 * hw + 0.4, T, len, { rot: [-a, Math.PI, 0] });
+  strawEdge(s, hw + .2, under(zf), zf, -a, T, 12, 0xf2d19b);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -119,9 +119,9 @@ class Leg {
   }
 
   jump(lead: boolean, lift: number, tuck: number, weight: number): void {
-    const height = lead ? 0.33 * lift + 0.52 * tuck : 0.07 * lift + 0.34 * tuck;
+    const height = lead ? 0.33 * lift + 0.52 * tuck : 0.07 * lift + 0.50 * tuck;
     const reach = lead ? 0.09 + 0.16 * lift + 0.27 * tuck : -0.14 - 0.21 * lift - 0.65 * tuck;
-    const pitch = lead ? 0.24 * (lift + tuck) : 0.65 * lift + 0.96 * tuck;
+    const pitch = lead ? 0.24 * (lift + tuck) : 0.48 * lift + 0.78 * tuck;
     this.place(SOLE + height, reach, pitch, weight);
   }
 
