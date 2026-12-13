@@ -265,6 +265,17 @@ export function buildGraphicsTab(doc: Document, g: GraphicsController, info: () 
   root.append(device, presets, line, loweredLine(doc, g, draws, presets), loadBar(doc, g, draws));
   const rows = el(doc, 'div', 'gfx-rows');
   for (const spec of visibleRows(AVAILABLE)) rows.append(settingRow(doc, g, spec, draws));
+  if (doc.defaultView?.navigator?.gpu) {
+    const row = el(doc, 'div', 'gfx-row');
+    const tick = el(doc, 'input', '');
+    tick.type = 'checkbox';
+    tick.checked = g.computeSky;
+    tick.addEventListener('change', () => { g.computeSky = tick.checked; });
+    const label = el(doc, 'label', 'gfx-name');
+    label.append(tick, ' Detailed skylight (WebGPU)');
+    row.append(label, el(doc, 'p', 'gfx-hint', 'Experimental. Refines light between maze walls for this session. Falls back automatically if unavailable.'));
+    rows.append(row);
+  }
   root.append(rows);
 
   const render = (): void => {

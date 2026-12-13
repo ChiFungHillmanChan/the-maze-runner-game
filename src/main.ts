@@ -24,6 +24,7 @@ import { followStorage, sessionBook } from './game/endingsSession';
 import { beginTest, keepEveryoneCredits, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { day1Save, reinstallSave, rollbackSave } from './game/carry';
 import { S2, spoken } from './story/script/s2';
+import { installGamepad } from './ui/padNavigation';
 import { Game } from './game/Game';
 import { ViewWatch } from './game/betaMeta';
 import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
@@ -80,7 +81,7 @@ import './ui/styles.css';
 /** localStorage, or null where the browser blocks it: even reading the property can throw. */
 function storage(): KV | null {
   try {
-    return window.localStorage;
+    return (window as Window & { unsupervisedStorage?: KV }).unsupervisedStorage ?? window.localStorage;
   } catch {
     return null;
   }
@@ -124,6 +125,7 @@ const device: Device = harnessPage
  */
 let fallback = fallbackPreset(classifyRenderer(''), device);
 let game: Game | null = null;
+installGamepad(ui);
 /** Dev only: the context-loss drill (?drill=lose-context) runs once, in the first run of the page. */
 let drillOnce = true;
 /** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
@@ -131,6 +133,7 @@ const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.qu
 // A run's scene starts on the chosen values' draw route, not the stepped ones', so attaching recompiles nothing (R3-7).
 // The controller lives as long as the page, so this is never unregistered.
 setChosenSource(() => graphics.chosen());
+graphics.computeSky = new URLSearchParams(location.search).get('webgpu') === '1';
 /** What the last start was, if it crashed or hung ('test', or the choice a run started at): read before anything marks this one. */
 const crashLabel = lastStartLabel(kv);
 const crashed = crashLabel !== null;
@@ -153,7 +156,7 @@ const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
 fallback = fallbackPreset(chipClass, device);
 graphics.chipRead(rendererName); // Auto follows the better guess (an integrated chip: Low, not Medium), and a record from another chip stands no higher
-const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName, graphics.settings.choice, PROBE_LOOK));
+const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName, graphics.settings.choice, PROBE_LOOK), device);
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';
 if (plan.lower) loadNotice = crashNotice(graphics.lowerOne(rendererName)); // a run's start: that choice, once (R22n)
@@ -738,7 +741,7 @@ async function runShotsPage(): Promise<void> {
   const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
   if (!preset) return shots.fail('preset must be low, medium, high or ultra');
   if (!views) return shots.fail(`?only= must name views from ${shots.SHOTS.join(', ')}`);
-  bench.asPlayed(renderer); // as the bench: no shader-error check (R3-16)
+  if (!new URLSearchParams(location.search).has('verifyShaders')) bench.asPlayed(renderer);
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);

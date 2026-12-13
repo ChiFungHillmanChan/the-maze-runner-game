@@ -3,7 +3,10 @@ import { WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
 import { FLOOR_Y, HOUSE_FORMS, PLINTH_H, SIDES, TOWER_CEILING, outerHalf, sideFrame, type Side, type WalkInKind } from '../../core/houseForm';
 import { FURNITURE_MODEL, HEARTHS, HEARTH_TOP, roomItems, roomLights, type FurnitureKind, type RoomItem } from '../../core/houseRooms';
 import { fitModel, type FitMode } from '../propsFit';
+import { contactUV, TOPS } from './contact';
 import { buildItem } from './furniture';
+import { CHANNELS } from './pure/probeGrid';
+import { readBounce, skyShare } from './roomLight';
 import { OAK } from './materials';
 import { dressRoom } from './roomDetails';
 import { Solid, frameOf, type Slot } from './solid';
@@ -13,8 +16,8 @@ import { Solid, frameOf, type Slot } from './solid';
 // ridge beam and the roof's underside boards, the cookhouse's hearth and the Chart House's fireplace, the bell tower's
 // ceiling and hatch), one merged geometry per texture (plaster, timber, stone); and their furniture, the code-built
 // placeholders (render/base/furniture) and, once the props file holds them, its models, each a geometry of its own. Every
-// vertex carries its house (aHouse), its share of the day's light from the openings (aDay) and its corners' shade in its
-// colour, all baked here (part 6.6); render/base/interior draws them. Nothing here runs per frame.
+// vertex carries its house (aHouse), diffuse skylight from the openings (aDay), baked indirect light, roughness and
+// contact UVs. render/base/interior combines them with the live lights. Nothing here runs per frame.
 
 /** How far the inside plaster stands in from the walls' inner face, so the outer walls' faces never show through it. */
 const SKIN = 0.012;
@@ -65,13 +68,14 @@ export class Build {
   readonly tex: number[] = [];
   readonly pull: number[] = [];
   readonly life: number[] = [];
+  readonly kinds: FurnitureKind[] = [];
   readonly idx: number[] = [];
   get count(): number {
     return this.pos.length / 3;
   }
 
   /** Appends `g` (a Solid's slot, in the world), with this texture share and glow for every vertex (or each its own), each one's pull, and its life slot. */
-  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number | ((y: number) => number), pull?: (at: THREE.Vector3, out: THREE.Vector3) => void, life = 0): void {
+  absorb(g: THREE.BufferGeometry | null, tex: number, glow: number | ((y: number) => number), pull?: (at: THREE.Vector3, out: THREE.Vector3) => void, life = 0, kind?: FurnitureKind): void {
     if (!g) return;
     const base = this.count, p = g.getAttribute('position'), n = g.getAttribute('normal'), u = g.getAttribute('uv'), c = g.getAttribute('color'), h = g.getAttribute('aHouse');
     for (let i = 0; i < p.count; i++) {
@@ -86,6 +90,7 @@ export class Build {
       else _n.set(0, 0, 0);
       this.pull.push(_n.x, _n.y, _n.z);
       this.life.push(life);
+      if (kind) this.kinds[base + i] = kind;
     }
     const ix = g.getIndex()!;
     for (let i = 0; i < ix.count; i++) this.idx.push(base + ix.getX(i));
@@ -99,16 +104,18 @@ export class Build {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('aHouse', new THREE.Float32BufferAttribute(this.house, 1));
-    g.setAttribute('aDay', new THREE.Float32BufferAttribute(new Float32Array(this.count), 1));
-    g.setAttribute('aGlow', new THREE.Float32BufferAttribute(this.glow, 1));
-    g.setAttribute('aTex', new THREE.Float32BufferAttribute(this.tex, 1));
+    // Recover 14 bytes per vertex from the five former float flags. Including
+    // the new RGB coefficients, finish and contact UVs, vertex storage is unchanged.
+    g.setAttribute('aHouse', new THREE.BufferAttribute(new Uint8Array(this.house), 1));
+    g.setAttribute('aDay', new THREE.BufferAttribute(new Uint8Array(this.count), 1, true));
+    g.setAttribute('aGlow', new THREE.BufferAttribute(Int16Array.from(this.glow, v => Math.round(v * 32767)), 1, true));
+    g.setAttribute('aTex', new THREE.BufferAttribute(new Uint8Array(this.tex), 1));
     g.setAttribute('aPull', new THREE.Float32BufferAttribute(this.pull, 3));
     // Every vertex writer pushes one of each: a short attribute would be read past its end on the GPU (6b's shells went missing so).
     for (const [name, arr, size] of [['nor', this.nor, 3], ['uv', this.uv, 2], ['col', this.col, 3], ['house', this.house, 1], ['glow', this.glow, 1], ['tex', this.tex, 1], ['pull', this.pull, 3], ['life', this.life, 1]] as const) {
       if (arr.length !== this.count * size) throw new Error(`rooms: ${name} has ${arr.length / size} of ${this.count} vertices`);
     }
-    g.setAttribute('aLife', new THREE.Float32BufferAttribute(this.life, 1));
+    g.setAttribute('aLife', new THREE.BufferAttribute(new Uint8Array(this.life), 1));
     g.setIndex(new THREE.BufferAttribute(this.count > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx), 1));
     g.computeBoundingBox();
     g.computeBoundingSphere();
@@ -424,7 +431,7 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
         g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
         g.setAttribute('aHouse', new THREE.Float32BufferAttribute(new Float32Array(n).fill(r.index), 1));
         if (!g.getIndex()) g.setIndex(Array.from({ length: n }, (_, k) => k));
-        md.absorb(g, 1, i.kind === 'lantern' ? lanternGlass(g) : 0);
+        md.absorb(g, 1, i.kind === 'lantern' ? lanternGlass(g) : 0, undefined, 0, i.kind);
         counts.models++;
         // A hung lantern's chain is code-built, whatever draws the lantern.
         if (i.kind === 'lantern' && i.y > 1) {
@@ -443,10 +450,10 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
       // A lantern hangs on a chain from the ceiling; a curtain is gathered to its side by day.
       if (i.kind === 'lantern' && i.y > 1) chain(s, r, i);
       const pull = i.kind === 'curtain' ? gather(itemFrame(r, i), (i.variant ?? 1) * (i.size[0] / 2)) : undefined;
-      ph.absorb(s.geometry('wood'), 1, 0, pull);
-      ph.absorb(s.geometry('plaster'), 0, 0, pull);
-      ph.absorb(s.geometry('stone'), 0, 0, pull);
-      ph.absorb(s.geometry('glass'), 0, -1, pull);
+      ph.absorb(s.geometry('wood'), 1, 0, pull, 0, i.kind);
+      ph.absorb(s.geometry('plaster'), 0, 0, pull, 0, i.kind);
+      ph.absorb(s.geometry('stone'), 0, 0, pull, 0, i.kind);
+      ph.absorb(s.geometry('glass'), 0, -1, pull, 0, i.kind);
       counts.placeholders++;
     }
     const details = new Solid().at(r.frame);
@@ -459,60 +466,42 @@ export function buildFurniture(models: ReadonlyMap<string, THREE.BufferGeometry>
     spans.models.push([at[1], md.idx.length - at[1]]);
   }
   const out = { placeholders: ph.geometry(), models: md.geometry(), counts, spans };
-  if (out.placeholders) bake(out.placeholders, true);
-  if (out.models) bake(out.models, true);
+  if (out.placeholders) bake(out.placeholders, true, ph.kinds);
+  if (out.models) bake(out.models, true, md.kinds);
   return out;
 }
 
-/** The openings of each house, in its own frame: centre, the way into the room, and area (the door counts half: mostly shut). */
-interface Opening { readonly c: THREE.Vector3; readonly n: THREE.Vector3; readonly area: number; readonly window: boolean }
-const OPENINGS: readonly (readonly Opening[])[] = ROOM_FORMS.map((r) => {
-  const f = HOUSE_FORMS[r.prop.kind], out: Opening[] = [];
-  for (const side of SIDES) {
-    const sf = sideFrame(side, r.ix, r.iz);
-    for (const h of holesOf(r.prop.kind, side)) {
-      const u = (h.u0 + h.u1) / 2, door = h.y0 < 0.1;
-      out.push({
-        c: new THREE.Vector3(sf.ox + sf.ux * u, (h.y0 + h.y1) / 2, sf.oz + sf.uz * u),
-        n: new THREE.Vector3(-sf.nx, 0, -sf.nz),
-        area: (h.u1 - h.u0) * (h.y1 - h.y0) * (door ? 0.5 : 1), window: !door,
-      });
-    }
-  }
-  if (out.length === 0) out.push({ c: new THREE.Vector3(0, f.door.head / 2, r.iz), n: new THREE.Vector3(0, 0, -1), area: 1, window: false });
-  return out;
-});
-const INV: readonly THREE.Matrix4[] = ROOM_FORMS.map((r) => r.frame.clone().invert());
-const CONTACTS = ROOM_FORMS.map(r => roomItems(r.prop.id, r.prop.kind)
-  .filter(i => ['bench', 'bed', 'bedBare', 'workbench', 'chest', 'shelfJars', 'tableLong', 'sawhorse', 'grindstone'].includes(i.kind))
-  .map(i => ({ x: i.x, z: i.z, w: i.size[0] / 2, d: i.size[1] / 2, c: Math.cos(i.rot), s: Math.sin(i.rot) })));
+const INV = ROOM_FORMS.map(r => r.frame.clone().invert());
+const FINISH: Partial<Record<FurnitureKind, number>> = {
+  cookPot: .34, pan: .29, knife: .24, hammer: .4, lantern: .3, ladle: .38, potChain: .36,
+  bowl: .38, mug: .39, waterJug: .42, mortar: .63, basinStand: .58,
+  tableLong: .62, tableSmall: .65, writingDesk: .56, workbench: .69, chest: .71, bench: .71,
+  chart: .96, rug: .98, bed: .94, bedBare: .94, curtain: .97,
+};
 
-/**
- * Bakes each vertex's share of the day's light (aDay: from each opening of its house, by its area, how squarely each
- * sees the other, and the distance) and its shade into its colour (near the floor and the walls; low things more).
- */
-export function bake(g: THREE.BufferGeometry, things: boolean): void {
+/** Attach the three offline irradiance fields as normalized bytes. The shader only scales
+ * these by the current source colours. The fourth daylight byte holds the material finish. */
+export function bake(g: THREE.BufferGeometry, things: boolean, kinds: readonly FurnitureKind[] = []): void {
   const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), col = g.getAttribute('color'), house = g.getAttribute('aHouse'), day = g.getAttribute('aDay');
-  const p = new THREE.Vector3(), n = new THREE.Vector3(), d = new THREE.Vector3(), rot = new THREE.Matrix3();
+  const p = new THREE.Vector3(), n = new THREE.Vector3(), rot = new THREE.Matrix3(), rgb = new Float32Array(CHANNELS);
+  const indirect = new Uint8Array(4 * pos.count), fire = new Uint8Array(3 * pos.count), lamp = new Uint8Array(3 * pos.count);
+  const contact = new Uint16Array(2 * pos.count);
   for (let i = 0; i < pos.count; i++) {
-    const h = Math.round(house.getX(i)), r = ROOM_FORMS[h];
+    const h = Math.round(house.getX(i)), r = ROOM_FORMS[h], kind = kinds[i];
     p.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(INV[h]);
     n.set(nor.getX(i), nor.getY(i), nor.getZ(i)).applyMatrix3(rot.setFromMatrix4(INV[h])).normalize();
-    let sum = 0;
-    for (const o of OPENINGS[h]) {
-      d.subVectors(o.c, p);
-      if (o.window && d.y > 0 && n.y > 0) {
-        // Project the aperture down and slightly across the room, softened at each edge.
-        const depth = -d.dot(o.n), across = d.x * o.n.z - d.z * o.n.x + .32 * depth;
-        const offset = depth - 1.45 * d.y;
-        sum += n.y * .54 * Math.exp(-across * across / (.32 + .2 * o.area) - offset * offset / 2.5);
-      }
-      const r2 = d.lengthSq();
-      d.normalize();
-      const seen = Math.max(0, -d.dot(o.n)), facing = 0.3 + 0.7 * Math.max(0, n.dot(d));
-      sum += (o.area * (0.25 + 0.75 * seen) * facing) / (r2 + 1.2);
+    day.setX(i, skyShare(h, p, n));
+    readBounce(h, p.x, p.y, p.z, rgb);
+    for (let k = 0; k < 3; k++) {
+      indirect[i * 4 + k] = Math.round(rgb[k] * 255);
+      fire[i * 3 + k] = Math.round(rgb[k + 3] * 255);
+      lamp[i * 3 + k] = Math.round(rgb[k + 6] * 255);
     }
-    day.setX(i, 1 - Math.exp(-2.4 * sum));
+    indirect[i * 4 + 3] = Math.round((FINISH[kind] ?? 0) * 255);
+    // UVs cover whole triangles even on the curved atlas models. Orientation is masked per pixel.
+    if ((!things && p.y <= FLOOR_Y + .001 && n.y > .9) || kind === 'rug') contactUV(h, p.x, p.z, false, contact, i);
+    if (TOPS.has(kind) || (!things && Math.abs(p.y - HEARTH_TOP) < .001 && n.y > .9))
+      contactUV(h, p.x, p.z, true, contact, i);
     // The shade: near the floor and each wall, a vertex not on it.
     let ao = 1;
     const near = (dist: number): void => {
@@ -521,20 +510,16 @@ export function bake(g: THREE.BufferGeometry, things: boolean): void {
     if (p.y - FLOOR_Y > 0.025) ao *= 1 - 0.22 * Math.exp(-(p.y - FLOOR_Y) / 0.3);
     near(r.ix - p.x); near(p.x + r.ix); near(r.iz - p.z); near(p.z + r.iz);
     if (things) ao *= 0.67 + 0.33 * Math.min(1, Math.max(0, (p.y - FLOOR_Y) / 0.5));
-    if (!things && p.y <= FLOOR_Y + .001 && n.y > .9) {
-      for (const a of CONTACTS[h]) {
-        const dx = p.x - a.x, dz = p.z - a.z;
-        const u = Math.max(0, Math.abs(dx * a.c - dz * a.s) - a.w);
-        const v = Math.max(0, Math.abs(dx * a.s + dz * a.c) - a.d);
-        ao *= 1 - .53 * Math.exp(-(u * u + v * v) / .052);
-      }
-    }
     if (r.prop.kind === 'cookhouse' && p.x > HEARTHS.cookhouse.x0 - .18 && p.y > HEARTHS.cookhouse.h - .26) {
       const up = Math.max(0, p.y - HEARTHS.cookhouse.h);
       ao *= 1 - .77 * Math.exp(-up * .8 - p.z * p.z / (.77 + up));
     }
     col.setXYZ(i, col.getX(i) * ao, col.getY(i) * ao, col.getZ(i) * ao);
   }
+  g.setAttribute('aIndirect', new THREE.BufferAttribute(indirect, 4, true));
+  g.setAttribute('aFire', new THREE.BufferAttribute(fire, 3, true));
+  g.setAttribute('aLamp', new THREE.BufferAttribute(lamp, 3, true));
+  g.setAttribute('aContact', new THREE.BufferAttribute(contact, 2, true));
   day.needsUpdate = col.needsUpdate = true;
 }
 

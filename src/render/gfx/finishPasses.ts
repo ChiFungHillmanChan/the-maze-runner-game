@@ -140,6 +140,12 @@ void main() {
   col = max(mix(vec3(l), col, saturation) * gain, 0.0);
   vec3 lifted = PIVOT * pow(col / PIVOT, vec3(contrast));
   col = mix(col, lifted, vec3(greaterThan(col, vec3(PIVOT))));
+  // Expose for sunlit surfaces. Lift a little cool fill below middle grey and retain colour in
+  // bright plaster and skin before ACES. The existing daylight envelope vanishes at story dusk.
+  float daylight = clamp(vignette / 0.32, 0.0, 1.0);
+  vec3 fill = col * vec3(0.016, 0.046, 0.088) * (1.0 - smoothstep(0.025, 0.29, l));
+  float shoulder = max(0.0, l - 0.7);
+  col = mix(col, (col + fill) / (1.0 + 0.115 * shoulder), daylight);
   vec2 d = vUv - 0.5;
   col *= 1.0 - vignette * dot(d, d) * 2.2;
   gl_FragColor = vec4(col, c.a);

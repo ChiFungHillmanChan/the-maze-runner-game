@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as THREE from 'three';
+import { PROBE_GLSL } from '../../../src/render/figure/probe';
 import { expect, test } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId } from '../../../src/people/bodies';
@@ -591,7 +592,7 @@ const BODY_TEXT_HASH = {
   fragment: 'e23025aa88b7260cc762da543474a3c6f1ccba4489b0daffa5a1b99b3e6ef967',
 } as const;
 
-test("only the chase camera's screen door changed the body shader since the terminator was shared", () => {
+test("only the chase fade and light probe changed the body shader since the terminator was shared", () => {
   expect(THREE.REVISION).toBe('187');
   const s = compiled(bodyMaterial(kitBodies().get('Casual_Male')!, layeredStub()));
   const hash = (t: string): string => createHash('sha256').update(t).digest('hex');
@@ -601,5 +602,7 @@ if ( opacity < 1.0 && opacity < faceDoor( gl_FragCoord.xy ) ) discard;
 `;
   expect(s.fragmentShader).toContain(fade);
   expect(s.fragmentShader).toContain(SCREEN_DOOR_GLSL);
-  expect(hash(s.fragmentShader.replace(SCREEN_DOOR_GLSL + '\n', '').replace(fade, ''))).toBe(BODY_TEXT_HASH.fragment);
+  expect(s.fragmentShader).toContain(PROBE_GLSL);
+  const stock = s.fragmentShader.replace('uniform vec4 personLight;\n', '').replace('\n' + PROBE_GLSL, '');
+  expect(hash(stock.replace(SCREEN_DOOR_GLSL + '\n', '').replace(fade, ''))).toBe(BODY_TEXT_HASH.fragment);
 });

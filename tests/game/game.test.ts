@@ -1615,6 +1615,28 @@ describe('a build that throws, and what it frees (jtidy review 1, Important 2)',
 });
 
 describe('the run follows the GraphicsController', () => {
+  test('120 Hz input and movement keep their ticks at a 30 fps draw cap, the HUD and idle interaction searches follow the drawings', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const start = g.clock.t;
+    const updates = vi.spyOn(r.ui, 'updateHud');
+    const queries = vi.spyOn(g.peopleSystem, 'anchors');
+    const witness = probe([], 'timing', r.writes);
+    g.systems.push(witness.sys);
+    let n = 0;
+    r.control.due = () => ++n % 4 === 0;
+    for (let i = 0; i < 120; i++) {
+      r.input.next = { forward: 1, interact: i === 41, crouch: i === 50 };
+      r.tick(1000 / 120);
+    }
+    expect(witness.steps.length).toBe(120);
+    expect(witness.steps.filter(f => f.input.interact)).toHaveLength(1);
+    expect(g.player.crouched).toBe(true);
+    expect(g.clock.t - start).toBeCloseTo(1);
+    expect(updates).toHaveBeenCalledTimes(30);
+    expect(queries).toHaveBeenCalledTimes(31); // the press on an undrawn callback still runs the search
+  });
+
   test('the scene starts at its values, keep-smooth hears each frame drawn, and a recompile it asks for compiles', () => {
     const r = rig(), g = r.game;
     expect((g.view as unknown as { start: unknown }).start).toBe(LOW);

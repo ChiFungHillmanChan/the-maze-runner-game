@@ -23,6 +23,10 @@ import { CANYON } from './stone';
 
 const VERTEX = /* glsl */ `
 uniform float uTime;
+uniform float uDaylight;
+uniform float uPolish;
+uniform vec3 uSkyDir;
+varying float vLight;
 varying vec2 vUv;
 varying float vFade;
 varying float vSeed;
@@ -51,6 +55,9 @@ void main() {
   vec3 p = c + right * ( position.x * size.x ) + vec3( 0.0, position.y * size.y, 0.0 );
   vUv = position.xy + 0.5;
   vSeed = seed;
+  // Forward scattering by thin droplets at low sun. The view and the sun must line up.
+  float facing = max(0.0, dot(normalize(c - cameraPosition), uSkyDir));
+  vLight = min(1.0, uPolish) * uDaylight * pow(facing, 6.0) * (1.0 - smoothstep(0.32, 0.72, uSkyDir.y));
   vFade = smoothstep( 1.5, 5.5, length( cameraPosition - c ) );
   gl_Position = projectionMatrix * viewMatrix * vec4( p, 1.0 );
 }
@@ -58,6 +65,7 @@ void main() {
 
 const FRAGMENT = /* glsl */ `
 uniform sampler2D tDetail;
+varying float vLight;
 uniform vec3 uSheetColor;
 uniform float uSheets;
 uniform float uDim;
@@ -70,8 +78,10 @@ void main() {
   float n = texture2D( tDetail, q ).g * 0.65 + texture2D( tDetail, q * 2.7 + 0.3 ).b * 0.35;
   float edge = smoothstep( 0.0, 0.32, vUv.x ) * smoothstep( 1.0, 0.68, vUv.x ) * smoothstep( 0.0, 0.4, vUv.y ) * smoothstep( 1.0, 0.45, vUv.y );
   float a = smoothstep( 0.3, 0.78, n ) * edge * vFade * uSheets;
-  if ( a < 0.002 ) discard; // by day, and where the noise is thin: nothing to blend
-  gl_FragColor = vec4( uSheetColor * uDim, a );
+  float sun = 0.055 * edge * vFade * vLight * smoothstep(0.26, 0.72, n);
+  if ( a + sun < 0.002 ) discard;
+  vec3 haze = mix(uSheetColor, vec3(1.3, 0.97, 0.59), sun / (a + sun));
+  gl_FragColor = vec4( haze * uDim, a + sun );
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -84,7 +94,7 @@ void main() {
 export function mistMaterial(noise: THREE.Texture): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({
     name: 'mazeMist',
-    uniforms: { uTime: WIND.uTime, tDetail: { value: noise }, uSheetColor: CANYON.uSheetColor, uSheets: CANYON.uSheets, uDim: CANYON.uDim },
+    uniforms: { uDaylight: CANYON.uDaylight, uPolish: CANYON.uPolish, uSkyDir: CANYON.uSkyDir, uTime: WIND.uTime, tDetail: { value: noise }, uSheetColor: CANYON.uSheetColor, uSheets: CANYON.uSheets, uDim: CANYON.uDim },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     transparent: true,

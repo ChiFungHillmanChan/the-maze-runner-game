@@ -24,6 +24,13 @@ test('a software chip is never tested: Auto is Low, saved once (R18b)', () => {
   expect(loadPlan(null, 'software', false)).toEqual({ lower: false, autoLow: false, test: false });
 });
 
+test('a phone starts at its only Auto preset without a stress test, leaving manual test measurements alone', () => {
+  expect(loadPlan(null, 'apple', true, phone)).toEqual({ lower: false, autoLow: true, test: false });
+  expect(loadPlan(null, 'integrated', false, phone)).toEqual({ lower: false, autoLow: false, test: false });
+  expect(loadPlan(null, 'apple', true, { touch: true, shortSide: 768 }).test).toBe(true);
+  expect(loadPlan(null, 'integrated', true, desktop).test).toBe(true);
+});
+
 test("R22n: a run's start that crashed lowers that choice once, whether or not Auto has measured; nothing is tested", () => {
   for (const label of ['high', 'auto', 'custom', 'low'])
     for (const mustTest of [true, false]) expect(loadPlan(label, 'discrete', mustTest)).toEqual({ lower: true, autoLow: false, test: false });

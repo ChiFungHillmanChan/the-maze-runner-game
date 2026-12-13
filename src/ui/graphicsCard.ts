@@ -26,6 +26,8 @@ export const PRESET_LINE: Record<Preset, string> = {
 export interface CardFacts {
   /** The load's test is still to give its answer. */
   testing: boolean;
+  /** A phone's one Auto option needs no start-up test. */
+  phone?: boolean;
   /** Auto's answer is a measurement of this computer, not a guess (a software chip, a crash's fallback, a test stopped before it measured anything). */
   measured: boolean;
   /** That measurement is of a test stopped part-way (R22s: Play, or the page hidden): so far, and confirmed next load. */
@@ -57,6 +59,7 @@ function choiceLine(f: CardFacts): string {
   const name = tr(f.preset === 'custom' ? 'Custom' : PRESET_LABEL[f.preset]);
   const chip = f.chip;
   if (f.source === 'auto') {
+    if (f.phone && !f.measured) return trf('Auto chose {chose} without measuring.', { chose: name });
     if (!f.measured) return trf("We couldn't test this computer yet, so we picked {name} for now.", { name });
     return f.stopped
       ? trf('We tested this computer so far: {chip}. We picked {name} for now.', { chip, name })
@@ -66,7 +69,7 @@ function choiceLine(f: CardFacts): string {
     ? tr("We couldn't test this computer yet.")
     : f.stopped ? trf('We tested this computer so far: {chip}.', { chip }) : trf('We tested this computer: {chip}.', { chip });
   const chose = f.source === 'kept' ? trf('We kept your earlier choice: {name}.', { name }) : trf('You chose {name}.', { name });
-  return tested + punct().space + chose;
+  return f.phone && !f.measured ? chose : tested + punct().space + chose;
 }
 
 /**

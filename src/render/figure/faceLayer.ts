@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PROBE_GLSL } from './probe';
 import type { Palette } from '../../people/bodies';
 import type { BodyTemplate } from '../characters';
 import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
@@ -122,6 +123,8 @@ attribute vec3 aSkin;
 attribute vec3 aHair;
 attribute vec3 aIris;
 attribute vec2 aBlinkFade;
+attribute vec4 aProbe;
+varying vec4 personLight;
 uniform vec3 uFaceWhite;
 uniform vec3 uFacePupil;
 uniform vec3 uFaceLip;
@@ -147,9 +150,11 @@ const VERTEX_BLINK = /* glsl */ `
 	else if ( faceKindAt == ${FACE_KIND.lip} ) faceColour = mix( aSkin, uFaceLip, 0.45 ) * 0.85;
 	vFaceColour = faceColour;
 	vFaceKind = faceKind;
+	personLight = aProbe;
 	vFaceFade = aBlinkFade.y;`;
 
 const FRAGMENT_PARS = /* glsl */ `
+varying vec4 personLight;
 varying vec3 vFaceColour;
 varying float vFaceKind;
 varying float vFaceFade;
@@ -215,6 +220,7 @@ function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
   f = after(f, '#include <color_fragment>', FRAGMENT_LOOK);
   f = after(f, '#include <roughnessmap_fragment>', FRAGMENT_ROUGH);
   f = after(f, '#include <lights_physical_fragment>', FRAGMENT_LAYERS);
+  f = after(f, '#include <aomap_fragment>', PROBE_GLSL);
   shader.vertexShader = v;
   shader.fragmentShader = f;
 }
@@ -250,6 +256,7 @@ export class FaceLayer {
   private readonly hair: THREE.InstancedBufferAttribute;
   private readonly iris: THREE.InstancedBufferAttribute;
   private readonly blinkFade: THREE.InstancedBufferAttribute;
+  private readonly probe: THREE.InstancedBufferAttribute;
   private readonly perFace: readonly THREE.BufferAttribute[];
   /** head × anchor, for each put. */
   private readonly scratch = new THREE.Matrix4();
@@ -267,6 +274,8 @@ export class FaceLayer {
     this.hair = instanced(3);
     this.iris = instanced(3);
     this.blinkFade = instanced(2);
+    this.probe = instanced(4);
+    geo.setAttribute('aProbe', this.probe);
     geo.setAttribute('aSkin', this.skin);
     geo.setAttribute('aHair', this.hair);
     geo.setAttribute('aIris', this.iris);
@@ -280,7 +289,7 @@ export class FaceLayer {
     mesh.castShadow = false;
     mesh.receiveShadow = true;
     this.mesh = mesh;
-    this.perFace = [mesh.instanceMatrix, this.skin, this.hair, this.iris, this.blinkFade];
+    this.perFace = [mesh.instanceMatrix, this.skin, this.hair, this.iris, this.blinkFade, this.probe];
   }
 
   /** A frame's faces start: none yet, so hidden. */
@@ -298,7 +307,7 @@ export class FaceLayer {
    * `head` must be this frame's: read after the person's mixer has posed them and applyProportions has scaled their head
    * and fists, and after `head.updateWorldMatrix(true, false)`, or the face sits where the head was.
    */
-  put(head: THREE.Matrix4, anchor: THREE.Matrix4, look: FaceLook, blink: number, fade: number): void {
+  put(head: THREE.Matrix4, anchor: THREE.Matrix4, look: FaceLook, blink: number, fade: number, sample?: THREE.Vector4): void {
     if (!(fade > 0)) return;
     const i = this.mesh.count;
     if (i >= this.capacity) return;
@@ -306,6 +315,8 @@ export class FaceLayer {
     look.skin.toArray(this.skin.array, 3 * i);
     look.hair.toArray(this.hair.array, 3 * i);
     look.iris.toArray(this.iris.array, 3 * i);
+    if (sample) sample.toArray(this.probe.array, 4 * i);
+    else this.probe.setXYZW(i, 0, 0, 0, 0);
     const bf = this.blinkFade.array;
     bf[2 * i] = clamp01(blink);
     bf[2 * i + 1] = clamp01(fade);

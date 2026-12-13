@@ -8,7 +8,9 @@ import { workMotion, type Task } from '../people/work';
 import {
   FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, rightFist, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
-import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { disposeBodyMaterial, setFaceHidden, setFigureLight } from './figure/bodyMaterial';
+import { ContactShadows } from './figure/contactShadows';
+import type { FigureLight } from './figure/probe';
 import { StationPose, type SoilDust } from './figure/stationPose';
 import { FaceLayer } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
@@ -20,7 +22,7 @@ import { sessionSurfaces } from './gfx/surfaces';
 // The stride for a ground speed is the player's own figure's (R18), so everyone's legs keep one rule. That module
 // imports this one too (its fade and its shadow rules): each uses the other's only inside its functions, never as the
 // module loads, which is what lets the two import each other.
-import { GAIT_HOLD, STILL_SPEED, playerGait, type Gait, type PlayerMotion } from './playerFigure';
+import { GAIT_HOLD, STILL_SPEED, playerGait, type Gait, type PlayerFigure, type PlayerMotion } from './playerFigure';
 import type { Tier } from './quality';
 
 // The people on stage: one figure per person, one skinned draw each (render/characters), posed where the people sim
@@ -217,6 +219,7 @@ interface LiveFigure extends Figure {
   pending: number;
   /** Drawn at the last update. */
   shown: boolean;
+  contact: boolean;
   /** The update it was last given a pose in. */
   posedAt: number;
   /** The update it was last posed on stage in: one posed on stage the frame before turns to its way, any other faces it at once. */
@@ -248,6 +251,8 @@ const nearer = (a: LiveFigure, b: LiveFigure): boolean => a.dist < b.dist || (a.
  * origin: the face layer is put by the heads' world matrices. A disposed view is done: nothing is called on it after.
  */
 export class PeopleView extends THREE.Group {
+  lighting?: FigureLight;
+  private contacts?: ContactShadows;
   /** The actual vehicle and dust pool, when the game has attached them. */
   truck: { readonly x: number; readonly z: number } | null = null;
   soilDust?: SoilDust;
@@ -313,6 +318,29 @@ export class PeopleView extends THREE.Group {
     });
   }
 
+  /** Attach before compiling the figures. Standalone preview scenes supply their own floor. */
+  enableContacts(): void {
+    if (this.contacts) return;
+    this.contacts = new ContactShadows(CAST.length + 1);
+    this.add(this.contacts.mesh);
+  }
+
+  /** Gather after both mixers have posed the feet. Suppress the whole layer on directed shots. */
+  updateContacts(you: PlayerFigure, active: boolean): void {
+    const batch = this.contacts;
+    if (!batch) return;
+    batch.begin();
+    if (active && this.visible && !this.held) {
+      for (let i = 0; i < this.list.length; i++) {
+        const f = this.list[i];
+        if (!f.shown || !f.contact || !f.root.visible || !f.mesh.visible || f.dist >= 16) continue;
+        batch.addFigure(f.root, f.feet, Math.min(1, (16 - f.dist) / 4));
+      }
+      you.putContact(batch);
+    }
+    batch.end();
+  }
+
   /**
    * One figure per person in CAST, tinted with their palette, each with its own mixer, dressed in its own body material
    * on the session's attire set, with its proportion bones, face anchor, face colours and blink seed made once here;
@@ -322,6 +350,7 @@ export class PeopleView extends THREE.Group {
    * material stay as they are.
    */
   setKit(kit: CharacterKit): void {
+    this.contacts?.begin();
     this.retire();
     this.kit = kit;
     // The new figures' wait for their warm (DEPTH_WAIT_S) starts now: a kit landing late on High waits as after a
@@ -338,7 +367,7 @@ export class PeopleView extends THREE.Group {
       );
       this.add(root);
       const f: LiveFigure = {
-        id: def.id, root, mesh, station: StationPose.for(root), mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
+        id: def.id, root, mesh, station: StationPose.for(root), mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false, contact: false,
         posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
         stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0, feet: feetOf(root), pace: null, paceFrom: 0, paceTo: 0,
       };
@@ -502,6 +531,7 @@ export class PeopleView extends THREE.Group {
         if (!directed && !unnamed) f.station?.apply(pose, poses, this.seconds, this.truck, how === 'full' ? this.soilDust : undefined, offset, this.faceless);
       }
       f.shown = true;
+      f.contact = !pose.staged && !pose.asleep && motion !== 'lie';
       // A tool shows only in a hand animated this frame, at the figure's own work (render/held).
       if (how === 'full') {
         const hand = this.hands[f.index];
@@ -539,6 +569,8 @@ export class PeopleView extends THREE.Group {
    * material (the attire textures stay: they are the session's). The view is done after: nothing is called on it again.
    */
   dispose(): void {
+    this.contacts?.dispose();
+    this.contacts = undefined;
     this.clearFigures(this.list);
     this.list.length = 0;
     this.figures.clear();
@@ -611,7 +643,9 @@ export class PeopleView extends THREE.Group {
       f.mesh.castShadow = casts;
       const blank = this.faceless.has(f.id);
       const fade = f.face && !blank ? faceFade(f.dist, metres) : 0;
-      if (fade > 0) putFace(this.faces, f.face!, blinkAmount(f.seed, this.seconds), fade);
+      const sample = this.lighting?.sample(f.root.position);
+      setFigureLight(f.material, sample);
+      if (fade > 0) putFace(this.faces, f.face!, blinkAmount(f.seed, this.seconds), fade, sample);
       setFaceHidden(f.material, blank || fade === 1);
     }
     this.faces.end();

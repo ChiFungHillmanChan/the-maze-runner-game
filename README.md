@@ -6,7 +6,7 @@ With you and the two who come later, there are twenty people in the maze. Twenty
 
 Find the six pages. Together they spell the code for the way out.
 
-UNSUPERVISED plays on a desktop with keyboard and mouse, and on phones and iPads with touch, held sideways. It contains violence and deals with suicide: see the [content notice](#content-notice).
+UNSUPERVISED supports keyboard and mouse, [standard gamepads](#gamepad), and touch on phones and iPads held sideways. There is also an [offline desktop build](docs/desktop.md). It contains violence and deals with suicide: see the [content notice](#content-notice).
 
 ## The world
 
@@ -198,7 +198,27 @@ Release Shift or ease the stick back inside its ring after running out of stamin
 
 **Reduce camera motion** in Settings keeps the field of view steady and turns off camera shake and the landing dip. The first time you play, it follows your device preference.
 
-Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun. It also has the view (Third person, on by default; off is first person), look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. The first time it starts, the game tests your computer and picks one for you. The gun, Kit's climb and the truck's seat are always seen through your eyes or from behind the truck, whichever view you picked.
+Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun. It also has the view (Third person, on by default; off is first person), look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. On first launch, Auto starts phones on Low at 30 fps. Other devices can run a short graphics test to pick a preset. The gun, Kit's climb and the truck's seat are always seen through your eyes or from behind the truck, whichever view you picked.
+
+### Gamepad
+
+Connect a standard-layout controller, focus the game and press a button. A web browser may need an initial click for sound. Controller input works without pointer lock. Use the D-pad or left stick to focus a menu item, A to choose it, B to go back and Start to pause or resume.
+
+| Input | Play |
+|---|---|
+| Left stick and right stick | Move and look |
+| Hold LT or click and hold the left stick | Sprint |
+| A or B | Jump or toggle crouch |
+| X | Use, including holding to work |
+| Y | Toggle lantern |
+| View | Open or close the journal. Y cycles tabs while reading |
+| D-pad up | Open hints |
+| Hold A during a scene | Skip |
+| Hold the right stick button | Orbit in third person |
+
+In the Grey arcade, A jumps and the D-pad steers or moves. For the radio and the pet, use the D-pad to highlight an action and A to choose it. A replays a finished game. B or Start leaves the arcade.
+
+Use a keyboard for custom names and seeds and a pointer for freehand map marks. The built-in controls reference still uses keyboard or touch labels. A disconnected controller or an unfocused window releases controller input.
 
 ## Run it yourself
 
@@ -217,12 +237,17 @@ npm run dev:lan
 
 Open the "Network" address it prints on the phone, and turn the phone sideways. On iPhone, Add to Home Screen opens the game full screen.
 
+See [device profiling](docs/performance.md) for sustained testing and [lighting](docs/lighting.md) for details of the quality levels and the optional WebGPU calculation. For an offline computer build, follow the [desktop and Steam instructions](docs/desktop.md).
+
 ### Other commands
 
 ```bash
 npm test           # unit tests (Vitest)
 npm run typecheck  # TypeScript, game and tests
 npm run build      # production build into dist/
+npm run bake:lighting   # rebuild the indoor lighting data
+npm run desktop:test    # test the desktop storage and Steam bridge
+npm run desktop:build   # build and package for this computer after npm --prefix desktop ci
 ```
 
 ### Deploying

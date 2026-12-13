@@ -18,7 +18,9 @@ test('its colour is the canyon\'s sheet colour dimmed with the scene, its streng
   expect(m.uniforms.uSheetColor).toBe(CANYON.uSheetColor);
   expect(m.uniforms.uTime).toBe(WIND.uTime);
   expect(m.uniforms.tDetail.value).toBe(noise);
-  expect(m.fragmentShader).toContain('gl_FragColor = vec4( uSheetColor * uDim, a );');
+  expect(m.vertexShader).toContain('min(1.0, uPolish) * uDaylight');
+  expect(m.fragmentShader).toContain('mix(uSheetColor, vec3(1.3, 0.97, 0.59), sun / (a + sun))');
+  expect(m.fragmentShader).toContain('gl_FragColor = vec4( haze * uDim, a + sun );');
   expect(m.fragmentShader).toMatch(/float a = smoothstep\( 0\.3, 0\.78, n \) \* edge \* vFade \* uSheets;/);
   // the colour space comes last: three writes the target's (linear into the scene target, sRGB to the canvas)
   const fs = m.fragmentShader.trim();
@@ -49,6 +51,9 @@ test('a sheet takes its size from its instance\'s columns and its place from its
   expect(vs).toContain('vFade = smoothstep( 1.5, 5.5, length( cameraPosition - c ) );');
   const fs = mistMaterial(new THREE.Texture()).fragmentShader;
   expect(fs).toContain('float edge = smoothstep( 0.0, 0.32, vUv.x ) * smoothstep( 1.0, 0.68, vUv.x ) * smoothstep( 0.0, 0.4, vUv.y ) * smoothstep( 1.0, 0.45, vUv.y );');
-  // nothing it reads is per frame but the clock, which the wind already sets
-  expect(Object.keys(mistMaterial(new THREE.Texture()).uniforms).sort()).toEqual(['tDetail', 'uDim', 'uSheetColor', 'uSheets', 'uTime']);
+  const uniforms = mistMaterial(new THREE.Texture()).uniforms;
+  expect(uniforms.uSkyDir).toBe(CANYON.uSkyDir);
+  expect(uniforms.uDaylight).toBe(CANYON.uDaylight);
+  expect(uniforms.uPolish).toBe(CANYON.uPolish);
+  expect(Object.keys(uniforms).sort()).toEqual(['tDetail', 'uDaylight', 'uDim', 'uPolish', 'uSheetColor', 'uSheets', 'uSkyDir', 'uTime']);
 });

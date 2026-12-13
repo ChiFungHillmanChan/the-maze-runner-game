@@ -786,3 +786,14 @@ html.gfx-testing .menu-settings {
     max-width: 100%;
   }
 }
+
+#ui:not(.pad-active) .pad-controls,
+#ui.pad-active .menu-controls:not(.pad-controls) {
+  display: none;
+}
+
+/* Controller focus remains visible when the last operating system input was a mouse. */
+#ui.pad-active :is(button, input, select):focus {
+  outline: 3px solid #f5db97;
+  outline-offset: 3px;
+}

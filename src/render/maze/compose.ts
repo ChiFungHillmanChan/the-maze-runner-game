@@ -27,6 +27,7 @@ export const MAZE_ADDED_CALLS_HIGH = 8;
 
 export interface MazeLook {
   readonly layout: MazeLayout;
+  readonly light: import('./lightField').MazeLightField;
   readonly materials: MazeMaterials;
   readonly ivy: { readonly geo: THREE.BufferGeometry; readonly material: THREE.MeshStandardMaterial };
   /** Aware of the sky (through its canyon), the graphics values and the eye; add it to the maze's group. */
@@ -52,7 +53,7 @@ export function mazeLook(layout: MazeLayout, s: Surfaces = sessionSurfaces()): M
     rocks: materials.rock, stones: materials.stones, tufts: materials.tuft, plants: materials.plant, leaves: materials.leaf,
     mist: mistMaterial(s.set('mazenoise').map),
   }, owned));
-  return Object.freeze({ layout, materials, ivy: Object.freeze(ivy), near, wallDepth });
+  return Object.freeze({ layout, light: map.light, materials, ivy: Object.freeze(ivy), near, wallDepth });
 }
 
 /** The corridor: a group with its look. */

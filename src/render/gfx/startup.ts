@@ -1,5 +1,5 @@
 import { autoCap, classifyRenderer, lostOnce, pickPreset, presetRank, type ChipClass, type Measured } from './auto';
-import type { AutoRecord, Device, ReadonlyAutoRecord } from './settings';
+import { isPhone, type AutoRecord, type Device, type ReadonlyAutoRecord } from './settings';
 
 // What the game does about graphics as the page loads, and what it keeps of a test: decided here so it is tested in
 // Node. Pure: no three.js, no DOM. main.ts carries it out.
@@ -8,7 +8,7 @@ import type { AutoRecord, Device, ReadonlyAutoRecord } from './settings';
 export interface LoadPlan {
   /** A run's start crashed or hung last time: the settings go one preset lower, and the player is told. */
   lower: boolean;
-  /** Auto is saved as Low without measuring: the chip draws in software, or the load's test crashed last time. */
+  /** Auto saves Low without measuring for a phone, software graphics or a previous test crash. */
   autoLow: boolean;
   /** Auto measures this computer (once the title is quiet). */
   test: boolean;
@@ -21,11 +21,13 @@ export interface LoadPlan {
  * that lowers the settings once, whether Auto had measured or not, so an explicit preset never crashes twice. A crash
  * load tests nothing. `mustTest`: Auto has to measure (needsTest). A software chip is never tested (R18b).
  */
-export function loadPlan(crash: string | null, chip: ChipClass, mustTest: boolean): LoadPlan {
+export function loadPlan(crash: string | null, chip: ChipClass, mustTest: boolean, device?: Device): LoadPlan {
+  // The phone's Auto cap and floor are both Low. Leave the costly test available on request in Settings.
+  const onlyLow = chip === 'software' || (device !== undefined && isPhone(device));
   return {
     lower: crash !== null && crash !== 'test',
-    autoLow: crash === 'test' || (mustTest && chip === 'software'),
-    test: mustTest && crash === null && chip !== 'software',
+    autoLow: crash === 'test' || (mustTest && onlyLow),
+    test: mustTest && crash === null && !onlyLow,
   };
 }
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { N } from '../../core/grid';
 import { SECTORS } from '../../core/sectors';
+import { MazeLightField } from '../maze/lightField';
 import { STONE_GAIN } from '../maze/pure/shade';
 import { reliefMaterial, stonePatch, wallStoneOpts, type LayoutTexture } from '../maze/stone';
 import { MAZE_SETS } from './paint/mazeSets';
@@ -83,7 +84,7 @@ function canyonCell(): LayoutTexture {
   tex.flipY = false;
   tex.colorSpace = THREE.NoColorSpace;
   tex.needsUpdate = true;
-  cell = { tLayout: { value: tex }, uLayoutN: { value: N }, dispose: () => {} }; // a session's: four bytes, kept
+  cell = { light: new MazeLightField(), tLayout: { value: tex }, uLayoutN: { value: N }, dispose: () => {} }; // session-owned neutral canyon
   return cell;
 }
 

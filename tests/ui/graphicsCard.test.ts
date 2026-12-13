@@ -5,6 +5,13 @@ const facts = (more: Partial<CardFacts> = {}): CardFacts => ({ testing: false, m
 
 test('the card', () => expect(cardLine(facts())).toBe('We tested this computer: Intel(R) UHD Graphics 620. We picked Medium.'));
 
+test('a phone that skipped the test reports a deliberate choice and keeps manual choices', () => {
+  const phone = facts({ phone: true, measured: false, preset: 'low' });
+  expect(cardLine(phone)).toBe('Auto chose Low without measuring.');
+  expect(cardLine({ ...phone, preset: 'high', source: 'yours' })).toBe('You chose High.');
+  expect(cardLine({ ...phone, measured: true })).toContain('We tested');
+});
+
 test('the fixed lines', () => {
   expect(TESTING_LINE).toBe('Testing your graphics…');
   expect(LOST_LINE).toBe('Graphics restarting…');

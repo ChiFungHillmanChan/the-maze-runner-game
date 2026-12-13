@@ -9,6 +9,9 @@ import { levelsOf, type GraphicsValues, type SettingKey } from './settings';
 /** The order effects come down: soft corner shadows, shadows, grass, detail distance, glow and colour, fog and smoke. */
 export const STEP_ORDER: readonly SettingKey[] = ['ao', 'shadows', 'grass', 'detail', 'glow', 'fx'];
 
+// At high callback cost prefer settings that reduce scene work over full-screen pixel effects.
+const BUSY_ORDER: readonly SettingKey[] = ['detail', 'shadows', 'grass'];
+
 /**
  * The level one below `key`'s now, by the settings' own order (settings.ts levelsOf), or undefined when it has none to
  * give: shadows stop at low (off is the player's to choose).
@@ -25,9 +28,11 @@ export function nextStep(
   v: GraphicsValues,
   blocked: ReadonlySet<SettingKey>,
   available: ReadonlySet<SettingKey>,
+  order = STEP_ORDER,
+  failed?: ReadonlySet<SettingKey>,
 ): { key: SettingKey; to: GraphicsValues[SettingKey] } | null {
-  for (const key of STEP_ORDER) {
-    if (blocked.has(key) || !available.has(key)) continue;
+  for (const key of order) {
+    if (blocked.has(key) || failed?.has(key) || !available.has(key)) continue;
     const to = lowered(v, key);
     if (to !== undefined) return { key, to };
   }
@@ -60,11 +65,11 @@ const HITCH = 4;
 
 /**
  * Resolution first, then effects. A RenderScale does the resolution; this watches its windows. A step comes when the
- * scale is at its floor, not held, and two windows in a row at the floor ran slow, with the setting on. The count then
+ * scale is at its floor or held with high callback cost, and two windows in a row ran slow, with the setting on. The count then
  * starts again. The first window after a step settles and counts for nothing (it holds the step's own cost: a render
  * target made anew, shaders compiled); the second checks it: if that is not at least minGain faster than the slow
  * window behind the step, the game is at a cap lowering cannot beat (iOS Low Power, Energy Saver), so the step is
- * undone and nothing is lowered again. A check window with a hitch in it (a frame over HITCH times its mean) is
+ * undone. A busy main thread can try a different setting next. A check window with a hitch in it (a frame over HITCH times its mean) is
  * skipped once per step, and the next window checks instead. A frame over a second is never counted (STALL). With dynamic resolution on, the scale's own hold usually finds such a cap before it reaches the floor.
  * Effects are never raised here.
  */
@@ -86,8 +91,9 @@ export class KeepSmooth {
   private longest = 0;
   /** The frame rate of the slow window behind that step. */
   private stepFrom = 0;
-  /** A step gained nothing and was undone: no more steps. */
+  /** A cap with low callback cost. No more trials unless the main thread becomes busy. */
   private stopped = false;
+  private readonly failed = new Set<SettingKey>();
 
   constructor(v: GraphicsValues) {
     const limited = v.fpsLimit === 30;
@@ -131,13 +137,14 @@ export class KeepSmooth {
     v: GraphicsValues,
     blocked: ReadonlySet<SettingKey>,
     available: ReadonlySet<SettingKey>,
+    workMs?: number,
   ): { kind: 'scale'; scale: number } | { kind: 'step'; key: SettingKey; to: GraphicsValues[SettingKey] } | { kind: 'undo'; key: SettingKey } | null {
     if (dt > STALL) return null;
     const rs = this.rs;
     const windows = rs.windows;
     const atFloor = rs.scale <= this.floor; // where this window was judged, before it could move the scale
     if (dt > this.longest) this.longest = dt;
-    const moved = rs.frame(dt);
+    const moved = rs.frame(dt, workMs);
     if (rs.windows === windows) return null; // no window closed
     const fps = rs.lastFps as number;
     const hitch = this.longest * fps > HITCH; // longest > HITCH × the mean frame time, 1 / fps
@@ -157,6 +164,7 @@ export class KeepSmooth {
       }
       this.stepKey = null;
       if (fps < this.stepFrom * (1 + CONFIG.QUALITY.minGain)) {
+        this.failed.add(key);
         this.stopped = true;
         this.slow = 0;
         return { kind: 'undo', key };
@@ -166,12 +174,12 @@ export class KeepSmooth {
       this.slow = 0;
       return { kind: 'scale', scale: rs.scale };
     }
-    if (!atFloor || rs.isHeld || fps >= this.lowFps) {
+    if ((!atFloor && !rs.isHeld) || ((rs.isHeld || this.stopped) && !rs.lastBusy) || fps >= this.lowFps) {
       this.slow = 0;
       return null;
     }
-    if (++this.slow < SLOW_WINDOWS || this.stopped || !v.autoSmooth) return null;
-    const step = nextStep(v, blocked, available);
+    if (++this.slow < SLOW_WINDOWS || !v.autoSmooth) return null;
+    const step = nextStep(v, blocked, available, rs.lastBusy ? BUSY_ORDER : STEP_ORDER, this.failed);
     if (step === null) {
       this.slow = SLOW_WINDOWS;
       return null;

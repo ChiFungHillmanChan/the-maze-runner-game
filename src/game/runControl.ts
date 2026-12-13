@@ -4,6 +4,7 @@ import { exitPanelPauses } from '../ui/exitPanel';
 import { miniMapTapOpens } from '../ui/miniMap';
 import { penExit } from '../ui/pen';
 import type { GameUi } from './gameUi';
+import { pad } from './gamepad';
 import type { Input } from './input';
 import { HeldRedraw, LockWait, PauseWatch, canvasClickLocks, runLocked, type PauseReason } from './pause';
 import { controlsShown, engagedAfter } from './touch';
@@ -132,6 +133,7 @@ export class RunControl {
       if (!this.upright) touch.engaged = engagedAfter(touch.engaged, 'resume');
       return;
     }
+    if (pad.claim()) return;
     this.lockWait.asked(performance.now());
     this.h.input.requestLock();
   }
@@ -148,6 +150,7 @@ export class RunControl {
 
   /** Frees the mouse: the pointer lock goes, if the page holds it (the map pen, the end screen). */
   freeLock(): void {
+    pad.release();
     if (this.doc.pointerLockElement) this.doc.exitPointerLock();
   }
 
@@ -185,7 +188,7 @@ export class RunControl {
     this.livePanelWasOpen = livePanel;
     const changed = this.pause.update({
       // The escape needs no input, so the door sinks on to the end screen with the pointer free.
-      locked: runLocked(input.locked || panelHeld, this.touch, ui.touchSource.engaged, this.h.escaping()),
+      locked: runLocked(input.locked || pad.engaged || panelHeld, this.touch, ui.touchSource.engaged, this.h.escaping()),
       tabHidden: this.doc.hidden,
       menuOpen: (exitPanelOpen && (!livePanel || ui.exitPanel.winning)) || this.h.hooks.menuOpen() || ui.journal.drawing, // drawing stops time
       talking: this.h.holding(),
@@ -209,6 +212,7 @@ export class RunControl {
 
   /** Lets go of the page: its listeners, and the pointer lock if the canvas holds it. */
   dispose(): void {
+    pad.release();
     this.canvas.removeEventListener('click', this.onCanvasClick);
     this.doc.removeEventListener('visibilitychange', this.onFocusChange);
     this.doc.removeEventListener('pointerlockchange', this.onLockAnswer);

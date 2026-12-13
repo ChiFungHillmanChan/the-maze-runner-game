@@ -4,7 +4,7 @@ import type { GraphicsController, ReadonlyAutoRecord } from '../render/gfx/contr
 import { buildFailedNotice } from '../render/gfx/copy';
 import { START_OK_MS, markStarted, markStarting } from '../render/gfx/crashGuard';
 import { PROBE_LOOK } from '../render/gfx/probe';
-import { presetOf, type Device } from '../render/gfx/settings';
+import { isPhone, presetOf, type Device } from '../render/gfx/settings';
 import { LoadTest, QUIET_TIMEOUT_MS, lostDuringTest, settleWithin, testRecord } from '../render/gfx/startup';
 import { TESTING_LINE, cardLine, type CardFacts } from './graphicsCard';
 
@@ -164,6 +164,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     const drawn = graphics.presetInForce();
     return {
       testing: loadTest.pending || testing !== null,
+      phone: isPhone(device),
       measured: auto !== null && auto.renderer === rendererName && auto.measured.length > 0,
       stopped: auto !== null && auto.renderer === rendererName && auto.stopped === true,
       chip,

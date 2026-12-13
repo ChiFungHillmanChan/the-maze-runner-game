@@ -1,3 +1,4 @@
+import { pad } from './gamepad';
 import type { MoveInput } from './player';
 import type { TouchFrame, TouchInput } from './touch';
 
@@ -133,6 +134,7 @@ export class Input {
 
   /** Forgets presses and mouse travel not yet polled, so nothing from before a pause or a start fires after it. */
   flush(): void {
+    pad.flush();
     this.pressed.clear();
     this.dx = this.dy = 0;
     this.fired = false;
@@ -177,7 +179,7 @@ export class Input {
     this.fired = false;
     this.jumped = false;
     this.pressed.clear();
-    return this.touch ? withTouch(frame, this.touch.poll()) : frame;
+    return pad.mix(this.touch ? withTouch(frame, this.touch.poll()) : frame, this.filming);
   }
 
   dispose(): void {

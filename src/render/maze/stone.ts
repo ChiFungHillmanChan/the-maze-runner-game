@@ -9,6 +9,7 @@ import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
 import { WIND, WIND_GLSL } from '../gfx/wind';
 import type { Sky } from '../sky';
+import { MazeLightField } from './lightField';
 import { LAYOUT_GLSL, type MazeLayout } from './pure/layout';
 import { SHADE_DAY, shadeOf, stoneTint, type Rgb, type Shade } from './pure/shade';
 import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
@@ -56,6 +57,9 @@ export interface Canyon {
   readonly uWallH: { value: number };
   readonly uVisMin: { value: number };
   readonly uBounce: { value: THREE.Color };
+  readonly uDaylight: { value: number };
+  readonly uSkyDir: { value: THREE.Vector3 };
+  readonly uPolish: { value: number };
   readonly uWet: { value: number };
   /** x the mist's density a metre at the floor, y its scale height (metres); floor-relative, so z and w are unused. */
   readonly uMist: { value: THREE.Vector4 };
@@ -124,6 +128,9 @@ export const CANYON: Canyon = Object.freeze({
   uWallH: { value: CONFIG.WALL_H },
   uVisMin: { value: SHADE_DAY.visMin },
   uBounce: { value: rgb(new THREE.Color(), SHADE_DAY.bounce) },
+  uDaylight: { value: 1 },
+  uSkyDir: { value: new THREE.Vector3(0, 1, 0) },
+  uPolish: { value: 0 },
   uWet: { value: SHADE_DAY.wet },
   uMist: { value: new THREE.Vector4(SHADE_DAY.mist, SHADE_DAY.mistHeight, 0, 0) },
   uMistColor: { value: rgb(new THREE.Color(), SHADE_DAY.mistColor) },
@@ -166,6 +173,8 @@ const HEARS: Aware = {
   sky(s: Sky): void {
     shadeOf(s, SHADE);
     CANYON.uVisMin.value = SHADE.visMin;
+    CANYON.uDaylight.value = s.isMoon ? 0 : (1 - s.night) * Math.min(1, Math.max(0, s.sunDir.y * 3));
+    CANYON.uSkyDir.value.copy(s.sunDir);
     CANYON.uWet.value = SHADE.wet;
     CANYON.uSheets.value = SHADE.sheets;
     rgb(CANYON.uBounce.value, SHADE.bounce);
@@ -180,6 +189,7 @@ const HEARS: Aware = {
     CANYON.uReliefSteps.value.set(r.steps[0], r.steps[1], r.steps[2]);
     CANYON.uFarRelief.value.set(FAR_RELIEF.gain, r.far[0], r.far[1], FAR_RELIEF.ref);
     CANYON.uFarDetail.value = r.on;
+    CANYON.uPolish.value = v.detail === 'far' && v.fx === 'high' ? (v.shadows === 'ultra' ? 2 : 1) : 0;
   },
 };
 
@@ -202,6 +212,7 @@ export function canyonAware<T extends THREE.Object3D>(o: T): T {
 // ---- the layout map ------------------------------------------------------------------------------------------------
 
 export interface LayoutTexture {
+  readonly light: MazeLightField;
   readonly tLayout: { value: THREE.DataTexture };
   readonly uLayoutN: { value: number };
   /** Frees the map (once). */
@@ -214,6 +225,7 @@ export interface LayoutTexture {
  * so a restored context uploads it again.
  */
 export function layoutTexture(l: MazeLayout): LayoutTexture {
+  const light = new MazeLightField();
   const n = l.n, data = new Uint8Array(n * n * 8);
   data.set(l.cells, 0);
   data.set(l.ivy, n * n * 4);
@@ -227,11 +239,12 @@ export function layoutTexture(l: MazeLayout): LayoutTexture {
   tex.needsUpdate = true;
   let freed = false;
   return {
-    tLayout: { value: tex },
+    light, tLayout: { value: tex },
     uLayoutN: { value: n },
     dispose() {
       if (freed) return;
       freed = true;
+      light.dispose();
       tex.dispose();
     },
   };
@@ -515,7 +528,8 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   m = clamp( m, 0.0, 1.0 );
   col = mix( col, stoneMoss * mix( 0.45, 1.2, dB.b ), m * 0.92 );
   float damp = clamp( edge * 0.85 + drip * 0.6, 0.0, 1.0 );
-  float puddle = smoothstep( 0.6, 0.7, dC.g ) * ( 1.0 - centre * 0.5 ) * uWet;
+  float puddle = smoothstep( 0.6, 0.7, dC.g ) * ( 1.0 - centre * 0.5 )
+      * max(uWet, 0.31 * uDaylight * min(1.0, uPolish) * (1.0 - centre));
   col *= mix( 1.0, 0.62, max( damp, puddle ) );
   diffuseColor.rgb = col;
   mossAmt = m;
@@ -756,6 +770,7 @@ function fragmentPars(o: StoneOpts, k: Kind): string {
     o.curtain ? 'varying float vCurtainLen;' : '',
     'uniform float uWallH;\nuniform float uVisMin;\nuniform float uWet;\nuniform float uDim;\nuniform float uRelief;\nuniform vec2 uReliefFade;\nuniform vec3 uReliefSteps;',
     'uniform vec3 uBounce;\nuniform vec4 uMist;\nuniform vec3 uMistColor;\nuniform vec3 uMossZone[ 7 ];\nuniform sampler2D tDetail;',
+    'uniform sampler2D tIrradiance; uniform float uDaylight; uniform float uPolish; uniform vec3 uSkyDir; float probeSky = 0.5;',
     LAYOUT_GLSL,
     // What the weathering leaves for the light: the sky's share, how wet, how mossy; whether the canyon is open (the Yard).
     // How far off the stone is (part 7: 0 near, 1 far), and the cell in front of the face, as sCell reads it.
@@ -830,6 +845,10 @@ function patchFragment(src: string, o: StoneOpts, k: Kind, mat: THREE.MeshStanda
 { // the cell in front of the face: its zone's moss, and the Yard (zone 0) is open sky with no mist
   vec4 sCell = mazeCell( vWPos.xz + normalize( vWNrm ).xz * 0.1 );
   stoneCell = sCell;
+  vec2 lp = (vWPos.xz + normalize(vWNrm).xz * 0.1) / LAYOUT_CELL + 0.5 + LAYOUT_MID;
+  vec4 corners = texture2D(tIrradiance, (floor(lp) + 0.5) / uLayoutN);
+  vec2 uvLight = fract(lp);
+  probeSky = mix(mix(corners.r, corners.g, uvLight.x), mix(corners.b, corners.a, uvLight.x), uvLight.y);
   float zone = floor( sCell.g * 255.0 + 0.5 );
   stoneOpen = zone < 0.5 ? 1.0 : 0.0;
   stoneMoss = uMossZone[ int( clamp( zone, 0.0, 6.0 ) ) ];
@@ -860,10 +879,25 @@ roughnessFactor = mix( roughnessFactor, ${rm.toFixed(2)}, mossAmt );
 iblIrradiance *= skyVis;
 irradiance *= mix( 0.5, 1.0, skyVis );
 // The walls' bounce where the sky does not reach, as a radiance: the light the corridor throws back at itself.
-irradiance += PI * uBounce * ( 1.0 - skyVis ) * uDim;
+// Warm reflected stone near an opening, cool skylight in a bend. Fade to the original night floor.
+float localLight = uDaylight * (probeSky - 0.43);
+// A local light in a tighter corridor returns a little more energy from the walls.
+// This vanishes with the light itself, including a lantern being extinguished.
+float enclosed = (1.0 - probeSky) * (1.0 - stoneOpen) * (1.0 - uDaylight);
+irradiance += 0.24 * enclosed * uDim * min(reflectedLight.directDiffuse, vec3(0.65));
+irradiance += PI * uBounce * ( 1.0 - skyVis ) * uDim * (vec3(0.98,1.0,1.06) + vec3(1.4,1.12,0.87)*localLight);
 #endif
 #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
 radiance *= mix( skyVis, 1.0, 0.15 );
+${k.weather === 'floor' ? `// Reflect the narrow strip of sky above damp flagstones. Under a low ceiling the
+// local horizon occludes the sky. Keep the existing prefiltered sky for rough highlights.
+if (uPolish > 0.5 && wetAmt > 0.12) {
+  vec3 reflected = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, normal), viewMatrix);
+  float aperture = smoothstep(0.93 - 0.68 * probeSky, 1.0, reflected.y);
+  float glint = pow(max(0.0, dot(reflected, uSkyDir)), 88.0);
+  radiance += wetAmt * wetAmt * uDaylight * uDim * aperture *
+      (vec3(0.40, 0.57, 0.78) + vec3(2.3, 1.95, 1.64) * glint * uPolish);
+}` : ''}
 #endif
 #include <lights_fragment_end>`);
   return swap(fs, '#include <tonemapping_fragment>', `{ // the mist (pure/shade.ts's mistShare; the floor is y 0), toward its colour in a scene's dark, in linear light
@@ -892,7 +926,7 @@ export function stonePatch<M extends THREE.MeshStandardMaterial>(
   const tDetail = { value: noise };
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, CANYON, { tLayout: layout.tLayout, uLayoutN: layout.uLayoutN, tDetail });
+    Object.assign(shader.uniforms, CANYON, { tLayout: layout.tLayout, uLayoutN: layout.uLayoutN, tIrradiance: { value: layout.light.texture }, tDetail });
     if (o.wind) shader.uniforms.uTime = WIND.uTime;
     shader.vertexShader = patchVertex(shader.vertexShader, o, k);
     shader.fragmentShader = patchFragment(shader.fragmentShader, o, k, mat);

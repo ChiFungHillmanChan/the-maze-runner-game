@@ -56,6 +56,7 @@
  "<tspan x=\"{x}\" dy=\"1.1em\">",
  "<tspan x=\"{x}\" y=\"{1}\" dy=\"0.8em\">",
  "?only= must name views from {join}",
+ "@group(0) @binding(0) var",
  "A person had 0 interactions on 2 days in a row (day 3 on): they are cut and become a Husk (§7.4)",
  "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
  "Abdomen",

@@ -200,6 +200,9 @@ Herding 放牧.
 | On / Off | 開／關 | 开／关 |
 | Low / Medium / High / Ultra / Auto / Custom | 低／中／高／極高／自動／自訂 | 低／中／高／超高／自动／自定义 |
 | frame rate / resolution / textures / shadows | 幀率／解析度／材質／陰影 | 帧率／分辨率／纹理／阴影 |
+| detailed skylight | 細緻天光 | 精细天光 |
+| performance profile | 效能紀錄 | 性能记录 |
+| D-pad | 方向鍵 | 方向键 |
 | full screen | 全螢幕 | 全屏 |
 | mouse / keyboard / touch / screen | 滑鼠／鍵盤／觸控／螢幕 | 鼠标／键盘／触控／屏幕 |
 | sensitivity / invert Y | 靈敏度／反轉 Y 軸 | 灵敏度／反转 Y 轴 |
