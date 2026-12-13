@@ -109,6 +109,7 @@ export type ShotName =
   | 'shaft-night' | 'core-prop-night' | 'vault-glyph-night' | 'exit-day'
   | 'people-breakfast' | 'people-day' | 'people-talk' | 'people-low' | 'people-cast'
   | 'people-dusk' | 'people-sit' | 'people-night' | 'people-scream' | 'people-crown'
+  | 'portrait-front' | 'portrait-turn'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
@@ -549,6 +550,7 @@ export const SHOTS: readonly ShotName[] = [
   'shaft-night', 'core-prop-night', 'vault-glyph-night', 'exit-day',
   'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast',
   'people-dusk', 'people-sit', 'people-night', 'people-scream', 'people-crown',
+  'portrait-front', 'portrait-turn',
   ...HUSK_FAR_VIEWS,
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
@@ -3084,6 +3086,13 @@ const trio = (tp: TimePoint): View => (game) => peopleAt(game, tp, () => {
   stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, 0);
 });
 
+/** Same daylight and lens as the trio, near enough to see the rims of the eyelids and the lip seam. */
+const portrait = (id: NpcId, turn: number): View => (game) => peopleAt(game, AFTERNOON_POINT, () => {
+  const [pose] = lineUp(PEOPLE_AT, PEOPLE_AT.yaw, [id], 0.96, 0);
+  game.peopleSystem.stage('scene', [{ ...pose, yaw: pose.yaw + turn }]);
+  stand(game, PEOPLE_AT.x, PEOPLE_AT.z, PEOPLE_AT.yaw, -0.18);
+});
+
 /** Whether the page asked for the dusk run (?dusk=1, Task 5) instead of the views. */
 export function duskRequested(search: string): boolean {
   return new URLSearchParams(search).get('dusk') === '1';
@@ -4214,6 +4223,8 @@ function views(): Record<ShotName, View> {
       stand(game, eye.x, eye.z, eye.yaw, eye.pitch);
     }),
     'people-day': trio(AFTERNOON),
+    'portrait-front': portrait('tamsin', 0),
+    'portrait-turn': portrait('rook', 0.49),
     // Rook's talk open, the panel up, the player facing him from 1.8 m.
     // A real talkTo: it changes the run's trust with Rook and sets met.rook, which is harmless for a shot (slot 3, a throwaway run).
     'people-talk': (game) => peopleAt(game, AFTERNOON, () => {

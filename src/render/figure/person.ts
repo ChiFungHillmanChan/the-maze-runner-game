@@ -3,7 +3,7 @@ import type { Palette } from '../../people/bodies';
 import { makePerson, proportionBones, type BodyTemplate, type ProportionBones } from '../characters';
 import { castsInTurn, type InTurn } from '../gfx/shadowWarm';
 import { dressPerson, type LayeredMaps } from './bodyMaterial';
-import { faceAnchor, faceLook, type FaceLayer, type FaceLook } from './faceLayer';
+import { faceAnchor, faceLook, type FaceLayer, type FaceLook, type FaceTarget } from './faceLayer';
 
 // One person's figure as the game draws one near, for the people's view (render/people) and the player's own figure
 // (render/playerFigure) alike: built and dressed (buildFigure), moved from one motion into the next (fadeInto) and its
@@ -74,10 +74,11 @@ export function fadeInto(from: THREE.AnimationAction | null, next: THREE.Animati
  * Puts `face` on `faces` at its head as posed this frame, its eyes `blink` shut and `fade` in (FaceLayer.put). Call it
  * after the figure's mixer has stepped and the proportions have gone on. It makes nothing: it runs every frame.
  */
-export function putFace(faces: FaceLayer, face: FaceOf, blink: number, fade: number, sample?: THREE.Vector4): void {
+export function putFace(faces: FaceLayer, face: FaceOf, blink: number, fade: number, sample?: THREE.Vector4,
+  target?: FaceTarget, glance = 0): void {
   // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
   face.head.updateWorldMatrix(true, false);
-  faces.put(face.head.matrixWorld, face.anchor, face.look, blink, fade, sample);
+  faces.put(face.head.matrixWorld, face.anchor, face.look, blink, fade, sample, target, glance);
 }
 
 // ---- end of per call

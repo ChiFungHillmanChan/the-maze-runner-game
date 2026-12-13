@@ -1152,7 +1152,7 @@ describe('inDisc: a crop read as its disc (the Husk core\'s, fix round 1)', () =
 test('the people views are one block after every view before them, and the ending is still shot last', () => {
   const PEOPLE = [
     'people-breakfast', 'people-day', 'people-talk', 'people-low', 'people-cast', 'people-dusk', 'people-sit', 'people-night', 'people-scream',
-    'people-crown',
+    'people-crown', 'portrait-front', 'portrait-turn',
   ] as const;
   const i = SHOTS.indexOf('people-breakfast');
   expect(SHOTS.slice(i, i + PEOPLE.length)).toEqual(PEOPLE);

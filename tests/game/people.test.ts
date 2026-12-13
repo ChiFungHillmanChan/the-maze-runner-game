@@ -232,8 +232,8 @@ function rookAt08(how: 'use' | 'talkTo') {
   h.camera.updateMatrixWorld();
   const opened = how === 'use' ? people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60)) : people.talkTo('rook');
   expect(opened).toBe(true);
-  // At the standing eye line, his face 0.2 m nearer than his feet.
-  return { h, ph, people, target: Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, 0.6) };
+  // Keep the lowest moving lip 0.1 radians below centre, the face 0.2 m nearer than the feet.
+  return { h, ph, people, target: Math.atan2(EYE_LINE.stand - 0.22 - CONFIG.PLAYER.eye, 0.6) + 0.1 };
 }
 
 test("figuresReady is false until the kit's compile settles", async () => {
@@ -272,6 +272,7 @@ test('talkSpot is the partner\'s spot during a talk and null otherwise', () => {
 test('meetEyes measures from host.eyeY when it is given', () => {
   const { h, ph } = host(Promise.resolve(kit()));
   ph.eyeY = () => 1.0; // third person: the eye, not the chase camera 2.65 m up
+  ph.chaseAt = () => h.camera.position;
   const people = new PeopleSystem(ph);
   people.step(frame(h.tp, 0));
   const rook = people.sim.poses.find((p) => p.id === 'rook')!;
@@ -295,16 +296,15 @@ function easeFor(people: PeopleSystem, ph: PeopleHost, seconds: number, dt = 1 /
   return pitches;
 }
 
-test("a talk turns the eye to the talker's eyes (stage 4 Task 11): 0.8 m off, the lowest face sits mid-view, clear of the panel", () => {
+test("first person at 0.8 m keeps a moving mouth above the tallest panel and the eyes in frame", () => {
   const { ph, people, target } = rookAt08('use');
-  expect(target).toBeCloseTo(-0.3367, 4);
   easeFor(people, ph, LOOK_EASE);
   expect(ph.player.pitch).toBeCloseTo(target, 9);
-  // Where a face's eyes then land, its eye line `e` m up: the panel's top edge is at about -0.45 (a 1512 x 945 view).
+  // The four-reply panel can use the bottom 40%, starting at -0.2 in normalised device coordinates.
   const ndcY = (e: number): number => Math.tan(Math.atan2(e - CONFIG.PLAYER.eye, 0.6) - ph.player.pitch) / Math.tan((VIEW_FOV * Math.PI) / 360);
-  // Worker_Female's, the lowest (EYE_LINE.stand less F-5's 8 cm), and the tallest the same 8 cm over.
-  expect(ndcY(EYE_LINE.stand - 0.08)).toBeGreaterThan(-0.25);
-  expect(ndcY(EYE_LINE.stand + 0.08)).toBeLessThan(0.25);
+  expect(ndcY(EYE_LINE.stand - 0.08 - 0.14)).toBeGreaterThan(-0.2);
+  expect(ndcY(EYE_LINE.stand - 0.08)).toBeGreaterThan(0);
+  expect(ndcY(EYE_LINE.stand + 0.08)).toBeLessThan(0.5);
   // Looking level, the same face is under the panel.
   expect(Math.tan(Math.atan2(EYE_LINE.stand - 0.08 - CONFIG.PLAYER.eye, 0.6)) / Math.tan((VIEW_FOV * Math.PI) / 360)).toBeLessThan(-0.6);
   people.dispose();
@@ -428,7 +428,17 @@ test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pic
   expect(update.mock.calls[0][4]).toBeNull();
   people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
   people.draw(0, 1 / 60);
-  expect(update.mock.calls[1][4]).toEqual({ id: 'rook', x: 1e6, z: 1e6 });
+  expect(update.mock.calls[1][4]).toEqual({ id: 'rook', x: 1e6, y: 0, z: 1e6, opening: 0 });
+  let jaw = 0.75;
+  Object.defineProperty(ph.audio, 'murmurOpen', { get: () => jaw });
+  ph.eyeY = () => 1.54;
+  people.draw(0, 1 / 60);
+  expect(update.mock.calls[2][4]).toMatchObject({ opening: 0.75, y: 1.54 });
+  jaw = 0;
+  people.draw(0, 0);
+  expect(update.mock.calls[3][4]?.opening).toBe(0.75);
+  people.draw(0, 1 / 60);
+  expect(update.mock.calls[4][4]?.opening).toBe(0);
   // A run that ends mid-talk closes the panel.
   people.dispose();
   expect(h.panel.isOpen).toBe(false);

@@ -20,6 +20,8 @@ export interface ClothParams {
 
 /** Plain weave (or twill) cloth over 0.25 m, with soft folds running down it. */
 export function clothP({ threads = 44, twill = false, seed = 201 }: ClothParams = {}): TexelPainter {
+  // Retain the two dyes' mean albedo and roughness after folding, matching the small stand-ins used at load.
+  const dye = twill ? 0.886 : 0.908, nap = twill ? 0.85862 : 0.84375;
   return (u, v, o) => {
     const x = u * threads, y = v * threads, cx = Math.floor(x), cy = Math.floor(y), fx = x - cx, fy = y - cy;
     const over = twill ? wrap(cx + cy, 4) < 2 : wrap(cx + cy, 2) === 0;
@@ -27,10 +29,16 @@ export function clothP({ threads = 44, twill = false, seed = 201 }: ClothParams 
     const folds = fbm(u, v, 2, 1, 4, seed), slub = vnoise(u, v, threads, 4, seed + 3);
     // A broader band of wear follows the folds. The exposed yarn catches light and loses a little dye.
     const crease = 1 - smooth(0.095, 0.405, vnoise(u + 0.38 * folds, v, 5, 2, seed + 4));
+    // Crosswise compression folds bend over the long ones. Keep the shadow and its lifted rim on either side
+    // of the same contour, broad enough to survive the thread detail fading out at walking distance.
+    const bend = vnoise(u, v + 0.65 * (folds - 0.5), 2, 7, seed + 9);
+    const pinch = 1 - smooth(0.09, 0.48, bend);
+    const rim = smooth(0.49, 0.89, bend);
     o.h = thread * 0.18 + folds * 1.4;
-    const val = 0.882 + 0.1 * thread + (slub - 0.5) * 0.1 - (0.5 - folds) * 0.18 - 0.105 * crease;
+    const val = dye + 0.075 * thread + (slub - 0.5) * 0.09 - (0.5 - folds) * 0.18 - 0.105 * crease
+      + 0.052 * rim - 0.106 * pinch;
     o.r = o.g = o.b = val;
-    o.ro = 0.846 + 0.08 * (1 - thread) + 0.07 * crease;
+    o.ro = nap + 0.08 * (1 - thread) + 0.07 * crease + 0.073 * pinch - 0.055 * rim;
   };
 }
 
@@ -59,11 +67,13 @@ export const skinP: TexelPainter = (u, v, o) => {
 /** Hair: fine strands along v, with the broader ridges bending around each clump. */
 export const hairP: TexelPainter = (u, v, o) => {
   const clump = fbm(u, v, 12, 1, 3, 235);
-  const s = vnoise(u, v, 220, 3, 231), s2 = vnoise(u + 0.04 * (clump - 0.5), v, 90, 2, 233);
-  o.h = s * 0.4 + s2 * 0.3 + clump * 0.6;
+  const bend = u + 0.1 * (vnoise(u, v, 3, 2, 239) - 0.5);
+  const lock = vnoise(bend, v, 21, 2, 237);
+  const s = vnoise(u, v, 220, 3, 231), s2 = vnoise(bend + 0.018 * (lock - 0.5), v, 90, 2, 233);
+  o.h = s * 0.22 + s2 * 0.38 + clump * 0.4 + lock * 1.12;
   const val = 0.72 + 0.4 * s + 0.15 * clump;
   o.r = o.g = o.b = val;
-  o.ro = 0.4 + 0.2 * (1 - s);
+  o.ro = 0.49786 + 0.1 * (0.5 - s) + 0.23 * (0.5 - lock) + 0.11 * (0.5 - s2);
 };
 
 /**

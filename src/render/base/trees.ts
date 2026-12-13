@@ -55,13 +55,12 @@ function treeShape(i: number): TreeShape {
 /** The mockup's seeds: pineC's and broadleafC's trees 2, 0 and 5 (each was seeded 100 + its index). */
 const SEED: Readonly<Record<TreeShape, number>> = { pine: 102, broadleaf1: 100, broadleaf2: 105 };
 
-/** The pine: 12 m; a trunk of six segments wandering 0.25 m at the top, tapering by 6.6 sixths; whorls every 0.36 m from 2 m. */
+/** The pine's 27 whorls sit high enough to keep even the enlarged Near boughs out of the ground. */
 const PINE = {
-  height: 12, segments: 6, wander: 0.25, taper: 6.6, from: 2, step: 0.36, upTo: 0.97, boughs: 8,
-  /** A bough's flat card: its length L = 3.4 (1 - f)^0.95 + 0.5 (f the whorl's height up the crown), 0.85 L wide at the trunk, 0.65 of that at its tip, its tip down 0.28 L. */
-  long: 3.4, power: 0.95, least: 0.5, wide: 0.85, tipWidth: 0.65, droop: 0.28,
-  /** The crossing card: 0.9 of the length, 0.7 of the width, down 0.25 L, stood up across the flat one, 0.8 as bright. */
-  crossLong: 0.9, crossWide: 0.7, crossDroop: 0.25, crossTilt: 0.25, crossShade: 0.8,
+  height: 12, segments: 6, wander: 0.25, taper: 6.6, from: 2.62, step: 0.34, whorls: 27, boughs: 8,
+  /** The main bough and a narrower crossing spray, in shares of the main length and width. */
+  long: 3.4, power: 0.95, least: 0.5, wide: 0.85, tipWidth: 0.65, droop: 0.21,
+  crossLong: 0.9, crossWide: 0.66, crossDroop: 0.17, crossTilt: 0.25, crossShade: 0.79,
 } as const;
 
 /**
@@ -73,9 +72,9 @@ const PINE = {
  * shared out over the tips, 2 or 3 each, 1.5 + R · 0.8 m a side.
  */
 const BROAD = {
-  trunk: 3.6, under: 0.3, taper: 0.86, jitter: 0.35, forks: [4, 3, 3], tilt: [0.65, 0.55, 0.55], tiltMore: 0.35, follow: 0.25,
+  trunk: 3.6, under: 0.3, taper: 0.86, jitter: 0.35, forks: [4, 3, 3], tilt: [0.65, 0.55, 0.76], tiltMore: 0.35, follow: 0.25,
   shorter: 0.68, shorterMore: 0.12, thinner: 0.68, tipDepth: 2, lastDepth: 3, barkDepth: 2,
-  cards: 312, scatter: 1.6, lean: 1.2, size: 1.5, sizeMore: 0.8, bias: 0.75,
+  cards: 312, scatter: 1.45, lean: 1.2, size: 1.5, sizeMore: 0.8, bias: 0.75,
 } as const;
 
 /** Sides of a limb of radius r at its foot: round where it is seen, a box where it is thin and up in the leaves. */
@@ -96,6 +95,8 @@ const WIND_DIR = new THREE.Vector3(1, 0, 0.35).normalize();
 
 const UP = new THREE.Vector3(0, 1, 0);
 const GOLDEN = (Math.sqrt(5) - 1) / 2;
+/** A pronounced flare at the foot, narrowing just above the height of the stump. */
+const ROOT_NECK = TRUNK_R * 0.66;
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 const v3 = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -111,6 +112,9 @@ interface BarkBuf { pos: number[]; nrm: number[]; uv: number[]; col: number[]; i
  */
 function tube(buf: BarkBuf, pts: readonly THREE.Vector3[], radii: readonly number[], u0: number, metres: number): number {
   const n = pts.length, sides = sidesFor(radii[0]), round = copiesRound(radii[0]) * metres, base = buf.pos.length / 3;
+  const trunk = u0 === 0;
+  // Swell the collar at a fork without changing its side count or the rest of the limb.
+  const radius = (k: number): number => !trunk && k === 0 ? radii[k] * 1.14 : radii[k];
   const ways = pts.slice(1).map((p, k) => v3().subVectors(p, pts[k]).normalize());
   // e1 across the tube, carried up ring to ring without a twist; e2 = axis × e1: going round from e1 to e2 is
   // counter-clockwise seen from the tube's end.
@@ -118,21 +122,28 @@ function tube(buf: BarkBuf, pts: readonly THREE.Vector3[], radii: readonly numbe
   let u = u0;
   for (let k = 0; k < n; k++) {
     axis.copy(ways[Math.min(k, n - 2)]);
+    if (trunk && k === 0) axis.copy(UP);
     if (k > 0 && k < n - 1) axis.add(ways[k - 1]).normalize();
     if (k === 0) e1.set(Math.abs(axis.x) < 0.9 ? 1 : 0, 0, Math.abs(axis.x) < 0.9 ? 0 : 1);
     e1.addScaledVector(axis, -e1.dot(axis)).normalize();
     e2.crossVectors(axis, e1);
     if (k > 0) u += pts[k].distanceTo(pts[k - 1]);
     // The normals lean up the tube as it tapers: the slope of its radius across this ring.
-    const lo = Math.max(0, k - 1), hi = Math.min(n - 1, k + 1), slope = (radii[lo] - radii[hi]) / pts[lo].distanceTo(pts[hi]);
+    const lo = Math.max(0, k - 1), hi = Math.min(n - 1, k + 1), slope = (radius(lo) - radius(hi)) / pts[lo].distanceTo(pts[hi]);
     for (let j = 0; j <= sides; j++) {
-      const phi = (Math.PI * 2 * j) / sides;
+      const phi = (Math.PI * 2 * j) / sides, fold = Math.cos(3 * phi + 0.38 * k + u0);
+      // Alternate fluted roots and tight hollows within the trunk's collision circle. The ridges soften up the bole.
+      const foot = trunk && k === 0;
+      const r = radius(k) * (foot ? 0.88 + 0.12 * fold : 1 + 0.045 * fold);
       off.copy(e1).multiplyScalar(Math.cos(phi)).addScaledVector(e2, Math.sin(phi));
       nrm.copy(axis).multiplyScalar(slope).add(off).normalize();
-      buf.pos.push(pts[k].x + off.x * radii[k], pts[k].y + off.y * radii[k], pts[k].z + off.z * radii[k]);
+      buf.pos.push(pts[k].x + off.x * r, pts[k].y + off.y * r, pts[k].z + off.z * r);
       buf.nrm.push(nrm.x, nrm.y, nrm.z);
-      buf.uv.push(u, (j / sides) * round);
-      buf.col.push(1, 1, 1);
+      // Let the grain bend with the ridges. The angular offset wraps at the seam on each ring.
+      buf.uv.push(u, (j / sides) * round + (trunk ? 0.145 : 0.055) * Math.sin(k * 1.7 + phi * 2));
+      const moss = trunk && k <= 1 ? (0.5 - 0.5 * fold) * (foot ? 1 : 0.6) : 0;
+      const light = (foot ? 0.51 : k === 0 ? 0.68 : 1.22) * (1 + 0.24 * fold);
+      buf.col.push(light * (1 - 0.32 * moss), light * (1.04 + 0.37 * moss), light * (1.12 - 0.23 * moss));
     }
   }
   for (let k = 0; k < n - 1; k++) {
@@ -168,9 +179,10 @@ function pineParts(metres: number): ShapeParts {
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i <= P.segments; i++) {
     const t = i / P.segments;
-    pts.push(v3((R() - 0.5) * P.wander * t, t * H, (R() - 0.5) * P.wander * t));
+    pts.push(v3((R() - 0.5) * P.wander * t, i === 1 ? 0.43 : t * H, (R() - 0.5) * P.wander * t));
   }
-  tube(bark, pts, pts.map((_, i) => TRUNK_R * (1 - i / P.taper)), 0, metres);
+  const radii = pts.map((_, i) => i === 0 ? TRUNK_R : ROOT_NECK * ((P.taper - i) / (P.taper - 1)));
+  tube(bark, pts, radii, 0, metres);
 
   /** A bough card from `o` along `dir`, `side` across it, its tip `droop` down; the stem end (v = 0) at the trunk. */
   const card = (o: THREE.Vector3, dir: THREE.Vector3, side: THREE.Vector3, L: number, W: number, droop: number, shade: number, group: number): void => {
@@ -182,25 +194,37 @@ function pineParts(metres: number): ShapeParts {
       const q = c.addScaledVector(side, ((sgn * W) / 2) * (1 - t * (1 - P.tipWidth)));
       const rn = v3(q.x, 0, q.z);
       if (rn.lengthSq() > 1e-12) rn.normalize().multiplyScalar(0.8);
-      rn.y = 0.55;
+      rn.y = 0.49 + 0.45 * t + 0.09 * sgn;
       pos.push(q);
       nrm.push(rn.normalize());
       uv.push([sgn < 0 ? 0 : 1, t]);
-      const v = shade * (0.7 + 0.3 * t);
-      col.push([v * 0.92, v, v * 0.95]);
+      // Blue-green interior needles and the brighter, warmer current year's growth at the sun-facing tips.
+      const v = shade * (0.62 + 0.87 * t) * (1 + sgn * 0.13);
+      col.push([v * (0.77 + 0.32 * t), v, v * (0.98 - 0.26 * t)]);
       sway.push(t);
     }
     cards.push({ pos, nrm, uv, col, sway, group });
   };
 
-  let whorl = 0;
-  for (let y = P.from; y < H * P.upTo; y += P.step, whorl++) {
-    const f = (y - P.from) / (H - P.from), L = P.long * Math.pow(1 - f, P.power) + P.least, shade = 0.5 + 0.5 * f;
+  for (let whorl = 0; whorl < P.whorls; whorl++) {
+    const y = P.from + whorl * P.step;
+    const f = (y - P.from) / (H - P.from), full = P.long * Math.pow(1 - f, P.power) + P.least;
+    const shade = (0.94 + 0.39 * f) * (0.95 + 0.16 * Math.cos(whorl * 2.4));
+    // Anchor the pair to the local trunk centre rather than a straight line through the foot.
+    const k = pts.findIndex(p => p.y > y);
+    const centre = pts[k - 1].clone().lerp(pts[k], (y - pts[k - 1].y) / (pts[k].y - pts[k - 1].y));
     for (let i = 0; i < P.boughs; i++) {
-      const a = (i / P.boughs) * Math.PI * 2 + R() * 0.8 + y * 1.7, dir = v3(Math.cos(a), -0.12 - 0.15 * R(), Math.sin(a)).normalize();
-      const side = v3().crossVectors(dir, UP).normalize(), o = v3(pts[0].x, y, pts[0].z), W = L * P.wide;
-      card(o, dir, side, L, W, L * P.droop, shade * (0.85 + 0.25 * R()), whorl);
-      card(o, dir, UP.clone().addScaledVector(side, P.crossTilt).normalize(), L * P.crossLong, W * P.crossWide, L * P.crossDroop, shade * P.crossShade, whorl);
+      const a = (i / P.boughs) * Math.PI * 2 + R() * 0.8 + y * 1.7;
+      const extent = i % 4 === 0 ? 1 : 0.71 + 0.27 * R();
+      const L = full * extent, W = L * P.wide;
+      const dir = v3(Math.cos(a), -0.09 - 0.09 * R(), Math.sin(a)).normalize();
+      const side = v3().crossVectors(dir, UP).normalize(), o = centre.clone();
+      o.y += (R() - 0.5) * 0.24;
+      const tint = shade * (0.81 + 0.35 * R());
+      // Roll the sprays independently so looking through overlapping whorls does not show parallel edges.
+      const spread = side.clone().addScaledVector(UP, Math.sin(a * 3 + y) * 0.42).normalize();
+      card(o, dir, spread, L, W, L * P.droop, tint, whorl);
+      card(o, dir, UP.clone().addScaledVector(side, P.crossTilt).normalize(), L * P.crossLong, W * P.crossWide, L * P.crossDroop, tint * P.crossShade, whorl);
     }
   }
   return { bark, cards, seed: SEED.pine };
@@ -213,12 +237,20 @@ function broadleafParts(shape: 'broadleaf1' | 'broadleaf2', metres: number): Sha
     const cur = p.clone(), dir = d.clone(), pts = [p.clone()], radii = [r];
     let rr = r;
     for (let i = 0; i < 3; i++) {
-      dir.add(v3(R() - 0.5, (R() - 0.3) * 0.4, R() - 0.5).multiplyScalar(B.jitter)).normalize();
+      const jitter = depth >= B.tipDepth ? B.jitter * 1.36 : B.jitter;
+      dir.add(v3(R() - 0.5, (R() - 0.3) * 0.4, R() - 0.5).multiplyScalar(jitter)).normalize();
       cur.addScaledVector(dir, len / 3);
       rr *= B.taper;
       pts.push(cur.clone());
       radii.push(rr);
       if (depth >= B.tipDepth && i > 0) tips.push(cur.clone());
+    }
+    if (depth === 0) {
+      // Move the first joint towards the roots. The crown and forks keep their original attachment points.
+      pts[0].y = -0.04;
+      pts[1].lerp(pts[0], 0.5);
+      radii[1] = ROOT_NECK;
+      radii[2] = (ROOT_NECK + radii[3]) / 2;
     }
     const u = depth <= B.barkDepth ? tube(bark, pts, radii, u0, metres) : u0;
     if (depth >= B.lastDepth) {
@@ -236,16 +268,21 @@ function broadleafParts(shape: 'broadleaf1' | 'broadleaf2', metres: number): Sha
 
   const centre = tips.reduce((s, t) => s.add(t), v3()).multiplyScalar(1 / tips.length);
   const rad = Math.max(...tips.map((t) => t.distanceTo(centre)));
-  const tint = (q: THREE.Vector3): [number, number, number] => {
-    const up = clamp01(((q.y - centre.y) / rad) * 0.5 + 0.55), out = clamp01(q.distanceTo(centre) / rad), v = 0.42 + 0.48 * up * (0.6 + 0.4 * out);
-    return [v * 0.96, v, v * 0.9];
+  const tint = (q: THREE.Vector3, light: number): [number, number, number] => {
+    const up = clamp01(((q.y - centre.y) / rad) * 0.72 + 0.5), out = clamp01(q.distanceTo(centre) / rad);
+    const v = light * (0.5 + 0.65 * up + 0.34 * out);
+    return [v * (0.75 + 0.5 * up), v, v * (1.03 - 0.3 * up)];
   };
   const cards: Card[] = [];
   tips.forEach((tip, group) => {
+    // Adjacent tips share the same flush of young leaves. Vary the outline in clusters across the crown.
+    const flush = Math.sin(1.3 * tip.x + tip.z) * Math.cos(1.6 * tip.z - 0.7 * tip.x);
+    const light = 0.97 + 0.25 * flush;
     // The cards shared out evenly along the tips, 2 or 3 to each.
     const here = Math.floor(((group + 1) * B.cards) / tips.length) - Math.floor((group * B.cards) / tips.length);
     for (let i = 0; i < here; i++) {
       const p = tip.clone().add(v3(R() - 0.5, R() - 0.4, R() - 0.5).multiplyScalar(B.scatter));
+      p.y += 0.65 * flush;
       const n = p.clone().sub(centre).normalize().add(v3(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(B.lean)).normalize();
       const size = B.size + R() * B.sizeMore;
       // quadInto: a card of `size` about p, square to n, turned at random in its own plane.
@@ -256,8 +293,8 @@ function broadleafParts(shape: 'broadleaf1' | 'broadleaf2', metres: number): Sha
       for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
         const q = p.clone().addScaledVector(tt, (su * size) / 2).addScaledVector(bb, (sv * size) / 2);
         pos.push(q);
-        nrm.push(n.clone().lerp(q.clone().sub(centre).normalize(), B.bias).normalize());
-        col.push(tint(q));
+        nrm.push(n.clone().lerp(q.clone().sub(centre).normalize(), B.bias).addScaledVector(UP, 0.33).normalize());
+        col.push(tint(q, light));
         far.push(q.distanceTo(tip));
       }
       // 0 at the corner nearest the tip it hangs from, 1 at the farthest.

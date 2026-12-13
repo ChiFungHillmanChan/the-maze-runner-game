@@ -101,6 +101,67 @@ export function bodyFrame(t: BodyTemplate): BodyFrame {
   };
 }
 
+// A single normalized byte per vertex, shared by everyone wearing this cut. Measured once in the bind pose, so the
+// folded edge follows each sleeve or trouser leg through the animation. The full byte range spans 20 cm.
+const HEMS = new WeakMap<BodyTemplate, THREE.BufferAttribute>();
+function hems(t: BodyTemplate): THREE.BufferAttribute {
+  const held = HEMS.get(t);
+  if (held) return held;
+  const g = t.mesh.geometry, p = g.getAttribute('position'), part = g.getAttribute('part');
+  const bytes = new Uint8Array(p.count).fill(255);
+  const roles = roleTable(t.parts);
+  const index = g.index?.array;
+  if (index) {
+    const metres = meshSpace(t.root, t.mesh).metres;
+    // Adjacent panels of the same fabric can have split normals (e.g. the shirt and vest on the workers). Join
+    // matching points for the edge search only. The original triangles, normals and skinning weights stay intact.
+    // A numeric key avoids building thousands of strings at startup. 16 bits per axis at 0.1 mm covers ±3.27 m
+    // in the kit's bind pose. The three coordinates and role fit in a JavaScript safe integer.
+    const points = new Map<number, number>(), weld = new Uint32Array(p.count), scale = metres * 10000;
+    for (let i = 0; i < p.count; i++) {
+      const role = roles[part.getX(i)];
+      if (role !== ROLE_INDEX.shirt && role !== ROLE_INDEX.trousers) continue;
+      const x = Math.round(p.getX(i) * scale), y = Math.round(p.getY(i) * scale), z = Math.round(p.getZ(i) * scale);
+      const key = ((role * 65536 + x) * 65536 + y) * 65536 + z;
+      const point = points.get(key) ?? i;
+      weld[i] = point;
+      points.set(key, point);
+    }
+    // Only the open edges occur once.
+    const edges = new Set<number>();
+    for (let i = 0; i < index.length; i += 3) {
+      const role = roles[part.getX(index[i])];
+      if (role !== ROLE_INDEX.shirt && role !== ROLE_INDEX.trousers) continue;
+      for (let j = 0; j < 3; j++) {
+        const a = weld[index[i + j]], b = weld[index[i + (j + 1) % 3]];
+        const key = Math.min(a, b) * p.count + Math.max(a, b);
+        if (!edges.delete(key)) edges.add(key);
+      }
+    }
+    const cuts = ROLE_LOOK.map(() => new Set<number>());
+    for (const key of edges) {
+      const a = Math.floor(key / p.count), b = key % p.count;
+      cuts[roles[part.getX(a)]].add(a).add(b);
+    }
+    // The kit has only a few dozen edge vertices per garment. Interpolate their nearest distances across the panel.
+    for (let i = 0; i < p.count; i++) {
+      const cut = cuts[roles[part.getX(i)]];
+      if (!cut.size) continue;
+      if (cut.has(weld[i])) { bytes[i] = 0; continue; }
+      const px = p.getX(i), py = p.getY(i), pz = p.getZ(i);
+      let d2 = Infinity;
+      for (const j of cut) {
+        const x = px - p.getX(j), y = py - p.getY(j), z = pz - p.getZ(j);
+        d2 = Math.min(d2, x * x + y * y + z * z);
+      }
+      bytes[i] = Math.min(255, Math.round(Math.sqrt(d2) * metres * (255 / 0.2)));
+    }
+  }
+  const hem = new THREE.BufferAttribute(bytes, 1, true);
+  HEMS.set(t, hem);
+  return hem;
+}
+
 /** Every person's customProgramCacheKey: one program for all of them, keyed apart from every other material's. */
 export const BODY_PROGRAM = 'peopleBody';
 const bodyKey = (): string => BODY_PROGRAM;
@@ -119,6 +180,9 @@ export { TERMINATOR_K };
 
 const VERTEX_DECLARATIONS = /* glsl */ `
 attribute float part;
+attribute float hem;
+varying float vHem;
+uniform vec4 uFrame;
 uniform float uRoleOfPart[ ${PART_SLOTS} ];
 uniform float uFaceOfPart[ ${PART_SLOTS} ];
 uniform float uFaceHidden;
@@ -130,7 +194,23 @@ ${TERMINATOR_FUNCTION}`;
 const VERTEX_BEGIN = /* glsl */ `
 int bodyPart = clamp( int( part + 0.5 ), 0, ${PART_SLOTS - 1} );
 vRole = uRoleOfPart[ bodyPart ];
-vBodyPos = position; // the bind pose: the cloth stays on the body as it moves`;
+vHem = hem * 0.2;
+vBodyPos = position; // the bind pose: the cloth stays on the body as it moves
+if ( vRole == 1.0 ) {
+  // Sweep the locks over the crown and down the nape, instead of projecting vertically across the forehead.
+  vBodyPos.z += max( 0.0, position.y - uFrame.z - 1.62 / uFrame.w ) * 0.92;
+  vBodyPos.y -= ( position.z - uFrame.y ) * 0.84;
+}
+if ( vRole == 2.0 || vRole == 3.0 ) {
+  // Offset the cut for each dye so the same fold won't line up on every shirt.
+  vBodyPos.y += dot( color.rgb, vec3( 0.71, 0.43, 0.19 ) ) / uFrame.w;
+  // Arms run along x in the kit's bind pose. Keep the projection at shoulder width and feed the length down each
+  // sleeve, or the same handful of threads on the chest are stretched all the way to the wrist.
+  float sleeve = max( 0.0, abs( position.x - uFrame.x ) - 0.19 / uFrame.w )
+    * smoothstep( 0.9, 1.02, ( position.y - uFrame.z ) * uFrame.w );
+  vBodyPos.x -= sign( position.x - uFrame.x ) * sleeve;
+  vBodyPos.y -= sleeve;
+}`;
 
 /** After skinning: the model's face features fold to the origin while the face layer is fully in, so their triangles have no area. */
 const VERTEX_SKINNED = /* glsl */ `
@@ -145,6 +225,7 @@ uniform sampler2DArray uAttireNormal;
 uniform sampler2DArray uAttireRough;
 uniform vec4 uFrame; // cx, cz, y0, km
 uniform float uMetres;
+varying float vHem;
 varying float vRole;
 varying vec3 vBodyPos;
 ${floats('ROLE_LAYERED', ROLE_LOOK.map((_, i) => (i < LAYERED_ROLES ? 1 : 0)))}
@@ -176,6 +257,7 @@ vec2 bodyGx = vec2( bodyDa.x, dFdx( bodyUv.y ) );
 vec2 bodyGy = vec2( bodyDa.y, dFdy( bodyUv.y ) );
 vec3 bodyQ0 = dFdx( - vViewPosition );
 vec3 bodyQ1 = dFdy( - vViewPosition );
+float hemPixel = fwidth( vHem );
 // Only a short chase arm fades the player. Keep the face's pixels and opaque depth.
 if ( opacity < 1.0 && opacity < faceDoor( gl_FragCoord.xy ) ) discard;
 // The look, by role: no branch, every map read with the derivatives above. The role is an interpolated float, not an
@@ -188,7 +270,14 @@ vec3 bodyAt = vec3( bodyUv, float( min( bodyRole, ${LAYERED_ROLES - 1} ) ) );
 vec4 bodyAlbedo = textureGrad( uAttireMap, bodyAt, bodyGx, bodyGy );
 vec3 bodyMapN = mix( vec3( 0.0, 0.0, 1.0 ), textureGrad( uAttireNormal, bodyAt, bodyGx, bodyGy ).xyz * 2.0 - 1.0, bodyLayered );
 float bodyRough = mix( 1.0, textureGrad( uAttireRough, bodyAt, bodyGx, bodyGy ).g, bodyLayered );
-diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ bodyRole ] );`;
+diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ bodyRole ] );
+// Turned edge, a pinched seam and its raised thread. Fade the narrow details when they shrink below a pixel.
+float hemBand = 1.0 - smoothstep( 0.012, 0.023, vHem );
+float hemDetail = 1.0 - smoothstep( 0.003, 0.022, hemPixel );
+float hemSeam = 1.0 - smoothstep( 0.001, 0.006, abs( vHem - 0.021 ) );
+float hemThread = 1.0 - smoothstep( 0.001, 0.004, abs( vHem - 0.014 ) );
+diffuseColor.rgb *= 1.0 - 0.165 * hemBand + hemDetail * ( 0.275 * hemThread - 0.32 * hemSeam );
+bodyRough -= 0.065 * hemBand;`;
 
 /** In place of roughnessmap_fragment: the role's roughness, times the map's green as three reads it. */
 const FRAGMENT_ROUGHNESS = /* glsl */ `
@@ -311,6 +400,7 @@ export function dressPerson(person: THREE.Object3D, t: BodyTemplate, maps: Layer
   const mesh = person.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh | undefined;
   if (!mesh) throw new Error('dressPerson: the person has no skinned mesh');
   const m = bodyMaterial(t, maps);
+  mesh.geometry.setAttribute('hem', hems(t));
   mesh.material = m;
   mesh.customDepthMaterial = bodyDepthMaterial(m);
   return m;

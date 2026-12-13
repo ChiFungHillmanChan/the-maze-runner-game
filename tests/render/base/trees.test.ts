@@ -106,6 +106,65 @@ test('both kinds grow, and no tree outgrows the walls', () => {
   expect(barkMeshes(forest).map((m) => m.name.split(':')[1]).sort()).toEqual([...TREE_SHAPES].sort());
 });
 
+test('the foot flares above the soil with irregular ridges and a darker contact band', () => {
+  for (const m of barkMeshes(forest)) {
+    const pos = m.geometry.getAttribute('position'), col = m.geometry.getAttribute('color');
+    const foot: number[] = [], base: number[] = [], shoulder: number[] = [], neck: number[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getY(i) <= 0) {
+        foot.push(Math.hypot(pos.getX(i), pos.getZ(i)));
+        base.push(col.getY(i));
+      } else if (pos.getY(i) < 0.9) {
+        shoulder.push(col.getY(i));
+        neck.push(pos.getX(i));
+      }
+    }
+    expect(foot.length, m.name).toBe(9); // eight sides and a duplicate at the UV seam
+    expect(Math.max(...foot) - Math.min(...foot)).toBeGreaterThan(0.02);
+    expect(Math.max(...foot)).toBeLessThanOrEqual(TRUNK_R + 1e-6);
+    expect(shoulder.length).toBe(9);
+    expect(Math.max(...neck) - Math.min(...neck)).toBeLessThan(2 * TRUNK_R * 0.8);
+    expect(Math.max(...base)).toBeLessThan(Math.min(...shoulder));
+  }
+});
+
+test('the pine clears the ground at its largest card size and its tips pick up more sky than the interior', () => {
+  const tree = buildTree('pine', new Surfaces('high', null)), geo = leafMeshes(tree)[0].geometry;
+  const pos = geo.getAttribute('position'), centre = geo.getAttribute('aCentre'), uv = geo.getAttribute('uv');
+  const col = geo.getAttribute('color'), normal = geo.getAttribute('normal');
+  let lowest = Infinity, tip = 0, stem = 0, upTip = 0, upStem = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const y = centre.getY(i);
+    lowest = Math.min(lowest, y + (pos.getY(i) - y) * LEAF_SHARE.near[1]);
+    if (uv.getY(i) === 1) { tip += col.getY(i); upTip += normal.getY(i); }
+    else { stem += col.getY(i); upStem += normal.getY(i); }
+  }
+  expect(lowest).toBeGreaterThan(0);
+  expect(tip).toBeGreaterThan(1.7 * stem);
+  expect(upTip).toBeGreaterThan(upStem);
+});
+
+test('both broadleaf crowns retain warmer, brighter upper leaves after thinning', () => {
+  for (const mesh of leafMeshes(forest).filter((m) => m.name.includes('broadleaf'))) {
+    const colour = mesh.geometry.getAttribute('color'), pos = mesh.geometry.getAttribute('position');
+    for (const [share] of [LEAF_SHARE.far, LEAF_SHARE.near]) {
+      const count = Math.round(cards(mesh.geometry) * share) * 4;
+      const heights = Array.from({ length: count }, (_, i) => pos.getY(i));
+      const mid = (Math.max(...heights) + Math.min(...heights)) / 2;
+      const bottom = new THREE.Vector3(), top = new THREE.Vector3(), rgb = new THREE.Vector3();
+      let above = 0;
+      heights.forEach((y, i) => {
+        if (y > mid) above++;
+        (y > mid ? top : bottom).add(rgb.fromBufferAttribute(colour, i));
+      });
+      top.divideScalar(above);
+      bottom.divideScalar(count - above);
+      expect(top.y).toBeGreaterThan(bottom.y * 1.15);
+      expect(top.x / top.z).toBeGreaterThan(bottom.x / bottom.z * 1.15);
+    }
+  }
+});
+
 test("the layout's word on the crowns holds for the trees as drawn: a pine's boughs end within PINE_REACH, a broadleaf's leaves are overhead (BG-1)", () => {
   // story/deepSites keeps the sap root out from under the pines by this reach, and counts no broadleaf: both are pinned
   // here to the shapes as built, at every detail's card growth, with the wind's sway, for the thinnest and thickest trunk.
@@ -257,7 +316,7 @@ test('any leading share of the cards is an even thinning: each height of a crown
     let lo = Infinity, hi = -Infinity;
     for (let k = 0; k < n; k++) { lo = Math.min(lo, c.getY(4 * k)); hi = Math.max(hi, c.getY(4 * k)); }
     // Four bands, each about a card deep on a broadleaf (its cards' centres span about 4 m; a card is 1.5 to 2.3 m): a tip
-    // holds 2 or 3 cards scattered 1.6 m about it, so a thinner band would weigh which of a tip's cards stays, not the crown.
+    // holds 2 or 3 cards scattered about 1.5 m around it, so a thinner band would weigh which of a tip's cards stays, not the crown.
     const BANDS = 4, inBand = new Array(BANDS).fill(0), keptIn = new Array(BANDS).fill(0);
     for (const share of [0.45, 0.7]) {
       inBand.fill(0);

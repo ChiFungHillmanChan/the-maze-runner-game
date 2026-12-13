@@ -18,6 +18,36 @@ function player(body: 'man' | 'woman') {
 const at = (fig: PlayerFigure, name: string) => fig.figure!.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
 
 for (const body of ['man', 'woman'] as const) {
+  test(`${body} shifts onto each planted foot while keeping the head steadier than the hips`, () => {
+    for (const sprint of [false, true]) {
+      const fig = player(body), ring = new FootRing();
+      const speed = sprint ? CONFIG.PLAYER.sprint : CONFIG.PLAYER.walk, dt = sprint ? 1 / 120 : 1 / 60;
+      let step = -Infinity, plant = new THREE.Vector3(), foot = '', contacts = 0, peakSway = 0;
+      for (let i = 1; i <= 2.2 / dt; i++) {
+        fig.update(0, 0, -speed * dt * i, 0, false, true, dt);
+        if (i <= 1 / dt) continue; // Let the crossfade and acceleration settle.
+        peakSway = Math.max(peakSway, Math.abs(at(fig, 'Head').x));
+        ring.clear();
+        fig.feet(ring, sprint);
+        if (ring.count) {
+          foot = ring.events[0].x < 0 ? 'FootL' : 'FootR';
+          plant = at(fig, foot);
+          step = i;
+        }
+        // Sample under load, 50 ms after the contact that drives sound and dust.
+        if (i - step !== Math.round(0.05 / dt)) continue;
+        const shift = at(fig, 'Body').x * Math.sign(plant.x);
+        expect(shift).toBeGreaterThan(sprint ? 0.015 : 0.03);
+        expect(shift).toBeLessThan(sprint ? 0.027 : 0.045);
+        expect(at(fig, foot).distanceTo(plant)).toBeLessThan(0.005);
+        contacts++;
+      }
+      expect(contacts).toBeGreaterThanOrEqual(4);
+      expect(peakSway).toBeLessThan(sprint ? 0.024 : 0.033);
+      fig.dispose();
+    }
+  });
+
   test(`${body} plants both feet through contact at 7 m/s, with a longer stride than the jog`, () => {
     const fig = player(body), ring = new FootRing(), dt = 1 / 120;
     const mesh = fig.figure!.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh;

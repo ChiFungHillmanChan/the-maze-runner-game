@@ -370,7 +370,7 @@ export class AudioEngine {
   private cookAt = -1;
   private nextClink = 0;
   /** The murmur now playing, if any: the next one, or hush(), cuts it off. */
-  private talk: { env: GainNode; throat: OscillatorNode } | null = null;
+  private talk: { env: GainNode; throat: OscillatorNode; syllables: number[] } | null = null;
   /** The story sounds still sounding, so hushStory() can fade and stop them. */
   private storyVoices: StoryVoice[] = [];
   /** The roots' drone while they glow (glow), or null while it is silent. */
@@ -1437,12 +1437,14 @@ export class AudioEngine {
     const throat = osc(ctx, 'sawtooth', pitch);
     throat.connect(mouth);
     const wander = (x: number): number => x * (1 + (Math.random() * 2 - 1) * M.wander);
+    const syllables: number[] = [];
     let t = t0 + 0.02;
     for (let phrase = 0; phrase < phrases; phrase++) {
       if (phrase > 0) t += M.pause - M.gap; // a breath between lines
       const n = M.syllables[0] + Math.floor(Math.random() * (M.syllables[1] - M.syllables[0] + 1));
       for (let i = 0; i < n; i++) {
         const len = M.length[0] + Math.random() * (M.length[1] - M.length[0]);
+        syllables.push(t, len);
         throat.frequency.setTargetAtTime(wander(pitch) * (1 - (M.fall * i) / n), t, 0.02);
         mouth.frequency.setTargetAtTime(wander(vowel), t, 0.03);
         env.gain.setValueAtTime(0, t);
@@ -1453,7 +1455,23 @@ export class AudioEngine {
     }
     throat.start(t0);
     throat.stop(t + 0.3);
-    this.talk = { env, throat };
+    this.talk = { env, throat, syllables };
+  }
+
+  /** Mouth opening for the current voice. Read the audio clock directly so dropped frames do not shift a phrase. */
+  get murmurOpen(): number {
+    const voice = this.talk, ctx = this.g?.ctx;
+    if (!voice || ctx?.state !== 'running') return 0;
+    const now = ctx.currentTime, beats = voice.syllables;
+    for (let i = 0; i < beats.length; i += 2) {
+      const t = now - beats[i], len = beats[i + 1];
+      if (t < 0) break;
+      if (t >= len) continue;
+      // Follow the attack, relax through the vowel, then close during the scheduled gap.
+      const f = Math.min(t / 0.035, (len - t) / (len * 0.67), 1);
+      return f * f * (3 - 2 * f) * (0.64 + 0.36 * (len - MURMUR.length[0]) / (MURMUR.length[1] - MURMUR.length[0]));
+    }
+    return 0;
   }
 
   /** Cuts off the murmur playing, with a short fade: the talk is over, or the next node's murmur is to start. */

@@ -11,12 +11,10 @@ export const FACE_KIND = { white: 0, iris: 1, pupil: 2, skin: 3, brow: 4, lip: 5
 type FaceKind = (typeof FACE_KIND)[keyof typeof FACE_KIND];
 
 /**
- * Each sphere: 16 × 10 segments, 288 triangles. Thirteen of these, the lip tube and the 1,120-triangle
- * skin surface together cost 5,120 triangles, below the original 5,152 (ruling F8).
+ * Ten 288-triangle spheres, two 288-triangle sockets, a 400-triangle mouth and the 1,120-triangle skin surface
+ * together cost 4,976 triangles, below the original 5,152 (ruling F8).
  */
 const SPHERE = { width: 16, height: 10 } as const;
-/** The upper lip: a tube on a Bezier, as the mockup's. */
-const LIP_TUBE = { segments: 16, radius: 0.009, round: 8 } as const;
 
 /** A shape of the face: its geometry (position, normal, index), its kind, and where its vertices go with the eyes shut. */
 interface Piece {
@@ -24,6 +22,7 @@ interface Piece {
   kind: FaceKind;
   /** The positions with the eyes shut; null where they are the open ones. */
   closed: THREE.BufferAttribute | null;
+  socket?: boolean;
 }
 
 const unitSphere = (): THREE.BufferGeometry => new THREE.SphereGeometry(1, SPHERE.width, SPHERE.height);
@@ -94,18 +93,44 @@ function contours(): Piece {
   return { geometry, kind: FACE_KIND.skin, closed: null };
 }
 
-/** Lift the skin at both corners, leaving the full iris visible between them. */
-function lowerLid(ex: number, ey: number): Piece {
-  const lid = blob(FACE_KIND.skin, ex, ey - 0.05, 0.474, 0.088, 0.018, 0.04);
-  const p = lid.geometry.getAttribute('position'), n = lid.geometry.getAttribute('normal');
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    const u = (p.getX(i) - ex) / 0.088;
-    p.setY(i, p.getY(i) + 0.032 * u * u);
-    v.set(n.getX(i) - (0.064 * u / 0.088) * n.getY(i), n.getY(i), n.getZ(i)).normalize();
-    n.setXYZ(i, v.x, v.y, v.z);
+const SOCKET_STEPS = 24;
+/** The lower lid continues around the eye and tucks the moving upper lid into the brow. */
+function socket(ex: number, ey: number): Piece {
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  const normal = new THREE.Vector3();
+  const rings = [0, 0.052, 0.14, 0.31, 0.55, 0.78, 1];
+  for (let row = 0; row < rings.length; row++) {
+    const t = rings[row];
+    for (let i = 0; i < SOCKET_STEPS; i++) {
+      const theta = 2 * Math.PI * i / SOCKET_STEPS;
+      const u = Math.cos(theta), v = Math.sin(theta);
+      const dx = u * (0.077 + 0.047 * t);
+      const dy = v * ((v > 0 ? 0.023 : 0.032) * (1 - 0.16 * u * u) + 0.082 * t) + 0.004 * u * Math.sign(ex);
+      const x = ex + dx, y = ey + dy;
+      const surface = skinDepth(x, y);
+      // Continue past the edge of the white even on the long outer triangles, where the arc is steep.
+      const eyeSq = 1 - (dx / 0.092) ** 2 - (dy / 0.064) ** 2;
+      const eye = eyeSq < 0 ? surface : 0.47 + 0.05 * Math.sqrt(eyeSq);
+      const s = Math.sin(0.08) * Math.sign(ex), c = Math.cos(0.08);
+      // A little wider than the moving lid to leave room between the two triangulated surfaces.
+      const lidSq = 1 - ((c * dx + s * (dy - 0.044)) / 0.101) ** 2 - ((c * (dy - 0.044) - s * dx) / 0.040) ** 2;
+      const lid = lidSq < 0 ? surface : 0.476 + 0.05 * Math.sqrt(lidSq);
+      const z = Math.max(surface, eye, lid) + (row === 0 ? 0.0015 : 0.006);
+      positions.push(x, y, row === rings.length - 1 ? surface - 0.025 : z);
+      const rim = (row === 0 ? -0.36 : row === 1 ? -0.13 : 0.17) * (1 - t);
+      const nx = 1.17 * x + 1.55 * Math.sign(x) * Math.max(0, Math.abs(x) - 0.215);
+      normal.set(nx + u * rim, v * rim, Math.sqrt(1 - nx * nx)).normalize();
+      normals.push(normal.x, normal.y, normal.z);
+      if (row === 0) continue;
+      const a = row * SOCKET_STEPS + i, b = row * SOCKET_STEPS + (i + 1) % SOCKET_STEPS;
+      indices.push(a - SOCKET_STEPS, a, b, b, b - SOCKET_STEPS, a - SOCKET_STEPS);
+    }
   }
-  return lid;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  return { geometry, kind: FACE_KIND.skin, closed: null, socket: true };
 }
 
 /** Narrow the outer brow and arch it back round the temples. */
@@ -125,6 +150,89 @@ function eyebrow(side: number): Piece {
   return { geometry, kind: FACE_KIND.brow, closed: null };
 }
 
+// Cross section from the lower lip, across the dark seam, up to the bow.
+// Height, depth, slope of the normal, tint and share of the opening carried by the vertex.
+const LIP_ROWS = [
+  [-0.022, 0.001, -0.25, 0.80, 1],
+  [-0.017, 0.010, -0.47, 0.89, 1],
+  [-0.010, 0.015, 0.14, 1.14, 1],
+  [-0.005, 0.012, 0.34, 0.90, 1],
+  [-0.002, 0.007, 0.01, 0.13, 1],
+  [0, 0.005, 0, 0.045, 0.5],
+  [0.002, 0.007, -0.1, 0.11, 0],
+  [0.005, 0.012, -0.54, 0.63, 0],
+  [0.010, 0.014, -0.18, 0.83, 0],
+  [0.015, 0.009, 0.21, 0.91, 0],
+  [0.018, 0.001, 0.15, 0.86, 0],
+] as const;
+const LIP_COLUMNS = 21;
+
+/** Both lips are one continuous surface, including the opening. The two corners stay on the cheeks. */
+function mouth(): Piece {
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  const normal = new THREE.Vector3();
+  for (let row = 0; row < LIP_ROWS.length; row++) {
+    const [height, depth, slope] = LIP_ROWS[row];
+    for (let i = 0; i < LIP_COLUMNS; i++) {
+      const u = (i - 10) / 10, x = 0.094 * u;
+      const round = 1 - u * u;
+      const bow = Math.exp(-(((Math.abs(u) - 0.28) / 0.19) ** 2));
+      const seam = 2.236 + 0.006 * u * u - 0.002 * bow;
+      const y = seam + height * (0.05 + 0.95 * round) * (height > 0 ? 0.83 + 0.46 * bow : 1);
+      const z = skinDepth(x, seam) + 0.004 + depth * round;
+      positions.push(x, y, z);
+      normal.set(0.33 * u, slope * round - 0.12, 1).normalize();
+      normals.push(normal.x, normal.y, normal.z);
+      if (!i || !row) continue;
+      const b = row * LIP_COLUMNS + i;
+      indices.push(b - LIP_COLUMNS - 1, b - LIP_COLUMNS, b, b, b - 1, b - LIP_COLUMNS - 1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  return { geometry, kind: FACE_KIND.lip, closed: null };
+}
+
+/** Linear colour multipliers and lower lip travel, baked once into four bytes per shared vertex. */
+function paint(detail: Uint8Array, offset: number, piece: Piece, i: number, x: number, y: number): void {
+  const kind = piece.kind;
+  const a = Math.abs(x);
+  let r = 1, g = 1, b = 1, open = 0;
+  if (kind === FACE_KIND.skin) {
+    const lobe = (cx: number, cy: number, rx: number, ry: number) =>
+      Math.exp(-(((a - cx) / rx) ** 2 + ((y - cy) / ry) ** 2));
+    const cheek = lobe(0.163, 2.434, 0.078, 0.06), nose = lobe(0, 2.36, 0.074, 0.046);
+    const shade = 1 - 0.25 * lobe(0.225, 2.573, 0.086, 0.060) - 0.54 * lobe(0.041, 2.328, 0.022, 0.012)
+      - 0.22 * lobe(0, 2.204, 0.067, 0.015);
+    const rim = piece.socket && i < SOCKET_STEPS ? (y > 2.55 ? 0.22 : 0.57) : 1;
+    r = shade * rim * (1 + 0.08 * cheek + 0.065 * nose);
+    g = shade * rim * (1 - 0.11 * cheek - 0.14 * nose);
+    b = shade * rim * (1 - 0.07 * cheek - 0.09 * nose);
+  } else if (kind === FACE_KIND.white) {
+    const edge = Math.min(1, Math.abs(a - 0.235) / 0.082);
+    const upper = Math.min(1, Math.max(0, (y - 2.521) / 0.046));
+    r = 0.99 - 0.21 * upper - 0.16 * edge;
+    g = b = r - 0.10 * edge ** 3;
+  } else if (kind === FACE_KIND.iris) {
+    const radius = Math.hypot(a - 0.229, y - 2.546) / 0.04;
+    const rim = Math.min(1, Math.max(0, (radius - 0.77) / 0.2));
+    r = g = b = (1.29 + 0.50 * (2.546 - y) / 0.04) * (1 - 0.79 * rim);
+  } else if (kind === FACE_KIND.lip) {
+    const row = LIP_ROWS[Math.floor(i / LIP_COLUMNS)];
+    const span = Math.max(0, 1 - (a / 0.094) ** 2);
+    r = row[3] * (0.73 + 0.32 * span);
+    g = r * 0.72;
+    b = r * 0.78;
+    open = row[4] * span;
+  }
+  detail[offset] = Math.round(r * 128);
+  detail[offset + 1] = Math.round(g * 128);
+  detail[offset + 2] = Math.round(b * 128);
+  detail[offset + 3] = Math.round(open * 255);
+}
+
 /** Keep the eyelids and blink targets in the original face space. */
 function pieces(): Piece[] {
   const out: Piece[] = [];
@@ -138,14 +246,11 @@ function pieces(): Piece[] {
     const upper = blob(FACE_KIND.skin, ex, ey + 0.044, 0.476, 0.094, 0.034, 0.05, 0.08 * sd);
     upper.closed = unitSphere().applyMatrix4(blobMatrix(ex, ey, 0.478, 0.092, 0.06, 0.054, 0.08 * sd)).getAttribute('position') as THREE.BufferAttribute;
     out.push(upper);
-    out.push(lowerLid(ex, ey));
+    out.push(socket(ex, ey));
     out.push(eyebrow(sd));
   }
   out.push(contours());
-  // The mouth: the upper lip's tube and the lower lip.
-  const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-0.078, 2.248, 0.494), new THREE.Vector3(0, 2.236, 0.505), new THREE.Vector3(0.078, 2.248, 0.494));
-  out.push({ geometry: new THREE.TubeGeometry(curve, LIP_TUBE.segments, LIP_TUBE.radius, LIP_TUBE.round, false), kind: FACE_KIND.lip, closed: null });
-  out.push(blob(FACE_KIND.lip, 0, 2.222, 0.492, 0.055, 0.016, 0.014));
+  out.push(mouth());
   return out;
 }
 
@@ -159,12 +264,14 @@ function merge(parts: readonly Piece[]): THREE.BufferGeometry {
   if (vertices > 65535) throw new Error(`faceGeometry: ${vertices} vertices do not fit a 16-bit index`);
   const position = new Float32Array(3 * vertices), normal = new Float32Array(3 * vertices), closed = new Float32Array(3 * vertices);
   const kind = new Uint8Array(vertices), index = new Uint16Array(indices);
+  const detail = new Uint8Array(vertices * 4);
   let v = 0, at = 0;
   for (const p of parts) {
     const pos = p.geometry.getAttribute('position'), nrm = p.geometry.getAttribute('normal'), src = p.geometry.index!;
     const shut = p.closed ?? pos;
     for (let i = 0; i < pos.count; i++) {
       const o = 3 * (v + i);
+      paint(detail, 4 * (v + i), p, i, pos.getX(i), pos.getY(i));
       position[o] = pos.getX(i); position[o + 1] = pos.getY(i); position[o + 2] = pos.getZ(i);
       normal[o] = nrm.getX(i); normal[o + 1] = nrm.getY(i); normal[o + 2] = nrm.getZ(i);
       closed[o] = shut.getX(i); closed[o + 1] = shut.getY(i); closed[o + 2] = shut.getZ(i);
@@ -179,6 +286,7 @@ function merge(parts: readonly Piece[]): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.BufferAttribute(position, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
   g.setAttribute('faceKind', new THREE.BufferAttribute(kind, 1));
+  g.setAttribute('faceDetail', new THREE.BufferAttribute(detail, 4, true));
   g.setAttribute('closed', new THREE.BufferAttribute(closed, 3));
   return g;
 }

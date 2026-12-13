@@ -237,6 +237,34 @@ test('a murmur says a phrase for each line shown: more lines, more syllables, fo
   expect(say(40).last).toBeLessThan(2 + 8);
 });
 
+test('the face follows the scheduled syllables and rests between phrases, on interruption and in silence', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  expect(a.murmurOpen).toBe(0);
+  unlockNow(a);
+  lastCtx.currentTime = 2;
+  const from = made.length;
+  a.murmur({ x: 1, z: 2 }, 7, 3);
+  const env = made.slice(from).find((n) => n.gain instanceof FakeParam && n.gain.events.some(e => e[0] === 'linearRampToValueAtTime'))!.gain as FakeParam;
+  const beats = env.events.filter(e => e[0] === 'linearRampToValueAtTime').map(e => e[2]);
+  expect(beats.length).toBeGreaterThanOrEqual(9);
+  expect(a.murmurOpen).toBe(0);
+  for (const time of beats) {
+    lastCtx.currentTime = time;
+    expect(a.murmurOpen).toBeGreaterThan(0.5);
+    expect(a.murmurOpen).toBeLessThanOrEqual(1);
+    lastCtx.currentTime = time - 0.049;
+    expect(a.murmurOpen).toBe(0);
+  }
+  lastCtx.currentTime = beats.at(-1)! + 0.3;
+  expect(a.murmurOpen).toBe(0);
+  a.murmur({ x: 1, z: 2 }, 7);
+  lastCtx.currentTime += 0.05;
+  expect(a.murmurOpen).toBeGreaterThan(0.5);
+  a.hush();
+  expect(a.murmurOpen).toBe(0);
+});
+
 test('a second murmur cuts off the first, and hush cuts off what is playing, each with a short fade', () => {
   vi.stubGlobal('AudioContext', FakeAudioContext);
   const a = new AudioEngine();

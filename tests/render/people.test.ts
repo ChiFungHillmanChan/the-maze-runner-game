@@ -969,6 +969,45 @@ test('heads and fists are scaled after every mixer step, full, slow and coming i
   expect(scales(v, 'bram')).toEqual(PROPORTIONED);
 });
 
+test('only the current partner opens their mouth, and idle eyes settle between glances', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const cam = camera(), poses = [standing('rook', 0, -2), standing('pell', 0.5, -3)];
+  v.update(poses, cam, 1 / 60, 'high', { id: 'rook', x: 0, z: 0, y: 1.6, opening: 0.8 });
+  const a = v.faces.mesh.geometry.getAttribute('aExpression');
+  expect(a.getZ(0)).toBeCloseTo(0.8);
+  expect(a.getZ(1)).toBe(0);
+  const glances = new Set<number>();
+  for (let i = 0; i < 300; i++) {
+    v.update(poses, cam, 1 / 30, 'high');
+    expect(a.getZ(0)).toBe(0);
+    glances.add(a.getX(0));
+    expect(Math.abs(a.getX(0))).toBeLessThanOrEqual(0.01);
+  }
+  expect(glances.has(0)).toBe(true);
+  expect(glances.size).toBeGreaterThan(3);
+});
+
+test('a sleeper keeps both eyes closed until waking, even if still lying down', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const cam = camera(), bed = standing('rook', 0, -2, { onStage: false, asleep: true, activity: 'sleep' });
+  const blink = attr(v, 'aBlinkFade'), gaze = attr(v, 'aExpression');
+  for (let i = 0; i < 180; i++) {
+    v.update([bed], cam, 1 / 30, 'high');
+    expect(v.faces.mesh.count).toBe(1);
+    expect(blink.getX(0)).toBe(1);
+    expect(gaze.getX(0)).toBe(0);
+  }
+  const awake = standing('rook', 0, -2, { activity: 'hurt' });
+  let eyesOpen = false;
+  for (let i = 0; i < 30; i++) {
+    v.update([awake], cam, 1 / 30, 'high');
+    if (blink.getX(0) === 0) eyesOpen = true;
+  }
+  expect(eyesOpen).toBe(true);
+});
+
 test("the blink is the person's, on the view's own seconds", () => {
   const v = new PeopleView();
   v.setKit(kit([], { rig: true }));
