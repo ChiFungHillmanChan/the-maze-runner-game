@@ -10,7 +10,7 @@ import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, cellXY, edgeOfSi
 import { CAST } from '../../src/people/cast';
 import { BENCH_SEED, CAMPFIRE, SETTLE_MS, yawToward } from '../../src/dev/bench';
 import {
-  CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
+  CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES, socketPreview,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
   endingSite, ENDING_VIEWS, PART_C_AT, PART_C_VIEWS, rescueCells, foundStand, slabStand, closeUpStand, closeUpClock, CLOSE_UP_SCENE, partCSite, gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
@@ -1696,6 +1696,28 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(r).toEqual({ day: 1, zone: 0, ivo: 8759, cache: 9222 }); // pinned: a story change that moves it fails here, not silently in the picture
   });
 
+  test('the socket camera clears only the correct root for the duration of the scene', async () => {
+    const people = livePeople(newPeople()), flags = people.story.flags;
+    flags['burnt.root.2'] = 7;
+    const saved = { ...flags };
+    const release = await socketPreview(people, async () => {
+      expect(flags).toEqual({ ...saved, 'burnt.root.0': 1 });
+      return async () => { expect(flags['burnt.root.0']).toBe(1); };
+    });
+    expect(flags['burnt.root.0']).toBe(1);
+    await release();
+    expect(flags).toEqual(saved);
+    await expect(socketPreview(people, async () => { throw Error('start'); })).rejects.toThrow('start');
+    expect(flags).toEqual(saved);
+    const fail = await socketPreview(people, async () => async () => { throw Error('end'); });
+    await expect(fail()).rejects.toThrow('end');
+    expect(flags).toEqual(saved);
+    flags['burnt.root.0'] = 9;
+    const again = await socketPreview(people, async () => async () => {});
+    await again();
+    expect(flags['burnt.root.0']).toBe(9);
+  });
+
   test("closeUp is wired to the story's own pieces: the rescue's cells from rescueSite's search, each view's scene its beat's, the timber at dusk and the rest at night, one set of walls for site and stand", () => {
     const text = source('dev/shots.ts');
     const body = text.slice(text.indexOf('async function closeUp('), text.indexOf('async function endingAt('));
@@ -1704,6 +1726,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(body).toContain('closeUpStand(view, walls, rescue, site)');
     expect(body).toContain('await jump(game, closeUpClock(view));');
     expect(body).toContain('{ id: CLOSE_UP_SCENE[view], site }');
+    expect(body).toContain('site.socket ? socketPreview(game.people, film) : film()');
     expect(CLOSE_UP_SCENE).toEqual({
       'story-stone': 'rescueFound', 'story-slab': 'cacheSettle', 'story-trap-burnt': 'huskBurns',
       'story-socket': 'coreDoor', 'story-socket-filled': 'coreDoor', 'story-timber': 'finalStart',

@@ -619,6 +619,66 @@ describe('I1: the plaques hang at a lintel, where the player can see them', () =
 });
 
 describe('R17: vault glyphs', () => {
+  test('the relief fits the old lintel on both faces and keeps its single shadow caster', () => {
+    const stone = (m.coreGlyph.group.children[0] as THREE.Mesh).geometry;
+    stone.computeBoundingBox();
+    const b = stone.boundingBox!;
+    expect(b.min.y).toBeCloseTo(0, 6);
+    expect(b.max.y).toBeCloseTo(1.4, 6);
+    expect(b.max.x - b.min.x).toBeCloseTo(CONFIG.CELL + CONFIG.WALL_T - 0.02, 6);
+    expect(b.min.z).toBeCloseTo(-0.06, 6);
+    expect(b.max.z).toBeCloseTo(0.06, 6);
+    const plate = new THREE.Mesh(stone, (m.coreGlyph.group.children[0] as THREE.Mesh).material);
+    const depth = (x: number, y: number) => new THREE.Raycaster(new THREE.Vector3(x, y, 1), new THREE.Vector3(0, 0, -1))
+      .intersectObject(plate)[0].distance;
+    const recess = depth(0, 0.7);
+    expect(depth(0.54, 0.7)).toBeLessThan(recess - 0.025); // circular seat
+    expect(depth(b.max.x - 0.24, 0.24)).toBeLessThan(recess - 0.025); // fastener
+    for (const g of [m.coreGlyph, ...m.vaultGlyphs]) {
+      for (const face of [g.group, g.inner]) {
+        expect((face.children[0] as THREE.Mesh).geometry).toBe(stone);
+        const cost = drawCost(face);
+        expect(cost).toMatchObject({ draws: 2, casting: 1 });
+        expect(cost.triangles).toBeLessThanOrEqual(750);
+        // From the centre of the adjacent cell even the low edge of the ring clears its raised seat.
+        const eye = face.localToWorld(new THREE.Vector3(0, CONFIG.PLAYER.eye - CONFIG.PLAQUES.markY, FACE - 0.126));
+        const direction = face.localToWorld(new THREE.Vector3(0, -0.43, 0)).sub(eye).normalize();
+        expect(new THREE.Raycaster(eye, direction).intersectObject(face)[0].object).toBe(face.children[1]);
+      }
+    }
+  });
+
+  test('the amber glass keeps an open ring on the core and a downward triangle only on the vaults', () => {
+    const ramp = m.coreGlyph.material.emissiveMap;
+    expect(ramp).toBeInstanceOf(THREE.DataTexture);
+    for (const g of [m.coreGlyph, ...m.vaultGlyphs]) {
+      expect(g.material.map).toBe(ramp);
+      expect(g.material.emissiveMap).toBe(ramp);
+      const geo = g.marks[0].geometry;
+      expect(g.marks[1].geometry).toBe(geo);
+      const p = geo.getAttribute('position'), uv = geo.getAttribute('uv'), n = geo.getAttribute('normal');
+      const rim: number[] = [], triangle: number[] = [], light: number[] = [];
+      let facing = true;
+      for (let i = 0; i < p.count; i++) {
+        const radius = Math.hypot(p.getX(i), p.getY(i));
+        if (radius < 0.3) triangle.push(p.getY(i));
+        else rim.push(radius);
+        facing = facing && n.getZ(i) > 0 && p.getZ(i) <= 0;
+        light.push(uv.getX(i));
+      }
+      expect(facing).toBe(true);
+      expect(Math.min(...rim)).toBeCloseTo(0.34, 6);
+      expect(Math.max(...rim)).toBeCloseTo(0.46, 6);
+      expect(Math.min(...light)).toBeCloseTo(0.25); // the dark return
+      expect(Math.max(...light)).toBeCloseTo(0.75); // full glow on the front
+      if (g === m.coreGlyph) expect(triangle).toHaveLength(0);
+      else {
+        expect(Math.min(...triangle)).toBeCloseTo(-0.24, 6);
+        expect(Math.max(...triangle)).toBeCloseTo(0.12, 6);
+      }
+    }
+  });
+
   test('one glyph per vault, over the door on its outer face, with its own shared material', () => {
     expect(m.vaultGlyphs).toHaveLength(w.vaults.length);
     w.vaults.forEach((v, i) => {

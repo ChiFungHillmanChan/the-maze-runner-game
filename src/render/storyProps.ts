@@ -11,6 +11,7 @@ import { PLINTH_FACE } from './base/houses';
 import { labGeometry } from './burrow/lab';
 import { labGlass, labMetal } from './burrow/materials';
 import { propLooks } from './cutscene/propLooks';
+import { socketParts } from './cutscene/socket';
 import { DEEP_LOOKS } from './deepProps';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
@@ -77,9 +78,6 @@ const CORE_COLOR = 0xbfff9a;
  */
 const CORE_CRYSTAL = new THREE.Color(CORE_COLOR).multiplyScalar(0.3).getHex();
 const CORE_EMISSIVE = 0.9;
-const FRAME_STONE = 0x5e5850;
-const SOCKET_DARK = 0x14110e;
-const CARVING = 0x9a8a70;
 const BEAM = 0x7a5a3a;
 const BEAM_DARK = 0x56402a;
 const LEATHER = 0x6b4426;
@@ -169,23 +167,6 @@ const coreParts = (): Part[] => [
   part(new THREE.OctahedronGeometry(0.07, 0), CORE_CRYSTAL, [0.13, -0.08, 0.04], [0.3, 0, 0.5], [0.8, 1.5, 0.8]),
   part(new THREE.OctahedronGeometry(0.06, 0), CORE_CRYSTAL, [-0.1, -0.1, -0.06], [0, 0, -0.6], [0.8, 1.5, 0.8]),
 ];
-
-/** The core door's socket: a hexagonal plate on the wall with a hexagonal hollow in it, claws round the hollow, and notches. */
-const socketParts = (): Part[] => {
-  const hex = (r: number, d: number): THREE.BufferGeometry => new THREE.CylinderGeometry(r, r, d, 6).rotateX(Math.PI / 2);
-  const parts: Part[] = [
-    part(hex(0.66, 0.1), FRAME_STONE, [0, CORE_Y.socketed, 0.05]),
-    part(hex(0.4, 0.06), SOCKET_DARK, [0, CORE_Y.socketed, 0.1]),
-  ];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-    parts.push(part(box(0.06, 0.2, 0.05), CARVING, [Math.cos(a) * 0.52, CORE_Y.socketed + Math.sin(a) * 0.52, 0.12], [0, 0, a - Math.PI / 2]));
-  }
-  for (const a of [Math.PI / 2, (Math.PI * 7) / 6, (Math.PI * 11) / 6]) {
-    parts.push(part(box(0.07, 0.24, 0.08), FRAME_STONE, [Math.cos(a) * 0.4, CORE_Y.socketed + Math.sin(a) * 0.4, 0.16], [0, 0, a - Math.PI / 2]));
-  }
-  return parts;
-};
 
 /** Two beams jammed across the way, a brace wedged between them, and the chips knocked off where they went in. */
 const timberParts = (): Part[] => {
@@ -312,13 +293,9 @@ const ROOT_TIP = 0.15;
 const ROOT_DEEP = 0.42;
 /** A leaner rides this far off the face at its foot, over the trunks, and half that at its tip. */
 const LEANER_OFF = 0.15;
-/**
- * Segments along a strand, and the points round it: its ridge and its base's two corners. Its two faces toward the
- * corridor are drawn and its base, against the stone, is not: 20 triangles a strand, 360 a wall, as twelve whole
- * tubes were.
- */
-const ROOT_SEGMENTS = 5;
-const ROOT_RING = 3;
+// Each leaner spends its 20 triangles on the bend. A thicker trunk uses
+// four of them to split its ridge, with two raised lips round a fissure.
+const TRUNK_SEGMENTS = 4, LEANER_SEGMENTS = 5;
 /** Burnt, each strand is cut to its lowest 0.6 m at most, in two segments, charcoal, over a patch of soot on the face. */
 export const ROOT_STUB = 0.6;
 const ROOT_STUB_SEGMENTS = 2;
@@ -392,13 +369,14 @@ const stubHeight = (s: Strand): number => ROOT_STUB * (ROOT_STUB_LEAST + (1 - RO
 /** The `t` at which the strand reaches `y` (it rises steadily). */
 const strandTAt = (s: Strand, y: number): number => Math.min(1, (y + 0.02) / (s.h + 0.02));
 
-/**
- * The strand from its foot to `t1`, in `segments`: a tapered ridge, its base on the face and its two faces out into
- * the corridor, their normals out from it. `end` narrows it again toward `t1` (1 leaves it as it is): a burnt stump's
- * cut end, drawn in to a third, where a whole strand has its own tip.
- */
-function strandGeometry(s: Strand, t1: number, segments: number, end = 1): THREE.BufferGeometry {
-  const pos: number[] = [], nrm: number[] = [], idx: number[] = [];
+/** The ridge twists across the strand while its edges still close the passage.
+ * Shade the folds and the singed tips here, on the original vertex layout. */
+function strandGeometry(s: Strand, tone: number, burnt: boolean): THREE.BufferGeometry {
+  const segments = burnt ? ROOT_STUB_SEGMENTS : s.off ? LEANER_SEGMENTS : TRUNK_SEGMENTS;
+  const split = !burnt && !s.off ? 1 + Math.floor(s.phase * (segments - 1) / (Math.PI * 2)) : -1;
+  const t1 = burnt ? strandTAt(s, stubHeight(s)) : 1;
+  const pos: number[] = [], nrm: number[] = [], idx: number[] = [], rgb: number[] = [], rings: number[] = [];
+  const color = new THREE.Color(tone);
   const c = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   const tan = new THREE.Vector3(), side = new THREE.Vector3(), out = new THREE.Vector3(), n = new THREE.Vector3();
   const face = new THREE.Vector3(0, 0, 1);
@@ -408,26 +386,52 @@ function strandGeometry(s: Strand, t1: number, segments: number, end = 1): THREE
     tan.subVectors(strandAt(s, Math.min(1, t + dt), a), strandAt(s, Math.max(0, t - dt), b)).normalize();
     side.crossVectors(face, tan).normalize(); // along the face, square to the strand
     out.crossVectors(tan, side).normalize(); // off the face, square to the strand
-    const w = strandWidth(s, t) * (1 - (1 - end) * f * f), deep = w * ROOT_DEEP;
-    // The ridge, then the base's two corners. A corner's normal leans out along the face, as a round root's side would.
-    const ring: readonly (readonly [number, number])[] = [[deep, 0], [0, w / 2], [0, -w / 2]];
-    for (const [o, along] of ring) {
+    const w = strandWidth(s, t) * (burnt ? 1 - (1 - ROOT_STUB_END) * f * f : 1);
+    const twist = Math.sin(s.phase + t * 9), deep = w * ROOT_DEEP * (1 + 0.13 * twist);
+    const ridge = w * twist * 0.13;
+    const vertex = (o: number, along: number, slope: number, exposure: number): void => {
       pos.push(c.x + out.x * o + side.x * along, c.y + out.y * o + side.y * along, c.z + out.z * o + side.z * along);
-      n.copy(out).multiplyScalar(along === 0 ? 1 : 0.35).addScaledVector(side, Math.sign(along)).normalize();
+      n.copy(out).addScaledVector(side, slope).normalize();
       nrm.push(n.x, n.y, n.z);
+      if (burnt) {
+        const ash = 0.056 * f * f * exposure;
+        rgb.push(color.r + ash, color.g + ash, color.b + ash * 0.85, 1);
+      } else {
+        const dry = 0.43 + 0.57 * Math.min(1, t * 5);
+        const grey = 0.31 + color.r * exposure * dry * (0.83 + 0.1 * twist);
+        const warm = 0.074 * dry * exposure;
+        rgb.push(grey, grey - warm * 0.35, grey - warm);
+      }
+    };
+    rings.push(pos.length / 3);
+    vertex(i === split ? deep * 0.71 : deep, ridge, 0.42 * twist, i === split ? 0 : 0.93);
+    vertex(0, w / 2, 2.4, 0.09);
+    vertex(0, -w / 2, -2.4, 0.05);
+    if (i === split) {
+      vertex(deep, ridge + w * 0.096, 0.57, 1);
+      vertex(deep * 0.91, ridge - w * 0.072, -0.46, 0.78);
     }
   }
   for (let i = 0; i < segments; i++) {
-    for (const k of [0, 2]) { // from the ridge to a corner and from the other corner to the ridge; not the base between the corners
-      const p = i * ROOT_RING + k, q = i * ROOT_RING + ((k + 1) % ROOT_RING);
-      idx.push(p, q + ROOT_RING, q, p, p + ROOT_RING, q + ROOT_RING); // wound to face out, as its normals do
+    const lo = rings[i], hi = rings[i + 1];
+    for (const k of [1, 2]) {
+      // At the split each side rises to its own lip. Fill the narrow
+      // triangles between those lips and the sunken centre of the ridge.
+      const lower = i === split ? lo + k + 2 : lo;
+      const upper = i + 1 === split ? hi + k + 2 : hi;
+      const tri = (p: number, q: number, r: number) => k === 1 ? idx.push(p, q, r) : idx.push(p, r, q);
+      tri(lower, hi + k, lo + k);
+      tri(lower, upper, hi + k);
+      if (lower !== lo) tri(lo, upper, lower);
+      if (upper !== hi) tri(lower, hi, upper);
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(rgb, burnt ? 4 : 3));
   g.setIndex(idx);
-  return g;
+  return g.toNonIndexed();
 }
 
 /**
@@ -464,21 +468,13 @@ function sootGeometry(key: string): THREE.BufferGeometry {
   return g;
 }
 
-/** A grown root wall: its strands grey-white and whole. One geometry, one draw. */
-function rootsParts(key: string): Part[] {
-  return strandsOf(key).map((s, i) => ({ geo: strandGeometry(s, 1, ROOT_SEGMENTS), color: ROOT_GREYS[i % ROOT_GREYS.length] }));
-}
-
-/** A burnt root wall: its strands cut to stumps, charcoal and whole (alpha 1), over the soot. One geometry, one draw, RGBA colours. */
-function burntGeometry(key: string): THREE.BufferGeometry {
-  const stumps = mergeParts(strandsOf(key).map((s, i) => ({ geo: strandGeometry(s, strandTAt(s, stubHeight(s)), ROOT_STUB_SEGMENTS, ROOT_STUB_END), color: ROOT_CHARS[i % ROOT_CHARS.length] })));
-  const rgb = stumps.getAttribute('color'), rgba = new Float32Array(rgb.count * 4);
-  for (let i = 0; i < rgb.count; i++) rgba.set([rgb.getX(i), rgb.getY(i), rgb.getZ(i), 1], i * 4);
-  stumps.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
-  const soot = sootGeometry(key), merged = mergeGeometries([soot, stumps]); // the soot first: drawn under the stumps
-  if (!merged) throw new Error('burntGeometry: the soot and the stumps do not share attributes');
-  soot.dispose();
-  stumps.dispose();
+/** A single draw either way. In the burnt wall the blended stain draws before the opaque stumps. */
+function rootsGeometry(key: string, strands: Strand[], burnt: boolean): THREE.BufferGeometry {
+  const palette = burnt ? ROOT_CHARS : ROOT_GREYS;
+  const parts = strands.map((s, i) => strandGeometry(s, palette[i % palette.length], burnt));
+  if (burnt) parts.unshift(sootGeometry(key));
+  const merged = mergeGeometries(parts);
+  if (!merged) throw new Error('rootsGeometry: wall parts do not share attributes');
   return merged;
 }
 
@@ -558,9 +554,13 @@ const LOOKS: Record<LookKind, Record<string, Look>> = {
   core: {
     loose: { parts: coreParts, y: CORE_Y.loose, glow: { size: 1.1, y: 0, color: CORE_COLOR, opacity: 0.5 } },
     carried: { parts: coreParts, y: CORE_Y.carried, glow: { size: 1.4, y: 0, color: CORE_COLOR, opacity: 0.7 } },
-    socketed: { parts: coreParts, y: CORE_Y.socketed, z: CORE_SOCKET_PROUD, glow: { size: 1.6, y: 0, color: CORE_COLOR, opacity: 0.8 } },
+    // The open recess exposes more of the glow card. Keep the halo within the diameter of the setting.
+    socketed: { parts: coreParts, y: CORE_Y.socketed, z: CORE_SOCKET_PROUD, glow: { size: 1.32, y: 0, color: CORE_COLOR, opacity: 0.8 } },
   },
-  socket: { '*': { parts: socketParts } },
+  socket: {
+    '*': { parts: () => socketParts(CORE_Y.socketed, false) },
+    filled: { parts: () => socketParts(CORE_Y.socketed, true) },
+  },
   timber: { '*': { parts: timberParts } },
   tube: { lying: { parts: tubeParts } },
   keepsake: {
@@ -842,7 +842,11 @@ export class StoryPropsView {
   /** The root wall `key`'s geometry in `state`; both states are built together, once. */
   private rootGeometry(key: string, state: RootState): THREE.BufferGeometry {
     let g = this.roots.get(key);
-    if (!g) this.roots.set(key, (g = { grown: mergeParts(rootsParts(key)), burnt: burntGeometry(key) }));
+    if (!g) {
+      const strands = strandsOf(key);
+      g = { grown: rootsGeometry(key, strands, false), burnt: rootsGeometry(key, strands, true) };
+      this.roots.set(key, g);
+    }
     return g[state];
   }
 
