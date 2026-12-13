@@ -78,6 +78,39 @@ test('it holds every kind, in its place', () => {
   expect(checked).toBeGreaterThan(0);
 });
 
+test('one continuous profile models the bridge, cheeks and chin within the original triangle budget', () => {
+  const p = attr('position'), index = faceGeometry().index!, k = kinds();
+  const a = new THREE.Vector3(), b = a.clone(), c = a.clone(), hit = a.clone();
+  const ray = new THREE.Ray(a.clone(), new THREE.Vector3(0, 0, -1));
+  const skin = (x: number, y: number) => {
+    ray.origin.set(x, y, 1);
+    let front = -Infinity;
+    for (let i = 0; i < index.count; i += 3) {
+      const j = index.getX(i);
+      if (k[j] !== FACE_KIND.skin) continue;
+      a.fromBufferAttribute(p, j);
+      b.fromBufferAttribute(p, index.getX(i + 1));
+      c.fromBufferAttribute(p, index.getX(i + 2));
+      if (ray.intersectTriangle(a, b, c, true, hit)) front = Math.max(front, hit.z);
+    }
+    return front;
+  };
+  // The kit's cheekbones reach z = 0.476. New contours must sit above them.
+  expect(skin(0.182, 2.43)).toBeGreaterThan(0.48);
+  expect(skin(0.01, 2.19)).toBeGreaterThan(skin(0.158, 2.19));
+  expect(skin(0.005, 2.36)).toBeGreaterThan(skin(0.005, 2.46));
+  expect(skin(0.005, 2.46)).toBeGreaterThan(skin(0.11, 2.46));
+  for (const y of [2.34, 2.4, 2.44, 2.48]) {
+    let last = skin(0.001, y);
+    for (let i = 1; i <= 50; i++) {
+      const z = skin(0.001 + 0.005 * i, y);
+      expect(Math.abs(last - z), `x=${0.005 * i} y=${y}`).toBeLessThan(0.013);
+      last = z;
+    }
+  }
+  expect(index.count / 3).toBeLessThanOrEqual(5152);
+});
+
 test('it is the same either side', () => {
   const p = attr('position'), nrm = attr('normal'), c = attr('closed'), k = kinds(), n = p.count;
   const near = (a: THREE.BufferAttribute, i: number, x: number, y: number, z: number, tol: number) =>
@@ -94,6 +127,52 @@ test('it is the same either side', () => {
     if (!found) unmatched.push(i);
   }
   expect(unmatched).toEqual([]);
+});
+
+test('the lower lids rise towards both ends of the eye', () => {
+  const p = attr('position'), k = kinds();
+  // A ridge of skin in front of the whites at the corners, but not across the iris.
+  const front = (x: number) => {
+    let z = -Infinity;
+    for (let i = 0; i < p.count; i++) {
+      if (k[i] !== FACE_KIND.skin || Math.abs(p.getX(i) - x) > 0.009 || Math.abs(p.getY(i) - 2.526) > 0.006) continue;
+      z = Math.max(z, p.getZ(i));
+    }
+    return z;
+  };
+  expect(front(0.172)).toBeGreaterThan(0.49);
+  expect(front(0.298)).toBeGreaterThan(0.49);
+  expect(front(0.235)).toBeLessThan(0.51);
+});
+
+test('the face surface folds inside the kit cheeks and chin on every edge', () => {
+  const t = kitBodies().get('OldClassy_Male')!, g = t.mesh.geometry;
+  const skin = t.parts.indexOf('Skin'), pos = g.getAttribute('position'), part = g.getAttribute('part');
+  const triangles: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [];
+  const at = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, g.index!.getX(i));
+  for (let i = 0; i < g.index!.count; i += 3) {
+    if (part.getX(g.index!.getX(i)) === skin) triangles.push([at(i), at(i + 1), at(i + 2)]);
+  }
+  const p = attr('position'), k = kinds(), indices = faceGeometry().index!;
+  const outside = new Set<number>();
+  for (let i = 0; i < indices.count; i += 3) {
+    const a = indices.getX(i), b = indices.getX(i + 1), c = indices.getX(i + 2);
+    if (k[a] !== FACE_KIND.skin) continue;
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const key = Math.min(u, v) * p.count + Math.max(u, v);
+      if (!outside.delete(key)) outside.add(key);
+    }
+  }
+  const hit = new THREE.Vector3(), ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 0, 1));
+  let checked = 0;
+  for (const key of outside) {
+    const i = key % p.count;
+    if (Math.abs(p.getX(i)) < 0.34 && p.getY(i) > 2.47 && p.getY(i) < 2.64) continue; // seams of the lid spheres
+    ray.origin.fromBufferAttribute(p, i);
+    expect(triangles.some(([a, b, c]) => ray.intersectTriangle(a, b, c, false, hit)), `vertex ${ray.origin.toArray()}`).toBe(true);
+    checked++;
+  }
+  expect(checked).toBeGreaterThan(60);
 });
 
 test('shut, the upper lids hide the whole eye; open, only the upper lids differ from where they are shut', () => {

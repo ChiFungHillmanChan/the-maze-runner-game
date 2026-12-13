@@ -115,7 +115,7 @@ export type ShotName =
   | 'story-post' | 'story-post-course'
   | 'fields-sown' | 'fields-ripe' | 'cage-rise'
   | 'maze-programs' | 'gate-night-5-lantern' | 'landmark-day' | 'ivy-long-day' | 'core-prop-day'
-  | 'maze-dusk' | 'maze-dusk-up' | 'gate-dusk' | 'yard-dusk-tops' | 'corridor-ns-noon' | 'corridor-ns-morning' | 'rescue-dawn-30' | 'rescue-dawn-70'
+  | 'maze-dusk' | 'maze-dusk-up' | 'gate-dusk' | 'gate-day' | 'yard-dusk-tops' | 'corridor-ns-noon' | 'corridor-ns-morning' | 'rescue-dawn-30' | 'rescue-dawn-70'
   | 'corridor-dusk-deep'
   | 'husk-night-10-twin'
   | 'story-stone' | 'story-slab' | 'story-trap-burnt' | 'story-socket' | 'story-socket-filled' | 'story-timber'
@@ -324,11 +324,12 @@ export const S3_T14_VIEWS = [
  * lights' first cue, 0.3, and its second, 0.7 (SR-1(c): the story session judges the colour on them). corridor-dusk-deep,
  * added in fix round 1 (the controller's ruling), is Task 15's headline beside maze-dusk.jpg: level down a long corridor
  * (DEEP_LONG steps or more), standing DEEP_CLEAR m or more from every door (clearOfDoors), so no gate's hold reaches it; the
- * dusk floor (F-35, SR-1(c)) binds it too. Appended after S3_T14_VIEWS, corridor-dusk-deep last.
+ * dusk floor (F-35, SR-1(c)) binds it too. Gate-day repeats the open gate in daylight, with the opposite wall
+ * beyond the far plane. Look for sky showing through that wall just above the horizon.
  */
 export const S3_T15_VIEWS = [
   'maze-dusk', 'maze-dusk-up', 'gate-dusk', 'yard-dusk-tops', 'corridor-ns-noon', 'corridor-ns-morning', 'rescue-dawn-30', 'rescue-dawn-70',
-  'corridor-dusk-deep',
+  'gate-day', 'corridor-dusk-deep',
 ] as const satisfies readonly ShotName[];
 
 /**
@@ -1947,7 +1948,7 @@ const corridorDeep = (tp: TimePoint): View => async (game) => {
   stand(game, x, z, DIRS.indexOf(v.d) * (Math.PI / 2), 0);
 };
 
-/** gate-dusk: GATE_DUSK_SEEN m out from a gate's line (gateView), looking back through it into the Yard. */
+/** Day and dusk, GATE_DUSK_SEEN m out from a gate's line (gateView), looking back through it into the Yard. */
 const gateOpen = (tp: TimePoint): View => async (game) => {
   await jump(game, tp);
   const v = gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GATE_DUSK_SEEN);
@@ -4364,6 +4365,7 @@ function views(): Record<ShotName, View> {
     'maze-dusk': mazeDeep(DUSK, 0),
     'maze-dusk-up': mazeDeep(DUSK, DEEP_UP),
     'gate-dusk': gateOpen(DUSK),
+    'gate-day': gateOpen(AFTERNOON_POINT),
     'yard-dusk-tops': async (game) => {
       await jump(game, DUSK);
       stand(game, CAST_AT.x, CAST_AT.z, 0, TOPS_UP);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { surfaceAt } from './base/pure/surface';
 import type { FootRing } from './footfall';
 import { makeAware } from './gfx/aware';
+import { GROUND_SETS } from './gfx/paint/groundSets';
 import { sessionSurfaces } from './gfx/surfaces';
 import { STILL_SPEED } from './playerFigure';
 import { mixHex } from './sky';
@@ -32,9 +33,11 @@ const RISE_SPAN = 0.3;
 /** A puff lives this long (s) at least, and a span more. */
 const LIFE_MIN = 0.5;
 const LIFE_SPAN = 0.4;
-/** The dirt's and the soil's tone: the average colour of each texture (render/gfx/paint/groundSets, their `flat`). */
-const DIRT_TONE = 0x75614b;
-const SOIL_TONE = 0x544636;
+/** Keep kicked-up dust in step with the painted ground, even before the textures load. */
+function groundTone(surface: 'dirt' | 'soil'): number {
+  const [r, g, b] = GROUND_SETS[surface].flat;
+  return (r << 16) | (g << 8) | b;
+}
 /**
  * Dry dust is paler than the ground it rises from (R41): each ground's tone is mixed DRY of the way toward this pale
  * warm beige, once, before the fog's haze.
@@ -42,8 +45,8 @@ const SOIL_TONE = 0x544636;
 export const DUST_PALE = 0xcdbb9c;
 export const DRY = 0.45;
 /** Each ground's dust: its tone dried toward DUST_PALE. */
-const DIRT_DUST = mixHex(DIRT_TONE, DUST_PALE, DRY);
-const SOIL_DUST = mixHex(SOIL_TONE, DUST_PALE, DRY);
+const DIRT_DUST = mixHex(groundTone('dirt'), DUST_PALE, DRY);
+const SOIL_DUST = mixHex(groundTone('soil'), DUST_PALE, DRY);
 /** Share of the fog colour mixed into the (unlit) dust, so it darkens and cools with the light, as the walls' dust does. */
 export const HAZE = 0.45;
 const KIND_DIRT = 0;

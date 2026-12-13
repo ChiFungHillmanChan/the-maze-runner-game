@@ -6,8 +6,8 @@ import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 // the parameters its materialsBC('c') gives them, so they paint what the user approved; the tests run the mockup's own
 // source against these base painters, texel for texel. Each is 512 px at High, square (P19). A wall's set covers 2 m (S3: look C's
 // stone is 1024 px over 4 m; this keeps the same density); a roof's, the mockup's roof scale (roof tile 1.2 m, thatch
-// 1 m). The timber is the one change: its grain runs along u, as the solid kit lays u along a beam, a post and a log
-// (the mockup's planks run along v, and it turns the texture for its beams). Weathering bends that grain round the knots.
+// 1 m). Weathering bends the timber grain round knots and breaks up the edges of the roof courses. The timber's
+// grain runs along u, as the solid kit lays u along a beam, a post and a log.
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
 
@@ -218,6 +218,44 @@ export function thatchP({ base = [0.86, 0.68, 0.38] as Rgb, seed = 101 } = {}): 
   };
 }
 
+/** Bent reeds overlap the row below by varying amounts. Noise repeats at
+ * integer frequencies, so a cut end at one edge continues into the next tile. */
+function weatheredThatch(): TexelPainter {
+  const straw = thatchP();
+  return (u, v, o) => {
+    const drift = vnoise(u, v, 7, 3, 501) - 0.5;
+    const x = u + 0.022 * drift;
+    const bundle = vnoise(x, v, 15, 4, 502) - 0.5;
+    const reed = vnoise(x, v, 108, 5, 503) - 0.5;
+    const overlap = v + 0.076 * bundle + 0.044 * reed;
+    straw(x, overlap, o);
+    const weather = smooth(0.16, 0.8, 0.48 + drift + 0.35 * bundle);
+    const shade = 0.79 + 0.33 * bundle + 0.16 * reed + 0.09 * drift;
+    o.r *= shade;
+    o.g *= shade * (0.98 + 0.055 * weather);
+    o.b *= shade * (0.97 + 0.54 * weather);
+    o.h = Math.max(0, Math.min(1, o.h + 0.14 * bundle + 0.12 * reed));
+  };
+}
+
+/** Firing pits and worn lips in the clay. Keep the original joints and moss. */
+function weatheredTile(): TexelPainter {
+  const clay = tileP({ rows: 6 });
+  return (u, v, o) => {
+    clay(u, v, o);
+    const grain = vnoise(u, v, 155, 141, 514) - 0.5;
+    const firing = vnoise(u, v, 22, 26, 515);
+    const overlap = wrap(v * 6, 1);
+    const nick = (1 - smooth(0.028, 0.1, overlap)) * smooth(0.64, 0.9, firing + 0.43 * grain);
+    const tint = 0.94 + 0.12 * firing + 0.09 * grain;
+    o.r *= tint * (1 - 0.16 * nick);
+    o.g *= tint * (1 + 0.1 * nick);
+    o.b *= tint * (1 + 0.28 * nick);
+    o.h -= 0.155 * nick + 0.034 * grain;
+    o.ro = Math.min(1, o.ro + 0.14 * grain + 0.12 * nick);
+  };
+}
+
 /** The metres one copy of a wall's set covers: 512 px over 2 m at High, look C's density (S3, P13). */
 const METRES = 2;
 /**
@@ -244,6 +282,6 @@ export const BUILDING_SETS: Readonly<Record<string, SetSpec>> = {
   plaster: set(2, 1.6, 0.9, [199, 187, 166], plasterP()),
   timber: set(3, 3, 0.83, [88, 72, 56], weatheredTimber()),
   // Six courses a copy, so the stagger repeats across the seam (P21; the mockup's five break it there): 0.2 m each.
-  rooftile: set(3, 4, 0.75, [114, 63, 40], tileP({ rows: 6 }), TILE_METRES),
-  thatch: set(2, 2.5, 0.95, [202, 160, 89], thatchP(), THATCH_METRES),
+  rooftile: set(3, 4, 0.75, [114, 63, 40], weatheredTile(), TILE_METRES),
+  thatch: set(2, 2.5, 0.95, [160, 128, 87], weatheredThatch(), THATCH_METRES),
 };

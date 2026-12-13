@@ -12,9 +12,9 @@ import { setSpec } from './paint/sets';
 /**
  * The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's
  * stone and root. 4: the yard's mask keeps grass off the runner test's start line. 5: and off the foot of the base's walls.
- * 6: weathered masonry, timber, foliage and character surfaces.
+ * 6: weathered masonry, timber, foliage and character surfaces. 7: yard turf, soils, field furrows and roofs.
  */
-export const PAINT_VERSION = 6;
+export const PAINT_VERSION = 7;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 
@@ -51,7 +51,7 @@ export const PAINT_SIZE: Record<PaintName, { w: number; h: number }> = {
 export const PAINT_FLAT: Record<PaintName, readonly [number, number, number, number]> = {
   stone: [206, 200, 189, 255],
   floor: [99, 92, 83, 255],
-  grass: [63, 102, 34, 255],
+  grass: [56, 83, 38, 255],
   groove: [35, 36, 37, 255],
   burrow: [88, 67, 49, 0],
   vine: [149, 173, 135, 0],
@@ -208,15 +208,16 @@ const floor: Painter = (u, v, x, y, out) => {
   out[2] = val * 0.52;
 };
 
-/** 2 m of grass: patchy greens with streaky blades. */
+/** 2 m of matted grass. Turn and bunch the short blades into tufts, with fine straw breaking up the cool roots. */
 const grass: Painter = (u, v, x, y, out) => {
-  const patch = fbm(u, v, 4, 4, 4, 41);
-  const blades = noise(u, v, 128, 24, 43) - 0.5;
-  const speck = hash(x, y, 47) - 0.5;
-  const val = 0.85 + blades * 0.35 + speck * 0.2;
-  out[0] = (0.22 + 0.16 * patch) * val;
-  out[1] = (0.4 + 0.16 * patch) * val;
-  out[2] = (0.13 + 0.06 * patch) * val;
+  const patch = fbm(u, v, 11, 13, 3, 41) - 0.5, tuft = noise(u, v, 25, 23, 49);
+  const cross = noise(u + 0.043 * patch, v, 112, 31, 43), along = noise(u, v + 0.043 * patch, 32, 107, 48);
+  const blade = cross + (along - cross) * smooth(0.22, 0.78, tuft) - 0.5;
+  const dry = noise(u, v, 55, 57, 57) - 0.5 + 0.62 * blade;
+  const val = 1 + 0.26 * patch + 0.31 * blade + 0.17 * (hash(x, y, 47) - 0.5);
+  out[0] = (0.217 + 0.132 * dry) * val;
+  out[1] = (0.323 + 0.021 * dry) * val;
+  out[2] = (0.149 - 0.014 * dry) * val;
 };
 
 /** 2 m of shift-wall track along u: a dark channel between two worn rails, with a joint every metre. */

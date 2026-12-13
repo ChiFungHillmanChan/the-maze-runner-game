@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PROBE_GLSL } from './probe';
+import { FIGURE_DAY, PROBE_GLSL } from './probe';
 import { meshSpace, roleOf, type BodyTemplate, type PartRole } from '../characters';
 import { SCREEN_DOOR_GLSL } from './screenDoor';
 import { TERMINATOR_FUNCTION, TERMINATOR_K, TERMINATOR_UNIFORM, TERM_K, terminatorShadowmapVertex } from './terminator';
@@ -139,6 +139,7 @@ transformed *= 1.0 - uFaceHidden * uFaceOfPart[ bodyPart ];`;
 const FRAGMENT_DECLARATIONS = /* glsl */ `
 ${SCREEN_DOOR_GLSL}
 uniform vec4 personLight;
+uniform float uFigureDay;
 uniform sampler2DArray uAttireMap;
 uniform sampler2DArray uAttireNormal;
 uniform sampler2DArray uAttireRough;
@@ -238,6 +239,7 @@ function bodyFragment(src: string): string {
 
 interface BodyUniforms {
   personLight: THREE.IUniform<THREE.Vector4>;
+  uFigureDay: THREE.IUniform<number>;
   uRoleOfPart: THREE.IUniform<Float32Array>;
   uFaceOfPart: THREE.IUniform<Float32Array>;
   uFrame: THREE.IUniform<THREE.Vector4>;
@@ -267,6 +269,7 @@ export function bodyMaterial(t: BodyTemplate, maps: LayeredMaps): THREE.MeshPhys
   const f = bodyFrame(t);
   const uniforms: BodyUniforms = {
     personLight: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uFigureDay: FIGURE_DAY,
     uRoleOfPart: { value: roleTable(t.parts) },
     uFaceOfPart: { value: faceTable(t.parts) },
     uFrame: { value: new THREE.Vector4(f.cx, f.cz, f.y0, f.km) },

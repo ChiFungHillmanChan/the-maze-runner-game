@@ -8,6 +8,9 @@ export interface LightSampler {
   sampleLight(x: number, y: number, z: number, out: Color): number;
 }
 
+/** Shared solar altitude and day/night fade. Reusing it keeps the cast in step with the walls. */
+export const FIGURE_DAY = CANYON.uDaylight;
+
 // One room or corridor lookup per visible person. Faces receive the same sample as their body,
 // even though all visible faces are drawn as a single instanced batch.
 export class FigureLight {
@@ -28,9 +31,13 @@ export class FigureLight {
   }
 }
 
-// Keep direct sources, specular highlights and skin sheen. Replace outdoor ambient light with
-// the room sample. Both shaders run this before tone mapping.
+// Warm bounce from the sunlit yard on people standing under the eaves. Scale only the light
+// already arriving, so a black story fade stays black. A room probe takes over at the door.
 export const PROBE_GLSL = /* glsl */ `
+float openDay = uFigureDay * (1.0 - personLight.a);
+float diffuseValue = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+float fillAmount = mix(1.0, 0.19, smoothstep(0.1, 0.55, diffuseValue));
+reflectedLight.indirectDiffuse *= 1.0 + openDay * fillAmount * vec3(1.92, 1.65, 1.48);
 reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse,
     diffuseColor.rgb * max(vec3(0.0), personLight.rgb) * (0.74 + 0.26 * normal.y), personLight.a);
 reflectedLight.directDiffuse *= 1.0 - 0.56 * personLight.a;

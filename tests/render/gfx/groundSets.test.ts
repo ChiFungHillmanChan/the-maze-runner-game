@@ -37,7 +37,7 @@ const firstClear = (px: Uint8Array): number => {
   throw new Error('no clear texel');
 };
 
-/** The mockup's own painters (mockup-world.html), to hold the ports to them. */
+/** The mockup's bark for comparison, and its old dirt as a reference for the worn paths. */
 type Mockup = Record<'dirtP' | 'barkP', (p?: object) => TexelPainter>;
 const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-world.html', import.meta.url), 'utf8');
 const mockup = new Function(
@@ -51,7 +51,7 @@ const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
  * keeps a set's bytes under its key and PAINT_VERSION (paintCache), so moving a pin needs a PAINT_VERSION bump, or the
  * old bytes are served from the cache.
  */
-const PINS: Record<string, number> = { dirt: 2687715962, soil: 2257427301, bark: 2373882808, meadow: 3829133285 };
+const PINS: Record<string, number> = { dirt: 2937450944, soil: 121758748, bark: 2373882808, meadow: 3829133285 };
 
 describe.each(['dirt', 'soil', 'bark', 'meadow'])('%s', (name) => {
   const { w, h, maps } = paintShape(`${name}@64`), px = paintAll(`${name}@64`), n = w * h * 4;
@@ -118,26 +118,52 @@ test('the surfaces as the table gives them: size, maps, metres, strength and rou
   }
 });
 
-test("dirt, soil and bark are the mockup's painters: dirt as it is, soil darker and furrowed, bark turned so its grain runs along u", () => {
+test.each([256, 512])('at %i the paths have isolated embedded stones and a shallow but readable grain', (side) => {
+  const px = paintAll(`dirt@${side}`), n = side * side;
+  let stones = 0, steep = 0, grain = 0, light = 0, dark = 0;
+  for (let i = 0; i < n; i++) {
+    const j = i * 4, g = px[j + 1], z = px[n * 4 + j + 2];
+    if (g - px[j + 2] < 16 && g > 96) stones++; // exposed grey gravel, distinct from warmer clay
+    if (z < 228) steep++; // normal over 38 degrees off the ground
+    if (z < 254) grain++;
+    if (g > 127) light++;
+    if (g < 85) dark++;
+  }
+  expect(stones / n).toBeGreaterThan(0.01);
+  expect(stones / n).toBeLessThan(0.1);
+  expect(steep / n).toBeLessThan(0.01);
+  expect(grain / n).toBeGreaterThan(0.08);
+  expect(light / n).toBeLessThan(0.025);
+  expect(dark / n).toBeGreaterThan(0.03);
+});
+
+test("the paths have fewer tall chips than the mockup, the fields keep the clay under uneven furrows, and bark follows u", () => {
   const dirt = mockup.dirtP(), bark = mockup.barkP({ base: [0.42, 0.35, 0.28] });
   const ours = (name: string) => (GROUND_SETS[name] as TexelSet).paint;
+  const oldHeights: number[] = [], newHeights: number[] = [];
+  let drift = 0;
   for (let i = 0; i < 60; i++) {
     const u = ((i * 37) % 101 + 0.5) / 101, v = ((i * 53) % 97 + 0.5) / 97;
     const a = texel(), b = texel();
     ours('dirt')(u, v, a);
     dirt(u, v, b);
-    expect([a.r, a.g, a.b, a.h]).toEqual([b.r, b.g, b.b, b.h]);
+    oldHeights.push(b.h);
+    newHeights.push(a.h);
     const s = texel();
     ours('soil')(u, v, s);
-    expect(s.r).toBeCloseTo(b.r * 0.72, 12);
-    expect(s.g).toBeCloseTo(b.g * 0.72, 12);
-    expect(s.b).toBeCloseTo(b.b * 0.72, 12);
-    expect(s.h).toBeCloseTo(b.h + 0.35 * Math.sin(2 * Math.PI * 8 * u), 12);
+    const ridge = (s.h - a.h) / 0.35;
+    const delta = Math.abs(ridge - Math.sin(2 * Math.PI * 8 * u));
+    drift += delta;
+    expect(delta).toBeLessThan(0.48); // at most 0.075 of a row's width either side of its line
+    for (const c of ['r', 'g', 'b'] as const) expect(s[c]).toBeCloseTo(a[c] * 0.72 * (1 + 0.115 * ridge), 12);
     const k = texel(), m = texel();
     ours('bark')(u, v, k);
     bark(v, u, m); // the mockup's grain runs along v; a trunk's u runs up it (the solid kit's cyl)
     expect([k.r, k.g, k.b, k.h]).toEqual([m.r, m.g, m.b, m.h]);
   }
+  expect(drift / 60).toBeGreaterThan(0.04);
+  const range = (a: number[]): number => Math.max(...a) - Math.min(...a);
+  expect(range(newHeights)).toBeLessThan(0.45 * range(oldHeights));
 });
 
 /** sRGB byte to linear light. */
@@ -244,7 +270,7 @@ test('the colours: dirt is brown, soil darker, bark a grey-brown, and each stand
 });
 
 /** pathedge@256's bytes, from the first green run. */
-const PATHEDGE_PIN = 1165340253;
+const PATHEDGE_PIN = 839452259;
 
 test('a path edge is solid in the middle, clear at both edges, and tiles along the path', () => {
   expect(GROUND_SETS.pathedge).toMatchObject({ kind: 'texels', maps: 1, size: 256, height: 64, metres: 1, data: true });

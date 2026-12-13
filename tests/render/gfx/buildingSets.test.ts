@@ -22,8 +22,8 @@ const PINS: Record<Name, number> = {
   masonry: 0x976749ae,
   plaster: 0x389f41b6,
   timber: 0x4b3a09be,
-  rooftile: 0x4ae901d0,
-  thatch: 0xe3370776,
+  rooftile: 0xc4e538a2,
+  thatch: 0x63c47d0e,
 };
 
 /** The mean of channel k over the first n bytes (one RGBA map), 0..255. */
@@ -186,7 +186,10 @@ const theirs: Record<Name, TexelPainter> = {
 };
 
 test.each(NAMES)('%s base painter matches the mockup texel for texel', (name) => {
-  const ours = name === 'timber' ? timberP(LOOK_C.timber) : (BUILDING_SETS[name] as TexelSet).paint;
+  const base: Partial<Record<Name, TexelPainter>> = {
+    timber: timberP(LOOK_C.timber), thatch: thatchP(), rooftile: tileP({ rows: 6 }),
+  };
+  const ours = base[name] ?? (BUILDING_SETS[name] as TexelSet).paint;
   const a: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 }, b: Texel = { ...a };
   for (let i = 0; i < 400; i++) {
     const u = ((i * 37 + 0.5) % 401) / 401, v = ((i * 113 + 0.25) % 397) / 397;
@@ -205,6 +208,43 @@ function sample(p: TexelPainter, u: number, v: number): Texel {
   p(u, v, texel);
   return texel;
 }
+
+test('straw overlaps vary along the eave, with four visible courses and cooler weathered reeds', () => {
+  const straw = (BUILDING_SETS.thatch as TexelSet).paint;
+  for (let course = 0; course < 4; course++) {
+    let below = 0, above = 0, head = 0, overlap = 0, pale = 0;
+    for (let i = 0; i < 128; i++) {
+      const u = (i + 0.5) / 128, v = course / 4, edge = sample(straw, u, v);
+      if (edge.h < 0.4) below++;
+      if (edge.h > 0.6) above++;
+      const exposed = sample(straw, u, v + 0.06);
+      head += exposed.r;
+      overlap += sample(straw, u, v - 0.04).r;
+      if (exposed.b / exposed.r > 0.48) pale++;
+    }
+    expect(Math.min(below, above)).toBeGreaterThan(12);
+    expect(head).toBeGreaterThan(1.12 * overlap);
+    expect(pale).toBeGreaterThan(18);
+  }
+});
+
+test('roof tile faces wear unevenly and their lower edges retain a shadow across the course', () => {
+  const fired = (BUILDING_SETS.rooftile as TexelSet).paint;
+  const plain = tileP({ rows: 6 });
+  let dull = 0, nick = 0, face = 0, edge = 0;
+  for (let i = 0; i < 512; i++) {
+    const u = (i + 0.5) / 512, v = (i % 6 + 0.05) / 6;
+    const base = sample(plain, u, v), tile = sample(fired, u, v);
+    if (tile.ro > base.ro + 0.015) dull++;
+    if (tile.h < base.h - 0.06) nick++;
+    // Compare across the whole course as a dark patch of moss can cross a single tile.
+    face += sample(fired, u, v + 0.3 / 6).r;
+    edge += sample(fired, u, v + 0.94 / 6).r;
+  }
+  expect(dull).toBeGreaterThan(20);
+  expect(nick).toBeGreaterThan(10);
+  expect(face).toBeGreaterThan(1.45 * edge);
+});
 
 test('each plank has a darker, denser knot, with a rough incised ring on the beam strip', () => {
   for (const [u, v] of [[0.32, 0.092], [0.76, 0.335], [0.99, 0.481], [0.49, 0.665], [0.14, 0.924]]) {

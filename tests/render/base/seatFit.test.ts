@@ -17,6 +17,23 @@ import { addSeats } from '../../../src/render/base/yard';
 const LOG_LENGTH = 0.85;
 const HALF_SIDE = Math.PI / 8;
 
+test('the seat has an unbroken run of grain on each facet from one cut to the other', () => {
+  const solid = new Solid();
+  addSeats(solid);
+  const g = solid.geometry('wood')!, pos = g.getAttribute('position'), uv = g.getAttribute('uv'), idx = g.index!;
+  let long = 0;
+  for (let i = 0; i < idx.count; i += 3) {
+    const tri = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)];
+    const u = tri.map(k => uv.getX(k));
+    if (Math.max(...u) - Math.min(...u) < LOG_LENGTH - 0.01) continue;
+    const v = tri.map(k => new THREE.Vector3().fromBufferAttribute(pos, k));
+    expect(Math.max(v[0].distanceTo(v[1]), v[1].distanceTo(v[2]), v[2].distanceTo(v[0]))).toBeGreaterThan(LOG_LENGTH - 0.01);
+    long++;
+  }
+  expect(long).toBe(PLACE_SLOTS.campfire * 8 * 2);
+  expect(solid.triangles).toBeLessThanOrEqual(PLACE_SLOTS.campfire * 120);
+});
+
 test('the two growth rings on each end are inset from the bark and vary from seat to seat', () => {
   const solid = new Solid();
   addSeats(solid);

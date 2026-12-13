@@ -388,11 +388,28 @@ describe('the yard things', () => {
     expect(verts(meshOf(s, 'plaster')).length).toBe(48);
   });
 
-  test('the campfire is twelve stone blocks and four crossed logs, the ash aside', () => {
+  test('the campfire has twelve grounded fieldstones, a bed of ash and four crossed logs', () => {
     const s = thing(one('campfire')), fire = one('campfire'), ash = new THREE.Color(0x1a1410);
     const stone = meshOf(s, 'stone')!, sc = colours(stone), sv = verts(stone);
     const blocks = sv.filter((v, i) => sc[i].getHex() !== ash.getHex() && (v.y > 0.06 || Math.hypot(v.x - fire.x, v.z - fire.z) > 0.58));
-    expect(blocks.length).toBe(12 * 24); // twelve boxes
+    // Six buried sides, six bevels and two faces over the top of each stone. None hovers above the dirt.
+    const perStone = (6 + 6 + 2) * 4;
+    expect(blocks.length).toBe(12 * perStone);
+    for (let i = 0; i < 12; i++) {
+      const rock = blocks.slice(i * perStone, (i + 1) * perStone);
+      const base = rock.filter(v => v.y < 0);
+      expect(new Set(base.map(p => [p.x, p.z].join())).size).toBe(6);
+      const a = i * Math.PI / 6;
+      const c = new THREE.Vector3(Math.cos(a) * 0.79, 0, Math.sin(a) * 0.79).applyMatrix4(frameOf(fire));
+      expect(base.every(p => p.distanceTo(c) < 0.27)).toBe(true);
+      const crown = rock.slice(-8);
+      expect(Math.min(...crown.map(v => v.y))).toBeGreaterThan(0.17);
+      expect(new Set(crown.map(v => v.y)).size).toBeGreaterThan(3);
+      for (const start of [0, 4]) {
+        const [u, v, w] = crown.slice(start);
+        expect(v.clone().sub(u).cross(w.clone().sub(u)).y).toBeGreaterThan(0);
+      }
+    }
     const embers = sc.filter((_, i) => sv[i].y <= 0.06 && Math.hypot(sv[i].x - fire.x, sv[i].z - fire.z) <= 0.58);
     expect(new Set(embers.map(c => c.getHex())).size).toBeGreaterThanOrEqual(3);
     for (const v of blocks) expect(Math.hypot(v.x - fire.x, v.z - fire.z)).toBeLessThan(1.05);
@@ -404,6 +421,7 @@ describe('the yard things', () => {
       const log = wv.slice(k * 30, (k + 1) * 30), box = new THREE.Box3().setFromPoints(log), c = box.getCenter(new THREE.Vector3());
       expect(Math.hypot(c.x - fire.x, c.z - fire.z), `log ${k}`).toBeLessThan(0.05);
       expect(box.max.y - box.min.y, `log ${k}`).toBeGreaterThan(0.2); // tipped up at one end
+      expect(box.min.y, `log ${k} meets the ash`).toBeLessThanOrEqual(0.041);
       let far = [log[0], log[0]], best = -1;
       for (const a of log) for (const b of log) if (a.distanceTo(b) > best) { best = a.distanceTo(b); far = [a, b]; }
       angles.push(((Math.atan2(far[1].z - far[0].z, far[1].x - far[0].x) % Math.PI) + Math.PI) % Math.PI);

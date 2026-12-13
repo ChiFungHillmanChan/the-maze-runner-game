@@ -25,6 +25,22 @@ test('each job paints the pinned bytes, however it is stepped', () => {
   }
 });
 
+test('the grass bed varies from cool roots to warm dry tips without a single direction of combing', () => {
+  const px = paintAll('grass'), { w, h } = PAINT_SIZE.grass;
+  let dry = 0, green = 0, along = 0, across = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = 4 * (y * w + x), r = px[i], g = px[i + 1];
+    if (r / g > 0.78) dry++;
+    if (r / g < 0.53) green++;
+    along += Math.abs(g - px[4 * (((y + 1) % h) * w + x) + 1]);
+    across += Math.abs(g - px[4 * (y * w + ((x + 1) % w)) + 1]);
+  }
+  expect(dry / (w * h)).toBeGreaterThan(0.02);
+  expect(green / (w * h)).toBeGreaterThan(0.05);
+  expect(across / along).toBeGreaterThan(0.9);
+  expect(across / along).toBeLessThan(1.1);
+});
+
 test('hide vines have warm and cool leaves without obscuring the existing gaps in the player view', () => {
   const px = paintAll('vine');
   expect(fnv(px.filter((_, i) => i % 4 === 3))).toBe(0x8c4afc85);

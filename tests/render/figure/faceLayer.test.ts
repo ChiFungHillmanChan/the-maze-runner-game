@@ -9,10 +9,11 @@ import { applyProportions, makePerson, prepareBody, proportionBones, type BodyTe
 import { ROLE_INDEX, ROLE_LOOK, TERMINATOR_K, bodyMaterial } from '../../../src/render/figure/bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from '../../../src/render/figure/faceGeometry';
 import {
-  BROW_TONE, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
+  BROW_TONE, EYE_GLINT, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
 } from '../../../src/render/figure/faceLayer';
 import { TERMINATOR_PARS, TERM_K } from '../../../src/render/figure/terminator';
 import { decodeKit } from '../../../src/render/kitFile';
+import { CANYON } from '../../../src/render/maze/stone';
 import { layeredStub } from './layeredStub';
 import { drawCost } from '../drawCost';
 import { skinnedMeshes, synthBody } from '../synthBody';
@@ -51,6 +52,25 @@ const compiled = (m: THREE.Material) => {
   m.onBeforeCompile(s, {} as THREE.WebGLRenderer);
   return s;
 };
+
+test('daylight bouncing onto skin follows the same sky and room weight for body and face', () => {
+  const face = compiled(new FaceLayer(1).mesh.material as THREE.Material);
+  const body = compiled(bodyMaterial(kitBodies().get('OldClassy_Male')!, layeredStub()));
+  for (const s of [face, body]) {
+    expect(s.uniforms.uFigureDay).toBe(CANYON.uDaylight);
+    expect(s.fragmentShader).toContain('uniform float uFigureDay;');
+    expect(s.fragmentShader).toContain('uFigureDay * (1.0 - personLight.a)');
+    expect(s.fragmentShader.indexOf('float openDay =')).toBeGreaterThan(s.fragmentShader.indexOf('#include <aomap_fragment>'));
+  }
+});
+
+test('the wet pupil reflects daylight only where the view catches it', () => {
+  const { fragmentShader: f } = compiled(new FaceLayer(1).mesh.material as THREE.Material);
+  expect(f).toContain(`if ( faceKindAt == ${FACE_KIND.pupil} )`);
+  expect(f).toContain('normalize( geometryViewDir +');
+  expect(f).toContain('openDay * glint * irradiance');
+  expect(f.indexOf('openDay * glint * irradiance')).toBeGreaterThan(f.indexOf(PROBE_GLSL));
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -685,7 +705,7 @@ test("the face's sun shadow is looked up further out along the normal as a lid o
   expect(compiled(new FaceLayer(1).mesh.material as THREE.Material).fragmentShader).not.toContain('uTermK');
 });
 
-test("the face program's text, with the terminator and probe lines taken out, is what it was before; only those lines changed", () => {
+test("the face program's text apart from the terminator, probe and eye reflection remains intact", () => {
   expect(THREE.REVISION).toBe('187'); // the hashes are of r187's shaders: a new three needs them taken again, with the lines out
   const chunk = THREE.ShaderChunk.shadowmap_vertex, plain = chunk;
   const s = compiled(new FaceLayer(1).mesh.material as THREE.Material);
@@ -695,7 +715,8 @@ test("the face program's text, with the terminator and probe lines taken out, is
   const stock = out.replace('attribute vec4 aProbe;\nvarying vec4 personLight;\n', '').replace('personLight = aProbe;\n\t', '');
   expect(sha(stock)).toBe(FACE_TEXT_HASH.vertex);
   expect(s.fragmentShader).toContain(PROBE_GLSL);
-  expect(sha(s.fragmentShader.replace('varying vec4 personLight;\n', '').replace('\n' + PROBE_GLSL, ''))).toBe(FACE_TEXT_HASH.fragment);
+  const base = s.fragmentShader.replace('varying vec4 personLight;\nuniform float uFigureDay;\n', '').replace('\n' + PROBE_GLSL + EYE_GLINT, '');
+  expect(sha(base)).toBe(FACE_TEXT_HASH.fragment);
 });
 
 test('the face and every body hold the one uTermK object, at TERMINATOR_K; the face key is unchanged and two faces with different presets share one program', () => {

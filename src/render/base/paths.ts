@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { BASE_PATHS, BASE_PROPS, footprint, type BaseBox } from '../../core/baseLayout';
+import { PLACE_SLOTS } from '../../people/places';
 import { FIRE_CLEAR } from '../gfx/paint/baseMask';
 import { noise3 } from '../gfx/paint/noise';
 import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
+import { LOG_LENGTH, fireSeat } from './yard';
 
 // The yard's worn paths and its dirt plots (the mockup's buildGround ribbons): one flat mesh of `dirt` just over the
 // ground, its edges soft and ragged from `pathedge` on a second UV set, so the grass meets dirt, not a ruled line. A
@@ -94,12 +96,12 @@ class Lay {
   readonly index: number[] = [];
 
   /** A vertex at (x, z) on the ground: the dirt in metres (u east, v north), its shade, the edge's alpha at (u1, v1). */
-  vertex(x: number, z: number, u1: number, v1: number): number {
-    const shade = dirtShade(x, z);
+  vertex(x: number, z: number, u1: number, v1: number, gain = 1, cool = 0): number {
+    const shade = dirtShade(x, z) * gain;
     this.pos.push(x, 0, z);
     this.uv.push(x, -z);
     this.uv1.push(u1, v1);
-    this.colour.push(shade, shade, shade);
+    this.colour.push(shade * (1 - cool), shade, shade * (1 + cool));
     return this.pos.length / 3 - 1;
   }
 
@@ -126,12 +128,56 @@ class Lay {
       for (let k = 0; k <= n; k++) cols.push([m0 + ((m1 - m0) * k) / n, 0.5]);
     }
     cols.push([a1, 1]);
-    const at = (l: number, a: number, v: number): number => (along === 'x' ? this.vertex(l, a, l, v) : this.vertex(a, l, l, v));
+    // Drier along the walked strip. The dirt catches moisture and shadow against the roots at either verge.
+    // Only shift the edge noise on the outside row, leaving UV scale along the whole strip alone.
+    const at = (l: number, a: number, v: number): number => {
+      const edge = Math.abs((2 * a - a0 - a1) / (a1 - a0));
+      const clump = noise3(l * 0.63, a, 0.2, 19);
+      const damp = edge * edge * (0.55 + 0.45 * clump);
+      const u = v === 0.5 ? l : l + 0.7 * (clump - 0.5);
+      const gain = 1.04 - 0.38 * damp, cool = 0.12 * damp;
+      return along === 'x' ? this.vertex(l, a, u, v, gain, cool) : this.vertex(a, l, u, v, gain, cool);
+    };
     const rows = Math.max(1, Math.round((l1 - l0) / CELL));
     let was = cols.map(([a, v]) => at(l0, a, v));
     for (let r = 1; r <= rows; r++) {
       const l = l0 + ((l1 - l0) * r) / rows, now = cols.map(([a, v]) => at(l, a, v));
       for (let k = 0; k + 1 < cols.length; k++) this.quad(was[k], was[k + 1], now[k + 1], now[k]);
+      was = now;
+    }
+  }
+
+  /** Put the contact shadows in the dirt itself. Concentrate the vertices under the logs and the edge of the hearth. */
+  fireside(band: BandStep[]): void {
+    const seats = Array.from({ length: PLACE_SLOTS.campfire }, (_, i) => {
+      const { x, z, turn } = fireSeat(i);
+      return { x, z, c: Math.cos(turn), s: Math.sin(turn), r: Math.hypot(x - fire.x, z - fire.z) };
+    });
+    const inner = Math.min(...seats.map(p => p.r)), outer = Math.max(...seats.map(p => p.r));
+    const centre = this.vertex(fire.x, fire.z, 0, 0.5, 0.21);
+    let was: number[] | null = null;
+    for (const r of [0.91, 1.26, inner - 0.27, inner, (inner + outer) / 2, outer, FIRE_RING - EDGE_BAND]) {
+      const now = band.map((b) => {
+        // Duplicate the rim's inner row at constant UV. Interpolating its outer chart's 26 m of u across
+        // the last 25 cm of dirt picks the coarsest alpha mip and exposes a ring of grass through the seats.
+        if (r === FIRE_RING - EDGE_BAND) return this.vertex(b.x, b.z, 0, 0.5);
+        const f = r / (FIRE_RING - EDGE_BAND);
+        const x = fire.x + (b.x - fire.x) * f, z = fire.z + (b.z - fire.z) * f;
+        // A soot-darkened fringe outside the hearth. Further out, a soft shadow for each log, tapering past the cuts.
+        let light = r < 1 ? 0.18 + 0.14 * noise3(x * 4, z * 4, 1) : r < 1.5 ? 0.84 : 1;
+        if (r >= inner) for (const p of seats) {
+          const dx = x - p.x, dz = z - p.z;
+          const u = Math.max(0, Math.abs(dx * p.c - dz * p.s) - LOG_LENGTH * 0.38);
+          const v = dx * p.s + dz * p.c;
+          const d2 = u * u + v * v;
+          if (d2 < 0.12) light *= 1 - 0.8 * Math.exp(-d2 / 0.022);
+        }
+        return this.vertex(x, z, 0, 0.5, light);
+      });
+      for (let i = 0; i + 1 < now.length; i++) {
+        if (was) this.quad(was[i], now[i], now[i + 1], was[i + 1]);
+        else this.triangle(centre, now[i], now[i + 1]);
+      }
       was = now;
     }
   }
@@ -144,6 +190,7 @@ class Lay {
     const band = bandOf(plot);
     const ring = band.map((b) => ({ inner: this.vertex(b.x, b.z, b.u, 0.5), outer: this.vertex(b.ox, b.oz, b.u, 0) }));
     for (let i = 0; i + 1 < ring.length; i++) this.quad(ring[i].inner, ring[i].outer, ring[i + 1].outer, ring[i + 1].inner);
+    if (plot.id === fire.id) return this.fireside(band);
     const { core } = plot, cx = (core.minX + core.maxX) / 2, cz = (core.minZ + core.maxZ) / 2;
     const reach = Math.max(...band.map((b) => Math.hypot(b.x - cx, b.z - cz)));
     const rings = Math.max(1, Math.round(reach / (2 * CELL)));
@@ -171,11 +218,11 @@ export interface BandStep {
 
 /**
  * Round a plot's soft band, from out − EDGE_BAND of its core to `out`: at each corner a quarter turn of the core's outward
- * normal in CORNER_SEGS steps, then straight on to the next corner (a point has no sides), back to where it began. Along
+ * normal in equal steps, then straight on to the next corner (a point has no sides), back to where it began. Along
  * the band, u runs on in metres along its middle, round the corners too, and ends on a whole number of metres, as
  * `pathedge` repeats a copy a metre: so the band meets itself where it closes.
  */
-export function bandOf({ core, out }: Plot): BandStep[] {
+export function bandOf({ id, core, out }: Plot): BandStep[] {
   const inner = out - EDGE_BAND, mid = (inner + out) / 2;
   const corners: [number, number][] = [[core.maxX, core.minZ], [core.maxX, core.maxZ], [core.minX, core.maxZ], [core.minX, core.minZ]];
   const round: [number, number, number, number][] = []; // the core's point and its outward normal
@@ -185,11 +232,13 @@ export function bandOf({ core, out }: Plot): BandStep[] {
     const [ax, az] = midOf(a), [bx, bz] = midOf(b);
     return Math.hypot(ax - bx, az - bz) < 1e-9;
   };
+  // Three spokes per seat through the log's middle and near each end.
+  const segments = id === fire.id ? Math.ceil(PLACE_SLOTS.campfire * 3 / 4) : CORNER_SEGS;
   corners.forEach(([cx, cz], k) => {
-    for (let s = 0; s <= CORNER_SEGS; s++) {
-      const a = -Math.PI / 2 + (k + s / CORNER_SEGS) * (Math.PI / 2), r = [cx, cz, Math.cos(a), Math.sin(a)] as [number, number, number, number];
+    for (let s = 0; s <= segments; s++) {
+      const a = -Math.PI / 2 + (k + s / segments) * (Math.PI / 2), r = [cx, cz, Math.cos(a), Math.sin(a)] as [number, number, number, number];
       // A point (the fire's core): its corners' turns meet one another, and the last meets the first.
-      if (sameAs(r, round.at(-1)) || (k === 3 && s === CORNER_SEGS && sameAs(r, round[0]))) continue;
+      if (sameAs(r, round.at(-1)) || (k === 3 && s === segments && sameAs(r, round[0]))) continue;
       round.push(r);
     }
   });
