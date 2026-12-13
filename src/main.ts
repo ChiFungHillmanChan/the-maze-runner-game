@@ -19,6 +19,7 @@ import * as drill from './dev/drill'; // dev only, the same way
 import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
+import { replay } from './game/replay';
 import { followStorage, sessionBook } from './game/endingsSession';
 import { beginTest, keepEveryoneCredits, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { day1Save, reinstallSave, rollbackSave } from './game/carry';
@@ -258,6 +259,7 @@ const settingsPanel = new SettingsPanel(
   debugRequested(location.search),
   () => flow.settingsClosed(),
 );
+replay.load(kv);
 const endingsBook = new EndingsBookLayer(ui);
 /** The browser's endings book for the page (spec 10.2): in memory, written through, so it outlives blocked storage. */
 const book = sessionBook(kv);
@@ -266,6 +268,7 @@ const title = new TitleScreen(ui, {
   // The start pick comes after the card's Play (firstStart's callback) and before enterRun, whose gesture it keeps: Start's
   // click is the one that enters, so the pick's go runs inside it.
   newGame: (s, text) => starts.newGame(s, text),
+  replayAvailable: () => Object.values(book.refresh()).some((entry) => entry && 'times' in entry),
   continueGame: (s) => starts.continueGame(s),
   importFile: (s, text) => {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
@@ -597,6 +600,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       // room's shelf (core/keep noteEnding).
       onEnding: (id, day) => {
         const first = book.record(id, day, test);
+        replay.reached(seed, id);
         noteEnding(kv, id, first);
         return first;
       },

@@ -235,7 +235,17 @@ export class GreyView {
       const content = new THREE.Mesh(worldGeometry(w), this.contentMat);
       content.name = 'grey.diorama';
       const cube = new THREE.BoxGeometry(w.size, w.size, w.size).translate(0, w.size / 2, 0);
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(cube),
+      const outline = new THREE.EdgesGeometry(cube);
+      if (w.id === 'maze') {
+        // A tall, four-sided arrow in the same fog-free draw as the cube. The name sits below it.
+        const lines = Array.from(outline.getAttribute('position').array);
+        for (const [x, z] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+          lines.push(x * .36, 10, z * .36, x * .36, 32, z * .36);
+          for (const y of [10, 13, 16]) lines.push(0, y, 0, x * 4, y + 4, z * 4);
+        }
+        outline.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+      }
+      const edges = new THREE.LineSegments(outline,
         new THREE.LineBasicMaterial({ color: GLOW[w.id], transparent: true, opacity: 0.9, fog: false, toneMapped: false }));
       edges.name = 'grey.glowEdges';
       const fill = new THREE.Mesh(cube, greyBasic({

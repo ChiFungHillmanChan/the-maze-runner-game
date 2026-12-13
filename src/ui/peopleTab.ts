@@ -6,6 +6,8 @@ import { arrived } from '../people/lives';
 import { SPECIALS, TRUST_WORDS, hasFlag, trustLevel, type PeopleState } from '../people/state';
 import { remembers } from '../story/ids';
 import { memoryDef } from '../story/memories';
+import type { FieldReport } from '../game/fieldGuide';
+import { contactNotes } from './fieldNotes';
 import { scrub } from './scrub';
 
 // The journal's People tab (spec §12): everyone the newcomer has met, with their duty, how far they trust the
@@ -78,7 +80,7 @@ function ownCard(doc: Document): HTMLElement {
  * `freed` is whose Husks have been shot at the exit in any game (the endings book's): each of their cards ends with
  * what theirs held, and yours, once it is among them, has a card of its own after everyone's.
  */
-export function peopleCards(doc: Document, rows: readonly PeopleRow[], freed: readonly HuskOwner[] = []): HTMLElement[] {
+export function peopleCards(doc: Document, rows: readonly PeopleRow[], freed: readonly HuskOwner[] = [], report?: FieldReport): HTMLElement[] {
   const own = freed.includes('you') ? [ownCard(doc)] : [];
   if (rows.length === 0) return [div(doc, 'journal-empty', 'Nobody yet. Walk up to someone and talk to them.'), ...own];
   const cards = rows.map((r) => {
@@ -92,7 +94,12 @@ export function peopleCards(doc: Document, rows: readonly PeopleRow[], freed: re
     const bar = trust.appendChild(div(doc, 'journal-person-bar'));
     bar.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < BAR_SEGMENTS; i++) bar.append(div(doc, i < r.bar ? 'journal-person-seg on' : 'journal-person-seg'));
+    const info = report?.contacts[r.id];
     trust.append(div(doc, 'journal-person-word', r.trust));
+    if (info) {
+      trust.append(div(doc, 'field-number', info.trust + '/100'));
+      card.append(contactNotes(doc, info));
+    }
     if (r.special) card.append(div(doc, 'journal-person-special', scrub(tr(r.special))));
     if (r.remembered) card.append(div(doc, 'journal-person-special journal-person-memory', r.remembered));
     if (freed.includes(r.id)) card.append(div(doc, 'journal-person-special journal-person-held', heldLine(r.id)));

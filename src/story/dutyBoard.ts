@@ -4,7 +4,7 @@ import { arrived } from '../people/lives';
 import { isRemy, rosterOf, type RosterSave } from '../people/roster';
 import type { PeopleSave } from '../people/state';
 import type { DevSave } from './devlog';
-import { canLeave, pinnedMessages, slips, type MessageSlip, type PinnedMessage } from './messages';
+import { canLeave, isTooSoon, pinnedMessages, slips, stageNow, type MessageSlip, type PinnedMessage } from './messages';
 import { nightSixView, pickedChoice, questionUp, type NightSixView } from './nightSix';
 import { fill, noteHeader } from './patches';
 import { S17 } from './script/s17';
@@ -62,7 +62,7 @@ export interface DutyBoardView {
     /** A cut may be made now: day 6 before its cut, or someone waiting. */
     canCut: boolean;
   };
-  message: { slips: MessageSlip[]; canLeave: boolean; pinned: PinnedMessage[] };
+  message: { slips: MessageSlip[]; risky?: MessageSlip['id'][]; canLeave: boolean; pinned: PinnedMessage[] };
   /** Night 6's question, while it is up; null otherwise. */
   question: NightSixView | null;
 }
@@ -140,6 +140,8 @@ export function dutyBoardView(i: BoardInput): DutyBoardView {
   const r = rosterOf(i.people);
   const picked = pickedChoice(i.people.story.flags) !== null;
   const note = devNote(i.dev, i.day);
+  const stage = stageNow(i.dev), options = slips();
+  const risky = options.filter(({ id }) => isTooSoon({ id, stage })).map(s => s.id);
   return {
     tabs: BOARD_TAB_IDS.map((id) => ({ id, label: BOARD_TABS[id] })),
     today: i.today,
@@ -159,7 +161,7 @@ export function dutyBoardView(i: BoardInput): DutyBoardView {
       waiting: r.waiting === null ? null : isRemy(r.waiting) ? REMY_NAME : i.nameOf(r.waiting),
       canCut: cutOpen(r, i.day),
     },
-    message: { slips: slips(), canLeave: canLeave(i.dev, i.day), pinned: pinnedMessages(i.dev, i.now) },
+    message: { slips: options, risky, canLeave: canLeave(i.dev, i.day), pinned: pinnedMessages(i.dev, i.now) },
     question: questionUp(i.dev, i.day, i.now, picked) ? nightSixView(r, { nameOf: i.nameOf, remyBack: i.remyBack }) : null,
   };
 }

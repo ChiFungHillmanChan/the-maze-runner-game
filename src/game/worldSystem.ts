@@ -187,6 +187,10 @@ export class WorldSystem implements RunSystem {
     const tKey = `${dev.pass}|${dev.log.length}|${dev.notes.length}`;
     if (tKey !== this.textured.key) this.textured = { key: tKey, ids: texturedWalls(dev) };
     const spots = worldSpots(world), doors = split(w.doors);
+    // Piece doors have the same visible openings as hand-cut doors. A live seal overrides the standing edit.
+    for (const e of [...(d.pieces?.(tp).open ?? []), ...(d.live?.().open ?? [])]) {
+      if (edits.open.includes(e) && !doors.edges.includes(e)) doors.edges.push(e);
+    }
     if (d.written?.()) doors.sides.push(sideKey(spots.todo.cell, spots.todo.side));
     const state: WorldLookState = {
       holes: { edges: holes.edges.filter((e) => world.fixed[e] === 1), sides: three ? [...holes.sides, ...pink] : holes.sides },

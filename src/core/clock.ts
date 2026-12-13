@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import { vaultOpensOn } from './rules';
-import type { Vault } from './vaults';
+import { vaultStart, type Vault } from './vaults';
 
 export type Phase = 'day' | 'dusk' | 'night' | 'dawn';
 
@@ -63,17 +63,17 @@ function checkTimePoint(tp: TimePoint): void {
  * schedule order (waves, then vault events by vault index). Events at t = 0 are fired
  * on entering the phase, right after its `phase` event: wave 1 opens every night.
  */
-function scheduleFor(phase: Phase, day: number, vaults: readonly Pick<Vault, 'period'>[]): Scheduled[] {
+function scheduleFor(phase: Phase, day: number, vaults: readonly Pick<Vault, 'period' | 'window'>[]): Scheduled[] {
   const out: Scheduled[] = [];
   // The gates close every dusk and reopen every dawn, without end.
   if (phase === 'dusk') out.push({ at: CONFIG.DUSK - CONFIG.GATE_CLOSE, event: { type: 'gatesClosing' } });
   if (phase === 'dawn') out.push({ at: 0, event: { type: 'gatesOpening' } });
   if (phase === 'night') {
     CONFIG.WAVE_TIMES.forEach((at, i) => out.push({ at, event: { type: 'wave', day, wave: (i + 1) as 1 | 2 | 3 } }));
-    const [, open, close] = CONFIG.WAVE_TIMES;
+    const close = CONFIG.WAVE_TIMES[2];
     vaults.forEach((v, vault) => {
       if (!vaultOpensOn(v, day)) return;
-      out.push({ at: open, event: { type: 'vaultOpen', vault } });
+      out.push({ at: vaultStart(v), event: { type: 'vaultOpen', vault } });
       out.push({ at: close - CONFIG.VAULT_WARN, event: { type: 'vaultWarn', vault } });
       out.push({ at: close + CONFIG.VAULT_DOOR_TIME, event: { type: 'vaultClosed', vault } });
     });
@@ -92,7 +92,7 @@ export class GameClock {
 
   /** `vaults` gives each vault's rota (Vault.period). Throws a RangeError for a start outside the run (see jumpTo). */
   constructor(
-    private readonly vaults: readonly Pick<Vault, 'period'>[],
+    private readonly vaults: readonly Pick<Vault, 'period' | 'window'>[],
     start: TimePoint = { day: 1, phase: 'day', t: 0 },
   ) {
     checkTimePoint(start);

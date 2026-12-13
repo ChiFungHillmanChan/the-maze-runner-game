@@ -108,7 +108,7 @@ test('pages and hints', () => {
   p.slice(2).forEach((x) => expect(isPermanentWall(W, x.cell, x.side)).toBe(true));
   const sec = (c: number) => SECTORS[sectorOfCell(c)];
   expect(p[0].hint).toMatch(/other half/i);
-  expect(p[0].hint).toMatch(/middle of the day/);
+  expect(p[0].hint).toMatch(/page 2 and check the map/);
   // Page 2 names the vault holding pages 3 and 4; page 3 sends you to its other wall; page 4 names the sealed door.
   const next: [number, number][] = [[1, W.vaults[0].cell], [3, W.base.sealed.outside]];
   next.forEach(([i, c]) => {
@@ -118,7 +118,9 @@ test('pages and hints', () => {
   expect(p[1].hint).toContain('every second night');
   expect(p[2].hint).toContain('another wall of this dead end');
   expect(p[3].hint).toMatch(/sealed door/i);
-  expect(p[5].hint).toMatch(/great carved door/i);
+  expect(p[3].hint).toMatch(/3 seconds to cross either way/i);
+  expect(p[5].hint).toMatch(/Print page 7 at the west terminal past bed 10/);
+  expect(p[5].hint).toContain('Return via bed 08');
 });
 
 test('wallsAt honours coreDoorOpen', () => {
@@ -182,5 +184,5 @@ test('a hint sets its zone on the compass, so a player who has never been there 
   }
   const landmark = '(fallen statue|dry fountain|carved sun|collapsed arch|standing stones|dead tree|broken bell|stone eye)';
   const way = '(north|north-east|east|south-east|south|south-west|west|north-west)';
-  expect(W.pages[1].hint).toMatch(new RegExp(`The road I came in by passes a sealed dead end in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every( [a-z]+)? night`));
+  expect(W.pages[1].hint).toMatch(new RegExp(`Vault 1 is in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every( [a-z]+)? night`));
 }, 15_000);

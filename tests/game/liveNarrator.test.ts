@@ -1,18 +1,20 @@
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { tpAt } from '../../src/core/hours';
-import { LiveNarrator, STILL_AFTER, type NarratorLog } from '../../src/game/liveNarrator';
+import { DOUBT_AFTER, LiveNarrator, STILL_AFTER, type NarratorLog } from '../../src/game/liveNarrator';
 import type { StepFrame } from '../../src/game/system';
 import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../../src/story/devlog';
-import { GAP } from '../../src/story/liveLines';
+import { GAP, LISTEN_SECONDS, REACT_GAP } from '../../src/story/liveLines';
+import { REPLIES } from '../../src/story/script/s19live';
+import type { TodoId } from '../../src/story/todos';
 
 // The live narrator in a run (S19): what it hears, when it speaks, and what it leaves alone.
 
 function rig(start = tpAt(1, '13:00')) {
   const dev = newDev();
-  const st = { tp: start, busy: false, pending: 0, piece: false };
+  const st = { tp: start, busy: false, pending: 0, piece: false, defer: false, camp: true, todos: [] as TodoId[] };
   const heard: ((k: LogKind, s?: string, p?: string) => void)[] = [];
-  const said: { id: string; text: string }[] = [];
+  const said: { id: string; text: string; person?: string | number }[] = [];
   const player = { x: 0, z: 0 };
   const log: NarratorLog = {
     dev, stage: () => 'b', onBuild: null,
@@ -23,12 +25,13 @@ function rig(start = tpAt(1, '13:00')) {
     onEvent: (fn) => (heard.push(fn), () => heard.splice(heard.indexOf(fn), 1)),
   };
   const n = new LiveNarrator({
-    seed: 9, log, player, busy: () => st.busy, pieceActive: () => st.piece, todos: () => [], nameOf: (s) => s.toUpperCase(),
+    seed: 9, log, player, busy: () => st.busy, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
     voice: {
       get pending() { return st.pending; },
-      sayCue: (id, text) => {
-        said.push({ id: id!, text });
-        appendEntry(dev, entryAt(dev, st.tp, 'said', id!, 'b')); // DevVoice logs each line it begins
+      sayCue: (id, text, fills) => {
+        said.push({ id: id!, text, person: fills?.person });
+        if (st.defer) st.pending++;
+        else log.logEvent('said', id!, 'b');
       },
     },
   });
@@ -42,13 +45,156 @@ function rig(start = tpAt(1, '13:00')) {
   return { dev, st, n, log, said, step, run, player };
 }
 
+describe('two jumps for hello', () => {
+  test.each(['none', 'once', 'twice', 'many'])('the answer starts with the actual caption and counts %s', (answer) => {
+    const r = rig();
+    r.st.defer = true;
+    r.step(r.st.tp);
+    r.log.logEvent('jump');
+    r.run(0.1);
+    expect(r.said[0]?.id).toBe('live.jump.listen');
+    r.log.logEvent('jump'); // still loading the question, so this cannot answer it
+    r.run(1);
+    r.log.logEvent('said', 'live.jump.listen', 'b');
+    r.run(2);
+    const n = ['none', 'once', 'twice', 'many'].indexOf(answer);
+    for (let i = 0; i < n; i++) {
+      r.log.logEvent('jump');
+      r.run(0.8);
+    }
+    r.run(1);
+    expect(r.said).toHaveLength(1); // no talking over the question
+    r.st.pending = 0;
+    r.run(LISTEN_SECONDS);
+    expect(r.said.map((l) => l.id)).toEqual(['live.jump.listen', `signal.${answer}`]);
+  });
+
+  test('a real landing takes precedence, with no jumping game on the walls', () => {
+    const r = rig();
+    r.st.camp = false;
+    r.step(r.st.tp);
+    r.log.logEvent('jump');
+    r.run(1);
+    expect(r.said).toEqual([]);
+    r.log.logEvent('jumpgap');
+    r.run(12);
+    expect(r.said.map((l) => l.id)).toEqual([expect.stringMatching(/^live\.jumpgap\./)]);
+  });
+
+  test('a piece or a clock jump cancels an unanswered question', () => {
+    for (const piece of [true, false]) {
+      const r = rig();
+      r.step(r.st.tp);
+      r.log.logEvent('jump');
+      r.run(0.1);
+      r.st.piece = piece;
+      r.step(r.st.tp, !piece);
+      r.run(0.1);
+      r.st.piece = false;
+      r.run(LISTEN_SECONDS);
+      expect(r.said.map((l) => l.id)).toEqual(['live.jump.listen']);
+      r.step(tpAt(2, '11:00'));
+      r.run(REACT_GAP);
+      r.log.logEvent('jump');
+      r.run(LISTEN_SECONDS + 1);
+      expect(r.said.map((l) => l.id)).toEqual(['live.jump.listen', 'live.jump.listen', 'signal.none']);
+      r.step(tpAt(3, '11:00'));
+      r.run(REACT_GAP);
+      r.log.logEvent('jump');
+      r.run(1);
+      expect(r.said.filter((l) => l.id === 'live.jump.listen')).toHaveLength(2);
+    }
+  });
+
+  test('no invitation on a ledge, even if the jump that queued it was safe', () => {
+    const r = rig();
+    r.step(r.st.tp);
+    r.st.pending = 1;
+    r.log.logEvent('jump');
+    r.run(0.2);
+    r.st.camp = false;
+    r.st.pending = 0;
+    r.run(8);
+    expect(r.said).toEqual([]);
+  });
+
+  test('an enthusiastic hello earns the same concern and window scene despite competing chatter', () => {
+    const r = rig();
+    r.log.logEvent('said', 'signal.many', 'b');
+    r.step(tpAt(1, '22:25'));
+    r.log.logEvent('fell');
+    r.run(REACT_GAP - 1);
+    expect(r.said[0]?.id).toBe('live.fell.worry');
+    r.step(tpAt(1, '22:30'));
+    r.log.logEvent('map');
+    r.run(2);
+    expect(r.said[1]?.id).toBe('nightlife.notAsleep.window');
+  });
+
+  test('the window, the reply, the memory on waking and the sunset each require their own setup', () => {
+    const r = rig();
+    r.log.logEvent('said', 'signal.twice', 'b');
+    r.step(tpAt(1, '22:40'));
+    r.run(0.1);
+    r.step(tpAt(1, '01:05'));
+    r.run(GAP + 0.1);
+    r.step(tpAt(2, '06:00'), true);
+    r.run(REACT_GAP + 0.1);
+    r.step(tpAt(2, '18:10'));
+    r.run(REACT_GAP);
+    r.log.logEvent('sunset');
+    r.run(0.1);
+    expect(r.said.map((l) => l.id)).toEqual(['nightlife.notAsleep.window', 'nightlife.stillUp.answer', 'nightlife.goodnight.wall', 'live.sunset.here']);
+    const next = rig();
+    next.dev.log.push(...r.dev.log);
+    next.dev.pass++;
+    next.step(tpAt(1, '22:40'));
+    next.run(0.1);
+    expect(next.said.at(-1)?.id).toMatch(/^nightlife\.notAsleep\.\d/);
+  });
+});
+
 describe('the live narrator', () => {
+  test('a second person is a first hello, while returning to a friend answers the task', () => {
+    const r = rig();
+    r.step(r.st.tp);
+    r.log.logEvent('said', 'prompt.ask.1a.0', 'b');
+    for (const name of ['mara', 'ivo', 'mara']) {
+      r.log.logEvent('talk', name);
+      r.run(REACT_GAP + 0.1);
+    }
+    expect(r.said.map((l) => l.person)).toEqual(['MARA', 'IVO', 'MARA']);
+    expect(r.said[1]?.id).toMatch(/^live\.talk\.1\./);
+    expect(r.said[2]?.text).toBe(REPLIES['live.talk.return']);
+  });
+
+  test('walking back after ignoring the greetings prompt lands the second half of the joke', () => {
+    const r = rig();
+    r.step(r.st.tp);
+    r.log.logEvent('said', 'prompt.ask.1a.0', 'b');
+    r.log.logEvent('maze');
+    r.run(REACT_GAP + 0.1);
+    r.log.logEvent('walkback');
+    r.run(0.1);
+    expect(r.said.map((l) => l.id)).toEqual(['live.maze.rollCall', 'live.walkback.rollCall']);
+  });
+
+  test('a correct call names the Husk, a wrong guess never leaks the name', () => {
+    const r = rig();
+    r.step(r.st.tp);
+    r.log.logEvent('callwrong', 'ivo');
+    r.run(REACT_GAP + 0.1);
+    r.log.logEvent('callright', 'ivo');
+    r.run(0.1);
+    expect(r.said[0]?.person).toBeUndefined();
+    expect(r.said[1]).toMatchObject({ id: 'live.callright.name', person: 'IVO' });
+  });
   test('climbing gets a live line at once', () => {
     const r = rig();
     r.step(tpAt(1, '13:00'));
     r.log.logEvent('wall', 'site1');
     r.run(0.1);
-    expect(r.said.map((s) => s.id)[0]).toMatch(/^live\.(climbStart|offscript)\.1\.\d$/);
+    expect(r.said[0]?.id).toMatch(/^live\.climbStart\.1\.\d$/);
   });
 
   test('a duty worked names the person', () => {
@@ -84,6 +230,96 @@ describe('the live narrator', () => {
     expect(r.said).toEqual([]);
   });
 
+  test('entering a set piece drops a previous reaction and holds prompts until the player leaves', () => {
+    const r = rig();
+    r.st.todos = ['todo.1.a'];
+    r.step(tpAt(1, '13:00'));
+    r.log.logEvent('maze');
+    r.st.piece = true;
+    r.run(0.1);
+    r.step(tpAt(1, '14:00'));
+    r.run(0.1);
+    expect(r.said).toEqual([]);
+    r.st.piece = false;
+    r.run(0.1);
+    expect(r.said).toEqual([]);
+    r.step(tpAt(1, '14:00'));
+    r.run(0.1);
+    expect(r.said[0]?.id).toMatch(/^prompt\.ask\.1a\./);
+  });
+
+  test('a menu or conversation cannot make the player idle or the dev doubt', () => {
+    const r = rig();
+    r.step(tpAt(1, '13:00'));
+    r.st.busy = true;
+    r.run(DOUBT_AFTER + STILL_AFTER);
+    r.st.busy = false;
+    r.run(1);
+    expect(r.said).toEqual([]);
+  });
+
+  test('moving on cancels an unsaid remark about standing still', () => {
+    const r = rig();
+    r.st.pending = 1;
+    r.run(STILL_AFTER + 0.2);
+    r.player.x += 1;
+    r.st.pending = 0;
+    r.run(0.1);
+    expect(r.said).toEqual([]);
+  });
+
+  test('a fresh event cancels a doubt waiting for the previous caption', () => {
+    const r = rig();
+    r.st.pending = 1;
+    r.run(DOUBT_AFTER + 0.2);
+    r.log.logEvent('room', 'chair');
+    r.st.pending = 0;
+    r.run(0.1);
+    expect(r.said).toEqual([]);
+  });
+
+  test('the player can complete a task before the dev has time to ask for it', () => {
+    const r = rig();
+    r.st.todos = ['todo.1.a'];
+    r.step(tpAt(1, '13:00'));
+    r.step(tpAt(1, '14:00'));
+    r.log.logEvent('todo', 'todo.1.a');
+    r.step(tpAt(1, '14:00'));
+    r.run(0.1);
+    expect(r.said).toEqual([]);
+  });
+
+  test.each([
+    ['14:00', /^prompt\.ask\.1a\./],
+    ['21:00', /^nightlife\.rest\./],
+  ] as const)('queued lines do not repeat when the voice starts typing one frame later at %s', (hour, expected) => {
+    const r = rig();
+    r.st.defer = true;
+    if (hour === '14:00') r.st.todos = ['todo.1.a'];
+    r.step(tpAt(1, '13:00'));
+    r.step(tpAt(1, hour));
+    r.run(0.1);
+    expect(r.said[0]?.id).toMatch(expected);
+    r.step(tpAt(1, hour)); // another step before the queued line is logged
+    r.log.logEvent('said', r.said[0]!.id, 'b');
+    r.run(0.1);
+    r.step(tpAt(1, hour));
+    r.st.pending = 0;
+    r.run(GAP + 0.2);
+    expect(r.said).toHaveLength(1);
+  });
+
+  test('a clock jump drops old reactions and prompt requests', () => {
+    const r = rig();
+    r.st.todos = ['todo.1.a'];
+    r.step(tpAt(1, '13:00'));
+    r.step(tpAt(1, '14:00'));
+    r.log.logEvent('maze');
+    r.step(tpAt(2, '08:00'), true);
+    r.run(0.1);
+    expect(r.said).toEqual([]);
+  });
+
   test('standing still is noticed, once', () => {
     const r = rig();
     r.step(tpAt(1, '13:00'));
@@ -109,6 +345,7 @@ describe('the live narrator', () => {
     r.run(GAP + 0.1);
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.notAsleep\./);
     r.step(tpAt(2, '06:00'), true);
+    r.step(tpAt(2, '06:01')); // the one-off wake line survives a regular step
     r.player.x += 1; // awake and moving (standing still would be its own line)
     r.run(GAP + 0.1);
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);

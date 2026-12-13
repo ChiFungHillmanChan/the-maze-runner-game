@@ -1,3 +1,7 @@
+import { lang } from '../core/i18n';
+import { replay } from '../game/replay';
+import { ENDING_IDS, isEndingId, type EndingId } from '../story/endings';
+import { trackerBar, trackerHtml } from './routeTracker';
 import { bookPages, pageIndex, type BookPage } from '../story/endingsBook';
 import { barHtml, pageHtml, pageKey, type BookView } from './bookPages';
 
@@ -58,6 +62,53 @@ export class BookPager {
   private viewKey = '';
   private pages: BookPage[] = bookPages({});
   private at = 0;
+  private selected: EndingId = replay.pin ?? ENDING_IDS[0];
+  private routes = false;
+  private get tracking(): boolean { return this.routes && this.at === 0; }
+
+  /** Show all routes on the first leaf, preserving the map, page numbers and won pages. */
+  showTracker(id: EndingId = replay.pin ?? this.selected): void {
+    this.routes = true;
+    this.at = 0;
+    this.selected = id;
+    this.named = null;
+    this.render();
+    this.follow();
+  }
+
+  private follow(): void {
+    this.pane.querySelector?.('.route-row.selected')?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  private action(what: string): boolean {
+    if (what === 'list') this.showTracker();
+    else if (what === 'map') {
+      this.routes = false;
+      this.goTo({ kind: 'map' });
+    } else if (this.tracking) {
+      if (what === 'page' && this.view.book[this.selected]) {
+        this.goTo({ kind: 'ending', id: this.selected });
+        return true;
+      }
+      if (what === 'pin') replay.toggle(this.selected);
+      else if (what === 'more' || what === 'hide') replay.cycle(this.selected, what === 'hide');
+      else return false;
+      this.render();
+      this.follow();
+    } else return false;
+    return true;
+  }
+
+  /** ↑ ↓ stay available even when the game owns the mouse. */
+  select(e: KeyboardEvent): boolean {
+    if (!this.tracking || e.altKey || e.ctrlKey || e.metaKey) return false;
+    const d = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0;
+    if (d === 0) return false;
+    e.preventDefault();
+    const at = ENDING_IDS.indexOf(this.selected);
+    this.showTracker(ENDING_IDS[(at + d + ENDING_IDS.length) % ENDING_IDS.length]);
+    return true;
+  }
   /** What the pane holds now (its page, the view, touch), so it is written only on a change. */
   private drawn = '';
   private touchMode = false;
@@ -101,7 +152,7 @@ export class BookPager {
 
   /** The book to show. The page on show stays on show if it is still a page of the new book; else the map. */
   set(view: BookView): void {
-    const key = JSON.stringify([view.book, view.names, view.deleted]);
+    const key = JSON.stringify([view.book, view.names, view.deleted, view.progress]);
     if (key === this.viewKey) return this.render();
     const was = this.page;
     this.view = view;
@@ -116,6 +167,7 @@ export class BookPager {
     const to = Math.max(0, Math.min(this.pages.length - 1, this.at + d));
     if (to === this.at) return false;
     this.at = to;
+    this.pane.scrollTop = 0;
     this.named = null;
     this.render();
     return true;
@@ -123,13 +175,25 @@ export class BookPager {
 
   /** Opens on page `p` (the map when it is not a page of the book). */
   goTo(p: BookPage): void {
+    if (p.kind === 'map') this.routes = false;
     this.at = Math.max(0, pageIndex(this.pages, p));
+    this.pane.scrollTop = 0;
     this.named = null;
     this.render();
   }
 
   /** A key pressed while the book is on show: true (and the page turned, or held at an end) when it was a turn key. */
   keydown(e: KeyboardEvent): boolean {
+    if (this.select(e)) return true;
+    if (!e.altKey && !e.ctrlKey && !e.metaKey) {
+      const enter = e.code === 'Enter' && !(e.target as Element | null)?.closest?.('button:not(.route-select[aria-expanded="true"])');
+      const task = e.code === 'KeyV' ? (this.tracking ? 'map' : 'list')
+        : enter ? 'more' : e.code === 'KeyT' ? 'pin' : e.code === 'Backspace' ? 'hide' : '';
+      if (task && this.action(task)) {
+        e.preventDefault();
+        return true;
+      }
+    }
     const d = keyTurn(e);
     if (d === 0) return false;
     e.preventDefault();
@@ -139,11 +203,13 @@ export class BookPager {
 
   /** Writes the pane when what it shows has changed, and reads the gamepad while the book is on show. */
   render(): void {
-    const key = `${this.viewKey}|${this.at}|${this.pages.length}|${this.touchMode}|${this.named}`;
+    const key = `${this.viewKey}|${this.at}|${this.pages.length}|${this.touchMode}|${this.named}|${this.tracking}|${this.selected}|${replay.version}|${lang()}`;
     if (key !== this.drawn) {
       this.drawn = key;
-      const page = `<div class="book-page${this.touchMode ? ' book-touch' : ''}" data-page="${pageKey(this.page)}">${pageHtml(this.page, this.view, this.named)}</div>`;
-      this.pane.innerHTML = barHtml(this.at, this.pages.length, this.touchMode) + page;
+      const content = this.tracking ? trackerHtml(this.view.book, this.selected, this.touchMode, this.view.progress)
+        : pageHtml(this.page, this.view, this.named);
+      const page = `<div class="book-page${this.touchMode ? ' book-touch' : ''}" data-page="${pageKey(this.page)}">${content}</div>`;
+      this.pane.innerHTML = barHtml(this.at, this.pages.length, this.touchMode) + trackerBar(this.tracking) + page;
       this.onChange?.();
     }
     this.watchPad();
@@ -157,8 +223,12 @@ export class BookPager {
   }
 
   private readonly onClick = (e: Event): void => {
-    const hit = (e.target as Element | null)?.closest?.('[data-turn], .book-node[data-page]');
+    const hit = (e.target as Element | null)?.closest?.('[data-turn], .book-node[data-page], [data-route], [data-route-action]');
     if (!hit) return;
+    const idHit = hit.getAttribute('data-route');
+    if (isEndingId(idHit)) return this.showTracker(idHit);
+    const act = hit.getAttribute('data-route-action');
+    if (act && this.action(act)) return;
     const turn = hit.getAttribute('data-turn');
     if (turn) {
       this.turn(Number(turn));
@@ -176,6 +246,7 @@ export class BookPager {
     const at = this.pages.findIndex((p) => p.kind === 'ending' && p.id === id);
     if (at >= 0) {
       this.at = at;
+      this.pane.scrollTop = 0;
       this.named = null;
       this.render();
     }

@@ -1,0 +1,80 @@
+/* A little cartridge player, colour keyed to the glowing world it belongs to. */
+.grey-arcade {
+  --arc-ink: #161522;
+  --arc-edge: #514f65;
+  --arc-paper: #f4f1ea;
+  --arc-glow: #ffe36a;
+  display: flex;
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-menu);
+  overflow: auto;
+  pointer-events: auto;
+  background: rgba(8, 8, 16, .76);
+  padding: max(8px, var(--safe-top)) max(12px, var(--safe-right)) max(8px, var(--safe-bottom)) max(12px, var(--safe-left));
+  color: var(--arc-paper);
+  font: 500 17px/1.32 var(--font-ui);
+}
+
+.grey-arcade[data-game=rally] { --arc-glow: #65f6ec; }
+.grey-arcade[data-game=pal] { --arc-glow: #ffbada; }
+.grey-arcade[data-game=signal] { --arc-glow: #baff87; }
+.grey-arcade[data-game=untitled] { --arc-glow: #ff88d3; }
+
+.grey-console {
+  box-sizing: border-box;
+  width: min(660px, 100%);
+  margin: auto;
+  display: grid;
+  gap: 14px;
+  padding: 14px 20px 20px;
+  background: var(--arc-ink);
+  border: 2px solid var(--arc-edge);
+  border-top: 5px solid var(--arc-glow);
+  border-radius: 8px 8px 24px 8px;
+  outline: none;
+  box-shadow: 0 6px #090914, 0 16px 70px #0008;
+}
+
+.grey-heading, .grey-controls { display: flex; align-items: center; gap: 10px; }
+.grey-title { margin: 0 auto 0 0; font: bold clamp(15px, 3.7vw, 23px)/1.25 var(--font-dev); overflow-wrap: anywhere; }
+.grey-year { font: 600 13px var(--font-dev); color: var(--arc-glow); }
+.grey-screen {
+  display: block;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 4px #060611;
+  margin: auto;
+  width: min(100%, 88vh);
+  height: auto;
+}
+.grey-hint { text-align: center; }
+.grey-arcade button {
+  cursor: pointer;
+  color: var(--arc-ink);
+  background: var(--arc-glow);
+  font: 700 17px/1.15 var(--font-ui);
+  border: none;
+  border-radius: 5px;
+  min-height: 46px;
+  padding: 4px 8px;
+  box-shadow: 0 3px var(--arc-edge);
+  touch-action: manipulation;
+}
+.grey-arcade button:focus-visible { outline: 2px solid var(--arc-paper); outline-offset: 3px; }
+.grey-arcade button:active { transform: translateY(2px); box-shadow: none; }
+.grey-arcade button:hover { filter: brightness(1.12); }
+.grey-arcade .grey-leave { color: var(--arc-paper); font-size: 15px; background: transparent; box-shadow: inset 0 0 0 1px var(--arc-edge); }
+.grey-action { flex: 1 1 0; overflow-wrap: anywhere; }
+.grey-memory { padding: 4px 12px; border-left: 3px solid var(--arc-glow); color: var(--arc-glow); font: 500 15px/1.4 var(--font-dev); }
+@media (max-width: 480px), (max-height: 500px) {
+  .grey-console { padding: 7px 10px 12px; gap: 9px; }
+  .grey-heading, .grey-controls { gap: 6px; }
+  .grey-arcade .grey-action { font-size: 15px; padding-inline: 4px; }
+  .grey-hint, .grey-memory { font-size: 14px; }
+}
+@media (max-height: 500px) and (min-width: 540px) {
+  .grey-console { width: min(94vw, 850px); grid-template-columns: 56% 1fr; align-items: center; gap: 8px 14px; }
+  .grey-heading { grid-column: 1 / 3; }
+  .grey-screen { grid-column: 1; grid-row: 2 / 6; }
+  .grey-controls, .grey-hint, .grey-memory, .grey-replay { grid-column: 2; }
+}

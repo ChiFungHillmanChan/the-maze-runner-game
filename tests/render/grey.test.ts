@@ -116,6 +116,8 @@ describe('the view', () => {
     expect(fiveNames).toBe(5 * 6);
     v.update(ENTRY, { ...OPEN, sixth: true }, 0);
     expect(v.world('maze')!.root.visible).toBe(true);
+    // A beacon above even the tallest cube, visible from the arc through fog.
+    expect(new THREE.Box3().setFromObject(v.world('maze')!.edges).max.y).toBeGreaterThan(20);
     expect((v.names!.geometry.getAttribute('position') as THREE.BufferAttribute).count).toBe(6 * 6);
   });
 

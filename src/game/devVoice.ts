@@ -57,7 +57,7 @@ export interface VoiceHost {
   readonly caption: CaptionView;
   readonly slip: SlipView;
   /** The key clicks (AudioEngine.keyClick); none in a test's rig. */
-  readonly audio?: { keyClick(kind: KeyKind, ahead?: number): void } | null;
+  readonly audio?: { keyClick(kind: KeyKind, ahead?: number): void; devKnock?(): void } | null;
   /**
    * The dev's spoken lines (audio/devSpeech; a test, owner 2026-12-05): a line is asked for as it is queued and said as
    * it begins typing, and its caption stays up till it is said. None: every line is only typed.
@@ -132,11 +132,14 @@ interface Saying {
   hold: number;
   /** Its spoken line (null: typed only), how long it has waited for it, and the seconds of voice still to come. */
   speech: Utterance | null;
+  knocked: boolean;
   waited: number;
   voiceLeft: number;
 }
 
 export class DevVoice implements RunSystem {
+  /** Let the player finish answering the dev before pointing them to the board. */
+  awaitingAnswer?: () => boolean;
   /** Tonight's cut, yesterday's zero and the bench (lanes 04 and 05): read at each dusk. */
   duskExtra: ((day: number) => DuskExtra) | null = null;
   /** The night-7 lines and the night-6 question (stage 12): lines in place of the build call; null for the usual one. */
@@ -153,6 +156,7 @@ export class DevVoice implements RunSystem {
   private prev: number | null = null;
   private moved = false;
   private boardRead = false;
+  private hintDue = false;
   private caughtDue: boolean;
   private note: PatchNote | null = null;
   private readonly chained: VoiceLog['onBuild'];
@@ -201,6 +205,10 @@ export class DevVoice implements RunSystem {
 
   step(f: StepFrame): void {
     const now = absOf(f.tp.day, ctOf(f.tp));
+    if (this.hintDue && (f.jumped || this.boardRead || !this.awaitingAnswer?.())) {
+      this.hintDue = false;
+      if (!f.jumped && !this.boardRead && f.tp.day === 1 && now < AT.noon) this.sayOnce('open.board_hint');
+    }
     const note = this.note;
     this.note = null;
     if (note && !f.jumped && now - buildTime(note.day, note.build) <= SLIP_FRESH) this.host.slip.show(note);
@@ -263,7 +271,10 @@ export class DevVoice implements RunSystem {
     const c = this.ctx();
     switch (m) {
       case 'boardHint':
-        if (day === 1 && !this.boardRead) this.sayOnce('open.board_hint');
+        if (day === 1 && !this.boardRead) {
+          if (this.awaitingAnswer?.()) this.hintDue = true;
+          else this.sayOnce('open.board_hint');
+        }
         return;
       case 'noon':
         if (day === 1) this.sayOnce('open.backtowork');
@@ -287,15 +298,30 @@ export class DevVoice implements RunSystem {
   }
 
   private enqueue(line: DevLine): void {
+    // A fast player can finish a test before the dev finishes reading it out. Only trim *unstarted*
+    // instructions from that same test. Keep the opening, the reveal and the player's actual answer.
+    if (line.id.startsWith('piece.promptMark.') || line.id.startsWith('piece.button.press')) {
+      for (let i = this.queue.length - 1; i >= 0; i--) {
+        const id = this.queue[i]!.line.id;
+        if (line.id.startsWith('piece.promptMark.')) {
+          if (/^piece\.promptMark\.(mark|north|jump|still|speak|leave|good|nudge)\./.test(id)) this.queue.splice(i, 1);
+        } else if (id.startsWith('piece.button.thanks.') ||
+            (line.id.startsWith('piece.button.press3.') && /^piece\.button\.press([12]|Again)\./.test(id))) this.queue.splice(i, 1);
+      }
+    }
     if (this.queue.length >= QUEUE_MAX) return;
     // Beta stage 10: a deleted name is blank squares in the caption too (ui/scrub keeps each length, so {del:N} holds).
     // The line in the language on now (its markup is the translation's own), and each word it fills in too (a zone's name).
     const fills = Object.fromEntries(Object.entries(line.fills ?? {}).map(([k, v]) => [k, typeof v === 'string' ? scrub(tr(v)) : v]));
     const plan = planLine(scrub(tr(line.text)), fills);
-    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, columns(plan.last) * HOLD_PER_CHAR)); // the last page's reading time
+    const quick = /^piece\.(button|promptMark)\./.test(line.id);
+    const hold = Math.min(HOLD_MAX, Math.max(quick ? 1.1 : HOLD_MIN, columns(plan.last) * HOLD_PER_CHAR));
     // The voice says the English line, with each fill's own value (a deleted name: a silence, audio/devSpeech).
     const speech = this.host.speech?.prepare(line.text, line.fills ?? {}) ?? null;
-    this.queue.push({ line, plan, ms: 0, held: null, hold, speech, waited: 0, voiceLeft: 0 });
+    const saying = { line, plan, ms: 0, held: null, hold, speech, knocked: false, waited: 0, voiceLeft: 0 };
+    // Input on the first playable frame reaches the voice before the story's wake cue.
+    if (line.id === 'open.wake' && this.queue[0]?.line.id === 'open.moved') this.queue.unshift(saying);
+    else this.queue.push(saying);
   }
 
   private logSaid(l: DevLine): void {
@@ -337,6 +363,14 @@ export class DevVoice implements RunSystem {
       }
       const next = this.queue[0];
       if (!next) return;
+      // Let the taps land in the silence before the dev reacts. Both captions also describe the sound.
+      if (!next.knocked && this.host.audio?.devKnock &&
+          (next.line.id === 'nightlife.notAsleep.window' || next.line.id.startsWith('piece.button.press3.'))) {
+        this.host.audio.devKnock();
+        next.knocked = true;
+        this.gap = 0.8;
+        return;
+      }
       // Its clips still loading: wait a moment for them, then type it anyway.
       if (next.speech?.state === 'loading' && next.waited < SPEECH_WAIT) {
         next.waited += realDt;

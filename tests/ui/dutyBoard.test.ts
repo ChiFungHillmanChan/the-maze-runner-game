@@ -196,10 +196,13 @@ test('Message: five slips, one a day; the reply under it from dusk', () => {
   panel.open(view(2), 'h', 'message');
   const slips = root.find('duty-msg-pick');
   expect(slips.map((s) => s.textContent)).toEqual(["I'm human.", 'Let me out.', 'Who are you?', 'Why are there walls?', 'Thank you.']);
+  expect(root.find('duty-msg-risk').map(b => b.attrs.get('data-msg'))).toEqual(['human', 'out']);
+  expect(root.find('duty-msg-warning')).toHaveLength(1);
   slips[2].click();
   expect(left).toEqual(['who']);
   const after = view(2, (_, d) => appendEntry(d, entryAt(d, { day: 2, phase: 'day', t: 50 }, 'message', 'who', 'b')), 700);
   panel.update(after);
+  expect(root.find('duty-msg-warning')).toHaveLength(0);
   expect(root.find('duty-msg-pick').every((s) => s.disabled)).toBe(true);
   expect(root.find('duty-reply')[0].textContent).toBe('Who wrote this? Debug message?');
 });

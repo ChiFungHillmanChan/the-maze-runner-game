@@ -11,7 +11,6 @@ import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type PlayerBody, type SaveData, type Settings } from '../core/save';
-import { loadNames } from '../core/keep';
 import { isYard, sectorOfCell } from '../core/sectors';
 import { activeShift, shiftingIds, stateIndexAt, wallsAt } from '../core/timeline';
 import { pieceDistanceSq } from '../render/maze/pure/contacts';
@@ -74,6 +73,7 @@ import { rootBreakables } from '../story/rootWalls';
 import type { SceneFrame } from '../story/scene';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
+import { openGreyGame } from '../ui/greyArcade';
 import { CutPlate } from '../ui/cutPlate';
 import { DevConsole } from '../ui/devConsole';
 import { ScriptTerminal } from '../ui/scriptTerminal';
@@ -100,6 +100,9 @@ import { Beacons } from '../render/beacons';
 import { withStacks } from './stackBoxes';
 import { BreakSystem } from './breaks';
 import { CastSystem } from './cast';
+import { GuideCoach } from './guideCoach';
+import { fieldReport } from './fieldGuide';
+import { pinnedClue } from '../ui/routeTracker';
 import { ToolSystem } from './deleteTool';
 import type { Broken } from './buildGuard';
 import { LoadWindow } from './loadWindow';
@@ -157,7 +160,9 @@ import { WorldSystem } from './worldSystem';
 import { WorldLooksView } from '../render/worldLooks';
 import { HuskSystem } from './huskSystem';
 import type { RunSystem, StepFrame } from './system';
-import { TestStart, touched } from './testStart';
+import { routeProgress } from '../story/routeProgress';
+import { replay } from './replay';
+import { NO_RESPONSE_AFTER, TestStart, touched } from './testStart';
 import { TruckSystem } from './truck';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
@@ -818,6 +823,7 @@ export class Game {
       this.dropProps = onProps(Game.propsTo(new WeakRef(this)));
       // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
       const runnerSys = (this.runnerSystem = new RunnerSystem({
+        betaMap: true,
         seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
         people: this.people, player: this.player, crowd: this.peopleSystem, notify, setRunLine: (t) => (this.ui.runLine = t),
         timeScale: () => this.timeScale, journalOpen, audio: this.audio,
@@ -862,7 +868,7 @@ export class Game {
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
       // which takes the pointer back. Step away is Escape too, a press the browser
       // may refuse the lock on; the run then waits on "Click to resume", as after any lost lock, and that click takes it.
-      this.keypad = new KeypadPrompt(() => new BoxKeypad(this.opts.uiRoot), {
+      const panelControls = {
         release: () => {
           this.input.releaseAll();
           this.ui.touchSource.release();
@@ -873,15 +879,34 @@ export class Game {
           this.ui.touchSource.release();
           this.control.requestLock();
         },
-      });
+      };
+      this.keypad = new KeypadPrompt(() => new BoxKeypad(this.opts.uiRoot), panelControls);
       // Beta stage 09: the grey zone, before the story, whose use takes every story use (the grey's Sit is greySit).
       this.grey = new GreySystem({
+        ...panelControls, notify, chime: () => this.audio.pickup(),
+        arcade: this.ui.root.ownerDocument
+          ? (id, owned, win, leave) => openGreyGame(this.opts.uiRoot, id, owned, win, leave, this.audio, opts.speech)
+          : undefined,
         player: this.player, timePoint: () => this.clock.timePoint(), story: this.story, eye: () => this.view.camera.position,
         log: (kind, subject, place) => this.betaLog.logEvent(kind, subject, place), reachEnding: (id, site) => this.reachEnding(id, site),
         look: new GreyView(this.view.scene, undefined, () => this.cutscene.playingId === 'end.out' ? this.cutscene.sceneTime() : null),
       });
       this.systems.push(this.grey);
+      const coach = new GuideCoach();
+      const repeat = reachedCount(opts.hooks.book()) > 0;
+      this.ui.journal.fieldReport = () => fieldReport(this.people, this.betaLog.dev, this.clock.timePoint(),
+        this.lift.run.followers, repeat, this.husks.learned);
       this.ui.beta = { // beta 15b: the HUD's beta part (the Today card's TODO, the grey zone, page 7)
+        coach: (g, tp, touch, below, checklist) => {
+          const cell = worldToCell(this.player.x, this.player.z);
+          return coach.run(g, tp, {
+            world: this.world, player: this.player, dev: this.betaLog.dev, people: this.people, story: this.story,
+            poses: this.peopleSystem.poses, hud: this.ui.storyView.hud, lift: this.lift.run, learned: this.husks.learned,
+            pages: this.run.pages, journal: this.ui.journal.isOpen, pin: this.ui.journal.mapPin, clue: pinnedClue(),
+            idle: this.testStart.begun ? 0 : NO_RESPONSE_AFTER - this.testStart.left, replay: repeat && replay.quick, touch, below,
+            zoneCount: cell >= 0 ? this.ui.journal.chart?.zones[sectorOfCell(cell)]?.total : undefined,
+          }, checklist);
+        },
         underground: () => ({ dev: this.betaLog.dev, lift: this.lift.run, extra: this.story.husks.extra }),
         checklist: (tp) => this.cast.todos.checklist(tp),
         todo: (day) => betaTodo(this.betaLog.dev, day, this.story.idles), inGrey: () => this.grey.inside, pageSeven: () => this.story.lift.door && this.story.name !== null,
@@ -1011,14 +1036,17 @@ export class Game {
       this.systems.push(this.loadWindow);
       // Resolve the cast’s TODOs before the narrator judges missed deadlines on this same frame.
       // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
-      this.systems.push(new LiveNarrator({
+      const narrator = new LiveNarrator({
         seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player,
         busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
           || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
         todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
         nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
         pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
-      }));
+        inCamp: () => !this.story.climb.up && isYard(worldToCell(this.player.x, this.player.z)),
+      });
+      this.voice.awaitingAnswer = () => narrator.awaitingAnswer;
+      this.systems.push(narrator);
       // Beta stage 12: the last nights and the Stay and Dev endings. It steps before the duties and the story, whose
       // board and `story` uses it may take first (night 7's talk, the walks out, the editor's desk).
       const relock = (): void => {
@@ -1100,15 +1128,20 @@ export class Game {
       // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
       // mouse back when the pen is done).
       const journal = this.ui.journal;
+      journal.survey = () => ({ dev: this.betaLog.dev, people: this.people, story: this.story, pieces: this.pieceRun, pink: this.worldSys.pinkZone() });
       journal.setMarks(opts.reload?.marks ?? (opts.save ? loadSlotMarks(kv, slot, this.seed) : []));
       journal.onMarksChanged = (strokes) => {
         saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
       };
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
-      journal.bookExtras = () => ({ names: loadNames(this.opts.kv).learned, deleted: this.story.tool.deleted.map((d) => d.who) }); // beta 13: the book's names page
+      journal.bookExtras = () => ({
+        names: this.husks.learned, deleted: this.story.tool.deleted.map((d) => d.who),
+        progress: routeProgress({ tp: this.clock.timePoint(), dev: this.betaLog.dev, story: this.story, flags: this.people.story.flags,
+          roster: this.cast.roster, pages: this.run.pages, begun: this.testStart.begun }),
+      });
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      else if (opts.opening && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} }, waitWhile: () => this.voice.typingOpening })) {
+      else if (opts.opening && !replay.quick && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} }, waitWhile: () => this.voice.typingOpening })) {
         this.voice.opening(); // typed over the black, which waits for the line's last character
       }
       // The ending's card over the black (beta spec §17.10; its keepsake the first time only); the run is held until it
@@ -1528,7 +1561,7 @@ export class Game {
     // Under the opening's black (a New Game's Found due, not yet started) no panel opens and nothing is offered: the
     // journal, the pen, a page, the exit panel, the board or a talk would hold Found, unseen under the black (R17).
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping || this.cutscene.openingBlack;
-    if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
+    if ((input.journal || input.hints) && !busy && !hidden) this.ui.toggleJournal(input.hints); // no journal from inside the vines
     if (input.pen && !busy && !hidden) this.control.openPen();
     this.ui.stepMap(dt, tp);
     // Stage 10: the lantern only while the story lets it burn (StoryRules.lantern: its oil below), and below at any hour.
@@ -1836,6 +1869,7 @@ export class Game {
 
   /** Collected pages leave the world, and the exit dials light once every page is held. */
   private syncPages(): void {
+    replay.rememberPages(this.run.pages);
     this.pageProps.forEach((o, i) => {
       if (this.run.pages[i]) o.removeFromParent();
     });

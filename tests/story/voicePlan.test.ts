@@ -1,10 +1,17 @@
 import { describe, expect, test } from 'vitest';
-import { fillKey, spokenFill, textKey, voicePieces, voiceSteps } from '../../src/story/voicePlan';
+import { fillKey, spokenFill, spokenText, textKey, voicePieces, voiceSteps } from '../../src/story/voicePlan';
+import { finalText } from '../../src/story/typer';
 import { DevSpeech, soundSpan, type SpeechSound } from '../../src/audio/devSpeech';
 
 // How a dev line becomes clips (story/voicePlan) and how the speech loads and says them (audio/devSpeech).
 
 describe('voicePieces', () => {
+  test('the dev reads TODO as two syllables, spells out the railway and says the title as a word', () => {
+    const caption = 'A TODO. Two TODOs. MTR. MAZE!!';
+    expect(spokenText(caption)).toBe('A to-do. Two to-dos. M T R. Maze!');
+    expect(finalText(caption)).toBe(caption);
+    expect(voiceSteps('TODO: art.', {}, () => true)).toEqual([{ clip: textKey('to-do: art.') }]);
+  });
   test('a line with no fill is one piece, its pauses gone', () => {
     expect(voicePieces("There we go.{p} Thought I'd have to restart it.")).toEqual([{ kind: 'text', say: "There we go. Thought I'd have to restart it." }]);
   });

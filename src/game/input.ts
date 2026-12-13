@@ -10,6 +10,8 @@ export interface InputFrame extends MoveInput {
   lantern: boolean;
   /** Tab or J, once per press. */
   journal: boolean;
+  /** H opens the endings guide without revealing a solution. */
+  hints?: boolean;
   /** Esc, once per press. */
   pause: boolean;
   /** M, once per press: the map pen. */
@@ -41,7 +43,7 @@ export interface InputFrame extends MoveInput {
   tool?: boolean;
 }
 
-const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC', 'KeyX'] as const;
+const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'KeyH', 'Escape', 'KeyM', 'KeyC', 'KeyX'] as const;
 type EdgeKey = (typeof EDGE_KEYS)[number];
 const isEdgeKey = (code: string): code is EdgeKey => (EDGE_KEYS as readonly string[]).includes(code);
 
@@ -74,6 +76,7 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
   };
   if (keys.orbitHeld) frame.orbitHeld = true; // the glass has no right button: the mouse's alone
   if (keys.callHeld) frame.callHeld = true;
+  if (keys.hints) frame.hints = true;
   if (keys.tool) frame.tool = true;
   if (keys.jump || t.jump) frame.jump = true;
   return frame;
@@ -167,6 +170,7 @@ export class Input {
     };
     if (this.orbit) frame.orbitHeld = true;
     if (k.has('KeyQ')) frame.callHeld = true;
+    if (this.pressed.has('KeyH')) frame.hints = true;
     if (this.pressed.has('KeyX')) frame.tool = true;
     if (this.jumped && !this.filming) frame.jump = true; // a press as a scene began is its skip's, not a jump
     this.dx = this.dy = 0;
@@ -191,7 +195,7 @@ export class Input {
     // Unlocked (or disengaged in touch mode), a menu is up and Tab moves its focus.
     if (e.code === 'Tab' && (this.locked || this.touch?.engaged)) e.preventDefault();
     if (e.code === 'Space') this.onSpace(e);
-    if (isEdgeKey(e.code) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
+    if (isEdgeKey(e.code) && (e.code !== 'KeyH' || !(typesText(e.target) || e.altKey || e.metaKey || e.ctrlKey)) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
     this.held.add(e.code);
   };
 

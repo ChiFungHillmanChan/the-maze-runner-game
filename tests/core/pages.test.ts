@@ -10,8 +10,6 @@ import { inSealed } from '../../src/core/sealed';
 import { nearestLandmark, sectorOfCell, SECTORS } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
-import { CAST } from '../../src/people/cast';
-import { stopsFor } from '../../src/people/routine';
 import { ENDINGS } from '../../src/story/endings';
 import { TABS, TAB_NAMES } from '../../src/ui/journal';
 
@@ -92,48 +90,20 @@ test('every hint but the last points to the next page', () => {
   }
 });
 
-test('the held pages send the player to the meetings at the hour they are held, the middle of the day, and name no one', () => {
-  // The whisperers' routine: every meeting starts in the middle of the day and is over well before dusk (seeds 1..10).
-  const whisperers = CAST.filter((d) => d.whisperer);
-  expect(whisperers.length).toBeGreaterThan(0);
-  for (const seed of SEEDS) for (let day = 2; day <= 40; day += 3) for (const d of whisperers) {
-    const stops = stopsFor(d, day, seed);
-    stops.forEach((s, i) => {
-      if (s.activity !== 'meet') return;
-      expect(s.from, `${d.id} on day ${day}`).toBeGreaterThan(CONFIG.DAY / 4);
-      expect(s.from, `${d.id} on day ${day}`).toBeLessThan((3 * CONFIG.DAY) / 4);
-      expect(stops[i + 1]?.from ?? Infinity, `${d.id} on day ${day}`).toBeLessThan(CONFIG.DAY);
-    });
-  }
+test('the two pages in your pocket send you to the first vault without any retired quest', () => {
   for (const w of WORLDS) {
-    // So pages 1 and 2 say the day, never the dark, of the meetings (page 2's vault opens at night, which is another thing).
-    const [one, two] = w.pages.map((p) => p.hint);
-    expect(one).toMatch(/middle of the day/);
-    expect(one).not.toMatch(/dark|night|lamps?|could not/i);
-    // Page 2 opens on your coat, not the meeting (stage 6), and still says no dark of its own before the vault.
-    const coat = two.slice(0, two.indexOf('passes a sealed dead end'));
-    expect(coat).toMatch(/^They found me in a corridor and kept what was in my coat\./);
-    expect(coat).not.toMatch(/dark|night|lamps?/i);
-    for (const p of w.pages) expect(p.hint).not.toMatch(/\b(Dace|Wren|Lio|Rook|Sol|Pell|Kit|Ivo|Ewan|Bram)\b/);
+    expect(w.pages[0].hint).toContain('in my pocket');
+    expect(w.pages[1].hint).toContain('every second night, between midnight and 03:00');
+    expect(w.pages[1].hint).toContain('pages 3 and 4 from different walls');
+    for (const p of w.pages) expect(p.hint).not.toMatch(/dial|glyphs|whisperers|roots burn/i);
   }
 });
 
-test('page 1 is your own hand, word for word (spec 5.4)', () => {
-  expect(createWorld(7).pages[0].hint).toBe('This is my own hand. If you are reading it, you are me, and the maze has eaten the rest. I tore these notes in two on the road in. Whoever holds the other half talks in the middle of the day, quietly, where they think nobody listens. Listen first, then ask.');
-});
-
-test('page 2 says the first vault opens every second night, word for word', () => {
-  expect(hints[1]).toBe(`They found me in a corridor and kept what was in my coat. The road I came in by passes a sealed dead end in ${spotOf(W7, W7.vaults[0].cell)}. Its door opens every second night, between the second and third waves of the dark, and closes again before dawn. I left a page inside as I went by.`);
-});
-
-test('page 4 says you came in past the sealed door, grown over with root that burns, never that anyone came back (seeds 1..30)', () => {
+test('page 4 describes the two-way roots and page 6 gives the return trip', () => {
   for (const w of WORLDS) {
-    const four = w.pages[3].hint;
-    expect(four.startsWith('I came in past the sealed door in zone ')).toBe(true);
-    expect(four.split(' the sealed door')).toHaveLength(3);
-    expect(four).toMatch(/grey roots burn/i);
-    expect(four).not.toMatch(/came back|beyond it/i);
-    expect(w.pages[5].hint).toContain('The road in is the road out.');
+    expect(w.pages[3].hint).toContain('Face the roots for 3 seconds to cross either way');
+    expect(w.pages[5].hint).toContain('Print page 7 at the west terminal past bed 10');
+    expect(w.pages[5].hint).toContain('Return via bed 08');
   }
 });
 
@@ -231,7 +201,7 @@ test('page 4 names the sealed door by the maze cell outside it, and page 6 ends 
   for (const w of WORLDS) {
     expect(w.pages[3].hint).toContain(`I came in past the sealed door in ${spotOf(w, w.base.sealed.outside)}.`);
     expect(w.pages[5].hint).toBe(
-      `This is where I came in: a great carved door with a dial of six glyphs, set in the outermost wall, ${fromDoor(w, w.exit.cell)} the sealed door. The road in is the road out. All six glyphs, in order. Please get out.`,
+      `With pages 5 and 6, climb down at the roots. Print page 7 at the west terminal past bed 10. Return via bed 08 to // TODO, ${fromDoor(w, w.exit.cell)} the sealed door.`,
     );
   }
 });

@@ -7,7 +7,7 @@ import { liveTemplate } from '../../src/story/liveIds';
 import { GAP, LivePicker, REACT_GAP } from '../../src/story/liveLines';
 import { fixLines, nightWant } from '../../src/story/nightLife';
 import { promptStep, rungsOf, windowOf } from '../../src/story/promptWatch';
-import { DOUBT, FIX_LINES, LIVE, LIVE_TRIGGERS, NIGHT_LIFE, PROMPTS } from '../../src/story/script/s19live';
+import { DOUBT, FIX_LINES, LIVE, LIVE_TRIGGERS, NIGHT_LIFE, PROMPTS, REPLIES } from '../../src/story/script/s19live';
 import { dayTodos, type TodoId } from '../../src/story/todos';
 import { CAPTION_ROWS, captionPages, wrapCaption } from '../../src/story/typer';
 import { voicePieces } from '../../src/story/voicePlan';
@@ -20,7 +20,7 @@ function strings(x: unknown): string[] {
   if (x === null || typeof x !== 'object') return [];
   return Object.values(x).flatMap(strings);
 }
-const ALL = [...strings(LIVE), ...strings(PROMPTS), ...strings(NIGHT_LIFE), ...strings(FIX_LINES), ...strings(DOUBT)];
+const ALL = [...strings(LIVE), ...strings(PROMPTS), ...strings(NIGHT_LIFE), ...strings(FIX_LINES), ...strings(DOUBT), ...strings(REPLIES)];
 
 describe('the S19 table', () => {
   test('every caption page fits two rows, filled with a long name; three pages at most', () => {
@@ -50,6 +50,10 @@ describe('the S19 table', () => {
     for (let r = 1; r <= 21; r++) expect(FIX_LINES[`P${r}`], `P${r}`).toBeDefined();
   });
   test('lineTemplate reads every live id back', () => {
+    for (const [id, text] of Object.entries(REPLIES)) {
+      expect(id.length).toBeLessThanOrEqual(40);
+      expect(lineTemplate(id, 'b'), id).toBe(text);
+    }
     expect(lineTemplate('live.climbStart.2.0', 'b')).toBe(LIVE.climbStart[2].b[0]);
     expect(lineTemplate('prompt.ask.1a.1', 'o')).toBe(PROMPTS['todo.1.a']!.ask.b[1]);
     expect(lineTemplate('prompt.request.getup', 'k')).toBe(PROMPTS['todo.getup']!.request);
@@ -130,6 +134,19 @@ describe('LivePicker', () => {
 });
 
 describe('promptStep', () => {
+  test('refusing a cut is an answer, even if the dev has just realised the player is human', () => {
+    const dev = newDev();
+    said(dev, 'prompt.ask.6a.0', 6);
+    appendEntry(dev, entryAt(dev, tpAt(6, '09:00'), 'refuse_cut'));
+    const step = (stage: HumanityStage) => promptStep(tpAt(6, '20:05'), dev, stage, ['todo.6.a'], 0);
+    for (const stage of ['b', 'k'] as const) {
+      expect(step(stage)).toEqual({ wants: [{ kind: 'prompt', todo: 'todo.6.a', rung: 'refuse' }], ignored: [] });
+    }
+    said(dev, 'prompt.refuse.6a.0', 6);
+    expect(step('b')).toEqual({ wants: [], ignored: [] });
+    appendEntry(dev, entryAt(dev, tpAt(6, '20:05'), 'todo', 'todo.6.a'));
+    expect(step('b').wants).toEqual([{ kind: 'prompt', todo: 'todo.6.a', rung: 'done' }]);
+  });
   const todos: TodoId[] = ['todo.1.a', 'todo.1.b'];
   test('the build cannot call the centre test ignored while the eight-second hold is still in progress', () => {
     const dev = newDev();
@@ -193,6 +210,9 @@ describe('promptStep', () => {
 });
 
 describe('the night', () => {
+  test('when the queue finally clears after one, skip the stale nine o’clock dinner', () => {
+    expect(nightWant(tpAt(1, '01:05'), newDev())).toEqual({ kind: 'night', id: 'stillUp' });
+  });
   test('rest after 21:00, then not asleep at 22:30, still up at 01:00, up at dawn', () => {
     const dev = newDev();
     expect(nightWant(tpAt(1, '20:00'), dev)).toBeNull();

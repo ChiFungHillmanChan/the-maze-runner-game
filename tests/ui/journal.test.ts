@@ -805,3 +805,19 @@ test("the glow's footprints go over the ink on the Map tab, and setGlow(null) ta
     vi.unstubAllGlobals();
   }
 });
+
+test('map destinations can be browsed, pinned and cleared under pointer lock. Named pins follow a moving target', () => {
+  const { journal, doc } = fakeDoc(false);
+  const marks = ['v0', 'v1'].map((id, cell) => ({ id, cell, symbol: '!', detail: '', zone: -1, label: id, x: 0, z: 0 }));
+  const chart = { zones: [], marks, pin: null, sealed: false, vaults: [] };
+  journal.setStage(1);
+  journal.setChart(chart);
+  journal.open('map');
+  doc.fire('keydown', { code: 'ArrowRight', preventDefault() {} });
+  doc.fire('keydown', { code: 'KeyT' });
+  expect(journal.mapPin?.id).toBe('v1');
+  journal.setChart({ ...chart, marks: [{ ...marks[1]!, cell: 77 }] });
+  expect(journal.mapPin?.cell).toBe(77);
+  doc.fire('keydown', { code: 'Backspace' });
+  expect(journal.mapPin).toBeNull();
+});

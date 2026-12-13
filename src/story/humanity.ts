@@ -43,6 +43,12 @@ export const HUMANITY_RULES: readonly HumanityRule[] = Object.freeze([
 
 /** The four stages (S1): Bot, Odd bot, Suspicion, Knows. Every dev line picks its variant by them. */
 export type HumanityStage = 'b' | 'o' | 's' | 'k';
+
+/** The optional prompt puzzle pays once for a deliberate refusal. Walking past it has no cost or reward. */
+const WITH_MAZE: readonly HumanityRule[] = [
+  ...HUMANITY_RULES,
+  { id: 'defy', kind: 'setpiece', subject: 'defy', delta: 1, once: 'run', about: 'Jump when told to stand still' },
+];
 /** Where each stage starts: b 0–4, o 5–9, s 10–14, k 15+. */
 export const STAGE_FROM: Readonly<Record<HumanityStage, number>> = Object.freeze({ b: 0, o: 5, s: 10, k: 15 });
 /** Humanity the run after Too Soon starts at (§6, §12.4). */
@@ -101,7 +107,7 @@ export function humanityOf(d: Pick<DevSave, 'base' | 'log'>): Humanity {
       count = (talks.get(key) ?? 0) + e.n;
       talks.set(key, count);
     }
-    for (const rule of HUMANITY_RULES) {
+    for (const rule of WITH_MAZE) {
       if (rule.kind !== e.kind || (rule.subject !== undefined && e.subject !== rule.subject)) continue;
       if (rule.atLeast !== undefined && n < rule.atLeast) continue;
       if (rule.talks !== undefined && count < rule.talks) continue;

@@ -1,4 +1,6 @@
+import { CONFIG } from '../../config';
 import { SIDE_UNIT, cellCenter } from '../../core/grid';
+import { upSpot } from '../burrow';
 import { burntFlag } from '../../people/breakables';
 import { hasFlag } from '../../people/state';
 import type { Beat, StoryCtx, StoryCue, StoryInput, StoryUse } from '../beat';
@@ -115,15 +117,16 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
     if (!w.doors.includes(id)) w.doors = [...w.doors, id].slice(-MAX_DOORS);
   };
 
-  /** Walking into the right root wall, still grown, over a door still shut: PUSH_SECONDS of it takes you through. */
+  /** Face either side of the real roots for three seconds. The inside always offers a way back to the maze. */
   const rootPush = (c: StoryCtx, out: StoryCue[]): void => {
     const root = rootWalls(c.world)[0];
-    if (c.run.coreDoorOpen || hasFlag(c.people, burntFlag(RIGHT_ROOT)) || c.player.cell !== root.cell) {
+    const back = c.player.cell === c.world.base.sealed.inside;
+    if (c.run.coreDoorOpen || hasFlag(c.people, burntFlag(RIGHT_ROOT)) || (!back && c.player.cell !== root.cell)) {
       memo.push = 0;
       return;
     }
-    const [ux, uz] = SIDE_UNIT[root.side];
-    const depth = (root.wall.x - c.player.x) * ux + (root.wall.z - c.player.z) * uz;
+    const [dx, dz] = SIDE_UNIT[root.side], ux = back ? -dx : dx, uz = back ? -dz : dz;
+    const depth = (root.wall.x - c.player.x) * ux + (root.wall.z - c.player.z) * uz - (back ? CONFIG.WALL_T : 0);
     const facing = Math.sin(c.player.yaw) * ux - Math.cos(c.player.yaw) * uz;
     if (depth > PUSH_NEAR || facing < PUSH_COS) {
       memo.push = 0;
@@ -132,8 +135,18 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
     memo.push += c.dt;
     if (memo.push < PUSH_SECONDS) return;
     memo.push = 0;
-    const inside = cellCenter(c.world.base.sealed.inside);
-    out.push({ kind: 'place', spot: { x: inside.x, z: inside.z, yaw: Math.atan2(ux, -uz) } });
+    const dest = cellCenter(back ? root.cell : c.world.base.sealed.inside);
+    out.push({ kind: 'place', spot: { ...dest, yaw: Math.atan2(ux, -uz) } });
+  };
+
+  // A ladder back into the east branch. Require both pages, so descending never masks their Take prompt.
+  // At the last build the regular door opens and entering the tunnel could trigger Recycle Bin.
+  const ladder = (c: StoryCtx): StoryUse | null => {
+    if (!c.dev || c.player.cell !== c.world.base.sealed.inside || c.story.climb.up || !c.run.pages[4] || !c.run.pages[5]
+        || (c.tp.day === OPEN_DAY && c.tp.phase === 'night')) return null;
+    const root = rootWalls(c.world)[0], [ux, uz] = SIDE_UNIT[root.side], at = cellCenter(c.player.cell);
+    return { use: 'goDown', x: at.x - ux * 1.5, z: at.z - uz * 1.5, priority: 4, reach: 1.9,
+      prompt: 'Climb down to bed 08', verb: 'Climb' };
   };
 
   const beat: Beat = {
@@ -146,6 +159,14 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
       for (const input of inputs) {
         if (input.kind !== 'use') continue;
         if (input.use === 'nameRead') read(c, out);
+        else if (input.use === 'goDown') {
+          const r = ladder(c);
+          if (r && near(c, r, r.reach)) {
+            memo.push = 0;
+            out.push({ kind: 'place', spot: { ...upSpot(), yaw: -Math.PI / 2 }, level: true });
+            return;
+          }
+        }
         else if (input.use === 'toolTake' && !w.tool && near(c, spots.tool, NAME_REACH)) {
           w.tool = true;
           out.push({ kind: 'toast', text: S18W['world.tool.taken'] });
@@ -170,6 +191,8 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
 
     uses(c): readonly StoryUse[] {
       const out: StoryUse[] = [];
+      const r = ladder(c);
+      if (r) out.push(r);
       const spots = worldSpots(c.world), w = c.story.world;
       for (const n of notes(c)) {
         if (near(c, n.at, NAME_REACH * 2)) {

@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, groupOf } from '../../src/ui/controls';
+import { replay } from '../../src/game/replay';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import { ENDINGS_KEY, EXPORT_KIND, LEGACY_SAVE_KEY, SETTINGS_KEY, slotKey, slotMarksKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
@@ -275,7 +276,7 @@ function pressEnter(field: El): boolean {
   return true;
 }
 
-function title(slots: SlotState[]) {
+function title(slots: SlotState[], plus = false) {
   const doc: El & { createElement(tag: string): El; focused?: El } = Object.assign(new El(null, 'document'), {
     createElement: (tag: string): El => new El(doc, tag),
   });
@@ -285,6 +286,7 @@ function title(slots: SlotState[]) {
   const opened: string[] = [];
   const screen = new TitleScreen(ui as unknown as HTMLElement, {
     newGame: (slot, seedText) => void started.push([slot, seedText]),
+    replayAvailable: () => plus,
     continueGame: (slot) => void continued.push(slot),
     importFile: () => null,
     slots: () => slots,
@@ -567,3 +569,31 @@ test('reduced motion stops the pause fade and the card fade', () => {
   expect(m).not.toBeNull();
 });
 
+
+
+test('New Game+ keeps the seed and route optional and honours slot overwrite confirmation', () => {
+  replay.load(null);
+  replay.reached(0, 'idle');
+  const t = title([{ slot: 1, day: 3, seed: 9 }, null, null], true);
+  replay.toggle('all'); // a pin on the title's book after rendering
+  t.button(t.menu, 'New Game+').click();
+  const pane = t.pane('title-new');
+  expect(t.button(pane, 'Rescue everyone').attrs['aria-pressed']).toBe('true');
+  t.button(pane, 'Previous seed').click();
+  expect(t.seed.value).toBe('0');
+  t.button(pane, 'New seed').click();
+  expect(t.seed.value).toBe('');
+  t.button(pane, 'Previous seed').click();
+  t.button(pane, 'Outer wall').click();
+  const start = t.button(t.rows('title-new')[0], START_HERE);
+  start.click();
+  expect(t.started).toEqual([]);
+  expect(replay.pin).toBe('all');
+  start.click();
+  expect(t.started).toEqual([[1, '0']]);
+  expect(replay.pin).toBe('out');
+  t.button(pane, 'Free exploration').click();
+  expect(pressEnter(t.seed)).toBe(true);
+  expect(replay.pin).toBeNull();
+  replay.load(null);
+});

@@ -1,3 +1,6 @@
+import { replay } from '../game/replay';
+import { TRACKER as ROUTE_TEXT } from '../story/script/routes';
+import type { EndingId } from '../story/ids';
 import { LANGS, LANG_NAMES, onLangChange, trIn } from '../core/i18n';
 import { CONFIG } from '../config';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
@@ -261,6 +264,8 @@ export class Layer {
 export interface TitleActions {
   /** A new run in `slot`, from the seed field's text as typed: empty means a random seed. */
   newGame(slot: number, seedText: string): void;
+  /** The first ending unlocks route and replay preferences. */
+  replayAvailable?(): boolean;
   continueGame(slot: number): void;
   /** Stores an exported file's text in `slot`: null when it went in, else the line to show under the slot's row. */
   importFile(slot: number, text: string): string | null;
@@ -321,6 +326,8 @@ export class TitleScreen extends Layer {
   /** The marks an ending leaves on the title (beta stage 13: ui/titleMarks). */
   private readonly marks: TitleMarks;
   private readonly seed: HTMLInputElement;
+  private readonly replayPanel: HTMLElement;
+  private replayChoice: (() => void) | null = null;
   private readonly hint: HTMLElement;
   private readonly legacy: HTMLElement;
   private readonly status: HTMLElement;
@@ -349,7 +356,7 @@ export class TitleScreen extends Layer {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const slot = firstEmptySlot(this.summaries);
-      if (slot !== null) a.newGame(slot, this.seed.value);
+      if (slot !== null) this.startNew(slot);
     });
     // The seed is the form's one text field, so Enter in it submits the form: a New Game in the first empty slot. It
     // keeps what was typed while its pane is closed.
@@ -364,7 +371,9 @@ export class TitleScreen extends Layer {
     this.menu.setAttribute('aria-label', 'Main menu');
     this.newSlots = el(doc, 'div', 'menu-slots');
     this.loadSlots = el(doc, 'div', 'menu-slots');
-    this.newPane = this.slotPane('title-new', 'New Game', NEW_GAME_LINE, this.newSlots, seedRow, el(doc, 'p', 'title-pane-note', SEED_LINE));
+    this.replayPanel = el(doc, 'div', 'replay-panel');
+    this.replayPanel.hidden = true;
+    this.newPane = this.slotPane('title-new', 'New Game', NEW_GAME_LINE, this.replayPanel, this.newSlots, seedRow, el(doc, 'p', 'title-pane-note', SEED_LINE));
     this.loadPane = this.slotPane('title-load', 'Load Game', LOAD_GAME_LINE, this.loadSlots);
     // The name in two lines; read aloud, it is the name as written.
     const logo = el(doc, 'h1', 'menu-logo');
@@ -475,17 +484,63 @@ export class TitleScreen extends Layer {
     if (!focus) return;
     const rows = pane === 'new' ? this.newRows : this.loadRows;
     const lead = pane === 'main' ? this.entries.get(from === 'new' ? 'New Game' : 'Load Game') : rows.find((r) => r.lead)?.lead;
-    lead?.focus();
+    if (pane === 'new' && this.replayChoice) {
+      // A pin could have changed in the title's book since the slots were drawn.
+      this.setupReplay(recentSlot(this.summaries));
+      this.replayPanel.querySelector?.<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+    }
+    else lead?.focus();
   }
 
   private disarm(): void {
     for (const r of [...this.newRows, ...this.loadRows]) r.disarm();
   }
 
+  private setupReplay(recent: number | null): void {
+    this.replayChoice = null;
+    this.replayPanel.hidden = true;
+    if (!this.a.replayAvailable?.()) return;
+    const doc = this.doc, t = ROUTE_TEXT;
+    const routes = el(doc, 'div', 'route-controls');
+    const options: [EndingId | null, string][] = [
+      [null, t.free], ['write', t.lift], ['out', t.wall], ['all', t.rescue], ['scare', t.dev],
+    ];
+    let chosen = replay.pin;
+    if (chosen && !options.some(([id]) => id === chosen)) options.push([chosen, 'Pinned']);
+    const sync = (): void => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(options[i][0] === chosen)));
+    const buttons = options.map(([id, label]) => button(doc, label, () => { chosen = id; sync(); }, 'route-pick'));
+    routes.append(...buttons);
+    sync();
+    const quick = el(doc, 'label', 'replay-toggle');
+    const check = Object.assign(el(doc, 'input', 'replay-check'), { type: 'checkbox', checked: replay.quick });
+    quick.append(check, el(doc, 'span', '', t.quick));
+    const seeds = el(doc, 'div', 'route-controls');
+    const last = recent === null ? null : this.summaries[recent - 1];
+    const previous = replay.previous ?? (resumable(last) ? last.seed : null);
+    const useSeed = (value: string): void => {
+      this.seed.value = value;
+      this.seed.focus();
+    };
+    if (previous !== null) seeds.append(button(doc, t.same, () => useSeed(String(previous)), 'route-pick'));
+    seeds.append(button(doc, t.fresh, () => useSeed(''), 'route-pick'));
+    const heading = this.newPane.querySelector?.('.title-pane-heading');
+    if (heading) heading.textContent = t.replay;
+    this.replayPanel.replaceChildren(el(doc, 'p', 'title-pane-note', t.kept), routes, quick, seeds);
+    this.replayPanel.hidden = false;
+    // Commit only after Start here passes the existing overwrite confirmation.
+    this.replayChoice = () => replay.start({ pin: chosen, quick: check.checked });
+  }
+
+  private startNew(slot: number): void {
+    this.replayChoice?.();
+    this.a.newGame(slot, this.seed.value);
+  }
+
   private showSlots(): void {
     this.disarm();
     this.summaries = this.a.slots();
     const recent = recentSlot(this.summaries);
+    this.setupReplay(recent);
     const acts: Record<string, () => void> = {
       Continue: () => recent !== null && this.a.continueGame(recent),
       'New Game': () => this.showPane('new', true),
@@ -496,6 +551,7 @@ export class TitleScreen extends Layer {
       'Report a Problem': () => this.a.report(),
     };
     this.entries = new Map(titleEntries(recent).map((text, i) => [text, button(this.doc, text, acts[text], i === 0 ? 'title-item title-primary' : 'title-item')]));
+    if (this.replayChoice) this.entries.get('New Game')!.textContent = ROUTE_TEXT.replay;
     // Continue names the run it continues, in the button itself.
     if (recent !== null) this.entries.get('Continue')?.append(el(this.doc, 'span', 'title-item-note', slotLabel(this.summaries[recent - 1], recent)));
     this.menu.replaceChildren(...this.entries.values());
@@ -525,7 +581,7 @@ export class TitleScreen extends Layer {
    */
   private newRow(s: SlotState, slot: number, firstEmpty: number | null): SlotRow {
     const lead = slot === (firstEmpty ?? 1);
-    const start = this.overwriteButton(START_HERE, overwriteNeedsConfirm(s), () => this.a.newGame(slot, this.seed.value), slot === firstEmpty ? 'menu-button menu-primary' : 'menu-button');
+    const start = this.overwriteButton(START_HERE, overwriteNeedsConfirm(s), () => this.startNew(slot), slot === firstEmpty ? 'menu-button menu-primary' : 'menu-button');
     return { ...this.slotRow(s, slot, s === null ? 'menu-slot empty' : 'menu-slot', [start.b]), lead: lead ? start.b : null, disarm: start.disarm };
   }
 

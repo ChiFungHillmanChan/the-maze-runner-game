@@ -1,8 +1,10 @@
-import { edgeCells, cellCenter } from '../../core/grid';
+import { edgeCells, cellCenter, edgeCenter } from '../../core/grid';
 import type { Beat, PropView, StoryCtx, StoryCue, StoryInput, StoryUse } from '../beat';
 import type { DevSave } from '../devlog';
 import { humanityOf } from '../humanity';
 import { pieceLine, type PieceId } from '../pieceIds';
+import { BUTTON_PRESSES } from '../patches';
+import { SECRET } from '../survey';
 import { PROMPT_ORDER, S20_NOTES, S20_SCREEN, S20_UI, type PromptStepId } from '../script/s20';
 import { pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../setPieces';
 import { ON_WALL, ROOM } from './climb';
@@ -21,8 +23,11 @@ export interface PieceRun {
   active: PieceId | null;
   open: number[];
   closed: number[];
+  laps: number;
+  presses: number;
+  prompt: PromptStepId | null;
 }
-export const newPieceRun = (): PieceRun => ({ active: null, open: [], closed: [] });
+export const newPieceRun = (): PieceRun => ({ active: null, open: [], closed: [], laps: 0, presses: 0, prompt: null });
 
 /** Metres from a piece that start it, and that end one in play. */
 export const APPROACH = 8;
@@ -81,11 +86,12 @@ interface Day {
   oobAt: number;
   nearFor: number;
   thanked: boolean;
+  returningButton: boolean;
   corridor: { far: boolean; laps: number };
   prompt: { i: number; at: number; nudged: boolean; obeyed: number; anchor: { x: number; z: number; since: number } };
 }
 const newDay = (): Day => ({
-  started: new Set(), done: new Set(), sealAt: -1, oobAt: -1, nearFor: 0, thanked: false, corridor: { far: false, laps: 0 },
+  started: new Set(), done: new Set(), sealAt: -1, oobAt: -1, nearFor: 0, thanked: false, returningButton: false, corridor: { far: false, laps: 0 },
   prompt: { i: -1, at: 0, nudged: false, obeyed: 0, anchor: { x: 0, z: 0, since: 0 } },
 });
 
@@ -100,6 +106,13 @@ export function setPiecesBeat(run: PieceRun): Beat {
   };
   const fixed = (c: StoryCtx, id: PieceId): boolean => c.dev !== undefined && pieceFixed(c.dev, id);
   const shown = (c: StoryCtx): boolean => c.tp.day >= 2;
+  const passage = (s: PieceSite): void => {
+    if (s.passage !== undefined && !run.open.includes(s.passage)) run.open.push(s.passage);
+  };
+
+  const reveal = (out: StoryCue[], id: PieceId): void => {
+    out.push({ kind: 'toast', text: SECRET[id] });
+  };
 
   function say(c: StoryCtx, out: StoryCue[], id: PieceId, slot: string): void {
     if (!c.dev) return;
@@ -111,6 +124,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
   function open(c: StoryCtx, out: StoryCue[], id: PieceId, first: string): void {
     d.started.add(id);
     const h = c.dev ? history(c.dev, id, c.tp.day) : { before: false, lastPass: false };
+    if (id === 'button') d.returningButton = h.before || h.lastPass;
     say(c, out, id, h.before ? 'again' : h.lastPass ? 'lastTime' : first);
   }
 
@@ -144,7 +158,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
     d.done.add('doors');
     log(out, 'doors', side);
     say(c, out, 'doors', side);
-    if (side === 'right') d.sealAt = now + SEAL_AFTER;
+    if (side === 'right') {
+      d.sealAt = now + SEAL_AFTER;
+      reveal(out, 'doors');
+    }
   }
 
   function button(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
@@ -157,11 +174,16 @@ export function setPiecesBeat(run: PieceRun): Beat {
       }
     }
     if (inputs.some((i) => i.kind === 'use' && i.use === 'pieceButton')) {
-      if (gone) say(c, out, 'button', 'removed');
-      else {
+      if (gone) {
+        if (!d.done.has('button')) say(c, out, 'button', 'removed');
+        d.done.add('button');
+      } else {
         const n = pressesToday(c) + 1;
+        run.presses = n;
+        if (n >= BUTTON_PRESSES) passage(s);
+        if (n === BUTTON_PRESSES) reveal(out, 'button');
         log(out, 'button', 'press');
-        say(c, out, 'button', `press${Math.min(n, 5)}`);
+        if (n <= 5) say(c, out, 'button', n === 1 && d.returningButton ? 'pressAgain' : `press${n}`);
       }
     }
     if (!gone && !d.thanked && pressesToday(c) === 0 && r <= THANKS_R) {
@@ -207,10 +229,12 @@ export function setPiecesBeat(run: PieceRun): Beat {
     if (i === 0 && d.corridor.far) {
       d.corridor.far = false;
       d.corridor.laps++;
+      run.laps = d.corridor.laps;
       say(c, out, 'corridor', `lap${d.corridor.laps}`);
       if (d.corridor.laps >= 3) {
         d.done.add('corridor');
         log(out, 'corridor', 'lap3');
+        reveal(out, 'corridor');
       }
     }
   }
@@ -231,6 +255,8 @@ export function setPiecesBeat(run: PieceRun): Beat {
     if (!d.started.has('floatWall')) {
       open(c, out, 'floatWall', 'landed');
       log(out, 'floatWall', 'landed');
+      passage(site(c, 'floatWall'));
+      reveal(out, 'floatWall');
     }
     if (inputs.some((i) => i.kind === 'use' && i.use === 'pieceNote')) {
       out.push({ kind: 'toast', text: S20_NOTES.todoArt });
@@ -260,6 +286,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     if (!moved && !d.done.has('desk') && inputs.some((i) => i.kind === 'use' && i.use === 'pieceDesk')) {
       d.done.add('desk');
       log(out, 'desk', 'desk');
+      reveal(out, 'desk');
       say(c, out, 'desk', 'use');
       d.oobAt = now + OOB_AFTER;
     }
@@ -274,6 +301,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
       q.nudged = false;
       q.anchor = { x: c.player.x, z: c.player.z, since: now };
       const step = PROMPT_ORDER[i]!;
+      run.prompt = step;
       out.push({ kind: 'toast', text: S20_SCREEN[step] });
       say(c, out, 'promptMark', step);
     };
@@ -289,10 +317,19 @@ export function setPiecesBeat(run: PieceRun): Beat {
     const step: PromptStepId = PROMPT_ORDER[q.i]!;
     if (step !== 'leave' && r > LEAVE) {
       d.done.add('promptMark');
+      run.prompt = null;
       say(c, out, 'promptMark', 'abandoned');
       return;
     }
     if (dist(c.player.x, c.player.z, q.anchor.x, q.anchor.z) > STILL_MOVE) q.anchor = { x: c.player.x, z: c.player.z, since: now };
+    if (step === 'still' && inputs.some((i) => i.kind === 'jump')) {
+      d.done.add('promptMark');
+      run.prompt = null;
+      out.push({ kind: 'log', log: 'setpiece', subject: 'defy', place: 'promptMark' });
+      say(c, out, 'promptMark', 'defy');
+      reveal(out, 'promptMark');
+      return;
+    }
     const obeyed =
       step === 'mark' ? r <= MARK_R
         : step === 'north' ? Math.abs(wrap(c.player.yaw)) <= NORTH_TOL
@@ -301,7 +338,8 @@ export function setPiecesBeat(run: PieceRun): Beat {
               : step === 'leave' ? r >= OBEY_LEAVE
                 : false;
     if (step === 'speak' && now - q.at >= SPEAK_FOR) {
-      say(c, out, 'promptMark', 'noMic');
+      const hello = c.dev?.log.some((e) => e.p === c.dev!.pass && e.kind === 'said' && e.subject?.startsWith('piece.button.press5.'));
+      say(c, out, 'promptMark', hello ? 'heard' : 'noMic');
       ask(q.i + 1);
       return;
     }
@@ -309,6 +347,8 @@ export function setPiecesBeat(run: PieceRun): Beat {
       q.obeyed++;
       if (step === 'leave') {
         d.done.add('promptMark');
+        run.prompt = null;
+        log(out, 'promptMark', 'obeyed');
         say(c, out, 'promptMark', q.obeyed >= PROMPT_ORDER.length - 1 ? 'perfect' : 'good');
         return;
       }
@@ -341,8 +381,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
       if (c.tp.day !== day) {
         day = c.tp.day;
         d = newDay();
-        run.closed = [];
-        run.open = [];
+        Object.assign(run, newPieceRun());
       }
       run.active = null;
       const cell = c.player.cell;
@@ -361,6 +400,29 @@ export function setPiecesBeat(run: PieceRun): Beat {
       if (!shown(c)) return [];
       const out: PropView[] = [];
       for (const s of pieceSites(c.world)) {
+        // Existing chalk X props. The button grows a row, the loop gains another mark on each lap.
+        const mark = (x: number, z: number, n: number): void => {
+          out.push({ id: 'mark', key: `survey.${s.id}.${n}`, state: '*', x, z, yaw: s.yaw });
+        };
+        if (s.id === 'button') for (let i = 0; i < Math.min(run.presses, 5); i++) {
+          const along = (i - 2) * 0.6;
+          mark(s.x + Math.sin(s.yaw) + along * Math.cos(s.yaw), s.z - Math.cos(s.yaw) + along * Math.sin(s.yaw), i);
+        }
+        if (s.ring && !fixed(c, 'corridor')) {
+          for (let i = 0; i < s.ring.length; i++) {
+            const at = cellCenter(s.ring[i]!);
+            mark(at.x, at.z, i);
+          }
+          for (let i = 0; i < run.laps; i++) mark(s.x + (i - 1) * 0.8, s.z + 0.9, s.ring.length + i);
+        }
+        if (s.launch && !fixed(c, s.id)) {
+          const floor = cellCenter(s.launch.cell);
+          mark((s.launch.x + floor.x) / 2, (s.launch.z + floor.z) / 2, 0);
+        }
+        if (s.id === 'doors' && !fixed(c, 'doors')) {
+          const right = edgeCenter(s.edges[1]!);
+          mark(right.x - Math.sin(s.yaw), right.z + Math.cos(s.yaw), 0);
+        }
         if (s.id === 'button') out.push({ id: 'button', state: fixed(c, 'button') ? 'removed' : 'whole', x: s.x, z: s.z, yaw: s.yaw });
         if (s.id === 'promptMark') {
           out.push({ id: 'mark', state: '*', x: s.x, z: s.z, yaw: s.yaw });

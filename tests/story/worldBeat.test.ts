@@ -1,3 +1,4 @@
+import { upSpot } from '../../src/story/burrow';
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { SIDE_UNIT, WALL_FACE, cellCenter, edgeCells, edgeOfSide, worldToCell } from '../../src/core/grid';
@@ -263,4 +264,24 @@ describe('the raid', () => {
     expect(r.story.world.raid).toEqual({ day: 2, said: true });
     expect(r.step()).toEqual([]);
   });
+});
+
+test('the real roots work from inside, and both pages reveal a ladder back to the branch without losing inventory', () => {
+  const r = rig();
+  r.c.dev = newDev();
+  const root = rootWalls(world)[0]!, [ux, uz] = SIDE_UNIT[root.side];
+  const at = cellCenter(world.base.sealed.inside);
+  r.at(at.x - ux, at.z - uz, Math.atan2(-ux, uz));
+  expect(usesOf(r, 'goDown')).toHaveLength(0);
+  expect(r.step([], PUSH_SECONDS)).toContainEqual(expect.objectContaining({
+    kind: 'place', spot: expect.objectContaining(cellCenter(root.cell)),
+  }));
+  r.run.pages.fill(true);
+  r.story.world.tool = true;
+  expect(usesOf(r, 'goDown')).toHaveLength(1);
+  expect(r.step(use('goDown'))).toEqual([{ kind: 'place', spot: { ...upSpot(), yaw: -Math.PI / 2 }, level: true }]);
+  expect(r.run.pages.every(Boolean)).toBe(true);
+  expect(r.story.world.tool).toBe(true);
+  r.time({ day: 7, phase: 'night', t: 1 });
+  expect(usesOf(r, 'goDown')).toHaveLength(0);
 });

@@ -2,8 +2,8 @@
 // talking while you play. It hears every dev-log event as it is written (game/betaLog onEvent) and offers a reaction
 // (story/liveLines LivePicker), sometimes an "I didn't ask for that" for an act no TODO asked for; it watches today's
 // TODOs for their prompts and the ignore ladder (story/promptWatch, logging `ignored` at a give-up), the dev's own night
-// (story/nightLife), standing still, and long quiet (a doubt). At most one live line every GAP real seconds, never while
-// a talk, a scene, the black or a card is up, nor while the dev's own lines are queued: those come first. As a build
+// (story/nightLife), standing still, and long quiet (a doubt). No live lines during a talk, a scene, a set piece,
+// the black or a card, or while the dev's own lines are queued: those come first. As a build
 // runs it says what it is fixing, straight after the build's own lines. It speaks through DevVoice.sayCue, so caption,
 // voice and the journal's Log tab are the dev's as ever.
 
@@ -39,6 +39,8 @@ export interface NarratorHost {
   busy(): boolean;
   /** A set piece is in play (S20, beats/setPieces): its lines are the dev's, so no reaction is offered. */
   pieceActive?(): boolean;
+  /** Daytime and on solid ground in camp. Only invite an answer where jumping is safe. */
+  inCamp?(): boolean;
   /** Today's TODO lines (dayTodos and the extras). */
   todos(day: number): readonly TodoId[];
   /** How a person's id is said ({person}). */
@@ -53,8 +55,8 @@ export const TRIGGER_OF: Readonly<Record<string, LiveTrigger>> = {
   journal: 'journal', axe: 'axe', door: 'door', vault: 'vault', cutdown: 'cutdown', callright: 'callright', callwrong: 'callwrong',
   message: 'message', talk: 'talk',
 };
-/** Acts no TODO ever asks for: sometimes said as "I didn't ask for that" (OFFSCRIPT_ODDS). */
-const OFFSCRIPT: ReadonlySet<string> = new Set(['wall', 'truck', 'breakdoor', 'hithusk', 'stack', 'shortcut', 'door', 'axe', 'jump']);
+/** After a specific reaction, an unsolicited repeat can get "I didn't ask for that" (OFFSCRIPT_ODDS). */
+const OFFSCRIPT: ReadonlySet<string> = new Set(['wall', 'truck', 'breakdoor', 'hithusk', 'stack', 'shortcut', 'door', 'axe']);
 export const OFFSCRIPT_ODDS = 0.35;
 /** Real seconds standing still before the dev notices; the least move that counts as moving (m). */
 export const STILL_AFTER = 45;
@@ -80,6 +82,10 @@ export class LiveNarrator implements RunSystem {
   private readonly stop: () => void;
   private readonly chained: NarratorLog['onBuild'];
 
+  get awaitingAnswer(): boolean {
+    return this.picker.awaitingAnswer;
+  }
+
   constructor(private readonly host: NarratorHost) {
     this.picker = new LivePicker(host.seed);
     this.stop = host.log.onEvent((kind, subject, place) => this.heard(kind, subject, place));
@@ -95,13 +101,22 @@ export class LiveNarrator implements RunSystem {
     const tp = f.tp, abs = absOf(tp.day, ctOf(tp));
     this.settledFrom ??= abs + SETTLE;
     const log = this.host.log, stage = log.stage();
+    // A queued line isn't logged until typing starts. Rebuild these requests from the latest log each step so
+    // a prompt can't outlive its task or repeat after the voice has caught up. The wake line is a one-off.
+    this.picker.forget('prompt');
+    this.picker.forget('night', (w) => f.jumped || (w.kind === 'night' && w.id !== 'goodnight'));
+    if (f.jumped) {
+      this.picker.forget('react');
+      this.picker.forget('doubt');
+      this.lastEvent = this.now;
+      this.stillAt = { x: this.host.player.x, z: this.host.player.z, since: this.now, told: false };
+    }
     // The night slept through: the clock jumped from after 21:00 to the morning. The bedroll wakes you at the dawn of the
     // same day number (Clock.wakeAtDawn: the day turns after the dawn); a jump can land in the next day.
     const prev = this.prev;
     const morning = prev !== null && ((tp.phase === 'dawn' && tp.day === prev.day && prev.phase !== 'dawn') || (tp.phase === 'day' && tp.day === prev.day + 1));
     if (f.jumped && prev && morning && ctOf(prev) >= ctOf(tpAt(prev.day, '21:00'))) {
       this.slept = prev.day;
-      this.picker.forget('night'); // what the night asked before the sleep is not for the morning after
       this.offer({ kind: 'night', id: 'goodnight' });
     }
     this.prev = tp;
@@ -113,6 +128,7 @@ export class LiveNarrator implements RunSystem {
     if (f.jumped) return;
     const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom);
     for (const id of p.ignored) log.logEvent('ignored', id);
+    if (this.host.pieceActive?.()) return;
     for (const w of p.wants) this.offer(w);
     const n = this.slept === tp.day ? null : nightWant(tp, log.dev);
     if (n) this.offer(n);
@@ -121,15 +137,27 @@ export class LiveNarrator implements RunSystem {
   draw(_dt: number, realDt: number): void {
     this.now += realDt;
     const pl = this.host.player, s = this.stillAt;
-    if (Math.hypot(pl.x - s.x, pl.z - s.z) > STILL_MOVE) this.stillAt = { x: pl.x, z: pl.z, since: this.now, told: false };
-    else if (!s.told && this.now - s.since >= STILL_AFTER && !this.host.busy()) {
+    const piece = this.host.pieceActive?.() === true;
+    if (piece || this.host.busy()) {
+      // Reactions still age during a conversation, but reading it isn't time spent standing around.
+      if (piece) this.picker.forget('react');
+      s.since += realDt;
+      this.lastEvent += realDt;
+      return;
+    }
+    if (Math.hypot(pl.x - s.x, pl.z - s.z) > STILL_MOVE) {
+      if (s.told) this.picker.forget('react', (w) => w.kind === 'react' && w.trigger === 'still');
+      this.stillAt = { x: pl.x, z: pl.z, since: this.now, told: false };
+    } else if (!s.told && this.now - s.since >= STILL_AFTER) {
       s.told = true;
       this.offer({ kind: 'react', trigger: 'still' });
     }
     if (this.now - this.lastEvent >= DOUBT_AFTER && this.picker.quietFor(this.now) >= DOUBT_AFTER) this.offer({ kind: 'doubt' });
-    const busy = this.host.busy() || this.host.voice.pending > 0;
+    else this.picker.forget('doubt');
+    const busy = this.host.voice.pending > 0;
     const day = this.prev?.day ?? 1;
-    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x) }, day, busy);
+    const inCamp = this.prev?.phase === 'day' && this.host.inCamp?.() === true;
+    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x) }, day, busy, inCamp);
     if (line) this.say(line);
   }
 
@@ -147,15 +175,21 @@ export class LiveNarrator implements RunSystem {
   }
 
   private heard(kind: LogKind, subject?: string, place?: string): void {
-    if (kind === 'said') return;
+    if (kind === 'said') {
+      if (subject === 'live.jump.listen') this.picker.listen(this.now);
+      return;
+    }
     this.lastEvent = this.now;
     if (this.host.pieceActive?.() === true) return;
     let trigger = TRIGGER_OF[kind];
     if (!trigger) return;
     if (kind === 'talk' && place === 'duty') trigger = 'duty';
     const fills: Record<string, string | number> = {};
-    if ((kind === 'talk' || kind === 'breakdoor') && subject !== undefined) fills.person = this.host.nameOf(subject);
-    if (OFFSCRIPT.has(kind) && rngFor(this.host.seed, 'live.offscript', this.rolls++).next() < OFFSCRIPT_ODDS) trigger = 'offscript';
-    this.offer({ kind: 'react', trigger, fills });
+    if ((kind === 'talk' || kind === 'breakdoor' || kind === 'callright') && subject !== undefined) fills.person = this.host.nameOf(subject);
+    const dev = this.host.log.dev;
+    if (OFFSCRIPT.has(kind) && dev.log.some((e) => e.p === dev.pass && e.kind === 'said' && e.subject?.startsWith(`live.${trigger}.`))
+      && rngFor(this.host.seed, 'live.offscript', this.rolls++).next() < OFFSCRIPT_ODDS) trigger = 'offscript';
+    const inCamp = kind === 'jump' && this.prev?.phase === 'day' && this.host.inCamp?.() === true;
+    this.offer({ kind: 'react', trigger, subject, fills, inCamp });
   }
 }

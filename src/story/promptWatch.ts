@@ -73,7 +73,12 @@ export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, to
   for (const id of todos) {
     if (!PROMPTS[id]) continue;
     const key = todoKey(id);
-    const said = (rung: Rung | 'request'): boolean => saidOnDay(dev, rung === 'request' ? `prompt.request.${key}` : `prompt.${rung}.${key}.`, tp.day);
+    const said = (rung: Rung | 'request' | 'refuse'): boolean => saidOnDay(dev, rung === 'request' ? `prompt.request.${key}` : `prompt.${rung}.${key}.`, tp.day);
+    // "Don't" is an answer. Never re-prompt or retrain someone who deliberately declined the cut.
+    if (id === 'todo.6.a' && dev.log.some((e) => e.p === dev.pass && e.day === tp.day && e.kind === 'refuse_cut') && !doneOn(dev, id, tp.day)) {
+      if (!said('refuse')) out.wants.push({ kind: 'prompt', todo: id, rung: 'refuse' });
+      continue;
+    }
     const { from, until } = windowOf(id, tp.day);
     const open = Math.max(from, settledFrom);
     if (now < open) continue;

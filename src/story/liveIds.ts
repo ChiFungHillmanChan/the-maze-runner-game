@@ -11,7 +11,7 @@
 
 import type { HumanityStage } from './humanity';
 import type { TodoId } from './todos';
-import { DOUBT, FIX_LINES, LIVE, NIGHT_LIFE, PROMPTS, type LiveLine, type LivePools, type LiveTrigger, type NightLifeId, type PromptLines } from './script/s19live';
+import { DOUBT, FIX_LINES, LIVE, NIGHT_LIFE, PROMPTS, REPLIES, type ReplyId, type LiveLine, type LivePools, type LiveTrigger, type NightLifeId, type PromptLines } from './script/s19live';
 
 const ORDER: readonly HumanityStage[] = ['b', 'o', 's', 'k'];
 
@@ -42,6 +42,7 @@ export type Rung = Exclude<keyof PromptLines, 'request'>;
 
 /** The template of live id `id` at `stage`, or null for one that is not a live line. */
 export function liveTemplate(id: string, stage: HumanityStage): string | null {
+  if (Object.hasOwn(REPLIES, id)) return REPLIES[id as ReplyId];
   const parts = id.split('.');
   const i = Number(parts[parts.length - 1]);
   switch (parts[0]) {

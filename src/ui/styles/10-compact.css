@@ -765,3 +765,14 @@
   }
 }
 
+
+@media (max-height: 500px) {
+  .journal-map-pane.survey .journal-map-wrap {
+    justify-self: start;
+    align-self: center;
+    margin-left: 140px;
+    --map-size: min(var(--map-h), calc(var(--pane) - 148px - var(--zoom)));
+  }
+  .survey .journal-map { width: var(--map-size); height: var(--map-size); }
+  .journal-survey { grid-area: 1 / 1 / -1 / 2; width: 132px; gap: 4px; font-size: 13px; }
+}

@@ -31,11 +31,11 @@ export class EndingsBookLayer extends Layer {
   /** Up over the title, on the map page, with `names` (the names book's ids) for the names page. */
   show(book: EndingsBook, names: readonly string[] = []): void {
     this.pager.set({ book, names, deleted: [] });
-    this.pager.goTo({ kind: 'map' });
     this.doc.removeEventListener('keydown', this.onKey);
     this.doc.addEventListener('keydown', this.onKey);
     this.reveal();
-    this.pager.render(); // the book is on show now: the gamepad is read
+    this.pager.showTracker(); // scroll to the pin once the pane is visible
+    this.body.querySelector?.<HTMLButtonElement>('.route-row.selected .route-select')?.focus({ preventScroll: true });
   }
 
   override hide(): void {

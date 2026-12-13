@@ -1,13 +1,14 @@
+import { tr } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import type { SceneSite } from '../story/beat';
 import type { LogKind } from '../story/devlog';
 import {
-  FIVE, GREY_ENTRY, SIT_REACH, firstReached, greyBoxList, greyBoxesNear, greySite, greyWorld, heroSpot, homeSpot, isGray, newTrip,
-  runSeconds, shutsAt, sitBeside, sixthShown, tripStep, visitStep, type GreyFrom, type GreyShape, type GreyTrip,
+  FIVE, GREY_ENTRY, SIT_REACH, firstReached, greyBoxList, greyBoxesNear, greySite, greyWorld, heroSpot, homeSpot, inWorld, isGray, newTrip,
+  runSeconds, shutsAt, sitBeside, sixthShown, tripStep, visitStep, type GreyFrom, type GreyGameId, type GreyShape, type GreyTrip,
 } from '../story/grey';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
-import { CLIMB_UI } from '../story/script/s18';
+import { GREY_TEXT } from '../story/script/s5grey';
 import type { WallBox } from './collision';
 import type { Interaction, UseAnchor } from './interact';
 import type { PlayerState } from './player';
@@ -30,7 +31,17 @@ export interface GreyLook {
   dispose(): void;
 }
 
+export interface GreyPlay {
+  draw(dt: number): void;
+  dispose(): void;
+}
+
 export interface GreyDeps {
+  arcade?(id: GreyGameId, owned: boolean, win: () => void, leave: () => void): GreyPlay;
+  release?(): void;
+  relock?(): void;
+  notify?(note: string): void;
+  chime?(): void;
   player: PlayerState;
   timePoint(): TimePoint;
   /** The run's story block: its `grey` block is the worlds seen (read and written each step). */
@@ -45,8 +56,8 @@ export interface GreyDeps {
   look: GreyLook | null;
 }
 
-/** Sit, as S18 words it (`climb.sit`), offered as a story use this system answers before the story's own. */
-const SIT: Interaction = Object.freeze({ kind: 'story', use: 'greySit', ...CLIMB_UI.sit });
+/** Facing the protagonist takes precedence over optional play, as before. */
+const SIT: Interaction = Object.freeze({ kind: 'story', use: 'greySit', prompt: 'Stay with them', verb: 'Stay' });
 /** A protagonist's Sit is offered from this near: well past its reach, so it is in the anchors before you are there. */
 const OFFER_NEAR = 20;
 const SIT_PRIORITY = 3;
@@ -59,6 +70,8 @@ export class GreySystem implements RunSystem {
   /** An ending was reached out here: nothing more is, until you are back in the maze. */
   private ended = false;
   private seconds = 0;
+  private play: GreyPlay | null = null;
+  private warned = false;
   /** The zone's boxes for the shape they were made for (its key): made again only when the shape changes. */
   private list: WallBox[] = [];
   private listKey = '';
@@ -81,6 +94,7 @@ export class GreySystem implements RunSystem {
    * opening's end is known otherwise than by its way (story/grey shutsAt).
    */
   enterGrey(from: GreyFrom, shutsAt?: TimePoint): void {
+    this.warned = false;
     this.tripNow = newTrip(from, this.deps.timePoint(), shutsAt);
     this.ended = false;
     Object.assign(this.deps.player, { x: GREY_ENTRY.x, z: GREY_ENTRY.z, yaw: GREY_ENTRY.yaw, pitch: 0 });
@@ -102,22 +116,47 @@ export class GreySystem implements RunSystem {
     return greyBoxesNear(this.list, x, z);
   };
 
-  /** Sit beside each protagonist near you. */
+  holding(): boolean {
+    return this.play !== null;
+  }
+
+  /** Anywhere inside a cube you can play. The existing higher-priority offer remains at its hero. */
   anchors(): readonly UseAnchor[] {
     const p = this.deps.player;
-    if (this.ended || !this.inside) return NONE;
+    if (this.ended || this.play || !this.inside) return NONE;
     const out: UseAnchor[] = [];
     for (const id of FIVE) {
-      const h = heroSpot(greyWorld(id))!;
+      const world = greyWorld(id), h = heroSpot(world)!;
+      if (this.deps.arcade && inWorld(world, p)) {
+        const prompt = [tr('Play'), tr(GREY_TEXT[id].name)].join(' · ');
+        out.push({ x: p.x, z: p.z, reach: 1, priority: 1, target: { kind: 'story', use: 'greyPlay', prompt, verb: 'Play' } });
+      }
       if (Math.hypot(p.x - h.x, p.z - h.z) <= OFFER_NEAR) out.push({ x: h.x, z: h.z, reach: SIT_REACH, priority: SIT_PRIORITY, target: SIT });
     }
     return out.length > 0 ? out : NONE;
   }
 
-  /** Sit: Keep Them Company, beside the protagonist you are at. Any other use is not this system's. */
+  /** Play never marks a visit or sits. Walking into the cube is enough to mark it. */
   use(t: Interaction, f: StepFrame): boolean {
-    if (t.kind !== 'story' || t.use !== 'greySit') return false;
-    const w = this.ended || !this.inside ? null : sitBeside(f.player);
+    if (t.kind !== 'story' || (t.use !== 'greySit' && t.use !== 'greyPlay')) return false;
+    if (this.play || this.ended || !this.inside) return true;
+    if (t.use === 'greyPlay') {
+      const id = FIVE.find(id => inWorld(greyWorld(id), f.player));
+      if (id && this.deps.arcade) {
+        const grey = this.deps.story.grey;
+        this.play = this.deps.arcade(id, !!grey.memories?.includes(id), () => {
+          const saved = grey.memories ??= [];
+          if (!saved.includes(id)) saved.push(id);
+        }, () => {
+          this.play?.dispose();
+          this.play = null;
+          this.deps.relock?.();
+        });
+        this.deps.release?.();
+      }
+      return true;
+    }
+    const w = sitBeside(f.player);
     if (!w) return true; // offered out here only: nobody else answers it
     this.deps.story.grey.sat = true;
     this.end('stay', greySite('stay', w));
@@ -134,7 +173,13 @@ export class GreySystem implements RunSystem {
     }
     if (this.ended) return;
     const g = this.deps.story.grey;
-    visitStep(g, p);
+    const visit = visitStep(g, p);
+    if (visit) {
+      const parts = [tr(GREY_TEXT[visit].name), [g.seen.length, FIVE.length].join('/')];
+      if (sixthShown(g)) parts.push(tr('Follow the light beyond Pocket Pal.'));
+      this.deps.notify?.(parts.join(' · '));
+      this.deps.chime?.();
+    }
     if (firstReached(g, p)) return this.end('first', greySite('first'));
     const trip = this.tripNow;
     if (!trip) return;
@@ -142,8 +187,16 @@ export class GreySystem implements RunSystem {
     // still stand, so its shut moves on to the next build (beta 15d).
     if (trip.from.way === 'door' && !trip.shut && runSeconds(f.tp) >= runSeconds(trip.shutsAt) && this.deps.story.world.doors.length > 0) {
       trip.shutsAt = shutsAt('door', f.tp);
+      this.warned = false;
     }
+    const left = runSeconds(trip.shutsAt) - runSeconds(f.tp);
+    if (!trip.shut && !this.warned && left > 0 && left <= 20) {
+      this.warned = true;
+      this.deps.notify?.(tr('Closing soon. Go back through or move more than 30 m from the wall.'));
+    }
+    const open = !trip.shut;
     const e = tripStep(trip, p, f.tp);
+    if (open && trip.shut && e === 'none') this.deps.notify?.(tr('The way back is shut. Stay away from the wall.'));
     if (e === 'home') {
       this.deps.log('gray', 'home', trip.from.way);
       Object.assign(p, homeSpot(trip.from));
@@ -155,11 +208,14 @@ export class GreySystem implements RunSystem {
   }
 
   draw(_dt: number, realDt: number): void {
+    this.play?.draw(realDt);
     this.seconds += realDt;
     this.deps.look?.update(this.deps.eye(), this.shape(), this.seconds);
   }
 
   dispose(): void {
+    this.play?.dispose();
+    this.play = null;
     this.deps.look?.dispose();
   }
 

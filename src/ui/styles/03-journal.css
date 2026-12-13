@@ -524,3 +524,52 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+
+/* The beta's destination index stays on its own strip. Keep the entire grid usable for both pen and pin. */
+.journal-survey {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-self: start;
+  width: min(100%, 196px);
+  min-height: 0;
+  overflow-y: auto;
+  pointer-events: auto;
+  touch-action: pan-y;
+  font: 15px/1.35 var(--font-serif);
+}
+.journal-survey-row { display: flex; gap: 3px; }
+.journal-survey button {
+  background: var(--c-paper-2);
+  border: 1px solid var(--c-journal-edge);
+  border-radius: var(--r-1);
+  color: var(--c-ink);
+  font: inherit;
+  min-height: 32px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.journal-survey-row button { flex: 1; min-width: 30px; padding: 2px; }
+.journal-survey-row button:nth-child(2) { flex: 2; }
+.journal-survey button:hover, .journal-survey button.active { color: var(--c-pen); border-color: currentColor; }
+.journal-survey-text { white-space: pre-line; overflow-wrap: anywhere; }
+.journal-survey-text::first-line { color: var(--c-pencil); font-weight: 600; }
+.journal .journal-map-wrap.picking .journal-map { cursor: crosshair; }
+@media (min-height: 501px) {
+  .journal-map-pane.survey {
+    grid-template-columns: minmax(132px, 1fr) auto var(--bar);
+  }
+  .survey .journal-map-wrap {
+    --map-size: min(var(--map), calc(var(--book) - 150px - var(--bar)));
+    align-self: center;
+  }
+  .survey .journal-map { width: var(--map-size); height: var(--map-size); }
+}
+@media (max-width: 550px) and (min-height: 501px) {
+  .journal-map-pane.survey { grid-template-columns: minmax(0, 1fr) auto var(--bar); grid-template-rows: auto auto minmax(0, 1fr); height: auto; }
+  .survey .journal-map-wrap { --map-size: var(--map); grid-row: 1; }
+  .survey .journal-zoom { grid-column: 2; grid-row: 2; }
+  .journal-survey { grid-area: 3 / 1 / 4 / -1; width: 100%; max-height: 130px; }
+}

@@ -1100,3 +1100,20 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(r.sys.knowledge(tp).memory.version).toBe(version + 1);
   });
 });
+
+test('beta chart starts from own sight and Pell adds a forecast on day two without a trial or rota', () => {
+  const r = rig({ day: 1 });
+  r.host.betaMap = true;
+  r.frame();
+  const k = r.sys.knowledge(r.tp());
+  expect(k.stage).toBe(1);
+  expect(k.memory).toBe(r.memory);
+  expect(k.board.forecast).toHaveLength(0);
+  r.jumpTo({ day: 2, phase: 'day', t: 1 });
+  r.frame();
+  expect(r.sys.knowledge(r.tp()).stage).toBe(2);
+  expect(r.sys.knowledge(r.tp()).board.forecast).toHaveLength(CONFIG.MAP.forecast.pell);
+  expect(r.toasts.some((s) => s.startsWith('Pell ·'))).toBe(true);
+  expect(r.runner.passedOn).toBeNull();
+  expect(r.sys.rotaOn(3).entries.some((e) => e.who === 'player')).toBe(false);
+});

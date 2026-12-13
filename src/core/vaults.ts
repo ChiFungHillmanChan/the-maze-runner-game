@@ -19,6 +19,12 @@ export interface Vault {
   window?: number;
 }
 
+/** The moving door, its clock event and the chart must agree when P9 narrows a vault window. */
+export function vaultStart(v: Pick<Vault, 'window'>): number {
+  const [, start, close] = CONFIG.WAVE_TIMES;
+  return close - (close - start) * Math.min(1, Math.max(0, v.window ?? 1));
+}
+
 /** Edge of the only open side of `c`, or -1 when `c` is not a dead end. */
 function soleOpenEdge(base: BaseMaze, c: number): number {
   const open = DIRS.filter((d) => canPass(base.walls, c, d));

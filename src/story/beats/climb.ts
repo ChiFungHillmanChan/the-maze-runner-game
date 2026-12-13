@@ -1,5 +1,5 @@
 import { BASE_PROPS, BEDROLL_ANCHOR, SHELTER } from '../../core/baseLayout';
-import { piecePads } from '../setPieces';
+import { piecePads, pieceSites } from '../setPieces';
 import { CONFIG } from '../../config';
 import { worldToCell } from '../../core/grid';
 import { shiftPoseAt } from '../../core/timeline';
@@ -237,7 +237,11 @@ export function climbBeat(): Beat {
   const climbableFace = (c: StoryCtx): ReturnType<typeof faceAhead> => {
     if (!c.walls) return null;
     const f = faceAhead(c.walls, c.player.x, c.player.z, c.player.yaw);
-    return f && (f.white || rootAt(c, f.cell, f.side)) ? f : null;
+    if (!f) return null;
+    // A loose page on a white wall takes precedence. Once collected the original climb is available again.
+    if (c.world.pages.some((p) => p.cell === f.cell && p.side === f.side && !c.run.pages[p.page - 1])) return null;
+    const marked = c.dev && c.tp.day >= 2 && pieceSites(c.world).some((s) => s.launch?.edge === f.edge);
+    return f.white || marked || rootAt(c, f.cell, f.side) ? f : null;
   };
 
   const startWall = (c: StoryCtx, out: StoryCue[], step: number): boolean => {

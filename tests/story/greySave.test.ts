@@ -43,3 +43,14 @@ test('a rollback carries what you saw out there (DAY1_CARRY)', () => {
   live.story!.grey = { seen: ['jump', 'rally', 'pal'], sat: false };
   expect(rollbackSave(last, live, 'out').story!.grey).toEqual({ seen: ['jump', 'rally', 'pal'], sat: false });
 });
+
+test('optional memories survive a rollback, deep copy and damaged save without buying visits', () => {
+  const save = readGrey({ seen: ['jump'], memories: ['jump', 'jump', 'maze', 42, 'bad'] });
+  expect(save).toEqual({ seen: ['jump'], sat: false, memories: ['jump'] });
+  const other = copyGrey(save);
+  other.memories!.push('rally');
+  expect(save.memories).toEqual(['jump']);
+  const last = startSave(7), live = startSave(7);
+  live.story!.grey = save;
+  expect(rollbackSave(last, live, 'out').story!.grey).toEqual(save);
+});

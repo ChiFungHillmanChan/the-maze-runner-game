@@ -106,6 +106,7 @@ export type StoryUseKind =
   | 'shipOut' | 'letGoOut' | 'editorSit'
   // Beta stage 09: Sit beside a protagonist in the grey zone (game/grey answers it, before the story's own).
   | 'greySit'
+  | 'greyPlay'
   // Beta stage 07: the axes, the fire case's glass, the chain, the lift's ↓ and ↑, a tree felled, the shaft climbed, a bed
   // in `_cut/` slept in and Ewan's bedpost read, the terminal and the console.
   | 'axeTake' | 'glassBreak' | 'fireAxeTake' | 'chainCut' | 'liftDown' | 'liftUp' | 'treeFell' | 'shaftClimb' | 'bedSleep'
@@ -294,6 +295,7 @@ export interface StoryTarget {
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */
 export interface StoryHud {
   /** The wheel and mementos own their counts. Other tests are watched by the cast. */
+  mementoTarget?: Pt & { returning: boolean };
   testCount?: { id: 'todo.2.a' | 'todo.4.a'; current: number; total: number };
   objective: string | null;
   meter: { label: string; value: number } | null;

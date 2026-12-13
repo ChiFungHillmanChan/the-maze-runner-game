@@ -27,11 +27,10 @@ export function nightWant(tp: TimePoint, dev: DevSave): Want | null {
   const now = absOf(tp.day, ctOf(tp)), day = tp.day;
   if (now < at(day, NIGHT_AT.rest)) return null;
   const said = (id: string): boolean => saidOnDay(dev, `nightlife.${id}.`, day);
-  if (!said('rest')) return { kind: 'night', id: 'rest' };
   if (now >= at(day, NIGHT_AT.dawnUp)) return said('dawnUp') ? null : { kind: 'night', id: 'dawnUp' };
   if (now >= at(day, NIGHT_AT.stillUp)) return said('stillUp') ? null : { kind: 'night', id: 'stillUp' };
   if (now >= at(day, NIGHT_AT.notAsleep)) return said('notAsleep') ? null : { kind: 'night', id: 'notAsleep' };
-  return null;
+  return said('rest') ? null : { kind: 'night', id: 'rest' };
 }
 
 /** A build's fix lines: one per patch rule in its notes, the bot's own lines' rules first, FIX_MAX at most. */

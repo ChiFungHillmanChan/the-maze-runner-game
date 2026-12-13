@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import {
-  CELL_COUNT, DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeBetween, edgeCenterInto,
+  CELL_COUNT, DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeBetween, edgeCenter, edgeCenterInto,
   edgeIsVertical, edgeOfSide, neighbor, worldToCell, type Dir,
 } from '../core/grid';
 import { rngFor, type Rng } from '../core/rng';
@@ -48,6 +48,10 @@ export interface PieceSite {
   seal?: number;
   /** Floating wall and desk: the pad, at the unraised height (piecePads gives the height as the ladder stands). */
   pad?: Pad;
+  /** The marked stretch of climbable wall a walking jump from the pad. */
+  launch?: { cell: number; edge: number; x: number; z: number };
+  /** A bare, optional wall with a permanent way round, opened as a reward. */
+  passage?: number;
 }
 
 /** A pad's half width, metres. */
@@ -216,8 +220,12 @@ function propFit(zone: number): Fit {
     for (const w of rng.shuffle(DIRS.slice())) {
       const wall = edgeOfSide(c, w), ahead = edgeOfSide(c, BACK[w]);
       if (!bareWall(g, wall) || ahead < 0 || g.open[ahead] === 0) continue;
+      // The button's third press opens the wall behind it. The two sides must already be linked.
+      if (zone === PIECE_ZONE.button && (!zoneCell(g, neighbor(c, w), zone)
+          || !wayRound(g, c, neighbor(c, w), wall, (k) => zoneCell(g, k, zone), DOOR_ROUND))) continue;
       const ctr = cellCenter(c), [ux, uz] = SIDE_UNIT[w];
-      return { cell: c, x: ctr.x + ux * PROP_BACK, z: ctr.z + uz * PROP_BACK, yaw: yawOf(BACK[w]), edges: [wall] };
+      return { cell: c, x: ctr.x + ux * PROP_BACK, z: ctr.z + uz * PROP_BACK, yaw: yawOf(BACK[w]), edges: [wall],
+        ...(zone === PIECE_ZONE.button ? { passage: wall } : {}) };
     }
     return null;
   };
@@ -361,7 +369,31 @@ const FITS: Readonly<Record<Exclude<PieceId, 'floatWall' | 'desk'>, readonly Fit
 
 function placePiece(g: Ground, id: PieceId): PieceSite {
   const rng = rngFor(g.world.seed, 'piece', id), zone = PIECE_ZONE[id];
-  if (id === 'floatWall' || id === 'desk') return { id, zone, ...padSite(g, id, rng) };
+  if (id === 'floatWall' || id === 'desk') {
+    const pad: PieceSite = { id, zone, ...padSite(g, id, rng) };
+    const [px, py] = cellXY(pad.cell);
+    let miss = Infinity, nearest = Infinity;
+    for (let y = py - 4; y <= py + 4; y++) for (let x = px - 4; x <= px + 4; x++) {
+      const c = cellIdx(x, y);
+      if (!zoneCell(g, c, zone)) continue;
+      for (const side of DIRS) {
+        const e = edgeOfSide(c, side), far = neighbor(c, side);
+        if (!bareWall(g, e) || !zoneCell(g, far, zone)) continue;
+        const at = edgeCenter(e), r = Math.hypot(at.x - pad.x, at.z - pad.z);
+        const error = Math.abs(r - CONFIG.CELL * CONFIG.JUMP.walkCells);
+        if (error < miss && ringDist(c) < WHITE_RING && ringDist(far) < WHITE_RING) {
+          miss = error;
+          pad.launch = { cell: c, edge: e, ...at };
+        }
+        if (id === 'floatWall' && r < nearest && error > PIECE_PAD_HALF
+            && wayRound(g, c, far, e, (k) => zoneCell(g, k, zone), DOOR_ROUND)) {
+          nearest = r;
+          pad.passage = e;
+        }
+      }
+    }
+    return pad;
+  }
   const order = searchOrder(g.world, zone, rng);
   for (const fit of FITS[id]) {
     for (const c of order) {
