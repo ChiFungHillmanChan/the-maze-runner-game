@@ -81,7 +81,7 @@ export interface PeopleHost {
   /** The talk panel (GameUi.dialogue). */
   readonly dialogue: TalkPanel;
   /** The partner murmurs under each node's lines, a phrase a line; a talk's end hushes the murmur still playing. */
-  readonly audio: Pick<AudioEngine, 'murmur' | 'hush'>;
+  readonly audio: Pick<AudioEngine, 'murmur' | 'hush'> & { readonly murmurOpen?: number };
   /** A toast on the next HUD update. */
   notify(text: string): void;
   /** Touch mode now: the replies carry no digit, and leaving a talk goes straight back to play (walkAway). */
@@ -149,6 +149,10 @@ const realNow = (): number => performance.now() / 1000;
 
 /** Metres a person's face stands ahead of the feet it is drawn over (stage 4 Task 7 measured about 0.2), which a talk's look aims at. */
 const FACE_AHEAD = 0.2;
+/** Allow for an eye line 8 cm below average and an open lower lip another 14 cm down. */
+const LOWEST_LIP = EYE_LINE.stand - 0.08 - 0.14;
+/** Radians below centre. At 70 degrees vertical this is 57% down the frame, above the panel starting at 60%. */
+const LIP_ANGLE = 0.1;
 /**
  * Real seconds a talk's look takes to reach the talker's eyes (meetEyes): about a glance, eased in and out
  * (smoothstep). The same as CONFIG.TALK.openGrace, so it settles before a reply can be picked.
@@ -178,7 +182,7 @@ export class PeopleSystem implements RunSystem {
   /** The figures are in (ruling C8): until then, and for good after a failed load, nobody is there to see or be seen. */
   private figuresIn = false;
   /** The talk open now: who with, its session, where they stand, and whether the story opened it (talkTo). */
-  private talk: { npc: NpcId; session: TalkSession; x: number; z: number; story: boolean; view?: TalkView } | null = null;
+  private talk: { npc: NpcId; session: TalkSession; x: number; z: number; story: boolean; view?: TalkView; opening?: number } | null = null;
   /** Beta stage 04's part in talks (TalkBeta); null: as before. */
   beta: TalkBeta | null = null;
   /** A talk's look easing in (meetEyes): the pitch from `from` to `to` over LOOK_EASE, `t` real seconds in; t < 0 when still. */
@@ -386,9 +390,9 @@ export class PeopleSystem implements RunSystem {
 
   /**
    * Turns the player's eye to `pose`'s eyes as a talk with them opens (stage 4 Task 11), every talk, a press's or the
-   * story's (talkTo): the standing eye line (EYE_LINE; a sitter stands to talk, in the talk clip) FACE_AHEAD m nearer
-   * than their feet, in the middle of the view, so the talk panel along its bottom never covers the face of someone
-   * close (with the eye level, a face 0.8 m off is under it). Measured from the eye: host.eyeY, else the camera's own
+   * story's (talkTo): the standing eye line (a sitter stands to talk), FACE_AHEAD m nearer than their feet.
+   * In first person tilt down just enough to clear the replies while they speak. The chase has its own two-shot.
+   * Measured from the eye: host.eyeY, else the camera's own
    * height (in first person the eye's, crouched or not). The pitch eases there over LOOK_EASE (easeLook), within
    * MAX_PITCH; the yaw stays the player's. Nothing else moves the pitch meanwhile: the talk pauses the run ('talk'), and
    * Game steps no player while paused.
@@ -398,7 +402,9 @@ export class PeopleSystem implements RunSystem {
     const along = Math.max(Math.hypot(pose.x - p.x, pose.z - p.z) - FACE_AHEAD, FACE_AHEAD);
     const look = this.look;
     look.from = p.pitch;
-    look.to = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(EYE_LINE.stand - eye, along)));
+    const eyes = Math.atan2(EYE_LINE.stand - eye, along);
+    const aim = this.host.chaseAt?.() ? eyes : Math.min(eyes, Math.atan2(LOWEST_LIP - eye, along) + LIP_ANGLE);
+    look.to = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, aim));
     look.t = 0;
   }
 
@@ -456,7 +462,12 @@ export class PeopleSystem implements RunSystem {
     if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
     this.view.day = tp.day;
-    this.view.update(this.poses, this.host.camera, this.frozen ? 0 : realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z }, this.host.chaseAt?.() ?? null);
+    const dt = this.frozen ? 0 : realDt;
+    if (t && dt > 0) t.opening = this.host.audio.murmurOpen ?? 0;
+    this.view.update(this.poses, this.host.camera, dt, this.host.tier(), t && {
+      id: t.npc, x: player.x, z: player.z, y: this.host.eyeY?.() ?? this.host.camera.matrixWorld.elements[13],
+      opening: t.opening ?? 0,
+    }, this.host.chaseAt?.() ?? null);
   }
 
   /** Everyone held still mid-motion where they stand (beta stage 12: Shelved's scene); their figures get no seconds. */
@@ -521,6 +532,7 @@ export class PeopleSystem implements RunSystem {
   private show(view: TalkView): void {
     const t = this.talk!;
     t.view = view;
+    t.opening = 0;
     this.host.dialogue.open(this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name, view, this.host.touch());
     this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), view.lines.length);
   }

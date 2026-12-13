@@ -14,7 +14,7 @@ import { setSpec } from './paint/sets';
  * stone and root. 4: the yard's mask keeps grass off the runner test's start line. 5: and off the foot of the base's walls.
  * 6: weathered masonry, timber, foliage and character surfaces. 7: yard turf, soils, field furrows and roofs.
  */
-export const PAINT_VERSION = 7;
+export const PAINT_VERSION = 8;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 

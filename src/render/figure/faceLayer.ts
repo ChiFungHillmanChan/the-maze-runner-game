@@ -18,6 +18,14 @@ import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator
 /** A person's face colours, in linear light: made once a person, read each frame. */
 export interface FaceLook { readonly skin: THREE.Color; readonly hair: THREE.Color; readonly iris: THREE.Color }
 
+/** Listener's eyes in world space, and the current speaker's mouth opening. */
+export interface FaceTarget {
+  x: number;
+  y?: number;
+  z: number;
+  opening?: number;
+}
+
 /** A person's face colours from their palette and iris colour (sRGB hex), in linear light. */
 export function faceLook(p: Palette, iris: number): FaceLook {
   // THREE.Color takes sRGB hex into the linear working space.
@@ -124,6 +132,8 @@ attribute vec3 aSkin;
 attribute vec3 aHair;
 attribute vec3 aIris;
 attribute vec2 aBlinkFade;
+attribute vec3 aExpression;
+attribute vec4 faceDetail;
 attribute vec4 aProbe;
 varying vec4 personLight;
 uniform vec3 uFaceWhite;
@@ -142,6 +152,13 @@ const VERTEX_BLINK = /* glsl */ `
 	float faceLid = float( any( notEqual( closed, position ) ) );
 	transformed = mix( position, closed, aBlinkFade.x ) + normal * ( ${LID_LIFT.toFixed(4)} * aBlinkFade.x * faceLid );
 	transformed.z -= aBlinkFade.x * FACE_SINK[ faceKindAt ];
+	if ( faceKindAt == ${FACE_KIND.iris} || faceKindAt == ${FACE_KIND.pupil} ) {
+		transformed.xy += aExpression.xy;
+	} else if ( faceKindAt == ${FACE_KIND.lip} ) {
+		float jaw = faceDetail.w * aExpression.z;
+		transformed.y -= 0.028 * jaw;
+		transformed.z += 0.012 * jaw;
+	}
 	// The kind's colour, chosen here so one colour goes to the fragment stage.
 	vec3 faceColour = aSkin;
 	if ( faceKindAt == ${FACE_KIND.white} ) faceColour = uFaceWhite;
@@ -149,7 +166,7 @@ const VERTEX_BLINK = /* glsl */ `
 	else if ( faceKindAt == ${FACE_KIND.pupil} ) faceColour = uFacePupil;
 	else if ( faceKindAt == ${FACE_KIND.brow} ) faceColour = aHair * ${BROW_TONE.toFixed(4)};
 	else if ( faceKindAt == ${FACE_KIND.lip} ) faceColour = mix( aSkin, uFaceLip, 0.45 ) * 0.85;
-	vFaceColour = faceColour;
+	vFaceColour = faceColour * faceDetail.rgb * ( 255.0 / 128.0 );
 	vFaceKind = faceKind;
 	personLight = aProbe;
 	vFaceFade = aBlinkFade.y;`;
@@ -221,6 +238,12 @@ function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
   let v = shader.vertexShader;
   v = after(v, '#include <common>', VERTEX_PARS);
   v = after(v, '#include <common>', TERMINATOR_PARS);
+  // Let the moving lid meet the socket under the same light. Keep the actual normal for blink clearance.
+  v = after(v, '#include <beginnormal_vertex>', `
+    if ( any( notEqual( closed, position ) ) ) {
+      vec3 browPlane = vec3( 1.35 * position.x, 0.0, 1.0 );
+      objectNormal = normalize( mix( browPlane, normal, 0.12 ) );
+    }`);
   v = after(v, '#include <begin_vertex>', VERTEX_BLINK);
   // three's shadowmap_vertex with its directional offset scaled as the body's is; the point and spot lines (the fire, the lantern) are three's.
   v = instead(v, '#include <shadowmap_vertex>', terminatorShadowmapVertex());
@@ -248,6 +271,27 @@ function faceMaterial(): THREE.MeshPhysicalMaterial {
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 
+/** Project the listener onto the posed head's axes. Iris and pupil return to centre before a lid reaches them. */
+function expression(
+  out: THREE.InstancedBufferAttribute, i: number, matrix: THREE.Matrix4, blink: number, target: FaceTarget | undefined, glance: number,
+): void {
+  let x = glance, y = 0;
+  if (target) {
+    const m = matrix.elements;
+    const dx = target.x - (m[12] + 2.55 * m[4] + 0.47 * m[8]);
+    const dy = target.y === undefined ? 0 : target.y - (m[13] + 2.55 * m[5] + 0.47 * m[9]);
+    const dz = target.z - (m[14] + 2.55 * m[6] + 0.47 * m[10]);
+    const forward = m[8] * dx + m[9] * dy + m[10] * dz;
+    if (forward > 0.001) {
+      x = (m[0] * dx + m[1] * dy + m[2] * dz) * 0.048 / forward + 0.25 * glance;
+      y = (m[4] * dx + m[5] * dy + m[6] * dz) * 0.045 / forward;
+    }
+  }
+  const visible = clamp01(1 - 5 * blink);
+  out.setXYZ(i, Math.max(-0.01, Math.min(0.01, x)) * visible,
+    Math.max(-0.005, Math.min(0.005, y)) * visible, clamp01(target?.opening ?? 0));
+}
+
 /**
  * The faces of everyone near enough, one InstancedMesh. Each frame: begin, a put for each face, end. Its geometry is
  * its own, holding faceGeometry()'s attributes and index (shared, never freed here) and its own instance attributes,
@@ -267,6 +311,7 @@ export class FaceLayer {
   private readonly iris: THREE.InstancedBufferAttribute;
   private readonly blinkFade: THREE.InstancedBufferAttribute;
   private readonly probe: THREE.InstancedBufferAttribute;
+  private readonly expression: THREE.InstancedBufferAttribute;
   private readonly perFace: readonly THREE.BufferAttribute[];
   /** head × anchor, for each put. */
   private readonly scratch = new THREE.Matrix4();
@@ -285,6 +330,8 @@ export class FaceLayer {
     this.iris = instanced(3);
     this.blinkFade = instanced(2);
     this.probe = instanced(4);
+    this.expression = instanced(3);
+    geo.setAttribute('aExpression', this.expression);
     geo.setAttribute('aProbe', this.probe);
     geo.setAttribute('aSkin', this.skin);
     geo.setAttribute('aHair', this.hair);
@@ -299,7 +346,7 @@ export class FaceLayer {
     mesh.castShadow = false;
     mesh.receiveShadow = true;
     this.mesh = mesh;
-    this.perFace = [mesh.instanceMatrix, this.skin, this.hair, this.iris, this.blinkFade, this.probe];
+    this.perFace = [mesh.instanceMatrix, this.skin, this.hair, this.iris, this.blinkFade, this.probe, this.expression];
   }
 
   /** A frame's faces start: none yet, so hidden. */
@@ -317,11 +364,13 @@ export class FaceLayer {
    * `head` must be this frame's: read after the person's mixer has posed them and applyProportions has scaled their head
    * and fists, and after `head.updateWorldMatrix(true, false)`, or the face sits where the head was.
    */
-  put(head: THREE.Matrix4, anchor: THREE.Matrix4, look: FaceLook, blink: number, fade: number, sample?: THREE.Vector4): void {
+  put(head: THREE.Matrix4, anchor: THREE.Matrix4, look: FaceLook, blink: number, fade: number, sample?: THREE.Vector4,
+    target?: FaceTarget, glance = 0): void {
     if (!(fade > 0)) return;
     const i = this.mesh.count;
     if (i >= this.capacity) return;
     this.scratch.multiplyMatrices(head, anchor).toArray(this.mesh.instanceMatrix.array, 16 * i);
+    expression(this.expression, i, this.scratch, blink, target, glance);
     look.skin.toArray(this.skin.array, 3 * i);
     look.hair.toArray(this.hair.array, 3 * i);
     look.iris.toArray(this.iris.array, 3 * i);

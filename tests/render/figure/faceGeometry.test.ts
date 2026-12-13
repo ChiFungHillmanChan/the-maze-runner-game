@@ -40,7 +40,7 @@ test('a face is at most 6,000 triangles, all finite, with unit normals, the same
   expect(g.index!.count % 3).toBe(0);
   expect(g.index!.count / 3).toBeLessThanOrEqual(6000);
   expect(faceGeometry()).toBe(g);
-  expect(Object.keys(g.attributes).sort()).toEqual(['closed', 'faceKind', 'normal', 'position']);
+  expect(Object.keys(g.attributes).sort()).toEqual(['closed', 'faceDetail', 'faceKind', 'normal', 'position']);
   expect(attr('faceKind').array).toBeInstanceOf(Uint8Array);
   expect(attr('faceKind').itemSize).toBe(1);
   expect(attr('closed').array).toBeInstanceOf(Float32Array);
@@ -60,6 +60,36 @@ test('a face is at most 6,000 triangles, all finite, with unit normals, the same
   let outside = 0;
   for (let i = 0; i < index.length; i++) if (index[i] >= n) outside++;
   expect(outside).toBe(0);
+});
+
+test('the lip seam opens between two joined rims, leaving both corners fixed', () => {
+  const p = attr('position'), k = kinds(), d = attr('faceDetail');
+  expect(d.array).toBeInstanceOf(Uint8Array);
+  expect(d.normalized).toBe(true);
+  expect(d.itemSize).toBe(4);
+  expect(d.count).toBe(p.count);
+  const middle: number[] = [];
+  let corners = 0;
+  for (let i = 0; i < p.count; i++) {
+    if (k[i] !== FACE_KIND.lip) {
+      expect(d.getW(i)).toBe(0);
+      continue;
+    }
+    if (Math.abs(p.getX(i)) > 0.09) {
+      expect(d.getW(i)).toBe(0);
+      corners++;
+    }
+    if (Math.abs(p.getX(i)) < 0.001) middle.push(i);
+  }
+  expect(corners).toBeGreaterThan(0);
+  expect(middle.length).toBeGreaterThanOrEqual(7);
+  expect(d.getW(middle[0])).toBe(1);
+  expect(d.getW(middle.at(-1)!)).toBe(0);
+  expect(Math.min(...middle.map(i => d.getX(i)))).toBeLessThan(0.1);
+  for (let j = 1; j < middle.length; j++) {
+    expect(p.getY(middle[j])).toBeGreaterThan(p.getY(middle[j - 1]));
+    expect(d.getW(middle[j])).toBeLessThanOrEqual(d.getW(middle[j - 1]));
+  }
 });
 
 test('it holds every kind, in its place', () => {

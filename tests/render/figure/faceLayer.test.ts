@@ -38,7 +38,7 @@ function kitBodies(): ReadonlyMap<BodyId, BodyTemplate> {
 }
 
 const attr = (layer: FaceLayer, name: string) => layer.mesh.geometry.getAttribute(name) as THREE.InstancedBufferAttribute;
-const INSTANCED = ['aSkin', 'aHair', 'aIris', 'aBlinkFade', 'aProbe'] as const;
+const INSTANCED = ['aSkin', 'aHair', 'aIris', 'aBlinkFade', 'aProbe', 'aExpression'] as const;
 
 /** What three's onBeforeCompile is handed for a MeshPhysicalMaterial: its shaders as written, and its uniforms. */
 function physicalShader(): THREE.WebGLProgramParametersWithUniforms {
@@ -196,6 +196,29 @@ test('a face is put where the head and the anchor say, with its look, blink and 
   expect(Array.from(attr(layer, 'aBlinkFade').array.slice(0, 4))).toEqual([1, 1, 0, 0.5]);
 });
 
+test('a talk follows the eye in head space, stops at the lid, and never leaks into a reused instance', () => {
+  const layer = new FaceLayer(2), id = new THREE.Matrix4();
+  const target = { x: 5, y: 4, z: 2, opening: 0.85 };
+  layer.begin();
+  layer.put(id, id, look, 0, 1, undefined, target);
+  layer.put(id, id, look, 1, 1, undefined, target);
+  const motion = attr(layer, 'aExpression');
+  expect(motion.getX(0)).toBeCloseTo(0.01, 6);
+  expect(motion.getY(0)).toBeCloseTo(0.005, 6);
+  expect(motion.getZ(0)).toBeCloseTo(0.85, 5);
+  expect([motion.getX(1), motion.getY(1)]).toEqual([0, 0]);
+  layer.begin();
+  layer.put(new THREE.Matrix4().makeRotationY(Math.PI / 2), id, look, 0, 1, undefined, target);
+  expect(motion.getX(0)).toBeLessThan(0);
+  layer.begin();
+  layer.put(id, id, look, 0, 1);
+  expect([motion.getX(0), motion.getY(0), motion.getZ(0)]).toEqual([0, 0, 0]);
+  const shader = compiled(layer.mesh.material as THREE.Material);
+  expect(shader.vertexShader).toContain('faceDetail.w * aExpression.z');
+  expect(shader.vertexShader).toContain('transformed.xy += aExpression.xy');
+  expect(shader.vertexShader).toContain('faceColour * faceDetail.rgb');
+});
+
 test('a face faded out, or with a fade that is no number, takes no instance', () => {
   const layer = new FaceLayer(4);
   layer.begin();
@@ -249,7 +272,7 @@ test('past capacity a face is dropped, not grown into', () => {
   expect(layer.mesh.count).toBe(2);
   expect([layer.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(layer, n).array)]).toEqual(arrays);
   expect(arrays.map((a) => a.length)).toEqual(lengths);
-  expect(lengths).toEqual([32, 6, 6, 6, 4, 8]);
+  expect(lengths).toEqual([32, 6, 6, 6, 4, 8, 6]);
   expect(arrays.map((a) => Array.from(a))).toEqual(before);
 });
 
@@ -676,9 +699,9 @@ const THREE_DIR_LINE = 'shadowWorldPosition = worldPosition + vec4( shadowWorldN
 const TERM_DIR_LINE =
   'shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * ( directionalLightShadows[ i ].shadowNormalBias * bodyTerminator( shadowWorldNormal, directionalShadowMatrix[ i ] ) ), 0 );';
 const sha = (t: string): string => createHash('sha256').update(t).digest('hex');
-/** The face program's text before the terminator was added to it (three r187): what is left when the terminator's lines are taken out. */
+/** The expression and material programs without the lighting patches (three r187). */
 const FACE_TEXT_HASH = {
-  vertex: '7b67380bf09b5b68692d2aa4a7d89d9d84e798b362e917f1ca68fff2cb2e8be2',
+  vertex: '83df6cc4e6d92f092b4d15391993c45ec23f2867b51c3b11f5993150be58fb64',
   fragment: 'd971c73d2419a65ad4d806ce5427d8fa8464dac36e632909584388bd39d8315b',
 } as const;
 

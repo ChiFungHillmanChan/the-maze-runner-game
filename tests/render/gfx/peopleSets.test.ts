@@ -47,7 +47,7 @@ const PAINTERS: Record<Layer, TexelPainter> = {
 };
 
 /** FNV-1a hash of the five finished layers at 64. */
-const PIN = 0x3aecb08f;
+const PIN = 0xd3b0eb70;
 
 const fresh = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
 /** Layer `layer`'s painter, as attire's job calls it. */
@@ -181,9 +181,30 @@ test('thread crossings, skin colours and hair tints still match the original pal
       THEIRS[name].paint(u, v, b);
       if (name === 'skin' || name === 'hair') expect([a.r, a.g, a.b]).toEqual([b.r, b.g, b.b]);
       if (name === 'weave' || name === 'twill' || name === 'skin') expect(a.h).toBe(b.h);
-      if (name === 'hair') expect(a.ro).toBe(b.ro);
     });
   }
+});
+
+test('hair highlights run along each lock and separate from its neighbours without mirror-like strands', () => {
+  const reflect = (u: number, v: number): number => {
+    const o = fresh();
+    hairP(u, v, o);
+    return o.ro;
+  };
+  // Sample one centimetre apart. Fine individual strands alone should not dominate the highlight.
+  let across = 0, along = 0, min = 1, max = 0;
+  for (let i = 0; i < 4096; i++) {
+    const u = (i % 64 + 0.5) / 64, v = (Math.floor(i / 64) + 0.5) / 64;
+    const rough = reflect(u, v);
+    min = Math.min(min, rough);
+    max = Math.max(max, rough);
+    along += Math.abs(rough - reflect(u, v + 0.04));
+    across += Math.abs(rough - reflect(u + 0.04, v));
+  }
+  expect(min).toBeGreaterThan(0.28);
+  expect(max).toBeLessThan(0.73);
+  expect(max - min).toBeGreaterThan(0.28);
+  expect(across).toBeGreaterThan(4 * along);
 });
 
 test('cloth and leather wear darkens sheltered creases and splits their highlights from the exposed surface', () => {
@@ -199,6 +220,29 @@ test('cloth and leather wear darkens sheltered creases and splits their highligh
     }
     expect(dim, name).toBeGreaterThan(200);
     expect(polished, name).toBeGreaterThan(600);
+  }
+});
+
+test('cloth folds still shade the fabric when the individual threads have been averaged out', () => {
+  // A tile reduced to sixteen texels across. The troughs stay darker and rougher than the crests.
+  for (const name of ['weave', 'twill'] as const) {
+    const patches: { dye: number; rough: number }[] = [];
+    for (let i = 0; i < 256; i++) {
+      let dye = 0, rough = 0;
+      for (let j = 0; j < 64; j++) {
+        const u = (i % 16 * 8 + j % 8 + 0.5) / 128, v = (Math.floor(i / 16) * 8 + Math.floor(j / 8) + 0.5) / 128;
+        const o = fresh();
+        PAINTERS[name](u, v, o);
+        dye += o.r;
+        rough += o.ro;
+      }
+      patches.push({ dye: dye / 64, rough: rough / 64 });
+    }
+    patches.sort((a, b) => a.dye - b.dye);
+    const dark = patches.slice(0, 64), light = patches.slice(-64);
+    const mean = (p: typeof patches, key: 'dye' | 'rough') => p.reduce((sum, point) => sum + point[key], 0) / p.length;
+    expect(mean(light, 'dye') - mean(dark, 'dye'), name).toBeGreaterThan(0.07);
+    expect(mean(dark, 'rough') - mean(light, 'rough'), name).toBeGreaterThan(0.045);
   }
 });
 

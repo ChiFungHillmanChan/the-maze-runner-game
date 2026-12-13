@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { CAST, paletteFor, type NpcId } from '../people/cast';
-import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces';
+import { blinkAmount, blinkSeed, eyeColourFor, faceFade, glanceAt } from '../people/faces';
 import type { NpcPose } from '../people/routine';
 import { WORK_LOOK } from '../people/held';
 import { workMotion, type Task } from '../people/work';
@@ -12,7 +12,7 @@ import { disposeBodyMaterial, setFaceHidden, setFigureLight } from './figure/bod
 import { ContactShadows } from './figure/contactShadows';
 import type { FigureLight } from './figure/probe';
 import { StationPose, type SoilDust } from './figure/stationPose';
-import { FaceLayer } from './figure/faceLayer';
+import { FaceLayer, type FaceTarget } from './figure/faceLayer';
 import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
 import { feetOf, paceOf, phaseOf, putFeet, type Feet, type FootMotion, type FootRing } from './footfall';
 import { makeAware } from './gfx/aware';
@@ -162,10 +162,8 @@ export function motionFor(pose: NpcPose): Motion {
 export type ShownPose = NpcPose & { readonly motion?: Motion; readonly staged?: boolean };
 
 /** Who the player is talking to, and where the player stands: that figure turns to (x, z) and talks. */
-export interface TalkPartner {
+export interface TalkPartner extends FaceTarget {
   id: NpcId;
-  x: number;
-  z: number;
 }
 
 /**
@@ -209,6 +207,8 @@ interface LiveFigure extends Figure {
   readonly face: FaceOf | null;
   /** Its blink seed (blinkSeed). */
   readonly seed: number;
+  /** A sleeper has shut eyes. A person lying hurt can still look around. */
+  asleep: boolean;
   /** Metres from the eye at the last update that showed it. */
   dist: number;
   /** The update it was last ranked in (by distance, for the shadows and the faces). */
@@ -368,7 +368,7 @@ export class PeopleView extends THREE.Group {
       this.add(root);
       const f: LiveFigure = {
         id: def.id, root, mesh, station: StationPose.for(root), mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false, contact: false,
-        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, fist: rightFist(bones), face, seed: blinkSeed(def.id), asleep: false, dist: Infinity, rankedAt: -1, depth,
         stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0, feet: feetOf(root), pace: null, paceFrom: 0, paceTo: 0,
       };
       this.figures.set(def.id, f);
@@ -531,6 +531,7 @@ export class PeopleView extends THREE.Group {
         if (!directed && !unnamed) f.station?.apply(pose, poses, this.seconds, this.truck, how === 'full' ? this.soilDust : undefined, offset, this.faceless);
       }
       f.shown = true;
+      f.asleep = pose.asleep === true;
       f.contact = !pose.staged && !pose.asleep && motion !== 'lie';
       // A tool shows only in a hand animated this frame, at the figure's own work (render/held).
       if (how === 'full') {
@@ -545,7 +546,7 @@ export class PeopleView extends THREE.Group {
     }
     for (let i = 0; i < this.list.length; i++) if (this.list[i].posedAt !== this.frame) this.hide(this.list[i]);
     this.rank(ranked);
-    this.shadowsAndFaces(ranked, tier);
+    this.shadowsAndFaces(ranked, tier, talk);
   }
 
   /**
@@ -633,7 +634,7 @@ export class PeopleView extends THREE.Group {
   }
 
   /** The shadows and the faces of the `n` shown figures, nearest first (see update). */
-  private shadowsAndFaces(n: number, tier: Tier): void {
+  private shadowsAndFaces(n: number, tier: Tier, talk: TalkPartner | null): void {
     const metres = this.toldFaces ?? FACES_BY_TIER[tier];
     this.faces.begin();
     for (let i = 0; i < n; i++) {
@@ -645,7 +646,12 @@ export class PeopleView extends THREE.Group {
       const fade = f.face && !blank ? faceFade(f.dist, metres) : 0;
       const sample = this.lighting?.sample(f.root.position);
       setFigureLight(f.material, sample);
-      if (fade > 0) putFace(this.faces, f.face!, blinkAmount(f.seed, this.seconds), fade, sample);
+      if (fade > 0) {
+        const target = !f.asleep && talk?.id === f.id ? talk : undefined;
+        const blink = f.asleep ? 1 : blinkAmount(f.seed, this.seconds);
+        const glance = f.asleep ? 0 : glanceAt(f.seed, this.seconds);
+        putFace(this.faces, f.face!, blink, fade, sample, target, glance);
+      }
       setFaceHidden(f.material, blank || fade === 1);
     }
     this.faces.end();

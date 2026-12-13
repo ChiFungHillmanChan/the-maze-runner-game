@@ -7,7 +7,7 @@ import { expect, test } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId } from '../../../src/people/bodies';
 import { CAST, paletteFor } from '../../../src/people/cast';
-import { PART_ROLE, makePerson, type BodyTemplate, type CharacterKit } from '../../../src/render/characters';
+import { PART_ROLE, disposePerson, makePerson, type BodyTemplate, type CharacterKit } from '../../../src/render/characters';
 import * as bodyModule from '../../../src/render/figure/bodyMaterial';
 import { SCREEN_DOOR_GLSL } from '../../../src/render/figure/screenDoor';
 import {
@@ -216,6 +216,10 @@ test('the cloth: derivatives before the role, the role a plain varying rounded, 
   expect(main).toContain('vec3 bodyB = bodyQ1p * bodyGx.y + bodyQ0p * bodyGy.y;');
   // The seam: the derivative of a, taken modulo its jump of 4.
   expect(main).toContain('bodyDa -= 4.0 * floor( bodyDa / 4.0 + 0.5 );');
+  expect(v).toContain('vHem = hem * 0.2;');
+  expect(main).toContain('float hemPixel = fwidth( vHem );');
+  expect(main.indexOf('fwidth( vHem )')).toBeLessThan(main.indexOf('discard;'));
+  expect(main).toContain('1.0 - smoothstep( 0.003, 0.022, hemPixel )');
 });
 
 test('nothing glows and nothing is see-through', () => {
@@ -321,9 +325,41 @@ test('dressPerson gives the person its own material and keeps the shared geometr
     if (name !== 'color') expect(ga.getAttribute(name), name).toBe(t.mesh.geometry.getAttribute(name));
   }
   expect(ga.index).toBe(t.mesh.geometry.index);
+  expect(ga.getAttribute('hem')).toBe(gb.getAttribute('hem'));
+  expect(t.mesh.geometry.hasAttribute('hem')).toBe(false);
   expect(ga.getAttribute('color')).not.toBe(gb.getAttribute('color')); // each person's colours, as makePerson painted them
   expect(compiled(da).uniforms.uRoleOfPart.value).toEqual(roleTable(t.parts));
   expect(() => dressPerson(new THREE.Group(), t, maps)).toThrow();
+});
+
+test('hems are a single byte for each vertex, on cloth openings only, including short and long sleeves', () => {
+  for (const [id, t] of kitBodies()) {
+    const root = makePerson(t, paletteFor(CAST[0].id));
+    dressPerson(root, t, layeredStub());
+    const g = figureOf(root).geometry, part = g.getAttribute('part'), p = g.getAttribute('position');
+    const hem = g.getAttribute('hem'), roles = roleTable(t.parts), { cx, km } = bodyFrame(t);
+    expect(hem.normalized).toBe(true);
+    expect(hem.array).toBeInstanceOf(Uint8Array);
+    expect(hem.array.length).toBe(p.count);
+    let panel = 0, edge = 0, sleeve = 0, untouched = true;
+    for (let i = 0; i < p.count; i++) {
+      const role = roles[part.getX(i)], d = hem.getX(i);
+      if (role !== ROLE_INDEX.shirt && role !== ROLE_INDEX.trousers) {
+        if (d !== 1) untouched = false;
+      } else if (d === 0) {
+        edge++;
+        if (role === ROLE_INDEX.shirt && Math.abs(p.getX(i) - cx) * km > 0.25) sleeve++;
+      } else if (d > 0.25) panel++;
+    }
+    expect(untouched, id).toBe(true);
+    expect(edge, id).toBeGreaterThan(30);
+    expect(panel, id).toBeGreaterThan(100);
+    if (id === 'Worker_Male' || id === 'Chef_Female') expect(sleeve, id).toBeGreaterThan(10);
+    // The worker's vest is the same cloth as his shirt. Split normals where they meet must not draw a second collar.
+    if (id === 'Worker_Male') expect(edge).toBe(104);
+    disposeBodyMaterial(root);
+    disposePerson(root);
+  }
 });
 
 test('a person\'s body material is freed with the person, once, and never the attire or the template\'s', () => {
@@ -586,13 +622,13 @@ test('dressPerson gives each person the body depth material; it is freed with th
 
 // ---- The terminator's pieces are shared with the face layer (mini-lane term-face): the body's text did not move ------------
 
-/** A hash of the body program's text, taken before the terminator's pieces moved out to terminator.ts (Casual_Male, three r187). */
+/** The body program after adding garment edges and the hair projection (Casual_Male, three r187). */
 const BODY_TEXT_HASH = {
-  vertex: '1c28bc576325a4232b4d54beee593c2b0f429d2f9a667ece6475df4a955ad980',
-  fragment: 'e23025aa88b7260cc762da543474a3c6f1ccba4489b0daffa5a1b99b3e6ef967',
+  vertex: '38307b468768838b70a47612e073bf5d04a252b37528a045dc1c585e928148fc',
+  fragment: 'da261e65c392f66f4e8811c3e6541a75e45de2448bd9b8c75717c486a3bc6d4c',
 } as const;
 
-test("only the chase fade and light probe changed the body shader since the terminator was shared", () => {
+test("the tailored body shader stays stable apart from the chase fade and light probe", () => {
   expect(THREE.REVISION).toBe('187');
   const s = compiled(bodyMaterial(kitBodies().get('Casual_Male')!, layeredStub()));
   const hash = (t: string): string => createHash('sha256').update(t).digest('hex');

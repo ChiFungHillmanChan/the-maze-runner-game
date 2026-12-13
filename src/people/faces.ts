@@ -60,6 +60,17 @@ export function blinkAmount(seed: number, seconds: number): number {
   return a > b ? (a > c ? a : c) : b > c ? b : c;
 }
 
+/** Small, paired eye movements with a short fixation and a longer rest. No random calls during a frame. */
+export function glanceAt(seed: number, seconds: number): number {
+  const interval = 2.7 + 1.2 * (seed / TWO_32);
+  const phase = seconds / interval + mix(seed, -3) / TWO_32;
+  const k = Math.floor(phase), t = (phase - k) * interval;
+  if (t >= 0.67) return 0;
+  const choice = mix(seed, k + 37) / TWO_32;
+  const f = Math.min(t / 0.085, (0.67 - t) / 0.11, 1);
+  return f * f * (3 - 2 * f) * (choice < 0.5 ? -1 : 1) * (0.003 + 0.008 * Math.abs(choice - 0.5));
+}
+
 /** Metres inside the face distance over which a face fades in. */
 export const FACE_BAND = 1;
 

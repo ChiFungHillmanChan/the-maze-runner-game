@@ -266,14 +266,16 @@ export class PlayerPose {
     for (let i = 0; i < this.joints.length; i++) this.joints[i].save();
     this.applied = true;
     const approach = ease(airPhase ?? 1, 0.65, 1) * ease(speed, 1.5, 4) * weight;
+    let support = 0;
     if (weight > 0) {
       const phase = airPhase !== null && approach > 0 ? FOOT_DOWN.jog[this.leadLeft ? 0 : 1] : phaseOf(jog);
-      this.run(jog, phase, speed, weight);
+      support = this.run(jog, phase, speed, weight, jump);
     }
     // The pack's run bows well forward even at jogging pace. Relax it until the
-    // sprint, let the torso follow the hips, and steady the head over both.
+    // sprint. Balance the hip shift and part of the clip's asymmetric shoulder
+    // roll at the spine, so the head stays steadier through the whole stride.
     const pitch = weight * (-0.18 + 0.16 * this.sprint) + 0.23 * this.drive;
-    const bank = 0.24 * this.bank;
+    const bank = 0.24 * this.bank - 0.029 * support - 0.4 * this.torso.bone.rotation.z * weight * (1 - jump);
     this.spine.lean(pitch, bank);
     this.head.lean(-0.65 * pitch, -0.6 * bank);
     const brake = Math.max(0, -this.drive);
@@ -290,15 +292,22 @@ export class PlayerPose {
     this.right.solve();
   }
 
-  private run(jog: THREE.AnimationAction, phase: number, speed: number, weight: number): void {
+  private run(jog: THREE.AnimationAction, phase: number, speed: number, weight: number, jump: number): number {
     // One cycle in local units. Drive the stance by distance, including beyond the
     // source clip's rate cap, and reduce its excessive vertical bounce between steps.
     const distance = Math.max(speed, this.momentum * 0.75) * jog.getClip().duration / (jog.timeScale * this.metres);
     const hip = this.pelvis.position;
-    hip.y += (0.9 - 0.11 * Math.cos((phase - 0.27) * 4 * Math.PI) - hip.y) * weight;
+    // The clip keeps the pelvis on the centre line. Shift towards the loaded leg
+    // at each low point (right at .27, left at .77), less at speed and off in flight.
+    // Squaring the same wave gives the original two vertical dips per stride.
+    const stance = Math.cos((phase - 0.27) * 2 * Math.PI);
+    const support = stance * weight * (1 - jump) * (1 - 0.45 * this.sprint);
+    hip.x -= 0.064 * support; // Right is local -X. The feet stay independent for IK.
+    hip.y += (0.9 - 0.11 * (2 * stance * stance - 1) - hip.y) * weight;
     hip.z += (0.01 - hip.z) * weight;
     this.left.run(phase - FOOT_DOWN.jog[0], distance, weight);
     this.right.run(phase - FOOT_DOWN.jog[1], distance, weight);
+    return support;
   }
 
   private jump(phase: number, age: number, weight: number, approach: number): void {
