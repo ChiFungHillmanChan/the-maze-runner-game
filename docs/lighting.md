@@ -29,6 +29,12 @@ Compare `portrait-shade` and `portrait-night` for the same backlit face. A broad
 
 Use `hut-eaves`, `cook-eaves` and their `-dusk` variants to inspect the thatch repairs, tile ends and roof shadows. These details share the building meshes. Only fully covered wall and timber faces should be removed. Check both sides of every window and door when changing the joins.
 
+## Landmarks and door details
+
+Compare `statue-face` and `statue-lamp` in the same crouched pose. Inspect the cloth folds in `statue-drape` and the whole figure in `statue-dusk`. The five stone landmarks use the exit's rock maps with a lighter normal scale. The bare tree uses the existing bark set. Surface wear is painted into the merged vertices at construction. Check `fountain-day`, `fountain-lamp`, `arch-day`, `standing-stones`, `sun-day` and `tree-relic` for seams and colour shifts.
+
+Use `vault-glyph-day`, `vault-glyph-night` and `vault-glyph-lamp` to check the recessed glass at eye level from the corridor. Both sides must show the full warning symbol. A two-texel ramp shades the bevel without adding a light. Compare `roots-grown` and `root-lamp` with `roots-burnt` for the transition from grey bark to ash. Both socket close-ups stage the burnt root required by the scene and put the original flag back afterwards.
+
 ## Rebuilding the light
 
 Run `npm run bake:lighting` after changing the house forms, openings, large furniture, lamps or the solver. The full `npm run bake` includes this step. Keep the generated `src/render/base/irradiance.json` with its inputs. No external modelling software is needed.

@@ -11,6 +11,8 @@ import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
 import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
 import { hideRecessMaterial, SHADE_KEY } from '../../src/render/gfx/hideRecess';
+import { flatGain, PROJECT_UV_KEY } from '../../src/render/gfx/projectUv';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { EXIT_DOOR, buildBurrows, buildExit, buildHideSpots, buildPage, partsMaterial } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
@@ -49,6 +51,28 @@ function worldVertices(o: THREE.Object3D): THREE.Vector3[] {
 describe('landmarks', () => {
   const cell = cellIdx(MID, MID - 10);
   const c = cellCenter(cell);
+
+  test('carvings share the exit projection and existing textures without splitting the mesh', () => {
+    const material = (name: string) => {
+      const mesh = buildLandmark(name, cell, 'N') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      expect(mesh.children).toHaveLength(0);
+      expect(mesh.geometry.groups).toHaveLength(0);
+      expect(mesh.material.vertexColors).toBe(true);
+      return mesh.material;
+    };
+    const rock = material('statue'), wood = material('tree');
+    for (const kind of ['arch', 'stones', 'sun', 'fountain']) expect(material(kind)).toBe(rock);
+    for (const [mat, surface] of [[rock, 'mazerock'], [wood, 'bark']] as const) {
+      const set = sessionSurfaces().set(surface);
+      expect(mat.map).toBe(set.map);
+      expect(mat.normalMap).toBe(set.normalMap);
+      expect(mat.roughnessMap).toBe(set.roughnessMap);
+      expect(mat.color.equals(flatGain(surface))).toBe(true);
+      expect(mat.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
+    }
+    expect(material('bell').map).toBeNull();
+    expect(material('eye')).toBe(material('bell'));
+  });
 
   test('8 builders, each 3-6 m tall, its own shape, standing against the wall inside the cell', () => {
     expect(KINDS).toHaveLength(8);

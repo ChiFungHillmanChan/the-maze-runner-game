@@ -63,7 +63,7 @@ import { completeMission } from '../story/missions';
 import { resolveAt, type SceneCall, type SceneCue } from '../story/scene';
 import { F, MEMORY_PEOPLE, mission, type SceneId } from '../story/ids';
 import { movieSite } from '../story/oldMovies';
-import { rootWalls } from '../story/rootWalls';
+import { RIGHT_ROOT, rootWalls } from '../story/rootWalls';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { GATE_NAMES } from '../story/targets';
@@ -118,6 +118,9 @@ export type ShotName =
   | 'stone-rake' | 'stone-corner' | 'paving-close' | 'paving-glint' | 'paving-lantern'
   | 'gate-close-lantern' | 'shift-iron-day' | 'hide-day' | 'ivy-close' | 'fern-close'
   | 'hide-close' | 'hide-lantern' | 'ivy-up' | 'stone-lantern' | 'shift-track'
+  | 'statue-face' | 'statue-lamp' | 'statue-drape' | 'statue-dusk'
+  | 'fountain-day' | 'fountain-lamp' | 'arch-day' | 'sun-day' | 'standing-stones' | 'tree-relic'
+  | 'vault-glyph-day' | 'vault-glyph-lamp' | 'root-lamp'
   | 'page-night-5' | 'page-night-15' | 'husk-night-10' | 'husk-night-20' | 'husk-night-10-lantern' | 'husk-night-20-lantern'
   | 'husk-night-30' | 'husk-night-34' | 'husk-night-36'
   | 'story-dark-night' | 'husk-burns' | 'ember-gate' | 'ember-burrow'
@@ -566,6 +569,9 @@ export const SHOTS: readonly ShotName[] = [
   'stone-rake', 'stone-corner', 'paving-close', 'paving-glint', 'paving-lantern',
   'gate-close-lantern', 'shift-iron-day', 'hide-day', 'ivy-close', 'fern-close',
   'hide-close', 'hide-lantern', 'ivy-up', 'stone-lantern', 'shift-track',
+  'statue-face', 'statue-lamp', 'statue-drape', 'statue-dusk',
+  'fountain-day', 'fountain-lamp', 'arch-day', 'sun-day', 'standing-stones', 'tree-relic',
+  'vault-glyph-day', 'vault-glyph-lamp', 'root-lamp',
   ...HUSK_FAR_VIEWS,
   ...NIGHT_TODAY_VIEWS,
   ...T8_PREVIEWS,
@@ -2980,6 +2986,24 @@ export function closeUpStand(
   return { x: at.x, z: at.z, yaw: at.yaw };
 }
 
+/** The coreDoor beat only plays after the right root is gone. A direct cutscene preview
+ * bypasses that prerequisite. Restore just our flag even if the player fails to start or end. */
+export async function socketPreview(people: PeopleState, film: () => Promise<() => Promise<void>>): Promise<() => Promise<void>> {
+  const flags = people.story.flags, key = burntFlag(RIGHT_ROOT);
+  if (Object.hasOwn(flags, key)) return film();
+  setFlag(people, key, DAY);
+  try {
+    const release = await film();
+    return async () => {
+      try { await release(); }
+      finally { delete flags[key]; }
+    };
+  } catch (error) {
+    delete flags[key];
+    throw error;
+  }
+}
+
 /**
  * A Part C close-up: the clock jumped to its beat's time of day (night; dusk for the timber, finalStart's "Dusk."), the
  * player stood by its site (the maze's near detail follows them), and the scene held at its moment (PART_C_AT) at the
@@ -2993,7 +3017,8 @@ async function closeUp(game: Game, view: (typeof CLOSE_UPS)[number]): Promise<()
   const site = partCSite(view, game.world, walls, rescue);
   const at = closeUpStand(view, walls, rescue, site);
   stand(game, at.x, at.z, at.yaw, 0);
-  return filmScene(game, { id: CLOSE_UP_SCENE[view], site }, PART_C_AT[view]);
+  const film = () => filmScene(game, { id: CLOSE_UP_SCENE[view], site }, PART_C_AT[view]);
+  return site.socket ? socketPreview(game.people, film) : film();
 }
 
 /** The ending held at `at` s from its open door, the door down as the run's panel win leaves it (the ending view, and ending-out, -back and -sky). */
@@ -3085,7 +3110,7 @@ async function coreView(game: Game, tp: TimePoint): Promise<() => Promise<void>>
  * longest straight way out, looking at the glyph over its doorway, which stands at CONFIG.PLAQUES.markY. The glyph is
  * calm: it pulses only in the warning before a vault night's door (vaultWarningAt), which `tp` is outside of.
  */
-function glyphView(game: Game, tp: TimePoint): void {
+function glyphView(game: Game, tp: TimePoint, distance = GLYPH_BACK): void {
   const walls = wallsAt(game.world, tp, game.run);
   const way = game.world.vaults.map((v) => {
     const d = DIRS.find((side) => edgeOfSide(v.cell, side) === v.door)!;
@@ -3094,7 +3119,7 @@ function glyphView(game: Game, tp: TimePoint): void {
   const { v, d, cells } = way.reduce((a, b) => (b.cells > a.cells ? b : a));
   if (vaultWarningAt(v, tp)) throw new Error('the vault glyph is in its warning, pulsing');
   const door = edgeCenter(v.door), [ux, uz] = SIDE_UNIT[d];
-  const back = Math.min(GLYPH_BACK, CONFIG.CELL * cells - CONFIG.WALL_T - EYE_CLEARANCE);
+  const back = Math.min(distance, CONFIG.CELL * cells - CONFIG.WALL_T - EYE_CLEARANCE);
   const x = door.x + ux * back, z = door.z + uz * back;
   stand(game, x, z, yawToward(x, z, door.x, door.z), pitchTo(CONFIG.PLAQUES.markY, back));
 }
@@ -3723,6 +3748,20 @@ const sight = (tp: TimePoint, set: (game: Game) => SightUndo | Promise<SightUndo
 
 const look = (game: Game, e: SightEye): void => stand(game, e.x, e.z, e.yaw, e.pitch);
 
+/** Frame the same mounted landmark at different times. In the wall frame +x
+ * runs to the viewer's right. Stand inside the cell for the two detail views. */
+const carving = (kind: string, tp: TimePoint, detail?: 'face' | 'drape'): View => sight(tp, game => {
+  const cells = game.world.landmarks.filter(l => l.kind === kind).map(l => l.cell);
+  const v = landmarkView(cells, cells.map(c => landmarkSpot(game.world, c)), wallsAt(game.world, tp, game.run), cellIdx(MID, CONFIG.YARD_MIN - 1));
+  if (!v) throw new Error(`no flat face for ${kind}`);
+  game.night.lanternOn = tp.phase === 'night';
+  const centre = cellCenter(cells[v.index]), dx = Math.sin(v.yaw), dz = -Math.cos(v.yaw);
+  if (!detail) return stand(game, v.x, v.z, v.yaw, pitchTo(2.04, Math.hypot(v.x - centre.x, v.z - centre.z) + WALL_FACE));
+  const face = detail === 'face', across = face ? .53 : -.5, back = face ? .16 : 1.05;
+  game.player.crouched = face;
+  stand(game, centre.x - dx * back - dz * across, centre.z - dz * back + dx * across, v.yaw + .19, face ? -.41 : .55);
+});
+
 // --- Beta stage 09: the grey zone (GREY_VIEWS) ---------------------------------------------------------------------------
 
 /**
@@ -4312,6 +4351,25 @@ function views(): Record<ShotName, View> {
       await jump(game, NIGHT);
       glyphView(game, NIGHT);
     },
+    'vault-glyph-day': sight(AFTERNOON, game => glyphView(game, AFTERNOON)),
+    'vault-glyph-lamp': sight(NIGHT, game => {
+      glyphView(game, NIGHT, 2.85);
+      game.night.lanternOn = true;
+    }),
+    'root-lamp': sight(NIGHT, game => {
+      look(game, rootEye(game.world, wallsAt(game.world, NIGHT, game.run), false));
+      game.night.lanternOn = true;
+    }),
+    'statue-face': carving('statue', AFTERNOON, 'face'),
+    'statue-lamp': carving('statue', NIGHT, 'face'),
+    'statue-drape': carving('statue', AFTERNOON, 'drape'),
+    'statue-dusk': carving('statue', DUSK),
+    'fountain-day': carving('fountain', AFTERNOON),
+    'fountain-lamp': carving('fountain', NIGHT),
+    'arch-day': carving('arch', AFTERNOON),
+    'sun-day': carving('sun', AFTERNOON),
+    'standing-stones': carving('stones', AFTERNOON),
+    'tree-relic': carving('tree', AFTERNOON),
     // The exit door from inside the sealed block by afternoon, down, the daylight in its opening.
     'exit-day': async (game) => {
       await jump(game, AFTERNOON);

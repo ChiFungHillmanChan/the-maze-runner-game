@@ -20,6 +20,7 @@ import { mazeLook, type MazeLook } from './maze/compose';
 import { IVY_W, placeCurtain } from './maze/farIvy';
 import { SLAB_VERTICES, doorStone, gateLeaf } from './maze/ironwork';
 import type { NearDetail } from './maze/nearDetail';
+import { glyphGlass, glyphRing, lintelPlaque, warningTriangle } from './maze/plaque';
 import { FACE_SALT, bareOn, faceDraw, mazeLayout, type IvyFace } from './maze/pure/layout';
 import { CAP_H, CAP_W, pieceGeo, wallGeo } from './maze/shapes';
 import { plainWalls, slideIron, trackDetail, trackGeometry } from './maze/slideIron';
@@ -321,10 +322,10 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
 
   const locks = new LockSlabs(pieceGeo(lockGeometry()), materials.piece(LOCK_COLOR));
 
-  const plaqueGeo = pieceBox(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
+  const plaqueGeo = lintelPlaque(PLAQUE_LEN, PLAQUE_D, PLAQUE_H);
   const plaqueMat = materials.piece(VAULT_DOOR_COLOR, 0.35, 0.55, false);
-  const ringGeo = new THREE.RingGeometry(0.34, 0.46, 40);
-  const markGeo = mergeGeometries([ringGeo, new THREE.CircleGeometry(0.24, 3, -Math.PI / 2)]);
+  const ringGeo = glyphRing(GLYPH_GAP);
+  const markGeo = mergeGeometries([ringGeo, warningTriangle(GLYPH_GAP)]);
   const vaultGlyphs = world.vaults.map((v, i) => buildVaultGlyph(v.cell, v.door, plaqueGeo, plaqueMat, markGeo, `vaultGlyph${i}`));
   // The same plaque over the core door, with an empty ring: no warning mark, as the door never shuts on anyone.
   const coreGlyph = buildVaultGlyph(sealed.inside, sealed.door, plaqueGeo, plaqueMat, ringGeo, 'coreGlyph');
@@ -421,11 +422,6 @@ function buildExitDoorway(look: MazeLook, world: World, at: THREE.Matrix4): THRE
   return mesh;
 }
 
-/** A `len` × `height` × `thick` box along x, its base on y = 0, made to wear the maze's stone (pieceGeo). */
-function pieceBox(len: number, thick: number, height: number): THREE.BufferGeometry {
-  return pieceGeo(new THREE.BoxGeometry(len, height, thick).translate(0, height / 2, 0));
-}
-
 /** A piece `len` long and `thick` thick on `edge`'s line, standing at `at` (the edge's centre unless given). */
 function piece(id: number, edge: number, len: number, thick: number, at: { x: number; z: number } = edgeCenter(edge)): Piece {
   return { id, x: at.x, y: 0, z: at.z, halfLen: len / 2, halfT: thick / 2, alongX: !edgeIsVertical(edge) };
@@ -449,6 +445,7 @@ function buildVaultGlyph(
   const ox = Math.sign(at.x - inside.x), oz = Math.sign(at.z - inside.z); // out of the vault, a unit grid step
   const material = new THREE.MeshStandardMaterial({
     color: 0x2a1a10, emissive: GLYPH_COLOR, emissiveIntensity: GLYPH_CALM, roughness: 0.6,
+    map: glyphGlass, emissiveMap: glyphGlass,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   /** A plaque and mark on one face of the doorway: `s` = 1 outside the vault, -1 inside. */

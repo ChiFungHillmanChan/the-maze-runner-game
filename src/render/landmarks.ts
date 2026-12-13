@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { cellCenter, type Dir } from '../core/grid';
 import { landmarkSpot, type LandmarkSpot } from '../core/placements';
 import type { World } from '../core/world';
-import { mergeParts, part, partsMaterial, placeOnWall, type Part } from './props';
+import { archStones, menhir, patina, pedestal, statue } from './landmarkCarving';
+import { carvedMaterial, mergeParts, part, partsMaterial, placeOnWall, type Part } from './props';
 
 /** A corner landmark is shrunk to this and set this far along each axis from the centre, so it stays in the cell. */
 const CORNER_SCALE = 0.8;
@@ -16,27 +18,21 @@ const halfCyl = (top: number, bottom: number, h: number, seg = 20) =>
   new THREE.CylinderGeometry(top, bottom, h, seg, 1, false, -HALF_PI, Math.PI);
 const ball = (r: number, w = 12, h = 9) => new THREE.SphereGeometry(r, w, h);
 
+/** A turned bowl, rolled over the rim and hollow down to a dark floor. */
+function bowl(r: number, h: number, y: number, z: number, stone: number, dry: number): Part[] {
+  const profile = [[.35, 0], [.43, .14], [.78, .39], [.9, .67], [1, .77], [1, .95],
+    [.95, 1], [.857, 1], [.824, .73], [.68, .52], [.48, .4]].map(([u, v]) => new THREE.Vector2(r * u, h * v));
+  return [
+    part(new THREE.LatheGeometry(profile, 14), stone, [0, y, z]),
+    part(cyl(.53 * r, .36 * r, .4 * h, 14), dry, [0, y + .2 * h, z]),
+  ];
+}
+
 // Each builder works in the wall's frame: the face is z = 0, +z points into the cell, x runs along the face. Every
 // figure stays within ±1.25 m along the face, 1.2 m deep and 6 m tall.
-const BUILDERS: Record<string, () => Part[]> = {
+const BUILDERS: Record<string, () => Part[] | THREE.BufferGeometry> = {
   /** A headless figure on a plinth, its head lying where it fell. */
-  statue: () => {
-    const marble = 0xd6cfc0, x = -0.2;
-    return [
-      part(box(1.2, 0.9, 0.9), 0x8f887c, [x, 0.45, 0.45]),
-      part(box(1.35, 0.12, 1.0), 0x7d776c, [x, 0.96, 0.5]),
-      part(cyl(0.2, 0.24, 1.6, 8), marble, [x - 0.28, 1.8, 0.5]),
-      part(cyl(0.2, 0.24, 1.6, 8), marble, [x + 0.28, 1.8, 0.5]),
-      part(box(1.1, 1.5, 0.6), marble, [x, 3.3, 0.48], [0, 0, 0.1]),
-      part(box(1.5, 0.32, 0.6), marble, [x + 0.06, 4.08, 0.48], [0, 0, 0.1]),
-      part(cyl(0.14, 0.16, 1.4, 8), marble, [x - 0.72, 3.25, 0.5], [0, 0, 0.18]),
-      part(cyl(0.15, 0.15, 0.55, 8), marble, [x + 0.85, 3.8, 0.5], [0, 0, -0.9]),
-      part(cyl(0.2, 0.25, 0.32, 8), marble, [x + 0.08, 4.38, 0.48]),
-      part(ball(0.42), marble, [0.8, 0.47, 0.66], [0, 0, 0.35], [1, 1.12, 1]),
-      part(box(0.12, 0.22, 0.16), 0xc4bcac, [0.8, 0.5, 1.1]),
-      part(box(0.5, 0.06, 0.1), 0xc4bcac, [0.8, 0.68, 1.04]),
-    ];
-  },
+  statue,
 
   /** A dry tiered fountain standing in a round-topped niche: a half-round basin, two bowls on a stem, a finial. */
   fountain: () => {
@@ -44,16 +40,18 @@ const BUILDERS: Record<string, () => Part[]> = {
     return [
       part(box(2.2, 3.6, 0.2), niche, [0, 1.8, 0.1]),
       part(halfCyl(1.1, 1.1, 0.2), niche, [0, 3.6, 0.1], [-HALF_PI, 0, 0]),
+      part(new THREE.TorusGeometry(1.018, .065, 5, 18, Math.PI), trim, [0, 3.6, .205]),
+      ...[-1, 1].map(side => part(box(.1, 3.6, .1), trim, [side * 1.018, 1.8, .21])),
       part(halfCyl(0.95, 0.85, 0.6), sand, [0, 0.3, 0.2]),
       part(halfCyl(0.8, 0.8, 0.04), dry, [0, 0.59, 0.2]),
       part(new THREE.TorusGeometry(0.9, 0.07, 5, 20, Math.PI), trim, [0, 0.62, 0.2], [HALF_PI, 0, 0]),
-      part(cyl(0.16, 0.22, 1.7, 10), sand, [0, 1.45, z]),
-      part(cyl(0.55, 0.2, 0.28, 16), sand, [0, 2.44, z]),
-      part(cyl(0.5, 0.5, 0.03, 16), dry, [0, 2.58, z]),
-      part(cyl(0.09, 0.12, 0.8, 8), sand, [0, 2.98, z]),
-      part(cyl(0.34, 0.12, 0.2, 14), sand, [0, 3.48, z]),
-      part(cyl(0.3, 0.3, 0.025, 14), dry, [0, 3.58, z]),
-      part(cyl(0.05, 0.09, 0.5, 8), trim, [0, 3.83, z]),
+      part(cyl(.205, .29, .17), trim, [0, .68, z]),
+      part(cyl(.16, .22, 1.7), sand, [0, 1.45, z]),
+      part(cyl(.21, .15, .11), trim, [0, 2.25, z]),
+      ...bowl(.55, .28, 2.3, z, sand, dry),
+      part(cyl(.09, .12, .98, 8), sand, [0, 2.89, z]),
+      ...bowl(.34, .2, 3.38, z, sand, dry),
+      part(cyl(.05, .09, .64, 8), trim, [0, 3.76, z]),
       part(ball(0.12, 10, 8), trim, [0, 4.15, z]),
     ];
   },
@@ -67,46 +65,44 @@ const BUILDERS: Record<string, () => Part[]> = {
       return part(new THREE.ConeGeometry(long ? 0.15 : 0.11, long ? 0.5 : 0.32, 4), ray,
         [Math.cos(a) * r, cy + Math.sin(a) * r, 0.24], [0, 0, a - HALF_PI]);
     });
-    return [
-      part(box(1.2, 1.0, 0.7), 0x9a7a52, [0, 0.5, 0.35]),
-      part(box(1.35, 0.12, 0.8), 0x7a5c3a, [0, 1.06, 0.4]),
-      part(cyl(0.34, 0.2, 0.26, 10), 0x6a4a2a, [0, 1.25, 0.4]),
+    const relief = mergeParts([
+      ...bowl(.34, .26, 1.12, .4, 0x80603b, 0x47331e),
       part(box(2.5, 2.9, 0.14), 0x5a3a24, [0, cy, 0.07]),
       part(cyl(0.75, 0.75, 0.2, 28), 0xd8622a, [0, cy, 0.24], [HALF_PI, 0, 0]),
       part(new THREE.TorusGeometry(0.52, 0.06, 6, 28), ray, [0, cy, 0.35]),
       part(ball(0.22), ray, [0, cy, 0.34]),
       ...rays,
-    ];
+    ]);
+    return mergeGeometries([pedestal(0, 1.35, 1.12, .8, 0x9a7a52), relief])!;
   },
 
   /** One pillar still carrying most of its arch, the other snapped off, the fallen stones below. */
   arch: () => {
-    const stone = 0xbab3a5, rubble = 0x9d968a, past = 0.7; // radians of arc still standing beyond the keystone
-    return [
-      part(box(0.7, 3.8, 0.7), stone, [-0.85, 1.9, 0.35]),
+    const stone = 0xbab3a5, rubble = 0x9d968a;
+    const ruins = mergeParts([
+      part(box(.76, .09, .76), rubble, [-.85, 3.72, .38]),
       part(box(0.82, 0.28, 0.8), stone, [-0.85, 3.94, 0.4]),
-      // A square-sectioned ring reads as dressed blocks.
-      part(new THREE.TorusGeometry(0.85, 0.3, 4, 7, HALF_PI + past), stone, [0, 4.08, 0.4], [0, 0, HALF_PI - past]),
-      part(box(0.7, 2.0, 0.7), stone, [0.85, 1.0, 0.35]),
       part(box(0.7, 0.5, 0.7), rubble, [0.8, 2.25, 0.38], [0, 0, 0.3]),
       part(box(0.6, 0.4, 0.5), rubble, [0.05, 0.2, 0.75], [0, 0.5, 0]),
       part(box(0.5, 0.35, 0.45), rubble, [-0.25, 0.18, 0.85], [0, -0.7, 0]),
       part(box(0.45, 0.4, 0.4), stone, [0.35, 0.62, 0.72], [0.2, 0.3, 0.5]),
-    ];
+    ]);
+    return mergeGeometries([archStones(), ruins])!;
   },
 
   /** Three dark tapering menhirs, the tallest ringed with lichen, a fallen one at their feet. */
   stones: () => {
     const slate = 0x4d525c;
-    const menhir = (x: number, h: number, z: number, tilt: number) =>
-      part(cyl(0.22, 0.42, h, 5), slate, [x, h / 2 + 0.06, z], [0, 0.4 * x, tilt]);
-    return [
+    const lichen = mergeParts([
+      part(cyl(0.38, 0.385, 0.16, 5), 0x76866a, [0.04, 1.2, 0.45], [0, 0.016, 0]),
+      part(new THREE.DodecahedronGeometry(0.34), slate, [0.3, 0.21, 0.8], [0, 0.8, 0], [1.1, 0.6, 1]),
+    ]);
+    return mergeGeometries([
       menhir(-0.78, 3.6, 0.5, 0.06),
       menhir(0.04, 4.7, 0.45, 0),
       menhir(0.8, 3.0, 0.55, -0.12),
-      part(cyl(0.38, 0.385, 0.16, 5), 0x76866a, [0.04, 1.2, 0.45], [0, 0.016, 0]),
-      part(new THREE.DodecahedronGeometry(0.34), slate, [0.3, 0.21, 0.8], [0, 0.8, 0], [1.1, 0.6, 1]),
-    ];
+      lichen,
+    ])!;
   },
 
   /** A bleached, leafless tree spreading its branches along the wall. */
@@ -172,13 +168,24 @@ const BUILDERS: Record<string, () => Part[]> = {
   },
 };
 
-let material: THREE.MeshStandardMaterial | null = null;
+let stone: THREE.MeshStandardMaterial | undefined, bark: THREE.MeshStandardMaterial | undefined, plain: THREE.MeshStandardMaterial | undefined;
+
+/** The eye and bell combine unlike surfaces. Keep their own colours and the plain program
+ * used later by the crystal. Scale back the grain on the worn carvings to keep chisel marks legible. */
+function landmarkMaterial(kind: string): THREE.MeshStandardMaterial {
+  if (kind === 'bell' || kind === 'eye') return plain ??= partsMaterial();
+  if (kind === 'tree') return bark ??= carvedMaterial('bark', .72);
+  return stone ??= carvedMaterial('mazerock', .52);
+}
 
 /** The landmark `kind` (a kind from a SECTORS entry's landmarks) as one merged mesh, standing at `spot` in `cell`. */
 export function buildLandmark(kind: string, cell: number, spot: LandmarkSpot): THREE.Object3D {
   const build = BUILDERS[kind];
   if (!build) throw new Error(`unknown landmark kind "${kind}"`);
-  const mesh = new THREE.Mesh(mergeParts(build()), (material ??= partsMaterial()));
+  const pieces = build();
+  const geometry = Array.isArray(pieces) ? mergeParts(pieces) : pieces;
+  if (kind !== 'tree' && kind !== 'bell' && kind !== 'eye') patina(geometry);
+  const mesh = new THREE.Mesh(geometry, landmarkMaterial(kind));
   mesh.name = `landmark-${kind}`;
   mesh.castShadow = mesh.receiveShadow = true;
   if (spot.length === 1) return placeOnWall(mesh, cell, spot as Dir);

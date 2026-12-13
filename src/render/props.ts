@@ -77,6 +77,18 @@ export function partsMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, side: THREE.DoubleSide });
 }
 
+/** Give a merged carving a grain in local metres while retaining its painted tints.
+ * The texture bank owns all maps. The exit and the landmarks share the projection program. */
+export function carvedMaterial(surface: 'mazerock' | 'bark', normalScale = 1): THREE.MeshStandardMaterial {
+  const set = sessionSurfaces().set(surface), mat = projectUv(partsMaterial());
+  mat.map = set.map;
+  mat.normalMap = set.normalMap;
+  mat.normalScale.setScalar(normalScale);
+  mat.roughnessMap = set.roughnessMap;
+  mat.color.copy(flatGain(surface));
+  return mat;
+}
+
 export function partsMesh(name: string, parts: Part[], material: THREE.Material, withUv = false): THREE.Mesh {
   const mesh = new THREE.Mesh(mergeParts(parts, withUv), material);
   mesh.name = name;
@@ -459,12 +471,7 @@ export class ExitProp extends THREE.Group {
   constructor(exit: ExitPlacement) {
     super();
     this.name = 'exit';
-    const rock = sessionSurfaces().set('mazerock');
-    const mat = projectUv(partsMaterial());
-    mat.map = rock.map;
-    mat.normalMap = rock.normalMap;
-    mat.roughnessMap = rock.roughnessMap;
-    mat.color.copy(flatGain('mazerock'));
+    const mat = carvedMaterial('mazerock');
     const carving = exitCarving();
     const frame = partsMesh('exitFrame', carving.frame, mat);
     const slab = partsMesh('exitDoor', carving.slab, mat);
