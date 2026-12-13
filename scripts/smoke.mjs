@@ -22,8 +22,8 @@
 //
 // It plays in save slot 3 only, and never reads, writes or clears slots 1 and 2. Every step starts from a New Game and
 // reaches what it shows by the game's own triggers; where it moves the clock (the debug keys' jump, the time scale) or
-// puts the player somewhere by hand it says so in its result (`shortcuts`), and the one state seeded before a page
-// loads is the endings book and the test record (the title's look and the book). Node only, no dependencies.
+// puts the player somewhere by hand it says so in its result (`shortcuts`). The title and book checks seed the endings
+// book and test record. The duty board check starts a quick replay. Node only, no dependencies.
 //
 // Two things stand in for the browser. Headless Chrome refuses the pointer lock, so the page gets a stand-in that
 // follows Chrome's rules (see pageHelpers): the browser's own grant is the one thing this cannot test. And the 568x320
@@ -71,10 +71,11 @@ const KEYS = {
   names: 'shiftwall.names.v1', room: 'shiftwall.room.v1', test: 'shiftwall.test.v1', played: 'shiftwall.played.v1',
   // A build under way when the page went (src/game/buildGuard BUILDING_KEY): a Continue of that run opens broken.
   building: 'shiftwall.building.v1',
+  routes: 'shiftwall.routes.v1',
 };
 /** The player's settings: --lang seeds its language. */
 const SETTINGS_KEY = 'shiftwall.settings.v1';
-const KEPT_CLEAR = { [KEYS.names]: null, [KEYS.room]: null, [KEYS.test]: null, [KEYS.played]: null, [KEYS.building]: null };
+const KEPT_CLEAR = { [KEYS.names]: null, [KEYS.room]: null, [KEYS.test]: null, [KEYS.played]: null, [KEYS.building]: null, [KEYS.routes]: null };
 
 function usage(problem) {
   console.error(`smoke: ${problem}\n${USAGE}`);
@@ -708,6 +709,8 @@ const q = JSON.stringify;
 const bookOf = (...ids) => q(Object.fromEntries(ids.map((id) => [id, { firstDay: 3, times: 1, firstTest: 2 }])));
 /** A clean start: the notice seen, and slot 3, its marks and the endings book as given (null: none). */
 const fresh = (endings = null, more = {}) => ({ [KEYS.notice]: '1', [KEYS.endings]: endings, [KEYS.slot]: null, [KEYS.marks]: null, ...KEPT_CLEAR, ...more });
+// On a first run, leaving the room brings up the Rook lesson before the daily checklist.
+const firstSteps = (card) => /NOW\s*\/\s*First steps\s*\/\s*Talk to Rook/i.test(card) && card.includes('18:00');
 /** The run as the steps read it, or null while there is none (a reload). */
 const STATE = `(() => { const g = window.game; if (!g) return null; const tp = g.clock.timePoint(), u = g.ui.use; return {
   day: tp.day, phase: tp.phase, t: tp.t, scene: g.cutscene.playingId, pause: g.control.pause.reason, lock: __smoke.locked, black: g.ui.blackout.active,
@@ -776,7 +779,9 @@ function player(S) {
      * and Load Game's (Continue, Import), so the pane is opened first from the title's list.
      */
     slot: async (name) => {
-      const pane = name === 'New Game' ? 'New Game' : 'Load Game', label = name === 'New Game' ? 'Start here' : name;
+      const replay = name === 'New Game' && await S.has('button', 'New Game+', true);
+      const pane = name === 'New Game' ? (replay ? 'New Game+' : 'New Game') : 'Load Game';
+      const label = name === 'New Game' ? 'Start here' : name;
       const where = `(() => { const row = [...document.querySelectorAll('.menu-slot')].find((r) => __smoke.shown(r) && ((r.querySelector('.menu-slot-label') && (window.__i18nText?.(r.querySelector('.menu-slot-label')) ?? r.querySelector('.menu-slot-label').textContent)) ?? '').startsWith('Slot ${SLOT}'));
         const b = row && [...row.querySelectorAll('button')].find((b) => (window.__i18nText?.(b) ?? b.textContent).trim() === ${q(label)} && __smoke.shown(b)); if (!b) return null;
         const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
@@ -1192,7 +1197,7 @@ function steps(S, G) {
       await walks('W walks you out of your room');
       G.check((await S.eval('game.clock.t')) > t0, 'and with it the clock runs');
       const card = await G.card();
-      G.check(/Your duty/.test(card) && /duty board/i.test(card), `the Today card: ${card}`);
+      G.check(firstSteps(card), `the first steps card names Rook and the return time: ${card}`);
       G.check((await S.text()).includes('Pages 2 / 6'), 'pages 1 and 2 are in your pocket (Pages 2 / 6)');
       const yaw = (await G.state()).yaw;
       await G.turn(0.4);
@@ -1205,10 +1210,12 @@ function steps(S, G) {
 
     /** 3. The duty board: walked up to and read, Close, and the Today card shows both tests, with the live contact count. */
     board: async () => {
-      await S.load('', fresh());
+      G.shortcut('the book has one ending and quick replay is on, so the daily checklist is visible without the orientation');
+      await S.load('', fresh(bookOf('ship'), { [KEYS.routes]: q({ quick: true }) }));
       await G.start();
       await G.begin();
       const before = await G.card();
+      G.check(/Your duty/.test(before) && /Read the duty board/i.test(before), `the replay starts with the board: ${before}`);
       const P = await G.spots();
       await G.useAt(P.board, P.boardFrom, 'board');
       await S.wait(`!!__smoke.find('.mission-board')`, 5, 'the duty board');
@@ -1632,8 +1639,8 @@ function steps(S, G) {
       }
       const day1 = await hudDay();
       G.check(day1 !== day0, `a walk of ${((Date.now() - t0) / 1000).toFixed(0)} s, and the clock runs ("${day0}" to "${day1}")`);
-      const card = await S.eval(`(__smoke.find('.hud-objective')?.innerText ?? '').trim().replace(/\\s*\\n\\s*/g, ' / ')`);
-      G.check(/TODAY/i.test(card), `the HUD shows the Today card: ${card}`);
+      const card = await G.card();
+      G.check(firstSteps(card), `the HUD shows the first steps card with Rook and the return time: ${card}`);
       await G.both('built-hud');
       await play('before the journal');
       await S.key('Tab');
