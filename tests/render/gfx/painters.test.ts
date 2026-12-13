@@ -25,6 +25,19 @@ test('each job paints the pinned bytes, however it is stepped', () => {
   }
 });
 
+test('hide vines have warm and cool leaves without obscuring the existing gaps in the player view', () => {
+  const px = paintAll('vine');
+  expect(fnv(px.filter((_, i) => i % 4 === 3))).toBe(0x8c4afc85);
+  let cool = 0, warm = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (!px[i + 3]) continue;
+    if (px[i + 2] > px[i]) cool++;
+    if (px[i] > 1.25 * px[i + 2]) warm++;
+  }
+  expect(cool).toBeGreaterThan(5_000);
+  expect(warm).toBeGreaterThan(5_000);
+});
+
 test('a texel painter steps one row at a time; the ivy, its crown and then each of its 11 strands', () => {
   for (const n of NAMES) {
     const { w, h } = PAINT_SIZE[n];

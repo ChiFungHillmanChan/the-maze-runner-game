@@ -470,11 +470,14 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   float y = STONE_P.y; vec3 Nw = normalize( STONE_N ); float up = Nw.y;
   float along = abs( Nw.x ) > abs( Nw.z ) ? STONE_P.z : STONE_P.x;
   float mask = 1.0;
+  float grain = 0.5;
   #ifdef USE_MAP
   mask = sampledDiffuseColor.a;
+  grain = clamp( 0.5 + 4.0 * ( sampledDiffuseColor.g - 0.285 ), 0.0, 1.0 );
   #endif
   vec2 q = up > 0.5 ? STONE_P.xz : vec2( along, y );
-  vec4 dB = texture2D( tDetail, q / 5.3 + vec2( 0.37, 0.11 ) );
+  // Offset opposite faces so the two sides of a passage don't share a waterline.
+  vec4 dB = texture2D( tDetail, q / 5.3 + vec2( 0.37, 0.11 ) + Nw.xz * 0.31 );
   vec4 dC = texture2D( tDetail, q / 21.0 + vec2( 0.61, 0.23 ) );
   float t = clamp( y / uWallH, 0.0, 1.0 );
   vec3 col = diffuseColor.rgb * ( 0.8 + 0.4 * dC.a );
@@ -498,7 +501,12 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   m += ( 1.0 - mask ) * ( 1.0 - smoothstep( 0.2, 1.5 + 5.0 * dB.g, y ) );
   m += max( up, 0.0 ) * smoothstep( 0.45, 0.72, dB.g ) * 0.85;
   m = clamp( m, 0.0, 1.0 );
-  vec3 mc = stoneMoss * mix( 0.5, 1.4, dB.b ) * mix( vec3( 1.0 ), vec3( 1.12, 1.02, 0.6 ), dC.g );
+  // Break up the tide line into damp cushions, with dry tips and patches of exposed stone.
+  // Both scales are already sampled in the wall's own coordinates, including on sliding pieces.
+  float growth = smoothstep( 0.36, 0.66, dB.b * 0.5 + dB.r * 0.16 + grain * 0.34 );
+  float fringe = damp * side * smoothstep( 0.38, 0.62, dB.g ) * growth;
+  m = max( m * ( 0.52 + 0.48 * growth ), fringe * 0.53 );
+  vec3 mc = stoneMoss * mix( 0.48, 1.36, growth ) * mix( vec3( 1.0 ), vec3( 1.22, 1.08, 0.64 ), dC.g );
   col = mix( col, mc, m );
   diffuseColor.rgb = col;
   mossAmt = m;
@@ -528,8 +536,11 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   m = clamp( m, 0.0, 1.0 );
   col = mix( col, stoneMoss * mix( 0.45, 1.2, dB.b ), m * 0.92 );
   float damp = clamp( edge * 0.85 + drip * 0.6, 0.0, 1.0 );
-  float puddle = smoothstep( 0.6, 0.7, dC.g ) * ( 1.0 - centre * 0.5 )
-      * max(uWet, 0.31 * uDaylight * min(1.0, uPolish) * (1.0 - centre));
+  // Water gathers in broken patches away from the worn path. The porous joints and
+  // moss stay damp but drain the reflective film, so the stones never become one mirror.
+  float basin = 0.48 * dC.g + 0.32 * dB.g + 0.20 * dB.b;
+  float sheet = smoothstep( 0.49, 0.58, basin ) * mask * ( 1.0 - m ) * ( 1.0 - centre * 0.68 );
+  float puddle = sheet * max( uWet, 0.63 * uDaylight * min( 1.0, uPolish ) );
   col *= mix( 1.0, 0.62, max( damp, puddle ) );
   diffuseColor.rgb = col;
   mossAmt = m;

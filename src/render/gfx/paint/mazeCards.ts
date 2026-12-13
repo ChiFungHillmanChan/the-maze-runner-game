@@ -57,17 +57,18 @@ function line(put: Put, x0: number, y0: number, x1: number, y1: number, w: numbe
   }
 }
 
-/**
- * A filled ellipse centred at (cx, cy): `a` along the angle `rot`, `b` across it, in one colour (the fern's pinnae are
- * flat).
- */
-function ellipse(put: Put, cx: number, cy: number, a: number, b: number, rot: number, c: Rgb): void {
+/** One fern pinna, elliptical, its base at local x = a and its tip at -a. */
+function pinna(put: Put, cx: number, cy: number, a: number, b: number, rot: number, c: Rgb): void {
   const co = Math.cos(rot), si = Math.sin(rot), ex = Math.hypot(a * co, b * si), ey = Math.hypot(a * si, b * co);
   for (let y = Math.floor(cy - ey); y <= cy + ey; y++) {
     for (let x = Math.floor(cx - ex); x <= cx + ex; x++) {
       work.ticks++;
       const px = x + 0.5 - cx, py = y + 0.5 - cy, lx = px * co + py * si, ly = -px * si + py * co;
-      if ((lx * lx) / (a * a) + (ly * ly) / (b * b) <= 1) put(x, y, c[0], c[1], c[2]);
+      if ((lx * lx) / (a * a) + (ly * ly) / (b * b) > 1) continue;
+      // Darker at the base, with a pale seam and a sky-facing fold on each side of the frond.
+      const tip = -lx / a, ridge = Math.max(0, 1 - Math.abs(ly) * 0.8);
+      const light = 0.98 + 0.19 * tip + 0.22 * ridge + (ly * co < 0 ? 0.09 : -0.09);
+      put(x, y, c[0] * (light + 0.06 * tip), c[1] * light, c[2] * light);
     }
   }
 }
@@ -204,7 +205,32 @@ function leafStop(x: number, y: number): number {
   return (b - Math.sqrt(b * b - a * c)) / a;
 }
 
-const leafColour: Colour = (x, y) => between(IVY_LIGHT, IVY_DEEP, leafStop(x, y));
+// Unit vectors along the five primary veins. Project onto the nearest one to keep the folds and
+// branching veins aligned with its lobe, including the two that grow back toward the stem.
+const RIBS = LOBES.map(([a, length]) => {
+  const x = Math.sin(a) * length * 0.92, y = IVY_CENTRE - IVY_BASE - Math.cos(a) * length * 0.92;
+  const span = Math.hypot(x, y);
+  return { x: x / span, y: y / span, span };
+});
+
+const leafColour: Colour = (x, y) => {
+  const dx = x - IVY_CENTRE, dy = y - IVY_BASE;
+  let nearest = RIBS[0], along = -Infinity;
+  for (const rib of RIBS) {
+    const d = dx * rib.x + dy * rib.y;
+    if (d > along) { along = d; nearest = rib; }
+  }
+  const across = dy * nearest.x - dx * nearest.y, width = Math.abs(across);
+  // Side veins sweep toward the tip, fading before the next lobe. The fold reads through small mips.
+  const phase = (along - width * (0.48 + 0.018 * width)) / (nearest.span * 0.16);
+  const branch = Math.max(0, 1 - Math.abs(phase - Math.round(phase)) * 9);
+  const light = Math.max(0, 1 - width / 23) * ((across > 0 ? 0.13 : -0.13) + branch * 0.34);
+  between(IVY_LIGHT, IVY_DEEP, leafStop(x, y));
+  scratch[0] += light * 75;
+  scratch[1] += light * 86;
+  scratch[2] += light * 42;
+  return scratch;
+};
 
 /** The veins and the petiole are a stamp of their own each, this many stamps apart: one to a step. */
 const VEIN_STRIDE = 8;
@@ -263,7 +289,7 @@ export function ivyLeafUV(): { u0: number; v0: number; u1: number; v1: number } 
 }
 
 const ivyLeaf: CardSet = {
-  kind: 'card', size: IVY_SIZE, count: IVY_SIZE + VEIN_STRIDE * LOBES.length + 1, seed: 1, flat: [64, 98, 43], stamp: ivyLeafStamp,
+  kind: 'card', size: IVY_SIZE, count: IVY_SIZE + VEIN_STRIDE * LOBES.length + 1, seed: 1, flat: [66, 99, 44], stamp: ivyLeafStamp,
 };
 
 // --- The ivy mass: 70 leaves round the middle of a 512 card, on 7 stems (ivyClusterTex) ------------------------------------
@@ -348,7 +374,13 @@ export function curtainStamp(ht: number): CardSet['stamp'] {
     const tip = shade(c, sc * 1.15), base = shade(c, sc * 0.7), vein = shade(c, sc * 1.5), outline = curtainOutline(L);
     for (const dy of [-ht, 0, ht]) {
       if (!(y + dy > -40 && y + dy < ht + 40)) continue;
-      turned(put, x, y + dy, rot, outline, (_lx, ly) => between(tip, base, (ly + L / 2) / L));
+      turned(put, x, y + dy, rot, outline, (lx, ly) => {
+        // Paint in leaf space so its two sides and the veins meet across the vertical wrap.
+        const t = 0.5 - ly / L, side = Math.abs(lx) / L;
+        const arc = t - side * (0.35 + 0.45 * side);
+        const vein = Math.max(0, 1 - Math.min(Math.abs(arc - 0.24), Math.abs(arc - 0.52)) * L);
+        return between(base, tip, t + (1 - side * 1.7) * ((lx > 0 ? 0.28 : -0.28) + 0.43 * vein));
+      });
       rib(put, x, y + dy, rot, 0, L / 2, 0, -L / 2.4, 1, vein);
     }
   });
@@ -358,7 +390,7 @@ export function curtainStamp(ht: number): CardSet['stamp'] {
 export const CURTAIN_STAMPS = CURTAIN_STRIDE * (CURTAIN_STEMS + CURTAIN_LEAVES);
 
 const ivyCurtain: CardSet = {
-  kind: 'card', size: CURTAIN_W, height: CURTAIN_H, count: CURTAIN_STAMPS, seed: 21, flat: [46, 72, 34],
+  kind: 'card', size: CURTAIN_W, height: CURTAIN_H, count: CURTAIN_STAMPS, seed: 21, flat: [47, 72, 34],
   stamp: curtainStamp(CURTAIN_H),
 };
 
@@ -387,7 +419,7 @@ function fernUnit(i: number, rand: () => number, put: Put): void {
   for (const s of [-1, 1]) {
     const c = FERN_PALETTE[(rand() * FERN_PALETTE.length) | 0], k = 0.85 + rand() * 0.3, th = s * (Math.PI / 2 - 0.5);
     // The mockup's ellipse at (0, -L / 2) of its frame turned by th: its long axis, L / 2, runs along the turned y.
-    ellipse(put, 64 + (L / 2) * Math.sin(th), y - (L / 2) * Math.cos(th), L / 2, L * 0.13 + 2, th + Math.PI / 2, shade(c, k));
+    pinna(put, 64 + (L / 2) * Math.sin(th), y - (L / 2) * Math.cos(th), L / 2, L * 0.13 + 2, th + Math.PI / 2, shade(c, k));
   }
 }
 

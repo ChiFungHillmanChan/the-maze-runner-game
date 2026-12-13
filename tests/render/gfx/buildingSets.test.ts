@@ -21,7 +21,7 @@ const BASE: Record<Name, readonly number[] | null> = {
 const PINS: Record<Name, number> = {
   masonry: 0x976749ae,
   plaster: 0x389f41b6,
-  timber: 0xb604d1f1,
+  timber: 0x4b3a09be,
   rooftile: 0x4ae901d0,
   thatch: 0xe3370776,
 };
@@ -172,7 +172,7 @@ const mockup = ((): Mockup => {
 /** The parameters the mockup's materialsBC('c') paints each with (masonry: the plan's metres 2 and rows 5; roof tile: 6 rows, P21). */
 const LOOK_C = {
   masonry: { metres: 2, rows: 5, k: 3, joint: 0.016, bevel: 0.06, chip: 0.05, base: [0.55, 0.52, 0.47], vary: 0.16, hue: 0.06, lichen: 0.38, streak: 0.28, seed: 2 },
-  timber: { planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 },
+  timber: { planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 } as const,
 };
 
 const theirs: Record<Name, TexelPainter> = {
@@ -185,8 +185,8 @@ const theirs: Record<Name, TexelPainter> = {
   thatch: mockup.thatchP(),
 };
 
-test.each(NAMES)('%s paints what the mockup paints, texel for texel', (name) => {
-  const ours = (BUILDING_SETS[name] as TexelSet).paint;
+test.each(NAMES)('%s base painter matches the mockup texel for texel', (name) => {
+  const ours = name === 'timber' ? timberP(LOOK_C.timber) : (BUILDING_SETS[name] as TexelSet).paint;
   const a: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 }, b: Texel = { ...a };
   for (let i = 0; i < 400; i++) {
     const u = ((i * 37 + 0.5) % 401) / 401, v = ((i * 113 + 0.25) % 397) / 397;
@@ -195,6 +195,35 @@ test.each(NAMES)('%s paints what the mockup paints, texel for texel', (name) => 
     ours(u, v, a);
     theirs[name](u, v, b);
     expect(a, `${name} at ${u}, ${v}`).toEqual(b);
+  }
+});
+
+const oak = (BUILDING_SETS.timber as TexelSet).paint;
+const sawn = timberP({ ...LOOK_C.timber, knots: false });
+function sample(p: TexelPainter, u: number, v: number): Texel {
+  const texel = { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 };
+  p(u, v, texel);
+  return texel;
+}
+
+test('each plank has a darker, denser knot, with a rough incised ring on the beam strip', () => {
+  for (const [u, v] of [[0.32, 0.092], [0.76, 0.335], [0.99, 0.481], [0.49, 0.665], [0.14, 0.924]]) {
+    const heart = sample(oak, u, v), plain = sample(sawn, u, v);
+    expect(heart.r).toBeLessThan(plain.r * 0.8);
+    expect(heart.ro).toBeLessThan(plain.ro - 0.1);
+    expect(heart.h).toBeLessThan(plain.h);
+  }
+  const rim = sample(oak, 0.32, 0.1053), heart = sample(oak, 0.32, 0.092);
+  expect(rim.h).toBeLessThan(heart.h);
+  expect(rim.ro).toBeGreaterThan(heart.ro + 0.15);
+});
+
+test('the knot across the repeat is continuous and the gaps and bevels stay in place', () => {
+  const left = sample(oak, 1 - 1e-8, 0.481), right = sample(oak, 1e-8, 0.481);
+  for (const k of ['h', 'r', 'g', 'b', 'ro'] as const) expect(left[k]).toBeCloseTo(right[k], 5);
+  for (let i = 0; i < 5; i++) for (const offset of [-0.06, -0.01, 0, 0.01, 0.06]) {
+    const v = (i + offset) / 5;
+    for (const u of [0, 0.14, 0.32, 0.49, 0.76, 0.99]) expect(sample(oak, u, v)).toEqual(sample(sawn, u, v));
   }
 });
 

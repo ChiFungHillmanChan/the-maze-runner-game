@@ -60,15 +60,35 @@ function rowShare(px: Uint8Array, w: number, y: number, x0 = 0, x1 = w): number 
 /** Texel (x, y) as [r, g, b, a]. */
 const texel = (px: Uint8Array, w: number, x: number, y: number): number[] => [...px.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)];
 
-/** The bytes of each card at High, from the first green run. Moving one needs a PAINT_VERSION bump (painters.ts). */
+/** The bytes of each card at High. Moving one needs a PAINT_VERSION bump (painters.ts). */
 const PINS: Record<Card | 'mazepuff', number> = {
-  mazeivyleaf: 0xf9fb5ae9,
+  mazeivyleaf: 0x08b05a97,
   mazeivymass: 0xaa3ada76,
-  mazeivycurtain: 0x38485f87,
-  mazefern: 0x2efcf8db,
+  mazeivycurtain: 0xa412a2d0,
+  mazefern: 0x4ad55b26,
   mazeweed: 0x2ee69b84,
   mazepuff: 0x8395a2c5,
 };
+
+test.each([
+  ['mazeivyleaf', 0x17e5596f, 0x58f116d0],
+  ['mazeivycurtain', 0xa2d2028d, 0x7cc512bf],
+  ['mazefern', 0x2187e0cb, 0xc477a509],
+] as const)('the folds and veins of %s keep every gap at both texture sizes', (name, hi, lo) => {
+  const mask = (px: Uint8Array) => fnv(px.filter((_, i) => i % 4 === 3));
+  expect(mask(high(name))).toBe(hi);
+  expect(mask(paintAll(setKey(name, 'low')))).toBe(lo);
+});
+
+test('the terminal ivy lobe folds across the midrib and has a lighter secondary vein on each side', () => {
+  const px = high('mazeivyleaf'), green = (x: number, y: number) => px[(y * 256 + x) * 4 + 1];
+  expect(green(133, 56)).toBeGreaterThan(green(122, 56) + 12);
+  for (const x of [122, 133]) {
+    const blade = Math.max(green(x, 62), green(x, 74));
+    expect(green(x, 68)).toBeGreaterThan(blade + 12);
+    expect(green(128, 68)).toBeGreaterThan(green(x, 68) + 24);
+  }
+});
 
 test("the maze's cards: names, sizes at each Texture quality, and one map each", () => {
   expect(Object.keys(MAZE_CARDS)).toEqual([...CARDS, 'mazepuff']);

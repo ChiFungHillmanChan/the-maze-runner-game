@@ -544,10 +544,10 @@ test("a layered set stands in as 1 x 1 x 5, each layer at its own painted mean, 
   // Skin, hair, weave, twill and leather, each at its own means (layerStandIns), not the set's one flat colour: nothing
   // pops as the paint lands.
   const [map, normal, rough] = arrays(l);
-  expect(bytesOf(map)).toEqual([241, 238, 236, 255, 244, 244, 244, 255, 223, 223, 223, 255, 234, 234, 234, 255, 240, 240, 240, 255]);
+  expect(bytesOf(map)).toEqual([241, 238, 236, 255, 244, 244, 244, 255, 222, 222, 222, 255, 235, 235, 235, 255, 238, 238, 238, 255]);
   expect(bytesOf(map)).toEqual(attire.layerStandIns!.flatMap((s) => [...s.flat, 255]));
   expect(bytesOf(normal)).toEqual([0, 1, 2, 3, 4].flatMap(() => [128, 128, 255, 255]));
-  expect(bytesOf(rough)).toEqual([141, 128, 227, 227, 160].flatMap((ro) => [ro, ro, ro, 255]));
+  expect(bytesOf(rough)).toEqual([141, 128, 228, 226, 161].flatMap((ro) => [ro, ro, ro, 255]));
   expect(bytesOf(rough).filter((_, i) => i % 4 === 0)).toEqual(attire.layerStandIns!.map((s) => Math.round(s.rough * 255)));
   // S5: with no bank it keeps its stand-ins, whatever the quality.
   const pinned = pin(l);
