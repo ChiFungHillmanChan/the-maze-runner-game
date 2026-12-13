@@ -554,7 +554,8 @@ const LOOKS: Record<LookKind, Record<string, Look>> = {
   core: {
     loose: { parts: coreParts, y: CORE_Y.loose, glow: { size: 1.1, y: 0, color: CORE_COLOR, opacity: 0.5 } },
     carried: { parts: coreParts, y: CORE_Y.carried, glow: { size: 1.4, y: 0, color: CORE_COLOR, opacity: 0.7 } },
-    socketed: { parts: coreParts, y: CORE_Y.socketed, z: CORE_SOCKET_PROUD, glow: { size: 1.6, y: 0, color: CORE_COLOR, opacity: 0.8 } },
+    // The open recess exposes more of the glow card. Keep the halo within the diameter of the setting.
+    socketed: { parts: coreParts, y: CORE_Y.socketed, z: CORE_SOCKET_PROUD, glow: { size: 1.32, y: 0, color: CORE_COLOR, opacity: 0.8 } },
   },
   socket: {
     '*': { parts: () => socketParts(CORE_Y.socketed, false) },

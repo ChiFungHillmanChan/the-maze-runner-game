@@ -78,9 +78,10 @@ export function partsMaterial(): THREE.MeshStandardMaterial {
 }
 
 /** Give a merged carving a grain in local metres while retaining its painted tints.
- * The texture bank owns all maps. The exit and the landmarks share the projection program. */
+ * The exit and stone landmarks share the projection program. Limbs carry their own grain direction. */
 export function carvedMaterial(surface: 'mazerock' | 'bark', normalScale = 1): THREE.MeshStandardMaterial {
-  const set = sessionSurfaces().set(surface), mat = projectUv(partsMaterial());
+  const set = sessionSurfaces().set(surface);
+  const mat = surface === 'bark' ? partsMaterial() : projectUv(partsMaterial());
   mat.map = set.map;
   mat.normalMap = set.normalMap;
   mat.normalScale.setScalar(normalScale);

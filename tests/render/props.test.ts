@@ -68,10 +68,22 @@ describe('landmarks', () => {
       expect(mat.normalMap).toBe(set.normalMap);
       expect(mat.roughnessMap).toBe(set.roughnessMap);
       expect(mat.color.equals(flatGain(surface))).toBe(true);
-      expect(mat.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
     }
+    expect(rock.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
+    expect(wood.customProgramCacheKey()).toBe(partsMaterial().customProgramCacheKey());
     expect(material('bell').map).toBeNull();
     expect(material('eye')).toBe(material('bell'));
+  });
+
+  test('the bark grain follows the trunk and angled limbs before they are merged', () => {
+    const tree = buildLandmark('tree', cell, 'N') as THREE.Mesh;
+    const uv = tree.geometry.getAttribute('uv'), p = tree.geometry.getAttribute('position');
+    expect(uv.count).toBe(p.count);
+    // The first two vertices on a cylinder join its upper and lower rings at the same angle.
+    for (const [i, length] of [[0, 3.2], [7 * 4 * 3, 1.7]]) {
+      expect(Math.abs(uv.getX(i) - uv.getX(i + 1))).toBeCloseTo(length, 5);
+      expect(uv.getY(i)).toBeCloseTo(uv.getY(i + 1), 5);
+    }
   });
 
   test('8 builders, each 3-6 m tall, its own shape, standing against the wall inside the cell', () => {

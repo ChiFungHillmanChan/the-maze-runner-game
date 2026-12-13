@@ -20,8 +20,10 @@ export function socketParts(y: number, filled: boolean): Part[] {
     triangle(tint, a, c, d);
   }
 
-  const iron = 0x403932, brass = 0xb88952, lip = 0xe4bf85, verdigris = 0x557168;
-  const reflected = filled ? 0xaff899 : brass;
+  // The crystal already casts a bright green halo. Keep the metal tarnished
+  // and the reflected colour local to the lip so the crystal stays distinct.
+  const iron = 0x332d28, brass = 0x8d6236, lip = 0xbf955a, verdigris = 0x3f574e;
+  const reflected = filled ? 0x6eac5e : brass;
   const step = Math.PI / 3;
   const wear = [0.006, 0.002, 0.015, 0.004, 0.019, 0.009];
   const point = (i: number, radius: number, depth: number, chip = 0): Point => {
@@ -41,18 +43,18 @@ export function socketParts(y: number, filled: boolean): Part[] {
     outer = inner;
   }
   band(0.66, 0.071, 0x524a42);
-  band(0.628, 0.108, 0xb7a586, 1);
-  band(0.595, 0.108, 0x8e826f);
+  band(0.628, 0.108, 0x92846b, 1);
+  band(0.595, 0.108, 0x695e4e);
   band(0.583, 0.094, iron);
   band(0.556, 0.094, verdigris);
   band(0.544, 0.116, brass);
-  band(0.45, 0.116, 0x827567);
+  band(0.45, 0.116, 0x514638);
   band(0.434, 0.106, iron);
-  band(0.412, 0.137, 0x9c7145);
+  band(0.412, 0.137, 0x704825);
   band(0.39, 0.137, lip);
   band(0.365, 0.112, reflected);
-  band(0.324, 0.048, filled ? 0x70b060 : 0x484137);
-  band(0.286, 0.026, filled ? 0x3a6c37 : 0x262320);
+  band(0.324, 0.048, filled ? 0x419c40 : 0x484137);
+  band(0.286, 0.026, filled ? 0x24662c : 0x262320);
   for (let i = 0; i < 6; i++) {
     triangle(filled ? 0x274525 : 0x14110e, outer[i], outer[(i + 1) % 6], [0, y, 0.026]);
 

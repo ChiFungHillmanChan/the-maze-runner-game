@@ -18,6 +18,19 @@ const halfCyl = (top: number, bottom: number, h: number, seg = 20) =>
   new THREE.CylinderGeometry(top, bottom, h, seg, 1, false, -HALF_PI, Math.PI);
 const ball = (r: number, w = 12, h = 9) => new THREE.SphereGeometry(r, w, h);
 
+/** The yard's bark runs along U. Give each limb its own length and girth in metres
+ * before turning it into place. The cuts across the ends use their own planar UVs. */
+function timber(top: number, bottom: number, length: number, sides: number): THREE.BufferGeometry {
+  const g = cyl(top, bottom, length, sides);
+  const uv = g.getAttribute('uv'), pos = g.getAttribute('position'), n = g.getAttribute('normal');
+  const around = 1.65 * Math.PI * (top + bottom);
+  for (let i = 0; i < uv.count; i++) {
+    if (Math.abs(n.getY(i)) > .99) uv.setXY(i, pos.getX(i), pos.getZ(i));
+    else uv.setXY(i, uv.getY(i) * length, (1 - uv.getX(i)) * around);
+  }
+  return g;
+}
+
 /** A turned bowl, rolled over the rim and hollow down to a dark floor. */
 function bowl(r: number, h: number, y: number, z: number, stone: number, dry: number): Part[] {
   const profile = [[.35, 0], [.43, .14], [.78, .39], [.9, .67], [1, .77], [1, .95],
@@ -108,11 +121,19 @@ const BUILDERS: Record<string, () => Part[] | THREE.BufferGeometry> = {
   /** A bleached, leafless tree spreading its branches along the wall. */
   tree: () => {
     const wood = 0xb3a690, z = 0.55;
+    const scar = new THREE.TorusGeometry(.107, .04, 5, 16);
+    const points = scar.getAttribute('position');
+    for (let i = 0; i < points.count; i++) {
+      const x = points.getX(i), y = points.getY(i), f = y / .15;
+      points.setXYZ(i, x * (1 - .48 * f * f) + .016 * f, y * (1 + .16 * f),
+        points.getZ(i) - x * x * 1.6 + .009 * Math.sin(54 * y));
+    }
+    scar.computeVertexNormals();
     /** From (x, y), leaning `a` off vertical (positive leans toward −x), `len` long, `r` thick at the base. */
     const branch = (x: number, y: number, a: number, len: number, r: number) =>
-      part(cyl(r * 0.4, r, len, 5), wood, [x - (Math.sin(a) * len) / 2, y + (Math.cos(a) * len) / 2, z], [0, 0, a]);
+      part(timber(r * 0.4, r, len, 5), wood, [x - (Math.sin(a) * len) / 2, y + (Math.cos(a) * len) / 2, z], [0, 0, a]);
     return [
-      part(cyl(0.24, 0.4, 3.2, 7), wood, [0, 1.6, z]),
+      part(timber(0.24, 0.4, 3.2, 7), wood, [0, 1.6, z]),
       branch(0, 3.1, -0.12, 1.7, 0.24),
       branch(0, 2.9, 0.9, 1.5, 0.12),
       branch(0.05, 3.4, -0.8, 1.4, 0.11),
@@ -121,10 +142,12 @@ const BUILDERS: Record<string, () => Part[] | THREE.BufferGeometry> = {
       branch(-0.8, 3.6, 0.2, 0.7, 0.05),
       branch(0.75, 4.1, -0.3, 0.6, 0.05),
       // Roots running out along the ground: east, west and toward the corridor.
-      part(cyl(0.03, 0.16, 0.9, 5), 0x8a7d68, [0.74, 0.11, z], [0, 0, -HALF_PI - 0.2]),
-      part(cyl(0.03, 0.16, 0.9, 5), 0x8a7d68, [-0.74, 0.11, z], [0, 0, HALF_PI + 0.2]),
-      part(cyl(0.03, 0.14, 0.4, 5), 0x8a7d68, [0, 0.16, 0.95], [HALF_PI + 0.2, 0, 0]),
-      part(ball(0.12, 8, 6), 0x3a3228, [0.05, 2.1, 0.93]),
+      part(timber(0.03, 0.16, 0.9, 5), 0x8a7d68, [0.74, 0.11, z], [0, 0, -HALF_PI - 0.2]),
+      part(timber(0.03, 0.16, 0.9, 5), 0x8a7d68, [-0.74, 0.11, z], [0, 0, HALF_PI + 0.2]),
+      part(timber(0.03, 0.14, 0.4, 5), 0x8a7d68, [0, 0.16, 0.95], [HALF_PI + 0.2, 0, 0]),
+      // An oval scar with a raised lip following the taper of the trunk.
+      part(scar, 0xa28a6c, [.038, 2.10, .832], [-.04, .18, -.10], [.87, 1.64, 1]),
+      part(ball(.102, 10, 6), 0x553c26, [.038, 2.10, .836], [-.04, .18, -.16], [.8, 1.35, .19]),
     ];
   },
 
@@ -183,7 +206,7 @@ export function buildLandmark(kind: string, cell: number, spot: LandmarkSpot): T
   const build = BUILDERS[kind];
   if (!build) throw new Error(`unknown landmark kind "${kind}"`);
   const pieces = build();
-  const geometry = Array.isArray(pieces) ? mergeParts(pieces) : pieces;
+  const geometry = Array.isArray(pieces) ? mergeParts(pieces, kind === 'tree') : pieces;
   if (kind !== 'tree' && kind !== 'bell' && kind !== 'eye') patina(geometry);
   const mesh = new THREE.Mesh(geometry, landmarkMaterial(kind));
   mesh.name = `landmark-${kind}`;
