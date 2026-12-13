@@ -67,6 +67,7 @@ varying vec3 vCol;
 varying vec4 vNormalFire;
 varying vec3 vW;
 varying vec3 vLight;
+varying vec3 vSky;
 varying float vRough;
 varying float vGlow;
 varying float vTex;
@@ -90,9 +91,12 @@ uniform float uShow[${HOUSES}];
 uniform float uLife[${LIFE_SLOTS}];
 uniform float uDrawn[${HOUSES}];
 uniform float uTile;
+uniform bool uShell;
 void main() {
   int h = int(aHouse + 0.5);
-  vec3 p = position + aPull * (1.0 - uDrawn[h]);
+  // Static shells pack their window direction in the curtain offset slot.
+  vSky = uShell ? aPull : vec3(0.);
+  vec3 p = uShell ? position : position + aPull * (1.0 - uDrawn[h]);
   vec4 w = modelMatrix * vec4(p, 1.0);
   vec4 mvPosition = viewMatrix * w;
   gl_Position = projectionMatrix * mvPosition;
@@ -198,14 +202,21 @@ void main() {
   float rough = uPaint.z;
   float receiver = max(smoothstep(.3, .85, n.y), step(${WALL_BAND}, vContact.y));
   float contact = mix(1., texture2D(uContact, vContact).r, receiver);
+  vec3 light = vLight, specular = vec3(0.), air = vec3(0.);
   if (uDetail > .5 && uPaint.x > .5) {
+    vec3 base = n;
     n = relief(n);
     if (uPaint.y > .5) rough = texture2D(uRoughness, vUv).g;
+    // The vertex bake already lights the flat face. Add only the change in
+    // facing from its relief, and a broad sky reflection on worn high spots.
+    vec3 daylight = uDayCol * vec3(.78, .96, 1.2);
+    light += daylight * (.8 * dot(n - base, vSky));
+    float sky = max(0., dot(reflect(-v, n), vSky));
+    specular += daylight * (.09 * (1. - rough) * sky * sky);
   }
   if (vRough > .01) rough = vRough;
   int house = int(vHouse + .5);
   int h = house * ${LIGHTS_PER_HOUSE};
-  vec3 light = vLight, specular = vec3(0.), air = vec3(0.);
   for (int k = 0; k < ${LIGHTS_PER_HOUSE}; k++) {
     vec4 source = uLamp[h + k];
     if (source.w <= .001) continue;
@@ -243,7 +254,7 @@ void main() {
 `;
 
 export function interiorMaterial(shared: InteriorShared, map: THREE.Texture | null, metres: number,
-  dim: { value: number }, paint?: SurfaceSet): THREE.ShaderMaterial {
+  dim: { value: number }, paint?: SurfaceSet, shell = false): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
@@ -254,6 +265,7 @@ export function interiorMaterial(shared: InteriorShared, map: THREE.Texture | nu
       uPaint: { value: new THREE.Vector3(paint?.normalMap ? 1 : 0, paint?.roughnessMap ? 1 : 0, paint?.rough ?? .8) },
       uContact: { value: roomContacts() },
       uTile: { value: 1 / metres },
+      uShell: { value: shell },
       uDim: dim,
     },
     vertexShader: VERTEX,

@@ -2710,6 +2710,25 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
+  test('only the final canvas kind waits for the GPU in play, while a held redraw still budgets each kind', async () => {
+    for (const held of [false, true]) {
+      const p = await highToLow(2, 1);
+      try {
+        await p.choose();
+        const start = p.spy.mock.calls.length;
+        if (held) expect(p.frame(250).took).toBe(3);
+        else for (let i = 0; i < 3; i++) expect(p.frame(16, true).took).toBe(1);
+        const waits = p.spy.mock.calls.slice(start).map((args) => args[6]);
+        expect(waits).toEqual([held, held, true]);
+        expect(p.f.sceneTarget).toBe(p.t);
+        await p.slice();
+        expect(p.f.sceneTarget).toBeNull();
+      } finally {
+        p.done();
+      }
+    }
+  });
+
   test("heldbatch: in play a frame's start takes one canvas kind, as ever, a fast chip's too; and from Resume on none takes more, its first frame neither, though it comes 210 ms after the last held redraw, its gap the menu's (review 1, M2): the game says it is a frame of play (markPlayFrame), as it says of every frame of play; with no word the gap alone would take it for a held redraw", async () => {
     const inPlay = await highToLow(96, 0.5);
     try {

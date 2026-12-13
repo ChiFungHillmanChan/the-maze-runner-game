@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BASE_PROPS, SHELTER_WALL, WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
 import { DOOR_HEAD, HOUSE_FORMS, PLINTH_H, SILL_Y, TOWER_CEILING, WALL_INSET, isWalkIn, type Side, type WalkInKind } from '../../core/houseForm';
 import type { Aware } from '../gfx/aware';
-import { OAK, PLANK_BAND, type BaseMaterials } from './materials';
+import { OAK, PLANK_PITCH, oak, plank, type BaseMaterials } from './materials';
 import { windowGlow } from './pure/glow';
 import { Solid, frameOf, type ShapeOpts, type Slot } from './solid';
 import type { Quad, Vec3 } from './vec3';
@@ -84,9 +84,6 @@ const CAP = 1.1;
 const OVER_RIDGE = 1.5;
 const CAP_H = 0.1;
 const POT = 0.22;
-/** The timber set's planks: 2 m a copy, five planks (render/gfx/paint/buildingSets.ts). */
-const PLANK_PITCH = 0.4;
-
 export const IRON = 0x3a3c3e;
 const SOIL = 0x4e3a28;
 const PALE = 0xece6d6;
@@ -162,15 +159,6 @@ function span(s: Solid, slot: Slot, x0: number, x1: number, y0: number, y1: numb
   if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6 || z1 - z0 < 1e-6) return;
   s.box(slot, (x0 + x1) / 2, y0, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0, o);
 }
-
-/** The band of the timber's plank `k` (0..4): a beam cut from one plank, its grain along its length. */
-const plank = (k: number): Range => {
-  const i = ((Math.floor(k) % 5) + 5) % 5;
-  return [PLANK_BAND[0] + PLANK_PITCH * i, PLANK_BAND[1] + PLANK_PITCH * i];
-};
-
-/** Oak cut from one plank, which plank by where it stands, so neighbouring beams' grain differs. */
-const oak = (x: number, y: number, z: number, color = OAK): ShapeOpts => ({ band: plank(Math.abs(x * 3.7 + y * 1.3 + z * 2.9)), color });
 
 /** An oak member spanning the box. */
 function oakSpan(s: Solid, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, color = OAK): void {

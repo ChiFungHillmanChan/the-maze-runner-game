@@ -71,9 +71,9 @@ test('a texel set paints its albedo in spans of at most 256 texels a step, so a 
 });
 
 test('the spans change no byte: wide sets hash as they did painted a row a step', () => {
-  // From the row-a-step job, before the spans. At 64 (every family's pins) a row is one span, so these sides hold it.
+  // From the row-a-step job (SPAN = 512). At 64 every row is one span, so these sides exercise splitting.
   const before: Record<string, number> = {
-    'masonry@512': 0x9062487f, 'plaster@512': 0x1221bc35, 'mazenoise@512': 0x7e974e5d, 'masonry@300': 0xda0b0ac8,
+    'masonry@512': 0x873ded1b, 'plaster@512': 0xb12f7b4c, 'mazenoise@512': 0x7e974e5d, 'masonry@300': 0x5b08a286,
   };
   for (const [key, pin] of Object.entries(before)) expect(fnv(paintAll(key as `${string}@${number}`)), key).toBe(pin);
 });

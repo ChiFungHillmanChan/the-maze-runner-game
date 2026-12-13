@@ -19,8 +19,8 @@ const BASE: Record<Name, readonly number[] | null> = {
 
 /** The FNV-1a hash of each set's bytes painted at 64, from the first green run: any change to a painter shows here. */
 const PINS: Record<Name, number> = {
-  masonry: 0x976749ae,
-  plaster: 0x389f41b6,
+  masonry: 0x3fca5830,
+  plaster: 0x4c8b9dd4,
   timber: 0x4b3a09be,
   rooftile: 0xc4e538a2,
   thatch: 0x63c47d0e,
@@ -171,7 +171,7 @@ const mockup = ((): Mockup => {
 
 /** The parameters the mockup's materialsBC('c') paints each with (masonry: the plan's metres 2 and rows 5; roof tile: 6 rows, P21). */
 const LOOK_C = {
-  masonry: { metres: 2, rows: 5, k: 3, joint: 0.016, bevel: 0.06, chip: 0.05, base: [0.55, 0.52, 0.47], vary: 0.16, hue: 0.06, lichen: 0.38, streak: 0.28, seed: 2 },
+  masonry: { metres: 2, rows: 5, k: 3, joint: 0.016, bevel: 0.06, chip: 0.05, base: [0.55, 0.52, 0.47], vary: 0.16, hue: 0.06, lichen: 0.38, streak: 0.28, seed: 2 } as const,
   timber: { planks: 5, base: [0.4, 0.29, 0.19], grey: 0.35, seed: 75 } as const,
 };
 
@@ -186,10 +186,11 @@ const theirs: Record<Name, TexelPainter> = {
 };
 
 test.each(NAMES)('%s base painter matches the mockup texel for texel', (name) => {
-  const base: Partial<Record<Name, TexelPainter>> = {
+  const base: Record<Name, TexelPainter> = {
+    masonry: masonryP(LOOK_C.masonry), plaster: plasterP(),
     timber: timberP(LOOK_C.timber), thatch: thatchP(), rooftile: tileP({ rows: 6 }),
   };
-  const ours = base[name] ?? (BUILDING_SETS[name] as TexelSet).paint;
+  const ours = base[name];
   const a: Texel = { h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 }, b: Texel = { ...a };
   for (let i = 0; i < 400; i++) {
     const u = ((i * 37 + 0.5) % 401) / 401, v = ((i * 113 + 0.25) % 397) / 397;
@@ -208,6 +209,43 @@ function sample(p: TexelPainter, u: number, v: number): Texel {
   p(u, v, texel);
   return texel;
 }
+
+test('the stone has narrow recessed beds of light mortar and a roughness range across the faces', () => {
+  const stone = (BUILDING_SETS.masonry as TexelSet).paint;
+  let joints = 0, lime = 0, depth = 0, rock = 0, peak = 0, smoothest = 1, roughest = 0;
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+    const { ro, r, h } = sample(stone, (x + 0.5) / 128, (y + 0.5) / 128);
+    if (ro === 1) {
+      joints++;
+      depth += h;
+      lime += r;
+    } else {
+      peak += h;
+      rock += r;
+      smoothest = Math.min(smoothest, ro);
+      roughest = Math.max(roughest, ro);
+    }
+  }
+  const faces = 128 ** 2 - joints;
+  expect(joints / 128 ** 2).toBeGreaterThan(0.025);
+  expect(joints / 128 ** 2).toBeLessThan(0.075);
+  expect(lime / joints).toBeGreaterThan(0.55 * rock / faces);
+  expect(peak / faces - depth / joints).toBeGreaterThan(0.24);
+  expect(roughest - smoothest).toBeGreaterThan(0.2);
+});
+
+test('lime wash has fine aggregate in both the albedo and the surface relief', () => {
+  const plaster = (BUILDING_SETS.plaster as TexelSet).paint;
+  let tint = 0, height = 0;
+  for (let i = 0; i < 512; i++) {
+    const u = (i + 0.5) / 512, v = (i * 137 % 512 + 0.5) / 512;
+    const a = sample(plaster, u, v), b = sample(plaster, u + 1 / 512, v);
+    tint += Math.abs(a.r - b.r);
+    height += Math.abs(a.h - b.h);
+  }
+  expect(tint / 512).toBeGreaterThan(0.006);
+  expect(height / 512).toBeGreaterThan(0.012);
+});
 
 test('straw overlaps vary along the eave, with four visible courses and cooler weathered reeds', () => {
   const straw = (BUILDING_SETS.thatch as TexelSet).paint;

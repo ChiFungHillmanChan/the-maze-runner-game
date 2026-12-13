@@ -40,6 +40,23 @@ test('it holds every clean model once, under its budget', () => {
   }
 });
 
+test('the farm handle is closed across the two grips, including the texture seam', () => {
+  const g = decoded.geometry.get('hoe')!, p = g.getAttribute('position');
+  const index = g.getIndex()!.array, edges = new Map<string, number>();
+  const point = (i: number) => [p.getX(i), p.getY(i), p.getZ(i)].join(',');
+  for (let i = 0; i < index.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = index[i + k], b = index[i + (k + 1) % 3];
+      if (Math.min(p.getY(a), p.getY(b)) < .3) continue;
+      const key = [point(a), point(b)].sort().join('/');
+      edges.set(key, 1 + (edges.get(key) ?? 0));
+      if (p.getY(a) > .9) expect(Math.hypot(p.getX(a), p.getZ(a))).toBeLessThan(.023);
+    }
+  }
+  expect(edges.size).toBeGreaterThan(0);
+  expect(new Set(edges.values())).toEqual(new Set([2]));
+});
+
 test('every object sits in its block, its UVs inside the block', () => {
   for (const e of decoded.entries) {
     const [col, row, span] = e.cell;

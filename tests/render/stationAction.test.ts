@@ -154,6 +154,28 @@ test('at each dusk toll both hands are on the one rope, the right hand at the bo
   }
 });
 
+test('the far palm follows the same handle through the lift as well as both contacts', () => {
+  const p = work('sol')[0];
+  expect(p.action).toBe('soil');
+  const f = posedBody(kit, npcDef('sol').body, kit.clips.get('idle')!);
+  const pose = StationPose.for(f.person)!;
+  start(f, p);
+  const hand = (side: 'L' | 'R') => {
+    const wrist = f.person.getObjectByName('Fist' + side)!.matrixWorld;
+    const frame = new THREE.Matrix4().extractRotation(wrist).setPosition(position.setFromMatrixPosition(wrist));
+    const centre = new THREE.Vector3(side === 'L' ? -HAND.x : HAND.x, HAND.y, HAND.z).applyMatrix4(frame);
+    return { centre, axis: new THREE.Vector3(0, 0, 1).transformDirection(frame) };
+  };
+  for (let i = 0; i < TASK_SECONDS.pound * 30; i++) {
+    p.since = TASK_BEATS.pound[0] + i / 30;
+    sample(f, pose, p, p.since);
+    const left = hand('L'), right = hand('R'), span = left.centre.sub(right.centre);
+    expect(left.axis.dot(right.axis)).toBeGreaterThan(.99);
+    expect(span.dot(right.axis)).toBeGreaterThan(.12);
+    expect(span.cross(right.axis).length()).toBeLessThan(.012);
+  }
+});
+
 test('only the two contacts of a hoe raise dust, never replayed after a clock jump', () => {
   const p = work('sol')[0], f = posedBody(kit, npcDef('sol').body, kit.clips.get('idle')!);
   const pose = StationPose.for(f.person)!, hits: number[] = [];

@@ -1630,11 +1630,18 @@ export class Finish {
           job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
           return false;
         }
-        // While a shadow switch waits, the frames' unlit materials hold the held switch's programs (compileHeld), which
-        // three keeps for a lights change: each kind's are looked up under the switch asked and drawn (MainWarm's lookUp)
-        if (kinds.length > 0) this.mainWarm.warm(r, scene, camera, into, kinds[0], this.heldShadows !== null);
         more = kinds.length > 1;
+        if (kinds.length > 0) {
+          // In play one kind runs per frame or slice. Waiting on each draw stalls the page on every cold pipeline.
+          // The final draw's round trip covers them all before the swap. Held redraws and idle batches still wait
+          // per kind so their time budgets include driver work.
+          const wait = !more || !this.framesInPlay();
+          // A held shadow switch needs unlit programs looked up under the new lights (compileHeld).
+          this.mainWarm.warm(r, scene, camera, into, kinds[0], this.heldShadows !== null, wait);
+        }
       }
+      // The last outstanding kind can disappear between steps (a scene edit or a change back to a warm target).
+      if (!more) this.mainWarm.waitForDraws(r);
     } catch (e) {
       if (import.meta.env.DEV) console.warn('[shiftwall] a warm draw in play threw: its programs build at their first draw', e);
       this.endPlayWarm();

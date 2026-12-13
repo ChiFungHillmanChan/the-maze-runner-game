@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ROPE_CELL, decodeProps } from '../../src/render/propsFile';
+import { ATLAS_PX, CELL_PX, ROPE_CELL, UV_INSET_PX, decodeProps } from '../../src/render/propsFile';
 import { KIT_SLICE_MS } from '../../src/render/kitLoad';
 import { PropsAtlas, ROPE_COLOUR, loadProps } from '../../src/render/propsLoad';
 import { codeOnly } from '../codeOnly';
@@ -292,15 +292,18 @@ test('the atlas starts at the size it is asked for, and the texture follows glTF
   expect(low.material.metalness).toBe(0);
 });
 
-test('each image is drawn to fill its whole block, scaled with the atlas, and a rebuild draws them again', async () => {
+test('each image matches its inset UV rectangle at either atlas resolution, including after a rebuild', async () => {
   const page = fakePage();
   const p = props();
   const atlas = new PropsAtlas(p, 'high');
   await flush();
   const rects = (canvas: number) => page.draws.filter((d) => d.canvas === canvas).map((d) => d.args.slice(1));
-  const expected = (px: number) => p.entries.map((e) => [e.cell[0] * (px / 8), e.cell[1] * (px / 8), e.cell[2] * (px / 8), e.cell[2] * (px / 8)]);
+  const expected = (px: number) => p.entries.map(({ cell: [col, row, span] }) => {
+    const side = span * CELL_PX - 2 * UV_INSET_PX;
+    return [col * CELL_PX + UV_INSET_PX, row * CELL_PX + UV_INSET_PX, side, side].map(v => v * px / ATLAS_PX);
+  });
   expect(rects(0)).toHaveLength(p.entries.length);
-  expect(rects(0).sort()).toEqual(expected(2048).map((r) => [r[0], r[1], r[2], r[3]]).sort());
+  expect(rects(0).sort()).toEqual(expected(2048).sort());
   expect(page.decodes()).toBe(p.entries.length);
 
   atlas.graphics(values('low'));

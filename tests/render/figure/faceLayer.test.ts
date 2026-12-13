@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
 import { BODY_IDS, type BodyId, type Palette } from '../../../src/people/bodies';
 import { applyProportions, makePerson, prepareBody, proportionBones, type BodyTemplate } from '../../../src/render/characters';
-import { ROLE_INDEX, ROLE_LOOK, TERMINATOR_K, bodyMaterial } from '../../../src/render/figure/bodyMaterial';
+import { ROLE_INDEX, ROLE_LOOK, SKIN_LIGHT, TERMINATOR_K, bodyMaterial } from '../../../src/render/figure/bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from '../../../src/render/figure/faceGeometry';
 import {
   BROW_TONE, EYE_GLINT, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
@@ -57,6 +57,9 @@ test('daylight bouncing onto skin follows the same sky and room weight for body 
   const face = compiled(new FaceLayer(1).mesh.material as THREE.Material);
   const body = compiled(bodyMaterial(kitBodies().get('OldClassy_Male')!, layeredStub()));
   for (const s of [face, body]) {
+    expect(s.fragmentShader).toContain(PROBE_GLSL + SKIN_LIGHT);
+    expect(s.fragmentShader).toContain('0.14 * skinMask');
+    expect(s.fragmentShader).toContain('skinDay = skinMask * openDay');
     expect(s.uniforms.uFigureDay).toBe(CANYON.uDaylight);
     expect(s.fragmentShader).toContain('uniform float uFigureDay;');
     expect(s.fragmentShader).toContain('uFigureDay * (1.0 - personLight.a)');
@@ -64,8 +67,9 @@ test('daylight bouncing onto skin follows the same sky and room weight for body 
   }
 });
 
-test('the wet pupil reflects daylight only where the view catches it', () => {
+test('the wet iris reflects the sky with a brighter catchlight inside the pupil', () => {
   const { fragmentShader: f } = compiled(new FaceLayer(1).mesh.material as THREE.Material);
+  expect(f).toContain(`faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris}`);
   expect(f).toContain(`if ( faceKindAt == ${FACE_KIND.pupil} )`);
   expect(f).toContain('normalize( geometryViewDir +');
   expect(f).toContain('openDay * glint * irradiance');
@@ -701,8 +705,8 @@ const TERM_DIR_LINE =
 const sha = (t: string): string => createHash('sha256').update(t).digest('hex');
 /** The expression and material programs without the lighting patches (three r187). */
 const FACE_TEXT_HASH = {
-  vertex: '83df6cc4e6d92f092b4d15391993c45ec23f2867b51c3b11f5993150be58fb64',
-  fragment: 'd971c73d2419a65ad4d806ce5427d8fa8464dac36e632909584388bd39d8315b',
+  vertex: 'a78248ef15ee3006b9b3819f7b7f089fe0aee3dff3b2898bb46634ed63d5ca98',
+  fragment: '2a5d1de008e3e79ccd748723b20df9a55671c0baf5b2436e073a565a6cccb158',
 } as const;
 
 test("the face's sun shadow is looked up further out along the normal as a lid or the nose turns from the sun; the fire's and the lantern's lines are three's", () => {
@@ -738,7 +742,7 @@ test("the face program's text apart from the terminator, probe and eye reflectio
   const stock = out.replace('attribute vec4 aProbe;\nvarying vec4 personLight;\n', '').replace('personLight = aProbe;\n\t', '');
   expect(sha(stock)).toBe(FACE_TEXT_HASH.vertex);
   expect(s.fragmentShader).toContain(PROBE_GLSL);
-  const base = s.fragmentShader.replace('varying vec4 personLight;\nuniform float uFigureDay;\n', '').replace('\n' + PROBE_GLSL + EYE_GLINT, '');
+  const base = s.fragmentShader.replace('varying vec4 personLight;\nuniform float uFigureDay;\n', '').replace('\n' + PROBE_GLSL + SKIN_LIGHT + EYE_GLINT, '');
   expect(sha(base)).toBe(FACE_TEXT_HASH.fragment);
 });
 

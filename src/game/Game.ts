@@ -2352,7 +2352,7 @@ export class Game {
     const held = stowed ? null : this.lift.axe();
     const action = gesture?.action ?? (this.axe.swinging ? 'work' : null);
     const seconds = !gesture && this.axe.swinging ? this.axe.swingTime : this.liftActions.seconds;
-    this.you.setLiftPose(third ? held : null, action, seconds);
+    this.you.setLiftPose(third ? held : null, action, seconds, !shot && !!this.duties.carried);
     const flight = this.flight;
     this.you.setMotionState(shot || !flight ? null : flight.t / flight.duration, shot ? Infinity : this.motion.landingAge,
       third && chase && !this.talkFramed ? this.rig.arm : Infinity, shot ? undefined : this.motion.speed);

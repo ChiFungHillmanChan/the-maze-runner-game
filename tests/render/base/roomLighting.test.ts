@@ -7,7 +7,8 @@ import { houseGlass } from '../../../src/render/base/glass';
 import { HouseView } from '../../../src/render/base/houseView';
 import generated from '../../../src/render/base/irradiance.json';
 import { baseMaterials } from '../../../src/render/base/materials';
-import { fireShare, readBounce } from '../../../src/render/base/roomLight';
+import { PROBE_GRIDS } from '../../../src/render/base/pure/probeGrid';
+import { fireShare, readBounce, skyShare } from '../../../src/render/base/roomLight';
 import { ROOM_FORMS, buildFurniture, buildShells } from '../../../src/render/base/rooms';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { skyAt } from '../../../src/render/sky';
@@ -37,7 +38,21 @@ test('shell, fallback and atlas all carry the same three baked sources and autho
     // The former five float lighting/life flags together cost twenty bytes per vertex.
     const bytes = Object.entries(g.attributes).filter(([name]) => name.startsWith('a'))
       .reduce((sum, [, attr]) => sum + attr.array.byteLength / attr.count, 0);
-    expect(bytes).toBeLessThanOrEqual(20 + 12); // plus the unchanged aPull offset
+    const moving = g === f.placeholders || g === f.models;
+    expect(bytes).toBeLessThanOrEqual(20 + (moving ? 12 : 3)); // aPull on shells stores three signed bytes
+    const packed = g.getAttribute('aPull');
+    expect(packed.normalized).toBe(!moving);
+    if (!moving) {
+      const day = g.getAttribute('aDay');
+      let peak = 0, excess = 0;
+      for (let i = 0; i < packed.count; i++) {
+        const magnitude = Math.hypot(packed.getX(i), packed.getY(i), packed.getZ(i));
+        peak = Math.max(peak, magnitude);
+        excess = Math.max(excess, magnitude - day.getX(i));
+      }
+      expect(peak).toBeGreaterThan(.3);
+      expect(excess).toBeLessThan(.01); // rounding of three signed bytes and one unsigned byte
+    }
     expect(g.getAttribute('aFire').itemSize).toBe(4);
     for (const attr of ['aIndirect', 'aFire', 'aLamp', 'aContact']) {
       const a = g.getAttribute(attr);
@@ -51,6 +66,17 @@ test('shell, fallback and atlas all carry the same three baked sources and autho
   let min = 1;
   for (let i = 0; i < walls.count; i++) min = Math.min(min, walls.getY(i));
   expect(min).toBeGreaterThan(WALL_BAND);
+});
+
+test('the daylight vector points towards a nearby opening, with no extra diffuse energy', () => {
+  const window = PROBE_GRIDS[cook.index].windows[0];
+  const outward = new THREE.Vector3(-window.nx, 0, -window.nz);
+  const p = new THREE.Vector3(window.x, window.y, window.z).addScaledVector(outward, -.4);
+  const direction = new THREE.Vector3();
+  const share = skyShare(cook.index, p, outward, direction);
+  expect(share).toBeCloseTo(skyShare(cook.index, p, outward));
+  expect(direction.length()).toBeLessThanOrEqual(share);
+  expect(direction.dot(outward)).toBeGreaterThan(.6 * share);
 });
 
 test('both hearths admit direct light through the mouth, with only bounce outside the stone cheeks', () => {
@@ -162,6 +188,7 @@ test('material and contact maps survive quality switches and distinguish the tab
   const surfaces = new Surfaces('high', null);
   const v = new HouseView(surfaces, baseMaterials(surfaces), houseGlass());
   const uniforms = (v.shells[0].material as THREE.ShaderMaterial).uniforms;
+  expect(uniforms.uShell.value).toBe(true);
   expect(uniforms.uNormal.value).toBe(surfaces.set('plaster').normalMap);
   const tex = uniforms.uContact.value as THREE.DataTexture;
   expect((v.shells[1].material as THREE.ShaderMaterial).uniforms.uRoughness.value).toBe(surfaces.set('timber').roughnessMap);

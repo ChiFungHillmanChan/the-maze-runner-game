@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeAttributes, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CONFIG } from '../config';
+import { handPose } from './figure/hands';
 import type { BodyId, Palette } from '../people/bodies';
 import { codeClip, finish, type CodeClipName, type Steps } from './clips';
 
@@ -113,6 +114,7 @@ export const PROPORTIONS = { head: 0.396, crown: 0.48, depth: 0.43, fist: 0.72, 
 
 /** Bones and target offsets, measured once on the unposed rig when the person is built. */
 export interface ProportionBones {
+  readonly hands: ReturnType<typeof handPose>;
   readonly head: THREE.Bone;
   readonly fists: readonly THREE.Bone[];
   readonly spine: { abdomen: THREE.Bone; torso: THREE.Bone; waist: number; chest: number } | null;
@@ -145,7 +147,7 @@ export function proportionBones(person: THREE.Object3D): ProportionBones | null 
   const spine = abdomen && torso ? {
     abdomen, torso, waist: abdomen.position.y + 0.42 * rise, chest: torso.position.y + 0.58 * rise,
   } : null;
-  return { head, fists: bones.filter((b) => FIST_BONES.includes(b.name)), spine };
+  return { head, fists: bones.filter((b) => FIST_BONES.includes(b.name)), spine, hands: handPose(bones) };
 }
 
 /**

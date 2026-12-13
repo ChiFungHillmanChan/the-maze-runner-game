@@ -192,6 +192,14 @@ export class MainWarm {
   /** The 1 x 1 twin of the scene target, made on the first warm draw on the passes route, and the kind it twins. */
   private twin: THREE.WebGLRenderTarget | null = null;
   private twinKind = '';
+  private queued = false;
+
+  /** One round trip covers all warm draws issued on this context since the previous wait. */
+  waitForDraws(renderer: THREE.WebGLRenderer): void {
+    if (!this.queued) return;
+    renderer.getContext().getError();
+    this.queued = false;
+  }
 
   /**
    * The kinds (mainKind) of the draws new for `into` (a scene target, or null for the canvas: as warm's) since the last
@@ -222,10 +230,12 @@ export class MainWarm {
    * each first draw with an unlit material is looked up under the draw's lights first (lookUpAlone), so three draws it
    * with the program those lights key, not the one it held: a step while the frames draw other lights than the warm's
    * (gfx/finish's shadow switch held, shadowswitch). Its record keeps both, the one held before and the one drawn, so a
-   * later lookup to either (a compile, or the switch back) draws a program drawn already.
+   * later lookup to either (a compile, or the switch back) draws a program drawn already. A build and a standalone
+   * draw wait for the GPU process. With `wait` false, the draw shares the last step's round trip on this same context.
    */
   warm(
-    renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null, kind?: string, lookUp = false,
+    renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null,
+    kind?: string, lookUp = false, wait = true,
   ): boolean {
     const firsts = new Map<string, Drawable>();
     const all: Drawable[] = [];
@@ -322,7 +332,8 @@ export class MainWarm {
       const heldThen = programsHeld(renderer, firsts.values()); // before the draw: the warm leaves three a variant of each for here
       if (lookUp) for (const o of firsts.values()) if (materialsOf(o).some(unlit)) lookUpAlone(renderer, o, camera, scene);
       renderer.render(scene, camera);
-      renderer.getContext().getError(); // a round trip: the GPU process has built what the draw needed
+      this.queued = true;
+      if (wait) this.waitForDraws(renderer);
       for (const o of all) warmed(o).draws.set(o, o.material);
       const programsOf = new Map<THREE.Material, Set<object>>();
       for (const o of firsts.values()) {
@@ -363,6 +374,7 @@ export class MainWarm {
    * every program and pipeline, so the next warm draw draws every kind again, into any kind of target, under any lights.
    */
   drop(): void {
+    this.queued = false;
     this.twin = null;
     this.twinKind = '';
     this.warmed = new Map();

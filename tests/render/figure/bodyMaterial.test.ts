@@ -222,6 +222,15 @@ test('the cloth: derivatives before the role, the role a plain varying rounded, 
   expect(main).toContain('1.0 - smoothstep( 0.003, 0.022, hemPixel )');
 });
 
+test('hair uses the filtered strands and tangent frame already available to the body', () => {
+  const { vertexShader: v, fragmentShader: f } = compiled(bodyMaterial(kitBodies().get('OldClassy_Male')!, layeredStub()));
+  expect(v).toContain('vBodyPos.x += lip * head.x');
+  expect(f).toContain(`float hairMask = float( bodyRole == ${ROLE_INDEX.hair} )`);
+  expect(f).toContain('dot( bodyB * bodyS, geometryViewDir )');
+  expect(f).toContain('hairMask * openDay');
+  expect(f.match(/\btexture\w*\s*\(/g)).toHaveLength(3);
+});
+
 test('nothing glows and nothing is see-through', () => {
   const m = bodyMaterial(kitBodies().get('Worker_Female')!, layeredStub());
   expect(m).toBeInstanceOf(THREE.MeshPhysicalMaterial);
@@ -620,12 +629,10 @@ test('dressPerson gives each person the body depth material; it is freed with th
   expect(freed).toBe(1);
 });
 
-// ---- The terminator's pieces are shared with the face layer (mini-lane term-face): the body's text did not move ------------
-
-/** The body program after adding garment edges and the hair projection (Casual_Male, three r187). */
+/** The body program with garment edges, strand highlights and skin lighting (Casual_Male, three r187). */
 const BODY_TEXT_HASH = {
-  vertex: '38307b468768838b70a47612e073bf5d04a252b37528a045dc1c585e928148fc',
-  fragment: 'da261e65c392f66f4e8811c3e6541a75e45de2448bd9b8c75717c486a3bc6d4c',
+  vertex: '8f66e376abefded8be1aa67fc827e5287e999b83d8bcacd1b42684eff46b24a5',
+  fragment: 'c7a905be7905bdfe2488cc3e60d8c23927c11fac672894a8ad528957c04218e1',
 } as const;
 
 test("the tailored body shader stays stable apart from the chase fade and light probe", () => {
