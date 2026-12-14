@@ -4,7 +4,7 @@ import type { Palette } from '../../people/bodies';
 import type { BodyTemplate } from '../characters';
 import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
 import { ROLE_INDEX, ROLE_LOOK, SKIN_LIGHT, SKIN_ROUGHNESS_LIFT } from './bodyMaterial';
-import { FACE_KIND, faceFit, faceGeometry } from './faceGeometry';
+import { FACE_KIND, IRIS, faceFit, faceGeometry } from './faceGeometry';
 import { SCREEN_DOOR_GLSL } from './screenDoor';
 import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator';
 
@@ -137,11 +137,67 @@ export const COMPLEXION = {
 	float strength = 0.35 + 0.65 * fract( pigmentOffset.x + pigmentOffset.y );
 	// Curve the rows over the cheekbones to break up straight lines.
 	vec2 cells = cheek * vec2( 42.0, 50.0 ) + vec2( 12.0 * cheek.y, 24.0 * cheek.x * cheek.x );
-	vComplexion = vec3( cells + pigmentOffset, strength * patchFade.x * patchFade.y );`,
+	vComplexion = vec3( cells + pigmentOffset, strength * patchFade.x * patchFade.y );
+	// Reuse the same channels on disjoint pieces. The radial pattern rides
+	// the iris through a glance. The brow grain sweeps up towards each arch.
+	if ( faceKindAt == ${FACE_KIND.iris} || faceKindAt == ${FACE_KIND.pupil} ) {
+		vec2 centre = vec2( sign( position.x ) * ${IRIS.x}, ${IRIS.y} );
+		vComplexion = vec3( ( position.xy - centre ) / ${IRIS.radius}, fract( pigmentOffset.x ) );
+	} else if ( faceKindAt == ${FACE_KIND.brow} ) {
+		float along = ( abs( position.x ) - 0.16 ) * 10.0;
+		float arch = ( position.y - 2.647 ) + 0.02 * along * along - 0.005 * along;
+		vComplexion = vec3( 195.0 * arch - 5.5 * along, along, faceDetail.g * ( 255.0 / 128.0 ) );
+	} else if ( faceKindAt == ${FACE_KIND.lip} ) {
+		vComplexion = vec3( position.x * 124.0, position.y * 29.0, faceDetail.w );
+	}`,
   pixel: /* glsl */ `
 	vec2 pigmentPixel = fwidth( vComplexion.xy );`,
   fragment: /* glsl */ `
 	float footprint = max( pigmentPixel.x, pigmentPixel.y );
+	if ( faceKindAt == ${FACE_KIND.iris} && footprint < 0.22 ) {
+		// Fine radial fibres around a paler collarette and a deep limbal ring.
+		vec2 eye = vComplexion.xy;
+		float r = length( eye );
+		// The same thread count is denser close to the pupil. Filter in
+		// radians per pixel, so a moving close-up doesn't shimmer there.
+		float angular = footprint / max( r, 0.35 );
+		float fibre = 0.0;
+		if ( angular < 0.20 ) {
+			float a = atan( eye.y, eye.x + step( r, 0.00001 ) ) + vComplexion.z;
+			float grain = sin( 14.0 * a - 5.0 * r );
+			float threads = sin( 31.0 * a + 3.0 * r ) * grain;
+			float fine = 1.0 - smoothstep( 0.032, 0.061, angular );
+			fibre = 0.20 * grain * ( 1.0 - smoothstep( 0.11, 0.20, angular ) )
+				+ fine * ( 0.42 * threads + 0.15 * sin( 51.0 * a + 4.0 * r ) );
+		}
+		float ridge = 1.0 - smoothstep( 0.00, 0.13, abs( r - 0.59 - 0.07 * fibre ) );
+		float edge = smoothstep( 0.74, 0.94, r );
+		float gain = 1.0 - smoothstep( 0.1, 0.22, footprint );
+		float lift = 0.38 - 0.54 * smoothstep( 0.05, 0.16, max( vFaceColour.g, vFaceColour.b ) );
+		diffuseColor.rgb *= 1.0 + gain * ( ( lift + fibre + ridge * vec3( 0.53, 0.36, 0.17 ) )
+			* ( 1.0 - edge ) - 0.46 * edge );
+	} else if ( faceKindAt == ${FACE_KIND.brow} && footprint < 0.31 ) {
+		float grain = sin( vComplexion.x * 6.28 + sin( 13.0 * vComplexion.y ) )
+			* sin( vComplexion.x * 3.8 + vComplexion.y * 19.0 );
+		diffuseColor.rgb *= 1.0 + ( 0.29 * grain - 0.12 ) * vComplexion.z
+			* ( 1.0 - smoothstep( 0.12, 0.31, footprint ) );
+	} else if ( faceKindAt == ${FACE_KIND.lip} && footprint < 0.44 ) {
+		float furrow = sin( 6.28 * vComplexion.x + 1.6 * sin( vComplexion.x + 3.0 * vComplexion.y ) );
+		float band = ( 1.0 - smoothstep( 0.18, 0.44, footprint ) ) * vComplexion.z;
+		diffuseColor.rgb *= 1.0 + 0.086 * furrow * band;
+		roughnessFactor -= ( 0.07 + 0.05 * furrow ) * band;
+	} else if ( skinMask > 0.0 && footprint < 0.16 ) {
+		// Keep the grain of the skinned head through the forehead, cheeks
+		// and jaw. Coarser pigment and freckles fade more slowly below.
+		vec2 cell = vComplexion.xy * 4.8;
+		vec3 p = fract( floor( cell.xyx ) * vec3( 0.113, 0.0973, 0.1031 ) );
+		p += dot( p, p.yzx + 31.32 );
+		vec2 d = fract( cell ) - 0.5;
+		float grain = ( fract( ( p.x + p.y ) * p.z ) - 0.5 ) * max( 0.0, 1.0 - 4.0 * dot( d, d ) )
+			* ( 1.0 - smoothstep( 0.065, 0.16, footprint ) );
+		diffuseColor.rgb *= 1.0 + 0.15 * grain;
+		roughnessFactor += 0.19 * grain;
+	}
 	float detail = vComplexion.z * ( 1.0 - smoothstep( 0.15, 0.32, footprint ) );
 	if ( skinMask * detail > 0.0 ) {
 		// One jittered spot per cell. Keep its soft edge inside the cell so
@@ -161,6 +217,13 @@ export const COMPLEXION = {
 		roughnessFactor += detail * ( 0.11 * grain + 0.065 * pigment );
 	}`,
 } as const;
+
+/** The resting lash line belongs to the socket. Fade it as the darker edge
+ * of the moving lid comes down, so a sleeping face has only one lash line. */
+export const LASH_FADE = /* glsl */ `
+	if ( faceKindAt == ${FACE_KIND.skin} && faceDetail.w > 0.0 ) {
+		vFaceColour = mix( vFaceColour, aSkin * 0.74, smoothstep( 0.0, 0.48, aBlinkFade.x ) );
+	}`;
 
 const VERTEX_PARS = /* glsl */ `
 attribute vec3 closed;
@@ -241,22 +304,25 @@ const FRAGMENT_ROUGH = /* glsl */ `
 	float skinMask = float( faceKindAt == ${FACE_KIND.skin} );
 	roughnessFactor = FACE_ROUGH[ faceKindAt ] + ${SKIN_ROUGHNESS_LIFT} * skinMask;`;
 
-/** A small sky reflection on the wet eye. The hemisphere light carries story fades. */
+/** The wet eye reflects the same patch of sky across the iris and pupil.
+ * A room's light probe replaces the sky when the actor steps inside. */
 export const EYE_GLINT = /* glsl */ `
 	if ( faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris} ) {
-		vec3 halfEye = normalize( geometryViewDir + vec3( -0.24, 0.2, 0.95 ) );
-		float alignment = dot( normal, halfEye );
-		// Keep a small, focused catchlight without washing the iris in white.
-		float glint = 0.048 * smoothstep( 0.86, 0.99, alignment );
-		if ( faceKindAt == ${FACE_KIND.pupil} ) {
-			glint += 2.15 * smoothstep( 0.952, 0.994, alignment );
-		} else {
-			// The shallow bowl of the iris catches a little bounce below the
-			// pupil, while the upper lid keeps the top edge in shadow.
-			float crescent = smoothstep( -0.09, 0.21, -normal.y );
-			glint += 0.032 * crescent * smoothstep( 0.85, 0.96, normal.z );
+		vec3 halfEye = normalize( geometryViewDir + 0.15 * viewMatrix[1].xyz + vec3( -0.14, 0.0, 0.0 ) );
+		vec3 offset = normal - halfEye;
+		float radius = length( offset );
+		float aa = clamp( 0.3 * footprint, 0.009, 0.18 );
+		float core = 1.0 - smoothstep( 0.042 - aa, 0.077 + aa, radius );
+		float halo = 1.0 - smoothstep( 0.05, 0.16, radius );
+		float sky = ( 1.0 - smoothstep( 0.09, 0.36, radius ) ) * smoothstep( -0.12, 0.1, normal.y );
+		float glint = 0.14 * sky + ( 3.3 * core + 0.26 * halo ) * ( 1.0 - smoothstep( 0.11, 0.52, footprint ) );
+		if ( faceKindAt == ${FACE_KIND.iris} ) {
+			float crescent = smoothstep( 0.12, 0.54, -vComplexion.y );
+			glint += 0.026 * crescent * ( 1.0 - smoothstep( 0.7, 0.94, length( vComplexion.xy ) ) );
 		}
 		reflectedLight.indirectSpecular += openDay * glint * irradiance;
+		reflectedLight.indirectSpecular += 0.09 * ( 1.0 - uFigureDay ) * ( 1.0 - personLight.a ) * glint * irradiance;
+		reflectedLight.indirectSpecular += 0.48 * glint * personLight.rgb * personLight.a;
 		reflectedLight.indirectDiffuse *= 1.0 + 0.31 * openDay;
 	}`;
 
@@ -297,7 +363,7 @@ function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
       vec3 browPlane = vec3( 1.35 * position.x, 0.0, 1.0 );
       objectNormal = normalize( mix( browPlane, normal, 0.12 ) );
     }`);
-  v = after(v, '#include <begin_vertex>', VERTEX_BLINK + COMPLEXION.vertex);
+  v = after(v, '#include <begin_vertex>', VERTEX_BLINK + LASH_FADE + COMPLEXION.vertex);
   // three's shadowmap_vertex with its directional offset scaled as the body's is; the point and spot lines (the fire, the lantern) are three's.
   v = instead(v, '#include <shadowmap_vertex>', terminatorShadowmapVertex());
   let f = shader.fragmentShader;

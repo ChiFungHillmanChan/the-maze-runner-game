@@ -5,6 +5,7 @@ import { FIRE_CLEAR } from '../gfx/paint/baseMask';
 import { noise3 } from '../gfx/paint/noise';
 import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
 import { LOG_LENGTH, fireSeat } from './yard';
+import { yardBounce } from './yardLight';
 
 // The yard's worn paths and its dirt plots (the mockup's buildGround ribbons): one flat mesh of `dirt` just over the
 // ground, its edges soft and ragged from `pathedge` on a second UV set, so the grass meets dirt, not a ruled line. A
@@ -318,6 +319,7 @@ export function buildPaths(s: Surfaces = sessionSurfaces()): THREE.Mesh {
     shader.vertexShader = after(shader.vertexShader, '#include <begin_vertex>', PATH_UV);
     const frag = after(shader.fragmentShader, '#include <map_fragment>', PATH_DAMP);
     shader.fragmentShader = after(frag, '#include <roughnessmap_fragment>', 'roughnessFactor -= 0.46 * pathWet;');
+    yardBounce(shader);
   };
   mesh.material.customProgramCacheKey = () => 'yardPaths';
   mesh.name = 'basePaths';

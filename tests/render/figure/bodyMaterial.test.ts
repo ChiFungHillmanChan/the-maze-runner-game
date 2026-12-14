@@ -59,13 +59,15 @@ function constArray(glsl: string, name: string): number[] {
   return m[1].replace(/vec3\(/g, '').replace(/\)/g, '').split(',').map(Number);
 }
 
-test('every part of every body has the role PART_ROLE gives it, the Face part features', () => {
+test('body materials follow the dye roles except that the painted boots take leather relief', () => {
   expect(ROLE_INDEX).toEqual({ skin: 0, hair: 1, shirt: 2, trousers: 3, accent: 4, features: 5, keep: 6 });
   for (const [id, t] of kitBodies()) {
     const table = roleTable(t.parts);
     expect(table).toBeInstanceOf(Float32Array);
     expect(table.length).toBe(8);
-    t.parts.forEach((p, i) => expect(table[i], `${id} ${p}`).toBe(ROLE_INDEX[PART_ROLE[p] ?? 'keep']));
+    t.parts.forEach((p, i) => expect(table[i], `${id} ${p}`).toBe(ROLE_INDEX[p === 'Leather' ? 'accent' : PART_ROLE[p] ?? 'keep']));
+    expect(table[t.parts.indexOf('Leather')], id).toBe(ROLE_INDEX.accent);
+    expect(PART_ROLE.Leather).toBe('keep'); // preserve the welt, laces and sole colours
     expect(table[t.parts.indexOf('Face')], id).toBe(ROLE_INDEX.features);
   }
   expect(() => roleTable(Array.from({ length: 8 }, (_, i) => `P${i}`))).not.toThrow();
@@ -693,8 +695,8 @@ test('dressPerson gives each person the body depth material; it is freed with th
 
 /** The body program with tailored folds, garment edges, strand highlights and skin lighting (Casual_Male, three r187). */
 const BODY_TEXT_HASH = {
-  vertex: 'b2eca8bb9c9e6fff07caeab3f5867e8c3dc1e508e6f23486fc32289e4a6454c6',
-  fragment: '563635932b4c073d1c44dfbd2862ffe852feead59dffe7f6d8d091da64b9db88',
+  vertex: 'e23201e727c8c9d0d8f7d1eba7989b01756db8d71f6370ec3924a03a9fe9a92d',
+  fragment: '677f47b6cb472becd20085b3f94f2e35c080fe2204a94fc86a62bca183841e2b',
 } as const;
 
 test("the tailored body shader stays stable apart from the chase fade and light probe", () => {

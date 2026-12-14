@@ -9,7 +9,7 @@ import { applyProportions, makePerson, prepareBody, proportionBones, type BodyTe
 import { ROLE_INDEX, ROLE_LOOK, SKIN_LIGHT, TERMINATOR_K, bodyMaterial } from '../../../src/render/figure/bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from '../../../src/render/figure/faceGeometry';
 import {
-  BROW_TONE, COMPLEXION, EYE_GLINT, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
+  BROW_TONE, COMPLEXION, EYE_GLINT, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LASH_FADE, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
 } from '../../../src/render/figure/faceLayer';
 import { TERMINATOR_PARS, TERM_K } from '../../../src/render/figure/terminator';
 import { decodeKit } from '../../../src/render/kitFile';
@@ -69,16 +69,27 @@ test('daylight bouncing onto skin follows the same sky and room weight for body 
   }
 });
 
-test('the wet iris reflects the sky with a brighter catchlight inside the pupil', () => {
+test('the wet eye shares a filtered sky reflection across the pupil rim and takes its indoor light from the room', () => {
   const { fragmentShader: f } = compiled(new FaceLayer(1).mesh.material as THREE.Material);
   expect(f).toContain(`faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris}`);
-  expect(f).toContain(`if ( faceKindAt == ${FACE_KIND.pupil} )`);
+  expect(EYE_GLINT).not.toContain(`if ( faceKindAt == ${FACE_KIND.pupil} )`);
   expect(f).toContain('normalize( geometryViewDir +');
   expect(EYE_GLINT).toContain('float crescent = smoothstep(');
-  expect(EYE_GLINT).toContain('-normal.y');
+  expect(EYE_GLINT).toContain('-vComplexion.y');
+  expect(EYE_GLINT).toContain('0.3 * footprint');
+  expect(EYE_GLINT).toContain('viewMatrix[1].xyz');
+  expect(EYE_GLINT).toContain('glint * personLight.rgb * personLight.a');
   expect(EYE_GLINT).not.toMatch(/sampler|texture\(/);
   expect(f).toContain('openDay * glint * irradiance');
   expect(f.indexOf('openDay * glint * irradiance')).toBeGreaterThan(f.indexOf(PROBE_GLSL));
+});
+
+test('the resting lashes fade only on the socket, leaving the closing lid free to cover the iris', () => {
+  const { vertexShader: v } = compiled(new FaceLayer(1).mesh.material as THREE.Material);
+  expect(v).toContain(LASH_FADE);
+  expect(LASH_FADE).toContain(`faceKindAt == ${FACE_KIND.skin} && faceDetail.w > 0.0`);
+  expect(LASH_FADE).toContain('smoothstep( 0.0, 0.48, aBlinkFade.x )');
+  expect(LASH_FADE).not.toContain('transformed');
 });
 
 test('pigment follows the bind pose and palette, fading off the cheeks and as spots become subpixel', () => {
@@ -520,9 +531,10 @@ test('shut, the upper lids cover every white, iris and pupil, seen from in front
     if (moves(index[t]) && moves(index[t + 1]) && moves(index[t + 2])) lids.push([shut(index[t]), shut(index[t + 1]), shut(index[t + 2])]);
   }
   expect(lids.length).toBe(2 * 288);
-  // Toward the eye: +z, and six ways half a radian off it.
+  // Toward the eye: +z, and eight ways half a radian off it.
   const dirs = [new THREE.Vector3(0, 0, 1)];
   for (let k = 0; k < 6; k++) dirs.push(new THREE.Vector3(Math.sin(0.5) * Math.cos((k * Math.PI) / 3), Math.sin(0.5) * Math.sin((k * Math.PI) / 3), Math.cos(0.5)));
+  for (const sign of [-1, 1]) dirs.push(new THREE.Vector3(0, sign * Math.sin(0.5), Math.cos(0.5)));
   const eye = new Set<number>([FACE_KIND.white, FACE_KIND.iris, FACE_KIND.pupil]);
   const ray = new THREE.Ray(), hit = new THREE.Vector3();
   // Each eye vertex where it is shut (a pupil sunk PUPIL_SINK), as the vertex stage has it.
@@ -765,7 +777,7 @@ test("the face program's text apart from the terminator, probe, complexion and e
   expect(s.vertexShader.split(decl).length).toBe(2);
   const out = s.vertexShader.replace(decl, '').replace(plain.replace(THREE_DIR_LINE, TERM_DIR_LINE), '#include <shadowmap_vertex>');
   const stock = out.replace('attribute vec4 aProbe;\nvarying vec4 personLight;\n', '').replace('personLight = aProbe;\n\t', '');
-  expect(sha(stock.replace(COMPLEXION.varying, '').replace(COMPLEXION.vertex, ''))).toBe(FACE_TEXT_HASH.vertex);
+  expect(sha(stock.replace(COMPLEXION.varying, '').replace(COMPLEXION.vertex, '').replace(LASH_FADE, ''))).toBe(FACE_TEXT_HASH.vertex);
   expect(s.fragmentShader).toContain(PROBE_GLSL);
   const base = s.fragmentShader.replace('varying vec4 personLight;\nuniform float uFigureDay;\n', '').replace('\n' + PROBE_GLSL + SKIN_LIGHT + EYE_GLINT, '');
   expect(sha(base.replace(COMPLEXION.varying, '').replace(COMPLEXION.pixel, '').replace(COMPLEXION.fragment, ''))).toBe(FACE_TEXT_HASH.fragment);

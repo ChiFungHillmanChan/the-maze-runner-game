@@ -2,15 +2,130 @@ import { BufferAttribute, Color, MathUtils, Quaternion, Vector3, type AnimationC
 import type { BodyTemplate, Motion } from '../src/render/characters';
 import { FOOT_DOWN } from '../src/render/footfall';
 
-// Footprint from toe to heel, in the kit's bind pose (+z forward).
-// x, z, rise of sole, height at the upper. The two sides of the last meet at toe and heel.
-const half = [
-  [0, .30, .015, .068], [.071, .28, .010, .073], [.099, .19, .002, .092],
-  [.094, .081, 0, .106], [.088, -.029, 0, .104], [.062, -.091, 0, .099], [0, -.101, 0, .096],
-];
-const outline = [...half, ...half.slice(1, -1).reverse().map(([x, z, rise, h]) => [-x, z, rise, h])];
-const N = outline.length;
-const SOLE = .041;
+// The left boot, in thousandths of a bind unit from the ankle (+z toe, +x outside).
+// Keep the roll envelope used by rollFeet and the bed blend. Reflect x for the right boot.
+const N = 12; // open edge of the shin
+
+function bootShape() {
+  const points: [number, number, number, number][] = [], faces: number[] = [];
+  const add = (x: number, y: number, z: number, rgb: number) => N + points.push([x, y, z, rgb]) - 1;
+
+  // Walk two contours together. They can meet at either end or share a corner on a bend.
+  function join(a: number[], b: number[]) {
+    if (a.length !== b.length) throw new Error('Boot contours do not match');
+    for (let i = 1; i < a.length; i++) {
+      const l = a[i - 1], r = b[i - 1], u = a[i], v = b[i];
+      if (l !== r && l !== u) faces.push(l, r, u);
+      if (r !== v && u !== v) faces.push(u, r, v);
+    }
+  }
+  const closed = (row: number[]) => [...row, row[0]];
+  const both = (half: number[][]) => [...half, ...half.slice(1, -1).reverse().map(([x, ...rest]) => [-x, ...rest])];
+  let edge = Array.from({ length: N }, (_, i) => i);
+  function cuff(half: number[][]) {
+    const row = both(half).map(([x, y, z, rgb]) => add(x, y, z, rgb));
+    join(closed(edge), closed(row));
+    edge = row;
+  }
+  // A rolled, padded edge around the recessed opening. Dip it below the ankle on both sides.
+  cuff([
+    [0, 157, 105, 0x79533d], [63, 158, 93, 0x835739], [92, 161, 51, 0x966849],
+    [97, 153, 0, 0x885c43], [86, 159, -47, 0x886047], [57, 166, -85, 0x916747], [0, 168, -98, 0x80543a],
+  ]);
+  cuff([
+    [0, 143, 110, 0x442e26], [59, 135, 97, 0x5a3929], [87, 127, 54, 0x3f2a20],
+    [93, 120, 0, 0x37231e], [83, 129, -47, 0x42291f], [54, 134, -85, 0x533426], [0, 136, -98, 0x40261e],
+  ]);
+
+  // Crease at the instep, then a sloping tongue and rounded toe cap.
+  const tongue = [[130, 123], [98, 162], [77, 201], [66, 245]];
+  cuff([
+    [0, 130, 123, 0x36221a], [52, 120, 123, 0x835537], [82, 99, 68, 0x67432f],
+    [88, 104, 0, 0x765039], [79, 108, -45, 0x6f4b36], [53, 113, -83, 0x80553c], [0, 115, -97, 0x654131],
+  ]);
+  const rows = [[edge[N - 1], edge[0], edge[1]]];
+  for (const [y, z] of tongue.slice(1)) {
+    const toe = z > 220;
+    const row = [-1, 0, 1].map(s => add(52 * s, y - 10 * Math.abs(s), z,
+      toe ? 0x885b41 : s ? 0x76503b : 0x493020));
+    join(rows[rows.length - 1], row);
+    rows.push(row);
+  }
+
+  // From toe to heel: outer width, length, inner width, lift under the tread, height of
+  // the shoulder. Widen at the ball. Scoop out the arch above a distinct heel block.
+  const last = both([
+    [0, 300, 0, 16, 39], [54, 285, 61, 11, 40], [88, 248, 92, 3, 43], [100, 191, 98, 0, 46],
+    [96, 149, 88, 0, 50], [89, 113, 77, 0, 55], [82, 57, 71, 15, 60], [83, 39, 75, 0, 62],
+    [86, -42, 80, 0, 66], [61, -85, 56, 0, 65], [0, -104, 0, 0, 64],
+  ]);
+  // Each corner of the toe cap fans out to two points on the curved shoulder.
+  const side = (c: number) => [rows[3][c], rows[3][c], rows[2][c], rows[1][c], rows[0][c]];
+  edge = [rows[3][1], ...side(2), ...edge.slice(2, N - 1), ...side(0).reverse()];
+  function layer(width: number, length: number, height: (y: number, lift: number, z: number) => number, rgb: number) {
+    const row = last.map(([x, z, inner, rise, y]) =>
+      add((x < 0 ? -inner : x) * width, height(y, rise, z), (z - 100) * length + 100, rgb));
+    join(closed(edge), closed(row));
+    edge = row;
+    return row;
+  }
+  // The welt curves with the lifted toe but bridges the arch.
+  const welt = (base: number) => (_: number, rise: number, z: number) => base + rise * (z > 100 ? .7 : .175);
+  const shoulder = layer(.90, .92, y => y, 0x73472e);
+  const lower = layer(.96, .958, welt(1), 0x362219);
+  layer(1, 1, welt(-5), 0x9b704b); // exposed edge of the welt
+  layer(.997, 1, welt(-16), 0x392921);
+  layer(.965, .98, (_, rise) => -41 + rise, 0x211d1b);
+  const heel = edge.length / 2;
+  join(edge.slice(0, heel + 1), [edge[0], ...edge.slice(heel).reverse()]);
+
+  // Fold the exposed leather over the toe. The piping follows the actual panel edges
+  // around both flanks of the boot before disappearing under the welt.
+  const inner = last.length - 3;
+  const seam = [lower[3], shoulder[3], ...rows[2].slice().reverse(), shoulder[inner], lower[inner]];
+  const trim = (dz: number, relief: number, color: number) => seam.map((v, i) => {
+    const [x, y, z] = points[v - N];
+    const side = Math.max(-1, Math.min(1, (3 - i) * .5));
+    return add(x + side * relief, y + (1 - Math.abs(side)) * relief, z + dz, color);
+  });
+  const roll = trim(5, 3, 0x8a5b39);
+  join(roll, trim(0, 2, 0x321d13));
+  join(trim(9, -1, 0x633e28), roll);
+
+  // Crimp the eyelets onto the same sloped tongue as the laces. The centre of each
+  // crossing sits higher than its ends, alternating which strand passes over the other.
+  const height = (x: number, z: number) => {
+    const k = z <= tongue[1][1] ? 0 : 1;
+    const [a, b] = tongue[k], [c, d] = tongue[k + 1];
+    return a + (c - a) * (z - b) / (d - b) - 10 * Math.abs(x) / 52;
+  };
+  const eyelets = [130, 162, 194];
+  for (const z of eyelets) for (const x of [-44, 44]) {
+    const hole = add(x, height(x, z) + 1, z, 0x100e0b);
+    const ring = Array.from({ length: 6 }, (_, i) => {
+      const a = i * Math.PI / 3, u = x + 8 * Math.sin(a), v = z + 7 * Math.cos(a);
+      return add(u, height(u, v) + 2, v, i < 3 ? 0xae8051 : 0x63472c);
+    });
+    ring.forEach((v, i) => faces.push(hole, v, ring[(i + 1) % ring.length]));
+  }
+  for (const pair of [0, 1]) for (const direction of [-1, 1]) {
+    const lift = direction === 1 - 2 * pair ? 7 : 3;
+    const start = eyelets[pair], end = eyelets[pair + 1];
+    const cord = (dz: number, ridge: number, rgb: number) => [-1, 0, 1].map(s => {
+      const x = s * 44, z = MathUtils.lerp(start, end, (1 + s * direction) / 2) + dz;
+      return add(x, height(x, z) + (s ? 2 : lift) + ridge, z, rgb);
+    });
+    const crest = cord(0, 3, 0xb49066), back = cord(-4, 0, 0x704c31), front = cord(4, 0, 0x593d2b);
+    join(back, crest);
+    join(crest, front);
+    join(front, back);
+    faces.push(back[0], front[0], crest[0], back[2], crest[2], front[2]);
+  }
+  return { points, faces };
+}
+
+const shape = bootShape();
+
 // Travel per full cycle in bind units. Includes the ankle roll through the planted part
 // of the stride. The speed of the skinned soles is measured by the playerFigure tests.
 const CYCLE = { walk: 2.128, crouchWalk: 2.108, jog: 3.627 };
@@ -43,7 +158,7 @@ export function fitBoots(body: BodyTemplate): void {
     }
   }
   for (let i = 0; i < index.length; i++) index[i] = remap[index[i]];
-  const count = keep.length + 2 * (6 * N + 1);
+  const count = keep.length + 2 * (N + shape.points.length);
   if (count >= 65535) throw new Error('Boots exceed the 16-bit body index budget');
   for (const [name, src] of Object.entries(g.attributes)) {
     if (!(src.array instanceof Uint8Array || src.array instanceof Float32Array)) throw new Error('Unexpected body attribute ' + name);
@@ -61,7 +176,8 @@ export function fitBoots(body: BodyTemplate): void {
     const foot = mesh.skeleton.bones.findIndex(b => b.name === (side ? 'FootR' : 'FootL'));
     if (rim.length !== N || foot < 0) throw new Error('Expected a foot below each 12-point ankle rim');
     const at = new Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[foot].clone().invert());
-    const angle = (i: number) => (Math.atan2(p.getX(i) - at.x, p.getZ(i) - at.z) * N / (2 * Math.PI) + N + .5) % N;
+    const sign = side ? -1 : 1;
+    const angle = (i: number) => (Math.atan2(sign * (p.getX(i) - at.x), p.getZ(i) - at.z) * N / (2 * Math.PI) + N + .5) % N;
     rim.sort((a, b) => angle(a) - angle(b));
     const add = (x: number, y: number, z: number, rgb: number) => {
       const i = cursor++;
@@ -75,7 +191,7 @@ export function fitBoots(body: BodyTemplate): void {
     };
     const start = cursor;
     for (const v of rim) {
-      const i = add(p.getX(v), p.getY(v), p.getZ(v), 0x392820);
+      const i = add(p.getX(v), p.getY(v), p.getZ(v), 0x241b18);
       // Let the cuff bend between the shin and the independent ankle. Match the
       // exposed skin edge exactly, including when the lower leg folds back.
       const shin = oldJoints.getX(v);
@@ -85,25 +201,11 @@ export function fitBoots(body: BodyTemplate): void {
         weights.setXYZW(edge, .06, .94, 0, 0);
       }
     }
-    for (let level = 0; level < 5; level++) {
-      for (let k = 0; k < N; k++) {
-        const [x, z, rise, h] = outline[k], a = k * Math.PI * 2 / N;
-        const base = at.y + rise - SOLE;
-        if (level === 0) add(at.x + .095 * Math.sin(a), at.y + .119, at.z + .111 * Math.cos(a), 0x835538);
-        if (level === 1) add(at.x + x * .94, at.y + h, at.z + z * .96, 0x67422e);
-        if (level === 2) add(at.x + x, base + .04, at.z + z, 0x432d23);
-        if (level === 3) add(at.x + x * 1.04, base + .029, at.z + z, 0x976947);
-        if (level === 4) add(at.x + x, base, at.z + z, 0x211d1b);
-      }
-    }
-    const centre = add(at.x, at.y - SOLE, at.z + .09, 0x211d1b);
-    for (let k = 0; k < N; k++) {
-      const next = (k + 1) % N;
-      for (let ring = 0; ring < 5; ring++) {
-        const a = start + N * ring + k, b = start + N * ring + next;
-        index.push(a, a + N, b, b, a + N, b + N);
-      }
-      index.push(centre, start + N * 5 + next, start + N * 5 + k);
+    for (const [x, y, z, colour] of shape.points) add(at.x + sign * x / 1000, at.y + y / 1000, at.z + z / 1000, colour);
+    for (let i = 0; i < shape.faces.length; i += 3) {
+      const a = start + shape.faces[i], b = start + shape.faces[i + 1], c = start + shape.faces[i + 2];
+      if (side) index.push(a, c, b);
+      else index.push(a, b, c);
     }
   }
   g.setIndex(new BufferAttribute(Uint16Array.from(index), 1));

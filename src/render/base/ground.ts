@@ -6,6 +6,7 @@ import { PAINT_FLAT } from '../gfx/painters';
 import type { GraphicsValues } from '../gfx/settings';
 import { WORN_CUT } from './pure/grassField';
 import { troddenMask } from './trodden';
+import { yardBounce } from './yardLight';
 
 // The yard's ground under its grass: the plane's own material (render/maze lays the plane). It is the yard's grass
 // texture as it was, and where the ground is worn or bare (the session's trodden mask, render/base/trodden: the people's
@@ -138,6 +139,7 @@ export function yardGround<T extends THREE.Mesh>(mesh: T, map: THREE.Texture): T
     const fr = patch(shader.fragmentShader, '#include <common>', `#include <common>\n${FRAGMENT_HEAD}`);
     const worn = patch(fr, '#include <map_fragment>', `#include <map_fragment>\n${FRAGMENT_WEAR}`);
     shader.fragmentShader = patch(worn, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor -= 0.39 * yDamp;');
+    yardBounce(shader);
   };
   mat.customProgramCacheKey = () => GROUND_KEY;
   mat.userData.ground = uniforms;

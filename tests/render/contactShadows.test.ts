@@ -72,3 +72,33 @@ test('a lifting foot fades out while the planted foot tracks its ankle on the ya
   expect(batch.mesh.visible).toBe(false);
   batch.dispose();
 });
+
+test('a planted shadow stays under the instep as the hips turn and the other boot lifts', () => {
+  const body = new THREE.Group(), foot = new THREE.Bone(), batch = new ContactShadows(1);
+  body.position.set(-10, 0, 0);
+  body.scale.setScalar(0.6);
+  body.add(foot);
+  const flat = new THREE.Quaternion(0, .703, .711, 0).normalize();
+  const draw = (hips: number, yaw: number, lift: number) => {
+    body.rotation.y = hips;
+    foot.position.set(0, .044 + lift, 0);
+    foot.rotation.set(0, yaw - hips, 0);
+    foot.quaternion.multiply(flat);
+    batch.begin();
+    batch.addFigure(body, [foot, null], 1);
+    batch.end();
+    const m = new THREE.Matrix4();
+    batch.mesh.getMatrixAt(1, m);
+    return m;
+  };
+  const atRest = draw(0, 0, 0);
+  expect(atRest.elements[14]).toBeCloseTo(.054, 4);
+  expect(draw(.58, 0, 0).elements).toEqual(atRest.elements.map(x => expect.closeTo(x, 5)));
+  const step = draw(.58, Math.PI / 2, 0).elements;
+  expect(step[12]).toBeCloseTo(-9.946, 4);
+  expect(step[8]).toBeCloseTo(.215, 4);
+  const alpha = batch.mesh.geometry.getAttribute('aStrength'), down = alpha.getX(1);
+  draw(.58, Math.PI / 2, .088);
+  expect(alpha.getX(1)).toBeLessThan(down);
+  batch.dispose();
+});

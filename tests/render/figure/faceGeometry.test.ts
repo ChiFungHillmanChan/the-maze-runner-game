@@ -96,6 +96,24 @@ test('the offset ear canal sits in shade between the forward flap and the inner 
   }
 });
 
+test('only the two dark arcs above each eye fade as the moving lid covers it', () => {
+  const p = attr('position'), c = attr('closed'), k = kinds(), d = attr('faceDetail');
+  const arcs = [0, 0];
+  for (let i = 0; i < p.count; i++) {
+    if (k[i] === FACE_KIND.lip || !d.getW(i)) continue;
+    expect(k[i]).toBe(FACE_KIND.skin);
+    expect(d.getW(i)).toBe(1);
+    expect(v3(p, i)).toEqual(v3(c, i));
+    const x = Math.abs(p.getX(i)) - 0.16;
+    expect(Math.abs(x)).toBeLessThan(0.08);
+    expect(p.getY(i)).toBeGreaterThan(2.548 + 0.08 * x);
+    expect(p.getY(i)).toBeLessThan(2.58);
+    expect(d.getX(i)).toBeLessThan(0.13);
+    arcs[Number(p.getX(i) > 0)]++;
+  }
+  expect(arcs).toEqual([22, 22]);
+});
+
 test('the lip seam opens between two joined rims, leaving both corners fixed', () => {
   const p = attr('position'), k = kinds(), d = attr('faceDetail');
   expect(d.array).toBeInstanceOf(Uint8Array);
@@ -105,10 +123,7 @@ test('the lip seam opens between two joined rims, leaving both corners fixed', (
   const middle: number[] = [];
   let corners = 0;
   for (let i = 0; i < p.count; i++) {
-    if (k[i] !== FACE_KIND.lip) {
-      expect(d.getW(i)).toBe(0);
-      continue;
-    }
+    if (k[i] !== FACE_KIND.lip) continue;
     if (Math.abs(p.getX(i)) > 0.114) {
       expect(d.getW(i)).toBe(0);
       corners++;
@@ -198,6 +213,24 @@ test('the cheek and nasal wings project from the face, with warmth over the chee
   const cheek = tintAt(FACE_KIND.skin, 0.175, 2.43);
   expect(cheek.x).toBeGreaterThan(1.25 * cheek.y);
   expect(tintAt(FACE_KIND.skin, 0.04, 2.328).x).toBeLessThan(0.5 * tintAt(FACE_KIND.skin, 0, 2.374).x);
+});
+
+test('the iris and pupil share the same curved optical surface, including at the pupil edge', () => {
+  const p = attr('position'), n = attr('normal'), k = kinds();
+  for (const side of [-1, 1]) {
+    for (const kind of [FACE_KIND.iris, FACE_KIND.pupil]) {
+      let samples = 0;
+      for (let i = 0; i < p.count; i++) {
+        if (k[i] !== kind || p.getX(i) * side < 0 || p.getZ(i) < 0.512) continue;
+        // On either mesh, normals follow the same curve in projected eye space.
+        expect(n.getX(i)).toBeCloseTo(12 * (p.getX(i) - side * 0.154), 5);
+        expect(n.getY(i)).toBeCloseTo(14 * (p.getY(i) - 2.546), 5);
+        expect(n.getZ(i)).toBeGreaterThan(0.8);
+        samples++;
+      }
+      expect(samples).toBeGreaterThan(60);
+    }
+  }
 });
 
 test('the iris has a dark rim, a warm inner ring and shade under the upper eyelid on both eyes', () => {

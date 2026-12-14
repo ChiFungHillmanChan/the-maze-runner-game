@@ -62,9 +62,15 @@ export class ContactShadows {
       const foot = feet[i];
       if (!foot) continue;
       const at = foot.getWorldPosition(this.at);
-      // The Foot bone is at the ankle. Soften to zero as it lifts through a stride.
-      const weight = Math.min(1, (0.31 - at.y) / 0.16);
-      if (weight > 0) this.ellipse(at.x, floor, at.z, yaw, 0.15, 0.23, strength * weight * 0.54);
+      // The rig's local +Y runs from heel to toe. Move the contact from
+      // the ankle to the centre of the sole, even while the hips turn.
+      const m = foot.matrixWorld.elements, dx = m[4], dz = m[6];
+      const flat = dx * dx + dz * dz > 0.001;
+      const heading = flat ? Math.atan2(dx, dz) : yaw;
+      const height = at.y + (flat ? 0.09 * m[5] : 0);
+      const weight = 1 - THREE.MathUtils.smoothstep(height, 0.03, 0.27);
+      if (weight > 0) this.ellipse(at.x + dx * 0.09, floor, at.z + dz * 0.09, heading,
+        0.115 + 0.045 * (1 - weight), 0.215, strength * weight * 0.68);
     }
   }
 
