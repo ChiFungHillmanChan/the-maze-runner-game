@@ -44,6 +44,7 @@ export function fitBody(t: BodyTemplate): void {
       z * (1 - 0.21 * neck - 0.09 * waist - 0.12 * sleeve));
   }
   drape(t);
+  groom(t);
   g.computeVertexNormals();
   // Three's skinned normals take the bone scale, while the instanced face uses its inverse transpose.
   // Precompensate the rigid head vertices so the cheek, brow and jaw catch the same light at the seam.
@@ -55,5 +56,4 @@ export function fitBody(t: BodyTemplate): void {
   }
   // The file carries fresh attributes. Discard the upload version set by computeVertexNormals.
   g.setAttribute('normal', g.getAttribute('normal').clone());
-  groom(t);
 }

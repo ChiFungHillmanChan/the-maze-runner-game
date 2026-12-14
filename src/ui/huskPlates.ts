@@ -92,10 +92,21 @@ export class HuskPlates {
 
   /** Places each drawn Husk's plate for this frame; with `hidden` every plate is put away. */
   update(poses: readonly PlatePose[], camera: THREE.Camera, walls: Walls | null, hidden: boolean, textOf: (id: number) => PlateText): void {
-    const w = this.root.clientWidth, h = this.root.clientHeight;
     for (const p of this.plates.values()) p.shown = false;
-    if (!hidden && w > 0 && h > 0) {
-      for (const pose of poses) if (plateSpot(pose, camera, w, h, walls, this.spot)) this.place(pose.id, this.spot, textOf(pose.id));
+    if (!hidden) {
+      // As for names, measure once before the first write, only if a plate projects.
+      let w = 0, h = 0;
+      for (const pose of poses) {
+        if (!plateSpot(pose, camera, 1, 1, walls, this.spot)) continue;
+        if (!w) {
+          w = this.root.clientWidth;
+          h = this.root.clientHeight;
+          if (!(w > 0 && h > 0)) break;
+        }
+        this.spot.x *= w;
+        this.spot.y *= h;
+        this.place(pose.id, this.spot, textOf(pose.id));
+      }
     }
     for (const p of this.plates.values()) if (p.el.hidden === p.shown) p.el.hidden = !p.shown;
   }

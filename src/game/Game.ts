@@ -14,7 +14,7 @@ import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type Player
 import { isYard, sectorOfCell } from '../core/sectors';
 import { activeShift, shiftingIds, stateIndexAt, wallsAt } from '../core/timeline';
 import { FigureLight } from '../render/figure/probe';
-import { MazeVisibility } from '../render/maze/visibility';
+import { cachePlacement, MazeVisibility } from '../render/maze/visibility';
 import { pieceDistanceSq } from '../render/maze/pure/contacts';
 import { MotionCamera } from './motionCamera';
 import type { WallBox } from '../core/wallBoxes';
@@ -694,7 +694,10 @@ export class Game {
       for (const t of Object.values(tex)) t.anisotropy = anisotropy;
       this.maze = buildMazeMeshes(this.world, tex);
       const hiding = buildHideSpots(this.world.hideSpots, tex), burrows = buildBurrows(this.world.burrows, tex);
-      this.mazeVisibility = new MazeVisibility(this.maze, this.world.fixed, this.view.lights.sun, [hiding, burrows]);
+      const landmarks = buildLandmarks(this.world);
+      const cellProps = [hiding, burrows, landmarks];
+      for (const root of [this.view.scene, this.maze.group, ...cellProps]) cachePlacement(root);
+      this.mazeVisibility = new MazeVisibility(this.maze, this.world.fixed, this.view.lights.sun, cellProps);
       this.view.scene.add(this.maze.group, this.dust.points, this.footDust.points);
       this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
       this.exitProp = buildExit(this.world.exit);
@@ -702,7 +705,7 @@ export class Game {
       // A house's door creaks and its latch clicks as it swings (render/base/doors, audio door).
       this.base.houses.doors.sound = Game.doorSound(this.audio);
       this.view.scene.add(
-        buildLandmarks(this.world), hiding, burrows, this.exitProp, this.base, ...this.pageProps,
+        landmarks, hiding, burrows, this.exitProp, this.base, ...this.pageProps,
       );
       this.syncPages();
       const veil = buildHideVeil(tex);
@@ -832,6 +835,8 @@ export class Game {
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
         inBase: (id) => this.cast.inBase(id), // beta 15a: the wreck's toast names Ewan, a Husk
       }));
+      // BedsView keeps its own per-field gate and shadow population checks.
+      this.mazeVisibility.trackYard(this.base, life.goats);
       // The session's listener list holds the run only weakly (Game.propsTo): a run that is never disposed (a test's, a
       // failed start's) is not kept alive by the props file it waited for. After the beds (duties) and the food (life),
       // which take their models from it too: a file already in calls back at once.
@@ -2391,7 +2396,7 @@ export class Game {
     this.heldThings.update(held !== null);
     const stride = Math.min(1, this.motion.speed / CONFIG.PLAYER.walk) * Math.sin(this.viewSeconds * 10);
     this.liftHand.show(held, action, seconds, this.view.camera, third ? this.you : null, stride, this.opts.settings.reducedMotion);
-    this.mazeVisibility.update(this.view.camera.position, this.night.walls, !!shot || inGrey || this.loadWindow.broken);
+    this.mazeVisibility.update(this.view.camera.position, this.night.walls, !!shot || inGrey || this.loadWindow.broken, this.view.camera);
     const drawn = this.endFx?.frozen !== true; // a frozen frame (Not Responding) draws nothing new
     if (drawn) this.view.draw();
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,

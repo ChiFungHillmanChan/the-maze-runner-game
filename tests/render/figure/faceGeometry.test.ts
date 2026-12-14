@@ -78,6 +78,24 @@ test('ear rims stand clear of the temples and a dark line follows the closed lid
   }
 });
 
+test('the offset ear canal sits in shade between the forward flap and the inner ridge', () => {
+  const p = attr('position'), d = attr('faceDetail'), k = kinds();
+  for (const side of [-1, 1]) {
+    const ear: number[] = [];
+    for (let i = 0; i < p.count; i++) {
+      if (k[i] === FACE_KIND.skin && side * p.getX(i) > 0.38 && p.getZ(i) < 0.2) ear.push(i);
+    }
+    const canal = ear.reduce((a, b) => d.getX(a) < d.getX(b) ? a : b);
+    expect(p.getY(canal)).toBeLessThan(2.43);
+    expect(p.getZ(canal)).toBeGreaterThan(0.08);
+    for (const [y, z] of [[2.409, 0.117], [2.461, 0.032]]) {
+      const ridge = ear.find(i => Math.hypot(p.getY(i) - y, p.getZ(i) - z) < 0.013 && side * p.getX(i) > 0.525);
+      expect(ridge).toBeDefined();
+      expect(d.getX(ridge!)).toBeGreaterThan(3 * d.getX(canal));
+    }
+  }
+});
+
 test('the lip seam opens between two joined rims, leaving both corners fixed', () => {
   const p = attr('position'), k = kinds(), d = attr('faceDetail');
   expect(d.array).toBeInstanceOf(Uint8Array);
@@ -129,14 +147,14 @@ test('it holds every kind, in its place', () => {
   expect(checked).toBeGreaterThan(0);
 });
 
-function frontSurface(x: number, y: number, kind: number): number {
-  const p = attr('position'), index = faceGeometry().index!, k = kinds();
+function frontSurface(x: number, y: number, kind: number, fixedOnly = false): number {
+  const p = attr('position'), index = faceGeometry().index!, k = kinds(), closed = attr('closed');
   const a = new THREE.Vector3(), b = a.clone(), c = a.clone(), hit = a.clone();
   const ray = new THREE.Ray(new THREE.Vector3(x, y, 1), new THREE.Vector3(0, 0, -1));
   let front = -Infinity;
   for (let i = 0; i < index.count; i += 3) {
     const j = index.getX(i);
-    if (k[j] !== kind) continue;
+    if (k[j] !== kind || (fixedOnly && p.getY(j) !== closed.getY(j))) continue;
     a.fromBufferAttribute(p, j);
     b.fromBufferAttribute(p, index.getX(i + 1));
     c.fromBufferAttribute(p, index.getX(i + 2));
@@ -144,6 +162,20 @@ function frontSurface(x: number, y: number, kind: number): number {
   }
   return front;
 }
+
+test('the lip seam clears the chin throughout speech and leaves skin above the bow', () => {
+  const p = attr('position'), d = attr('faceDetail'), k = kinds();
+  for (let i = 0; i < p.count; i++) {
+    if (k[i] !== FACE_KIND.lip || Math.abs(p.getX(i)) > 0.1) continue;
+    expect(p.getY(i)).toBeLessThan(2.28);
+    for (const opening of [0, 0.5, 1]) {
+      const jaw = opening * d.getW(i);
+      const skin = frontSurface(p.getX(i), p.getY(i) - 0.028 * jaw, FACE_KIND.skin);
+      expect(Number.isFinite(skin)).toBe(true);
+      expect(p.getZ(i) + 0.012 * jaw - skin, `lip vertex ${i}, opening ${opening}`).toBeGreaterThan(0);
+    }
+  }
+});
 
 /** Approximate the tint on a patch without depending on the order of the pieces or their vertices. */
 function tintAt(kind: number, x: number, y: number) {
@@ -177,6 +209,11 @@ test('the iris has a dark rim, a warm inner ring and shade under the upper eyeli
     expect(lower.y).toBeGreaterThan(1.5 * upper.y);
     expect(rim.y).toBeLessThan(0.5 * lower.y);
   }
+  // Even the darkest spoke under the upper lid must fit in the unsigned tint.
+  const p = attr('position'), k = kinds(), d = attr('faceDetail');
+  for (let i = 0; i < p.count; i++) {
+    if (k[i] === FACE_KIND.iris && p.getY(i) > 2.58) expect(d.getX(i)).toBeLessThan(0.2);
+  }
 });
 
 test('both brows follow the skin, face forward and taper off towards the temples', () => {
@@ -201,6 +238,28 @@ test('the iris stays inside the lids during a glance and the pupil stays visible
       const iris = frontSurface(x - dx, y - dy, FACE_KIND.iris);
       expect(iris).toBeGreaterThan(0.51);
       expect(frontSurface(x, y, FACE_KIND.skin)).toBeGreaterThan(iris);
+    }
+  }
+});
+
+test('the upper lid overlaps the iris at rest, with no buried back half of the white', () => {
+  const p = attr('position'), k = kinds();
+  for (const side of [-1, 1]) {
+    const x = side * 0.154;
+    const overlap = (y: number) => frontSurface(x, y, FACE_KIND.skin) - frontSurface(x, y, FACE_KIND.iris);
+    expect(overlap(2.559)).toBeLessThan(0);
+    expect(overlap(2.568)).toBeGreaterThan(0);
+  }
+  for (let i = 0; i < p.count; i++) if (k[i] === FACE_KIND.white) expect(p.getZ(i)).toBeGreaterThan(0.4699);
+  expect(faceGeometry().index!.count / 3).toBeLessThanOrEqual(4928);
+});
+
+test('the tilted outer corner of each upper lid tucks under the socket when open', () => {
+  for (const side of [-1, 1]) for (const x of [0.218, 0.226, 0.234, 0.242, 0.248]) {
+    for (const y of [2.59, 2.597, 2.604, 2.611, 2.618]) {
+      const fixed = frontSurface(x * side, y, FACE_KIND.skin, true);
+      expect(fixed).toBeGreaterThan(0.43);
+      expect(frontSurface(x * side, y, FACE_KIND.skin)).toBe(fixed);
     }
   }
 });
@@ -312,8 +371,7 @@ test('the face surface folds inside the kit cheeks and chin on every edge', () =
 
 test('shut, the upper lids hide the whole eye; open, only the upper lids differ from where they are shut', () => {
   const p = attr('position'), c = attr('closed'), k = kinds();
-  // Shut: every white, iris and pupil vertex from the white's middle (z 0.47) forward is inside a shut lid. The white's
-  // back half (to z 0.42) is behind the lid's back (0.424) but inside the head, where it cannot show (ruling F-1).
+  // The sclera stops at its equator (z 0.47). All eye vertices at and in front of it fit inside a shut lid.
   const eyeKinds = new Set<number>([FACE_KIND.white, FACE_KIND.iris, FACE_KIND.pupil]);
   let worst = 0, checked = 0;
   for (let i = 0; i < p.count; i++) {

@@ -53,6 +53,8 @@ export const FOG_FIRST_TONEMAPPING = [
   '\tvec3 fogLinear = fogColor;',
   '\tif ( linearToOutputTexel( vec4( 0.5 ) ).r != 0.5 ) fogLinear = sRGBTransferEOTF( vec4( fogColor, 1.0 ) ).rgb;',
   '\t#ifdef FOG_EXP2',
+  '\t\tfloat dayAir = daylightAmount( fogDensity );',
+  '\t\tif ( dayAir > 0.0 ) fogLinear = daylightAir( fogLinear, normalize( vAirRay ).y, dayAir );',
   '\t\tfloat airStrength = twilightAmount( fogDensity );',
   '\t\tif ( airStrength > 0.0 ) fogLinear = twilightAir( fogLinear, normalize( vAirRay ), airStrength );',
   '\t#endif',

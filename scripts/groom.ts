@@ -3,7 +3,7 @@ import type { BodyTemplate } from '../src/render/characters';
 
 // The source combs each haircut into separate strips of quads. Stay on the
 // mesh edges: two curls may touch, but never share a strand at that point.
-function locks(t: BodyTemplate): number[][] {
+export function locks(t: BodyTemplate): number[][] {
   const g = t.mesh.geometry, part = g.getAttribute('part'), index = g.index!;
   const hair = t.parts.indexOf('Hair'), links = new Map<number, number[]>();
   const triangles: number[][] = [];
@@ -58,14 +58,105 @@ function spine(faces: number[]): number[][] {
 }
 
 const ease = (x: number, a: number, b: number) => THREE.MathUtils.smoothstep(x, a, b);
+const skull = new THREE.Vector3(0, 2.6, 0);
+
+// Lay the fringe closer to the brow. Lift the embedded roots out of the
+// hairline, and vary the fall of the ends rather than mirroring each side.
+function shape(a: THREE.Vector3, phase: number, swept: boolean): THREE.Vector3 {
+  // Bring the rough roots towards one hairline, lower at the temples.
+  // Rotate about the head so the scalp still covers the foot of the lock.
+  a.sub(skull);
+  const radius = a.length(), ring = Math.hypot(a.x, a.z);
+  if (swept && ring > 0) {
+    const azimuth = Math.atan2(Math.abs(a.x), a.z), angle = Math.atan2(a.y, ring);
+    const roots = ease(angle, 0.08, 0.31) * (1 - ease(angle, 0.67, 1.32));
+    const delta = 0.61 - 0.29 * ease(azimuth, 0.09, 1.0) - angle;
+    const tilt = angle + 0.71 * ease(a.z, -0.06, 0.4) * roots * delta / (1 + 35 * delta * delta);
+    const arc = Math.cos(tilt) * radius / ring;
+    a.set(a.x * arc, Math.sin(tilt) * radius, a.z * arc);
+    // Keep the swept sides together. Leave tall crests at their original
+    // height, which defines where a chase camera clears the head.
+    const cap = ease(a.y, -0.05, 0.19) * (1 - ease(a.z, 0.36, 0.56)) * ease(radius, 0.46, 0.57);
+    const crown = 0.568 + 0.008 * ease(a.y, 0.16, 0.58);
+    a.multiplyScalar(1 + 0.46 * cap * (1 - ease(a.y, 0.58, 0.70)) * (crown / radius - 1));
+  }
+  a.add(skull);
+  const loose = (1 - ease(a.y, 2.12, 2.61)) * ease(Math.abs(a.x), 0.22, 0.43);
+  a.x += loose * 0.028 * Math.sin(phase + 11 * (a.y - 2.12));
+  a.y += loose * 0.042 * Math.cos(phase);
+  if (swept) a.z -= 0.028 * ease(a.z, 0.21, 0.39) * (1 - ease(a.y, 2.71, 2.80));
+  a.z -= 0.47 * Math.max(a.z - 0.49, 0);
+  return a;
+}
+
+type Encode = (i: number, across: number, along: number, shade: number) => void;
+
+// Trade six almost straight sections of a lock for one loose, tapering
+// wisp. The original vertices all move with the Head bone. Leave the ends
+// (caps, tips and winding changes) alone. The main strip costs 48 fewer
+// triangles and its wisp needs 42. Both use the same shader and draw.
+function feather(
+  k: number, rings: number[][], path: THREE.Vector3[], p: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  collapse: Map<number, number>, fibres: number[], encode: Encode,
+): void {
+  const points = rings.map(ring => ring.slice(0, 4).map(v => new THREE.Vector3().fromBufferAttribute(p, v)));
+  const candidates: { j: number; error: number }[] = [];
+  for (let j = 2; j < path.length - 2; j++) {
+    const a = path[j].distanceTo(path[j - 1]), b = path[j].distanceTo(path[j + 1]);
+    if (a + b > 0.18) continue; // keep the strand texture sampling continuous
+    const error = Math.max(...points[j].map((v, i) =>
+      v.distanceTo(points[j - 1][i].clone().lerp(points[j + 1][i], a / (a + b)))));
+    if (error < 0.009) candidates.push({ j, error });
+  }
+  const picked = new Set<number>();
+  for (const { j } of candidates.sort((a, b) => a.error - b.error)) {
+    if (!picked.has(j - 1) && !picked.has(j + 1)) picked.add(j);
+    if (picked.size === 6) break;
+  }
+  if (picked.size !== 6) return;
+  const free: number[] = [];
+  for (const j of picked) rings[j].forEach((v, i) => {
+    collapse.set(v, rings[j - 1][i]);
+    free.push(v);
+  });
+
+  // Follow an exposed ridge. Start inside the parent, lift a few mm off
+  // its surface and narrow almost to a point. A different starting ring
+  // on each lock breaks up the silhouette at the crown, temples and nape.
+  const first = 2 + (k * 11 + 3) % (path.length - 9), mid = first + 4;
+  const out = path[mid].clone().sub(skull);
+  const edge = points[mid].reduce((best, p, i) => p.dot(out) > points[mid][best].dot(out) ? i : best, 0);
+  const strand = path.slice(first, first + 8).map((c, i) => {
+    const ridge = points[first + i][edge].clone().sub(c);
+    const lift = -0.018 + 0.034 * ease(i, 0, 4) + 0.012 * Math.sin(i * Math.PI / 7);
+    return c.clone().addScaledVector(ridge, 1 + lift / ridge.length());
+  });
+  let length = 0;
+  for (const [i, c] of strand.entries()) {
+    if (i) length += c.distanceTo(strand[i - 1]);
+    const tangent = strand[Math.min(i + 1, 7)].clone().sub(strand[Math.max(i - 1, 0)]).normalize();
+    const side = tangent.clone().cross(c.clone().sub(path[first + i])).normalize();
+    const normal = side.clone().cross(tangent);
+    const r = 0.007 - 0.006 * ease(i, 1, 7);
+    for (let j = 0; j < 3; j++) {
+      const v = free[3 * i + j], theta = j * 2 * Math.PI / 3, u = r * Math.sin(theta);
+      const a = c.clone().addScaledVector(normal, r * Math.cos(theta)).addScaledVector(side, u);
+      p.setXYZ(v, a.x, a.y, a.z);
+      encode(v, u + 0.075 * Math.cos(k), length, 0.16 * (1 - ease(i, 0, 5)));
+      if (!i) continue;
+      const b = 3 * i + j, d = 3 * i + (j + 1) % 3;
+      fibres.push(free[b - 3], free[d - 3], free[b], free[b], free[d - 3], free[d]);
+    }
+  }
+}
 
 // Signed distance to the head along a ray from its centre. Invert each
 // triangle's three direction vectors once. The weights of a hit are
 // positive and sum to one exactly where the strand meets the scalp.
 function scalpDistance(t: BodyTemplate): (point: THREE.Vector3) => number {
   const g = t.mesh.geometry, p = g.getAttribute('position'), part = g.getAttribute('part');
-  const skin = t.parts.indexOf('Skin'), index = g.index!, centre = new THREE.Vector3(0, 2.6, 0);
-  const offset = (i: number) => new THREE.Vector3().fromBufferAttribute(p, index.getX(i)).sub(centre);
+  const skin = t.parts.indexOf('Skin'), index = g.index!;
+  const offset = (i: number) => new THREE.Vector3().fromBufferAttribute(p, index.getX(i)).sub(skull);
   const facets: { u: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; determinant: number }[] = [];
   for (let j = 0; j < index.count; j += 3) {
     if (part.getX(index.getX(j)) !== skin || p.getY(index.getX(j)) < 2.1) continue;
@@ -75,7 +166,7 @@ function scalpDistance(t: BodyTemplate): (point: THREE.Vector3) => number {
     if (determinant > 0) facets.push({ u, v, w, determinant });
   }
   return point => {
-    const d = point.clone().sub(centre);
+    const d = point.clone().sub(skull);
     for (const { u, v, w, determinant } of facets) {
       const x = u.dot(d), y = v.dot(d), z = w.dot(d);
       if (x >= 0 && y >= 0 && z >= 0) return d.length() * (1 - determinant / (x + y + z));
@@ -92,7 +183,8 @@ export function groom(t: BodyTemplate): void {
   const bytes = new Uint8Array(p.count * 3);
   const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
   const scalp: THREE.Vector3[] = [], distance = scalpDistance(t);
-  const encode = (i: number, across: number, along: number, shade: number) => {
+  const collapse = new Map<number, number>(), fibres: number[] = [];
+  const encode: Encode = (i, across, along, shade) => {
     bytes[3 * i] = THREE.MathUtils.clamp(128 + Math.round(across * 600), 1, 255);
     bytes[3 * i + 1] = Math.min(255, 1 + Math.round(along * 84));
     bytes[3 * i + 2] = Math.round(shade * 255);
@@ -104,9 +196,20 @@ export function groom(t: BodyTemplate): void {
       const span = Math.max(...vertices.map(i => Math.abs(p.getX(i))));
       for (const i of vertices) {
         const x = Math.abs(p.getX(i)) / span, bend = x - 0.58;
-        encode(i, p.getY(i) - 2.32 - 0.18 * bend * bend, x * span, 0.15 + 0.23 * (1 - ease(x, 0, 0.6)));
+        // Comb the long moustache down, following the cheek at each end.
+        if (span > 0.25) {
+          const lip = 2.355 + 0.095 * bend * bend;
+          p.setXYZ(i, p.getX(i) * 0.87, lip + 0.66 * (p.getY(i) - lip),
+            0.492 + 0.68 * (p.getZ(i) - 0.492) - 0.032 * ease(x, 0.38, 1));
+        }
+        encode(i, p.getY(i) - 2.32 - 0.18 * bend * bend, Math.abs(p.getX(i)), 0.15 + 0.23 * (1 - ease(x, 0, 0.6)));
       }
       continue;
+    }
+    const phase = k * 2.4, swept = vertices.some(i => p.getZ(i) < 0);
+    for (const i of vertices) {
+      const a = shape(point(i), phase, swept);
+      p.setXYZ(i, a.x, a.y, a.z);
     }
     const sections = spine(faces);
     const centres = sections.map(ring => ring.reduce((sum, i) => sum.add(point(i)), new THREE.Vector3()).multiplyScalar(0.25));
@@ -122,17 +225,32 @@ export function groom(t: BodyTemplate): void {
     for (const [j, centre] of centres.entries()) {
       if (j) length += centre.distanceTo(centres[j - 1]);
       const tangent = centres[Math.min(j + 1, centres.length - 1)].clone().sub(centres[Math.max(j - 1, 0)]).normalize();
-      const side = centre.clone().sub(new THREE.Vector3(0, 2.6, 0)).cross(tangent).normalize();
+      const side = centre.clone().sub(skull).cross(tangent).normalize();
       if (side.dot(previous) < 0) side.negate();
       previous.copy(side);
       for (const i of sections[j]) {
         const a = point(i);
         scalp.push(a);
-        const contact = THREE.MathUtils.clamp(0.5 - 3.4 * distance(a), 0, 0.8);
-        const across = a.clone().sub(centre).dot(side) + 0.04 * Math.sin(k * 2.4);
+        // Broad locks catch less light in the troughs between ridges.
+        const trough = 0.13 - 0.055 * Math.cos(phase + length * 4);
+        const contact = THREE.MathUtils.clamp(0.5 - 3.4 * distance(a), trough, 0.8);
+        const across = a.clone().sub(centre).dot(side) + 0.04 * Math.sin(phase);
         encode(i, across, length, contact);
       }
     }
+    feather(k, sections, centres, p, collapse, fibres, encode);
+  }
+  if (collapse.size) {
+    const index = g.index!, faces: number[] = [];
+    const mapped = (i: number) => collapse.get(index.getX(i)) ?? index.getX(i);
+    for (let i = 0; i < index.count; i += 3) {
+      const a = mapped(i), b = mapped(i + 1), c = mapped(i + 2);
+      if (a !== b && a !== c && b !== c) faces.push(a, b, c);
+    }
+    const packed = index.array.slice(0, faces.length + fibres.length);
+    packed.set(faces);
+    packed.set(fibres, faces.length);
+    g.setIndex(new THREE.BufferAttribute(packed, 1));
   }
   for (let i = 0; i < p.count; i++) {
     if (part.getX(i) !== skin || p.getY(i) < 1.93 || Math.abs(p.getX(i)) > 0.6) continue;

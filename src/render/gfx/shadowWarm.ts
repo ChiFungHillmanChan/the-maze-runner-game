@@ -311,11 +311,11 @@ export class ShadowWarm {
         l.layers.enable(WARM_LAYER);
       }
       for (const l of hiddenLights) l.visible = false; // a light shown only now would change every program's key
-      // The shadow pass tests a caster against its shadow camera's layers when they are more than layer 0, and against
-      // the frame camera's otherwise: give it the frame camera's own, which the casters are drawn with each frame.
+      // Keep the sun's occluded casters as well as the frame camera's layers.
+      // Otherwise their programs are recorded as warm without a shadow draw.
       for (const c of shadowCameras) {
         keep(c);
-        c.layers.mask = cameraMask | (1 << WARM_LAYER);
+        c.layers.mask |= cameraMask | (1 << WARM_LAYER);
       }
       camera.layers.set(WARM_LAYER);
       renderer.shadowMap.needsUpdate = true;

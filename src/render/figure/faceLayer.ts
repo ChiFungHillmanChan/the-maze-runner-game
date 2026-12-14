@@ -125,6 +125,43 @@ const LAST_KIND = FACE_KIND_LOOK.length - 1;
 /** A kind as an index: the attribute and varying are floats (never flat), so each stage rounds it, as the body's role. */
 const kindAt = (of: string): string => `clamp( int( ${of} + 0.5 ), 0, ${LAST_KIND} )`;
 
+/** A band over the cheeks and nose. Use the bind pose and the person's colours,
+ * so the pattern stays put through a turn, a blink and a change of instance.
+ * Its pixel footprint is measured before the screen door can discard a neighbour. */
+export const COMPLEXION = {
+  varying: 'varying vec3 vComplexion;\n',
+  vertex: /* glsl */ `
+	vec2 cheek = position.xy - vec2( 0.0, 2.44 );
+	vec2 patchFade = 1.0 - smoothstep( vec2( 0.15, 0.022 ), vec2( 0.24, 0.084 ), abs( cheek ) );
+	vec2 pigmentOffset = 39.0 * aSkin.rg + 23.0 * aHair.gb + 31.0 * aIris.br;
+	float strength = 0.35 + 0.65 * fract( pigmentOffset.x + pigmentOffset.y );
+	// Curve the rows over the cheekbones to break up straight lines.
+	vec2 cells = cheek * vec2( 42.0, 50.0 ) + vec2( 12.0 * cheek.y, 24.0 * cheek.x * cheek.x );
+	vComplexion = vec3( cells + pigmentOffset, strength * patchFade.x * patchFade.y );`,
+  pixel: /* glsl */ `
+	vec2 pigmentPixel = fwidth( vComplexion.xy );`,
+  fragment: /* glsl */ `
+	float footprint = max( pigmentPixel.x, pigmentPixel.y );
+	float detail = vComplexion.z * ( 1.0 - smoothstep( 0.15, 0.32, footprint ) );
+	if ( skinMask * detail > 0.0 ) {
+		// One jittered spot per cell. Keep its soft edge inside the cell so
+		// the pigment and the roughness both join smoothly at its boundary.
+		vec3 q = fract( floor( vComplexion.xyx ) * vec3( 0.1031, 0.103, 0.0973 ) );
+		q += dot( q, q.yzx + 33.33 );
+		vec3 seed = fract( ( q.xxy + q.yzz ) * q.zyx );
+		vec2 local = fract( vComplexion.xy ) - 0.5;
+		vec2 offset = local - 0.48 * ( seed.xy - 0.5 );
+		float radius = 0.06 + 0.095 * seed.z;
+		float aa = clamp( 0.55 * footprint, 0.012, 0.10 );
+		float spot = 1.0 - smoothstep( max( 0.0, radius - aa ), radius + aa, length( offset ) );
+		vec2 envelope = 1.0 - 4.0 * local * local;
+		float grain = envelope.x * envelope.y * ( seed.y - 0.5 );
+		float pigment = spot * seed.z * seed.z;
+		diffuseColor.rgb *= 1.0 - detail * ( grain * 0.085 + pigment * vec3( 0.35, 0.48, 0.52 ) );
+		roughnessFactor += detail * ( 0.11 * grain + 0.065 * pigment );
+	}`,
+} as const;
+
 const VERTEX_PARS = /* glsl */ `
 attribute vec3 closed;
 attribute float faceKind;
@@ -139,7 +176,7 @@ varying vec4 personLight;
 uniform vec3 uFaceWhite;
 uniform vec3 uFacePupil;
 uniform vec3 uFaceLip;
-varying vec3 vFaceColour;
+${COMPLEXION.varying}varying vec3 vFaceColour;
 varying float vFaceKind;
 varying float vFaceFade;
 ${floats('FACE_SINK', FACE_KIND_LOOK.map((_, k) => (k === FACE_KIND.pupil ? PUPIL_SINK : 0)))}`;
@@ -178,7 +215,7 @@ const VERTEX_BLINK = /* glsl */ `
 const FRAGMENT_PARS = /* glsl */ `
 varying vec4 personLight;
 uniform float uFigureDay;
-varying vec3 vFaceColour;
+${COMPLEXION.varying}varying vec3 vFaceColour;
 varying float vFaceKind;
 varying float vFaceFade;
 ${floats('FACE_ROUGH', FACE_KIND_LOOK.map((l) => l.rough))}
@@ -207,19 +244,20 @@ const FRAGMENT_ROUGH = /* glsl */ `
 /** A small sky reflection on the wet eye. The hemisphere light carries story fades. */
 export const EYE_GLINT = /* glsl */ `
 	if ( faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris} ) {
-		vec3 halfEye = normalize( geometryViewDir + vec3( -0.31, 0.34, 0.89 ) );
+		vec3 halfEye = normalize( geometryViewDir + vec3( -0.24, 0.2, 0.95 ) );
 		float alignment = dot( normal, halfEye );
-		float glint = 0.11 * smoothstep( 0.86, 0.99, alignment );
+		// Keep a small, focused catchlight without washing the iris in white.
+		float glint = 0.048 * smoothstep( 0.86, 0.99, alignment );
 		if ( faceKindAt == ${FACE_KIND.pupil} ) {
-			glint += 1.92 * smoothstep( 0.955, 0.997, alignment );
+			glint += 2.15 * smoothstep( 0.952, 0.994, alignment );
 		} else {
 			// The shallow bowl of the iris catches a little bounce below the
 			// pupil, while the upper lid keeps the top edge in shadow.
 			float crescent = smoothstep( -0.09, 0.21, -normal.y );
-			glint += 0.065 * crescent * smoothstep( 0.85, 0.96, normal.z );
+			glint += 0.032 * crescent * smoothstep( 0.85, 0.96, normal.z );
 		}
 		reflectedLight.indirectSpecular += openDay * glint * irradiance;
-		reflectedLight.indirectDiffuse *= 1.0 + 0.52 * openDay;
+		reflectedLight.indirectDiffuse *= 1.0 + 0.31 * openDay;
 	}`;
 
 /** After three's own: the kind's clearcoat, sheen and specular, with three 0.187's clamps (lights_physical_fragment). */
@@ -259,14 +297,14 @@ function compileFace(shader: THREE.WebGLProgramParametersWithUniforms): void {
       vec3 browPlane = vec3( 1.35 * position.x, 0.0, 1.0 );
       objectNormal = normalize( mix( browPlane, normal, 0.12 ) );
     }`);
-  v = after(v, '#include <begin_vertex>', VERTEX_BLINK);
+  v = after(v, '#include <begin_vertex>', VERTEX_BLINK + COMPLEXION.vertex);
   // three's shadowmap_vertex with its directional offset scaled as the body's is; the point and spot lines (the fire, the lantern) are three's.
   v = instead(v, '#include <shadowmap_vertex>', terminatorShadowmapVertex());
   let f = shader.fragmentShader;
   f = after(f, '#include <common>', FRAGMENT_PARS);
-  f = after(f, '#include <clipping_planes_fragment>', FRAGMENT_FADE);
+  f = after(f, '#include <clipping_planes_fragment>', COMPLEXION.pixel + FRAGMENT_FADE);
   f = after(f, '#include <color_fragment>', FRAGMENT_LOOK);
-  f = after(f, '#include <roughnessmap_fragment>', FRAGMENT_ROUGH);
+  f = after(f, '#include <roughnessmap_fragment>', FRAGMENT_ROUGH + COMPLEXION.fragment);
   f = after(f, '#include <lights_physical_fragment>', FRAGMENT_LAYERS);
   f = after(f, '#include <aomap_fragment>', PROBE_GLSL + SKIN_LIGHT + EYE_GLINT);
   shader.vertexShader = v;

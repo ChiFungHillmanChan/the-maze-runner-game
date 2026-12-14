@@ -60,8 +60,9 @@ export class RemySystem implements RunSystem {
   drawTag(camera: THREE.Camera, hidden: boolean): void {
     const root = this.tags, s = this.spot;
     if (!root) return;
-    const w = root.clientWidth, h = root.clientHeight;
-    const shown = !hidden && s !== null && this.figure.ready && w > 0 && h > 0 && tagSpot({ x: s.x, z: s.z, onStage: true }, camera, w, h, this.at);
+    const projected = !hidden && s !== null && this.figure.ready && tagSpot({ x: s.x, z: s.z, onStage: true }, camera, 1, 1, this.at);
+    const w = projected ? root.clientWidth : 0, h = projected ? root.clientHeight : 0;
+    const shown = w > 0 && h > 0;
     if (shown && !this.tag) {
       this.tag = root.appendChild(Object.assign(root.ownerDocument.createElement('div'), { className: 'name-tag' }));
       this.tag.textContent = huskName('you');
@@ -69,7 +70,7 @@ export class RemySystem implements RunSystem {
     const tag = this.tag;
     if (!tag) return;
     if (shown) {
-      tag.style.transform = `translate(${this.at.x.toFixed(1)}px, ${this.at.y.toFixed(1)}px) translate(-50%, -100%)`;
+      tag.style.transform = `translate(${(this.at.x * w).toFixed(1)}px, ${(this.at.y * h).toFixed(1)}px) translate(-50%, -100%)`;
       tag.style.opacity = this.at.alpha.toFixed(2);
     }
     if (tag.hidden === shown) tag.hidden = !shown;

@@ -6,6 +6,7 @@ import { HAZE_LOW_FROM, HAZE_LOW_TO } from '../../../src/render/gfx/placedFog';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { CLOUD_COVERAGE, fogDensity, hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
 import { TWILIGHT_GLSL } from '../../../src/render/gfx/twilight';
+import { GREY_FOG } from '../../../src/render/grey/greySky';
 import { heldSunset, skyAt } from '../../../src/render/sky';
 
 const blank = (): SkyParams => ({
@@ -71,6 +72,19 @@ test('the distant yard silhouette follows the eye only in the visible dome, neve
   expect(f.indexOf('float veil =')).toBeGreaterThan(f.indexOf('if ( distanceToWall <= 0.0 )'));
   expect(f.indexOf('texColor = mix( texColor, hazeHere, wallCover )')).toBeGreaterThan(f.indexOf('hazeHere = mix('));
   expect(f.indexOf('texColor = mix( texColor, hazeHere, wallCover )')).toBeLessThan(f.indexOf('texColor *= skyDim'));
+  d.dispose();
+});
+
+test('daylight haze meets the distant wall before dimming and leaves the grey zone and full night alone', () => {
+  const d = new SkyDome(), f = d.dayMaterial.fragmentShader;
+  expect(f).toContain('showSunDisc * daylightAmount( skyAirDensity )');
+  expect(f).toContain('daylightAir( hazeHere, direction.y, dayAir )');
+  expect(f.indexOf('daylightAir( hazeHere')).toBeLessThan(f.indexOf('texColor = mix( texColor, hazeHere, wallCover )'));
+  expect(f).toContain('smoothstep( 0.013, 0.015, density ) * ( 1.0 - smoothstep( 0.018, 0.031, density ) )');
+  expect(fogDensity(GREY_FOG)).toBeLessThan(0.013);
+  expect(fogDensity(CONFIG.FOG_DAY)).toBeGreaterThan(0.015);
+  expect(fogDensity(CONFIG.FOG_DAY)).toBeLessThan(0.018);
+  expect(fogDensity(CONFIG.FOG_NIGHT)).toBeGreaterThan(0.031);
   d.dispose();
 });
 

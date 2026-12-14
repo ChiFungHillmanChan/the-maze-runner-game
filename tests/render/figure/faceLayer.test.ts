@@ -9,7 +9,7 @@ import { applyProportions, makePerson, prepareBody, proportionBones, type BodyTe
 import { ROLE_INDEX, ROLE_LOOK, SKIN_LIGHT, TERMINATOR_K, bodyMaterial } from '../../../src/render/figure/bodyMaterial';
 import { FACE_KIND, faceFit, faceGeometry } from '../../../src/render/figure/faceGeometry';
 import {
-  BROW_TONE, EYE_GLINT, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
+  BROW_TONE, COMPLEXION, EYE_GLINT, FACE_KIND_LOOK, FACE_PROGRAM, FaceLayer, LID_LIFT, PUPIL_SINK, SCREEN_DOOR, faceAnchor, faceLook,
 } from '../../../src/render/figure/faceLayer';
 import { TERMINATOR_PARS, TERM_K } from '../../../src/render/figure/terminator';
 import { decodeKit } from '../../../src/render/kitFile';
@@ -79,6 +79,26 @@ test('the wet iris reflects the sky with a brighter catchlight inside the pupil'
   expect(EYE_GLINT).not.toMatch(/sampler|texture\(/);
   expect(f).toContain('openDay * glint * irradiance');
   expect(f.indexOf('openDay * glint * irradiance')).toBeGreaterThan(f.indexOf(PROBE_GLSL));
+});
+
+test('pigment follows the bind pose and palette, fading off the cheeks and as spots become subpixel', () => {
+  const { vertexShader: v, fragmentShader: f } = compiled(new FaceLayer(1).mesh.material as THREE.Material);
+  expect(v).toContain(COMPLEXION.vertex);
+  expect(v).toContain('cheek = position.xy - vec2( 0.0, 2.44 )');
+  expect(v).toContain('vec2( 0.24, 0.084 ), abs( cheek )'); // zero on the jaw, temples, ears and upper lid
+  expect(v).toMatch(/pigmentOffset = .*aSkin.*aHair.*aIris/);
+  expect(v).toContain('fract( pigmentOffset.x + pigmentOffset.y )');
+  expect(v).toContain('cells + pigmentOffset, strength * patchFade.x * patchFade.y');
+  expect(COMPLEXION.vertex).not.toMatch(/transformed|instance|aBlinkFade|aExpression/);
+  expect(f).toContain(COMPLEXION.pixel);
+  expect(f.indexOf(COMPLEXION.pixel)).toBeLessThan(f.indexOf('discard;'));
+  expect(f).toContain(COMPLEXION.fragment);
+  expect(f.indexOf(COMPLEXION.fragment)).toBeLessThan(f.indexOf('#include <lights_physical_fragment>'));
+  expect(COMPLEXION.fragment).toContain('1.0 - smoothstep( 0.15, 0.32, footprint )');
+  expect(COMPLEXION.fragment).toContain('if ( skinMask * detail > 0.0 )');
+  expect(COMPLEXION.fragment).toMatch(/diffuseColor.rgb \*= .*detail .*pigment/);
+  expect(COMPLEXION.fragment).toMatch(/roughnessFactor \+= .*detail .*pigment/);
+  expect(COMPLEXION.fragment).not.toMatch(/gl_FragCoord|sampler|texture|uniform/);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -389,12 +409,12 @@ test('one program for any layer; nothing glows; opaque and depth-tested, front f
   expect(sa.fragmentShader).not.toMatch(/\bflat\b/);
   expect(sa.vertexShader).toContain('clamp( int( faceKind + 0.5 ), 0, 5 )');
   expect(sa.fragmentShader).toContain('clamp( int( vFaceKind + 0.5 ), 0, 5 )');
-  // What the vertex stage hands on: one colour (chosen there), the kind, the fade and a lighting sample, nine floats.
+  // One colour, the kind, fade, lighting sample and three complexion components, twelve floats.
   const varyings = (src: string, stockSrc: string) => {
     const had = new Set(stockSrc.split('\n'));
     return src.split('\n').filter((line) => /^\s*varying /.test(line) && !had.has(line)).map((line) => line.trim());
   };
-  const handed = ['varying vec4 personLight;', 'varying vec3 vFaceColour;', 'varying float vFaceKind;', 'varying float vFaceFade;'];
+  const handed = ['varying vec4 personLight;', 'varying vec3 vComplexion;', 'varying vec3 vFaceColour;', 'varying float vFaceKind;', 'varying float vFaceFade;'];
   expect(varyings(sa.vertexShader, stock.vertexShader)).toEqual(handed);
   expect(varyings(sa.fragmentShader, stock.fragmentShader)).toEqual(handed);
   // Nothing added glows: the emissive radiance is three's own, black.
@@ -737,7 +757,7 @@ test("the face's sun shadow is looked up further out along the normal as a lid o
   expect(compiled(new FaceLayer(1).mesh.material as THREE.Material).fragmentShader).not.toContain('uTermK');
 });
 
-test("the face program's text apart from the terminator, probe and eye reflection remains intact", () => {
+test("the face program's text apart from the terminator, probe, complexion and eye reflection remains intact", () => {
   expect(THREE.REVISION).toBe('187'); // the hashes are of r187's shaders: a new three needs them taken again, with the lines out
   const chunk = THREE.ShaderChunk.shadowmap_vertex, plain = chunk;
   const s = compiled(new FaceLayer(1).mesh.material as THREE.Material);
@@ -745,10 +765,10 @@ test("the face program's text apart from the terminator, probe and eye reflectio
   expect(s.vertexShader.split(decl).length).toBe(2);
   const out = s.vertexShader.replace(decl, '').replace(plain.replace(THREE_DIR_LINE, TERM_DIR_LINE), '#include <shadowmap_vertex>');
   const stock = out.replace('attribute vec4 aProbe;\nvarying vec4 personLight;\n', '').replace('personLight = aProbe;\n\t', '');
-  expect(sha(stock)).toBe(FACE_TEXT_HASH.vertex);
+  expect(sha(stock.replace(COMPLEXION.varying, '').replace(COMPLEXION.vertex, ''))).toBe(FACE_TEXT_HASH.vertex);
   expect(s.fragmentShader).toContain(PROBE_GLSL);
   const base = s.fragmentShader.replace('varying vec4 personLight;\nuniform float uFigureDay;\n', '').replace('\n' + PROBE_GLSL + SKIN_LIGHT + EYE_GLINT, '');
-  expect(sha(base)).toBe(FACE_TEXT_HASH.fragment);
+  expect(sha(base.replace(COMPLEXION.varying, '').replace(COMPLEXION.pixel, '').replace(COMPLEXION.fragment, ''))).toBe(FACE_TEXT_HASH.fragment);
 });
 
 test('the face and every body hold the one uTermK object, at TERMINATOR_K; the face key is unchanged and two faces with different presets share one program', () => {

@@ -11,8 +11,8 @@ export const FACE_KIND = { white: 0, iris: 1, pupil: 2, skin: 3, brow: 4, lip: 5
 type FaceKind = (typeof FACE_KIND)[keyof typeof FACE_KIND];
 
 /**
- * Eight 288-triangle spheres, two 288-triangle sockets, two 120-triangle brows, two 144-triangle ears,
- * a 400-triangle mouth and the 1,120-triangle skin surface cost 4,928 triangles in all.
+ * Six 288-triangle spheres, two 144-triangle whites, two 288-triangle sockets, two 120-triangle brows,
+ * two 256-triangle ears, a 400-triangle mouth and the 1,120-triangle skin surface cost 4,864 triangles.
  */
 const EYE_X = 0.16;
 const MOUTH_HALF = 0.115;
@@ -28,7 +28,11 @@ interface Piece {
   ear?: boolean;
 }
 
-const unitSphere = (): THREE.BufferGeometry => new THREE.SphereGeometry(1, SPHERE.width, SPHERE.height);
+// The back of the sclera is buried in the skull. Keep exactly the old spacing
+// and silhouette on the visible hemisphere, and spend the saved faces on the ears.
+const unitSphere = (frontOnly = false): THREE.BufferGeometry => frontOnly
+  ? new THREE.SphereGeometry(1, SPHERE.width / 2, SPHERE.height, 0, Math.PI)
+  : new THREE.SphereGeometry(1, SPHERE.width, SPHERE.height);
 
 /** The mockup's blob: a unit sphere scaled, turned about z, then moved (one matrix, so its floats round once). */
 const blobMatrix = (x: number, y: number, z: number, sx: number, sy: number, sz: number, rz: number): THREE.Matrix4 =>
@@ -37,7 +41,7 @@ const blobMatrix = (x: number, y: number, z: number, sx: number, sy: number, sz:
     .multiply(new THREE.Matrix4().makeScale(sx, sy, sz));
 
 function blob(kind: FaceKind, x: number, y: number, z: number, sx: number, sy: number, sz: number, rz = 0): Piece {
-  return { geometry: unitSphere().applyMatrix4(blobMatrix(x, y, z, sx, sy, sz, rz)), kind, closed: null };
+  return { geometry: unitSphere(kind === FACE_KIND.white).applyMatrix4(blobMatrix(x, y, z, sx, sy, sz, rz)), kind, closed: null };
 }
 
 // All sixteen skulls share a shallow curve from z = 0.491 at the nose to z = 0.473 at x = ±0.20.
@@ -52,14 +56,14 @@ function skinDepth(x: number, y: number): number {
   const base = 0.496 - 0.47 * a * a - 1.86 * Math.max(0, a - 0.16) ** 2 - 1.7 * Math.max(0, y - 2.64) ** 2
     - 8.0 * jaw * jaw - 1.8 * a * jaw - 0.036 * (a / (0.36 * widthAt(y))) ** 8;
   const bone = 0.025 * lobe(0.188, 2.434, 0.115, 0.092) + 0.018 * lobe(EYE_X, 2.656, 0.132, 0.057)
-    + 0.022 * lobe(0, 2.178, 0.118, 0.049) - 0.009 * lobe(0, 2.204, 0.09, 0.019);
+    + 0.028 * lobe(0, 2.18, 0.106, 0.046) - 0.008 * lobe(0, 2.211, 0.082, 0.017);
   // Broaden towards the tip. The paired wings turn back into the cheeks and
   // a short central ridge separates the hollows of the nostrils.
-  const bridge = 0.054 * lobe(0, 2.449, 0.064, 0.144) + 0.041 * lobe(0, 2.371, 0.054, 0.044);
-  const wings = 0.031 * lobe(0.055, 2.35, 0.033, 0.03) - 0.008 * lobe(0.04, 2.329, 0.021, 0.012)
+  const bridge = 0.055 * lobe(0, 2.449, 0.051, 0.141) + 0.043 * lobe(0, 2.371, 0.05, 0.04);
+  const wings = 0.032 * lobe(0.055, 2.353, 0.031, 0.029) - 0.01 * lobe(0.04, 2.333, 0.021, 0.013)
     + 0.006 * lobe(0, 2.334, 0.014, 0.018);
-  const philtrum = 0.003 * lobe(0.022, 2.286, 0.018, 0.032) - 0.001 * lobe(0, 2.289, 0.017, 0.032);
-  const mouth = 0.008 * lobe(0, 2.258, 0.095, 0.044) - 0.003 * lobe(0.112, 2.245, 0.019, 0.021);
+  const philtrum = 0.004 * lobe(0.025, 2.29, 0.016, 0.029) - 0.002 * lobe(0, 2.291, 0.015, 0.027);
+  const mouth = 0.011 * lobe(0, 2.258, 0.095, 0.044) - 0.005 * lobe(0.112, 2.249, 0.019, 0.023);
   return base + bone + bridge + wings + philtrum + mouth;
 }
 
@@ -82,7 +86,7 @@ function skinNormal(n: THREE.Vector3, x: number, y: number): void {
   n.set(skinDepth(x - h, y) - skinDepth(x + h, y), skinDepth(x, y - h) - skinDepth(x, y + h), 2 * h).normalize();
   const bridge = Math.exp(-((a / 0.115) ** 4 + ((y - 2.411) / 0.161) ** 4));
   const cheek = 0.69 * Math.exp(-(((a - 0.158) / 0.068) ** 2 + ((y - 2.46) / 0.068) ** 2));
-  const chin = 0.32 * Math.exp(-((a / 0.098) ** 4 + ((y - 2.225) / 0.048) ** 4));
+  const chin = 0.45 * Math.exp(-((a / 0.098) ** 4 + ((y - 2.225) / 0.048) ** 4));
   const t = Math.min(0.92, bridge + cheek + chin);
   n.set(SKULL_X * nx * (1 - t) + n.x * t, SKULL_Y * ny * (1 - t) + n.y * t, nz * (1 - t) + n.z * t).normalize();
 }
@@ -119,7 +123,7 @@ const SOCKET_STEPS = 24;
 function socket(ex: number, ey: number): Piece {
   const positions: number[] = [], normals: number[] = [], indices: number[] = [];
   const normal = new THREE.Vector3();
-  const rings = [0, 0.052, 0.14, 0.31, 0.55, 0.78, 1];
+  const rings = [0, 0.056, 0.135, 0.25, 0.41, 0.72, 1];
   for (let row = 0; row < rings.length; row++) {
     const t = rings[row];
     for (let i = 0; i < SOCKET_STEPS; i++) {
@@ -129,8 +133,11 @@ function socket(ex: number, ey: number): Piece {
       const dx = u * (0.075 + 0.049 * t);
       // The arch peaks a little inside the iris. Lower lid and inner corner
       // turn down gently, the outer corner turns up towards the temple.
-      const arch = (v > 0 ? 0.023 - 0.006 * outer : 0.031 + 0.004 * outer) * (1 - 0.43 * u * u);
-      const dy = v * (arch + 0.082 * t) + 0.006 * outer;
+      const arch = (v > 0 ? 0.015 - 0.005 * outer : 0.031 + 0.005 * outer) * (1 - 0.49 * u * u);
+      // Cover the outer pole of the moving lid, including its upward tilt
+      // towards the temple. Otherwise a corner peeks out below the eyebrow.
+      const temple = t > 0.5 ? 0.028 * Math.max(0, outer) * Math.max(0, v) : 0;
+      const dy = v * (arch + 0.082 * t) + 0.006 * outer - 0.002 * u * u + temple;
       const x = ex + dx, y = ey + dy;
       const surface = skinDepth(x, y);
       // Continue past the edge of the white even on the long outer triangles, where the arc is steep.
@@ -138,16 +145,19 @@ function socket(ex: number, ey: number): Piece {
       const eye = eyeSq < 0 ? surface : 0.47 + 0.05 * Math.sqrt(eyeSq);
       const s = Math.sin(0.08) * Math.sign(ex), c = Math.cos(0.08);
       // A little wider than the moving lid to leave room between the two triangulated surfaces.
-      const lidSq = 1 - ((c * dx + s * (dy - 0.044)) / 0.101) ** 2 - ((c * (dy - 0.044) - s * dx) / 0.040) ** 2;
+      const lidSq = 1 - ((c * dx + s * (dy - 0.044)) / 0.105) ** 2 - ((c * (dy - 0.044) - s * dx) / 0.043) ** 2;
       const lid = lidSq < 0 ? surface : 0.476 + 0.05 * Math.sqrt(lidSq);
       // Enclose the moving iris as well as the white. Its edge would otherwise poke through
       // the lower lid and turn the almond opening into a circle when looking down.
       const cornea = 0.529 - 4.8 * dx * dx - 0.055 * t;
-      const z = Math.max(surface, eye, lid, cornea) + (row === 0 ? 0.0015 : 0.006);
+      // Rounded free edge, tucked crease, then a return over the brow ridge.
+      // Fold along the arch itself so it disappears gently at both corners.
+      const fold = Math.max(0, v) * (row === 2 ? 0.003 : row === 3 ? -0.004 : 0);
+      const z = Math.max(surface, eye, lid, cornea) + (row === 0 ? 0.0015 : 0.006) + fold;
       positions.push(x, y, row === rings.length - 1 ? surface - 0.035 : z);
       const rim = (row === 0 ? -0.27 : row === 1 ? -0.10 : 0.14) * Math.max(0, 1 - 1.72 * t);
       skinNormal(normal, x, y);
-      normal.set(normal.x + u * rim, normal.y + v * rim, normal.z).normalize();
+      normal.set(normal.x + u * rim, normal.y + v * rim + 24 * fold, normal.z).normalize();
       normals.push(normal.x, normal.y, normal.z);
       if (row === 0) continue;
       const a = row * SOCKET_STEPS + i, b = row * SOCKET_STEPS + (i + 1) % SOCKET_STEPS;
@@ -162,7 +172,7 @@ function socket(ex: number, ey: number): Piece {
 }
 
 const browArch = (u: number) => 2.647 + 0.012 * u - 0.01 * u * u - 0.073 * Math.max(0, u - 0.35) ** 2;
-const browHeight = (u: number) => (0.018 - 0.005 * u) * (1 - 0.66 * u ** 4);
+const browHeight = (u: number) => (0.016 - 0.005 * u) * (1 - 0.75 * u ** 4);
 
 /** A ribbon on the brow ridge. Spend the old ellipsoid's hidden triangles
  * on the changing direction of the hairs as they sweep out to the temple. */
@@ -198,17 +208,17 @@ function eyebrow(side: number): Piece {
 // Cross section from the lower lip, across the dark seam, up to the bow.
 // Height, depth, slope of the normal, tint and share of the opening carried by the vertex.
 const LIP_ROWS = [
-  [-0.027, 0.001, -0.25, 1.04, 1],
-  [-0.021, 0.010, -0.51, 0.96, 1],
-  [-0.013, 0.016, 0.07, 1.19, 1],
-  [-0.007, 0.015, 0.29, 1.02, 1],
-  [-0.002, 0.009, 0.04, 0.35, 1],
+  [-0.028, 0.001, -0.25, 1.05, 1],
+  [-0.022, 0.009, -0.43, 0.97, 1],
+  [-0.014, 0.016, 0.04, 1.16, 1],
+  [-0.008, 0.015, 0.3, 1.15, 1],
+  [-0.002, 0.009, 0.04, 0.58, 1],
   [0, 0.005, 0, 0.042, 0.5],
-  [0.002, 0.008, -0.1, 0.18, 0],
-  [0.006, 0.014, -0.38, 0.68, 0],
-  [0.013, 0.016, -0.24, 0.86, 0],
-  [0.018, 0.010, 0.12, 1.03, 0],
-  [0.023, 0.001, 0.15, 1.10, 0],
+  [0.002, 0.008, -0.1, 0.36, 0],
+  [0.006, 0.014, -0.38, 0.78, 0],
+  [0.014, 0.016, -0.24, 0.93, 0],
+  [0.019, 0.010, 0.12, 1.08, 0],
+  [0.024, 0.001, 0.15, 1.14, 0],
 ] as const;
 const LIP_COLUMNS = 21;
 
@@ -222,9 +232,9 @@ function mouth(): Piece {
       const u = (i - 10) / 10, x = MOUTH_HALF * u;
       const round = 1 - u * u;
       const bow = Math.exp(-(((Math.abs(u) - 0.28) / 0.19) ** 2));
-      const seam = 2.236 + 0.004 * u * u + 0.002 * bow;
-      const y = seam + height * (0.05 + 0.95 * round) * (height > 0 ? 0.83 + 0.32 * bow : 1);
-      const z = skinDepth(x, seam) + 0.004 + depth * round;
+      const seam = 2.247 + 0.003 * u * u + 0.003 * bow;
+      const y = seam + height * (0.05 + 0.95 * round) * (height > 0 ? 0.8 + 0.33 * bow : 1);
+      const z = skinDepth(x, y) + 0.002 + depth * round;
       positions.push(x, y, z);
       normal.set(0.33 * u, slope * round - 0.12, 1).normalize();
       normals.push(normal.x, normal.y, normal.z);
@@ -240,31 +250,44 @@ function mouth(): Piece {
   return { geometry, kind: FACE_KIND.lip, closed: null };
 }
 
-/** A recessed bowl, raised rim, then a return into the skull. Weld across the back of the ear too. */
+// Radius and distance from the centre of the head. The outer helix and the
+// smaller antihelix meet at the lobe instead of forming two concentric hoops.
+const EAR_RINGS = [
+  [0.22, 0.507], [0.37, 0.518], [0.5, 0.527], [0.66, 0.524],
+  [0.76, 0.542], [0.87, 0.55], [1, 0.526], [0.81, 0.464],
+] as const;
+const EAR_STEPS = 16;
+
+/** Closed cartilage surface with an offset opening, raised front flap and soft lobe. */
 function ear(side: number): Piece {
-  const steps = 12;
-  const rings = [[0.31, 0.515], [0.53, 0.537], [0.68, 0.531], [0.85, 0.558], [1, 0.526], [0.84, 0.469]];
-  const positions = [side * 0.506, 2.437, 0.074], index: number[] = [];
-  const pole = rings.length * steps + 1;
+  const steps = EAR_STEPS;
+  const positions = [side * 0.493, 2.421, 0.089], index: number[] = [];
+  const pole = EAR_RINGS.length * steps + 1;
   function tri(a: number, b: number, c: number): void {
     if (side > 0) index.push(a, b, c);
     else index.push(a, c, b);
   }
-  rings.forEach(([radius, x], row) => {
+  EAR_RINGS.forEach(([radius, x], row) => {
     for (let i = 0; i < steps; i++) {
       const t = i * Math.PI * 2 / steps;
       const y = radius * Math.cos(t), z = radius * Math.sin(t) * (1 + 0.21 * y);
-      positions.push(side * (x - 0.037 * z + 0.011 * y), 2.437 + 0.129 * y, 0.074 + 0.088 * z - 0.022 * y);
+      const inner = 1 - radius;
+      const ridge = row === 2 ? 0.022 * Math.max(0, Math.cos(t + 1.05)) : 0;
+      const tragus = row === 1 ? 0.029 * Math.max(0, Math.sin(t - 0.4)) ** 8 : 0;
+      const lobe = Math.max(0, -Math.cos(t)) ** 5;
+      const depth = x + ridge + tragus + 0.61 * lobe * (0.536 - x);
+      positions.push(side * (depth - 0.038 * z + 0.013 * y), 2.437 + 0.129 * y - 0.016 * inner,
+        0.074 + 0.091 * z - 0.022 * y + 0.015 * inner);
       const a = 1 + row * steps + i, b = 1 + row * steps + (i + 1) % steps;
       if (row === 0) tri(0, a, b);
       else {
         tri(a - steps, a, b);
         tri(b, b - steps, a - steps);
       }
-      if (row === rings.length - 1) tri(b, a, pole);
+      if (row === EAR_RINGS.length - 1) tri(b, a, pole);
     }
   });
-  positions.push(side * 0.43, 2.437, 0.074);
+  positions.push(side * 0.395, 2.437, 0.074);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(index);
@@ -278,48 +301,55 @@ function paint(detail: Uint8Array, offset: number, piece: Piece, i: number, x: n
   const a = Math.abs(x);
   let r = 1, g = 1, b = 1, open = 0;
   if (piece.ear) {
-    const tint = Math.min(1, Math.max(0, (a - 0.508) / 0.046));
-    r = 0.62 + 0.55 * tint;
-    g = 0.32 + 0.56 * tint;
-    b = 0.29 + 0.53 * tint;
+    const rim = Math.min(1, Math.max(0, (a - 0.504) / 0.05));
+    const canal = i === 0 ? 0.27 : i <= EAR_STEPS ? 0.69 + 0.31 * rim : 1;
+    r = (0.74 + 0.38 * rim) * canal;
+    g = (0.51 + 0.41 * rim) * canal;
+    b = (0.49 + 0.41 * rim) * canal;
   } else if (kind === FACE_KIND.skin) {
     const lobe = (cx: number, cy: number, rx: number, ry: number) =>
       Math.exp(-(((a - cx) / rx) ** 2 + ((y - cy) / ry) ** 2));
     const cheek = lobe(0.177, 2.428, 0.082, 0.077), nose = lobe(0, 2.361, 0.078, 0.052);
-    const fold = lobe(EYE_X, 2.596, 0.077, 0.01), underEye = lobe(0.145, 2.503, 0.083, 0.021);
+    const underEye = lobe(0.145, 2.502, 0.076, 0.016);
     const wing = lobe(0.078, 2.338, 0.018, 0.03), tip = lobe(0, 2.373, 0.043, 0.023);
-    const nostril = lobe(0.042, 2.329, 0.021, 0.012);
+    const nostril = lobe(0.042, 2.333, 0.022, 0.013);
     const smile = lobe(0.105 + 0.45 * (2.289 - y), 2.289, 0.024, 0.059);
     // Keep the socket, the nose and the corners of the lips legible in
     // ambient light. The blend goes back to the kit's skin at the temples.
-    const shade = 1 - 0.31 * lobe(EYE_X, 2.58, 0.087, 0.06) - 0.76 * nostril - 0.14 * wing + 0.065 * tip
-      - 0.22 * lobe(0, 2.202, 0.067, 0.016) - 0.3 * fold - 0.11 * underEye
-      - 0.12 * lobe(0, 2.287, 0.014, 0.025) - 0.28 * lobe(0.109, 2.244, 0.018, 0.018) - 0.09 * smile;
+    const shade = 1 - 0.34 * lobe(EYE_X, 2.58, 0.085, 0.057) - 0.8 * nostril - 0.14 * wing + 0.065 * tip
+      - 0.17 * lobe(0, 2.211, 0.067, 0.016) - 0.14 * underEye
+      - 0.1 * lobe(0, 2.294, 0.014, 0.021) - 0.22 * lobe(0.109, 2.249, 0.018, 0.018) - 0.12 * smile;
     // The first latitude below the equator becomes the meeting line of the closed lids.
     // Tint the moving mesh itself so the line follows a blink, even seen from the side.
-    let rim = piece.socket && i < SOCKET_STEPS ? (y > 2.55 ? 0.061 : 0.42) : 1;
-    if (piece.socket && i < 2 * SOCKET_STEPS && y > 2.55) rim *= 0.4;
-    if (piece.socket && Math.floor(i / SOCKET_STEPS) === 1 && y < 2.55) rim *= 1.22;
+    let rim = 1;
+    if (piece.socket) {
+      const row = Math.floor(i / SOCKET_STEPS);
+      const curve = Math.sin(i * 2 * Math.PI / SOCKET_STEPS);
+      if (row === 0) rim = curve > 0.01 ? 0.027 : 0.33;
+      if (row === 1) rim = curve > 0.01 ? 0.26 : 1.11;
+      if (row === 2) rim += 0.21 * Math.max(0, curve);
+      if (row === 3) rim -= 0.58 * Math.max(0, curve);
+    }
     if (piece.closed && Math.floor(i / (SPHERE.width + 1)) === SPHERE.height / 2 + 1) {
       rim *= 1 - 0.9 * Math.max(0, 1 - ((a - EYE_X) / 0.082) ** 4);
     }
-    const warmth = cheek + 0.67 * nose + 0.47 * lobe(0.091, 2.543, 0.025, 0.022);
-    r = shade * rim * (1 + 0.091 * warmth);
-    g = shade * rim * (1 - 0.192 * warmth - 0.08 * underEye);
-    b = shade * rim * (1 - 0.12 * warmth + 0.056 * underEye);
+    const warmth = cheek + 0.58 * nose + 0.75 * lobe(0.091, 2.543, 0.021, 0.018);
+    r = shade * rim * (1 + 0.075 * warmth);
+    g = shade * rim * (1 - 0.16 * warmth - 0.08 * underEye);
+    b = shade * rim * (1 - 0.086 * warmth + 0.056 * underEye);
   } else if (kind === FACE_KIND.white) {
     const edge = Math.min(1, Math.abs(a - EYE_X) / 0.082);
-    const upper = Math.min(1, Math.max(0, (y - 2.521) / 0.046));
-    r = 0.91 - 0.42 * upper - 0.15 * edge;
-    g = b = r - 0.22 * edge ** 3;
+    const upper = Math.min(1, Math.max(0, (y - 2.529) / 0.039));
+    r = 0.81 - 0.38 * upper - 0.2 * edge;
+    g = b = r - 0.15 * edge ** 3;
   } else if (kind === FACE_KIND.iris) {
     const u = (a - EYE_X + 0.006) / 0.04, v = (y - 2.546) / 0.04;
     const radius = Math.hypot(u, v);
     const rim = Math.min(1, Math.max(0, (radius - 0.7) / 0.23));
     const spoke = Math.sin(9 * Math.atan2(v, u));
     const warmth = Math.max(0, 1 - ((radius - 0.55) / 0.23) ** 2);
-    const ring = Math.min(1.8, 1.38 - 1.17 * v + 0.19 * spoke) * (1 - 0.88 * rim);
-    r = ring * (1 + warmth * 0.09);
+    const ring = Math.max(0.06, Math.min(1.55, 1.02 - 0.93 * v + 0.22 * spoke)) * (1 - 0.85 * rim);
+    r = ring * (1 + warmth * 0.19);
     g = ring;
     b = ring * (1 - warmth * 0.18);
   } else if (kind === FACE_KIND.brow) {
@@ -334,8 +364,8 @@ function paint(detail: Uint8Array, offset: number, piece: Piece, i: number, x: n
     const span = Math.max(0, 1 - (a / MOUTH_HALF) ** 2);
     r = row[3] * (0.73 + 0.32 * span);
     const softEdge = Math.abs(1 - 2 * Math.floor(i / LIP_COLUMNS) / (LIP_ROWS.length - 1)) ** 4;
-    g = r * (0.69 + 0.42 * softEdge);
-    b = r * (0.79 + 0.3 * softEdge);
+    g = r * (0.79 + 0.38 * softEdge);
+    b = r * (0.92 + 0.27 * softEdge);
     open = row[4] * span;
   }
   detail[offset] = Math.round(r * 128);

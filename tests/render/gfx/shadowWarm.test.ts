@@ -211,6 +211,21 @@ describe('the shadow pass\'s warm draw (R3-15)', () => {
     expect(light(sun).shadowMask).toBe(1 | (1 << WARM_LAYER)); // the casters are tested against the frame camera's own layers
   });
 
+  test('warming from a corridor keeps the shadow-only layer through the depth draw and restores both cameras', () => {
+    const { scene, camera, wall, sun } = smallScene();
+    const { renderer, drawn } = stub();
+    sun.shadow.camera.layers.enable(29);
+    wall.layers.set(29);
+    const old = sun.shadow.camera.layers.mask;
+    expect(new ShadowWarm().warm(renderer, scene, camera)).toBe(true);
+    const light = drawn[0].lights.find(l => l.o === sun)!;
+    expect(light.shadowMask! & wall.layers.mask).toBe(wall.layers.mask);
+    expect(drawn[0].meshes.find(m => m.o === wall)!.seen).toBe(false);
+    expect(sun.shadow.camera.layers.mask).toBe(old);
+    expect(camera.layers.mask).toBe(1);
+    expect(wall.layers.mask).toBe(1 << 29);
+  });
+
   test('everything is put back exactly, a mesh hidden by an ancestor too, and the render target in use', () => {
     const { scene, camera, figure, pool } = smallScene();
     const { renderer } = stub();

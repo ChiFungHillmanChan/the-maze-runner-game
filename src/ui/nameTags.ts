@@ -99,15 +99,21 @@ export class NameTags {
    * scene, a talk, a menu, the journal) every tag is put away.
    */
   update(poses: readonly TagPose[], camera: THREE.Camera, hidden: boolean, drawn: (id: NpcId) => boolean): void {
-    const w = this.root.clientWidth, h = this.root.clientHeight;
     for (const tag of this.tags.values()) tag.shown = false;
-    if (!hidden && w > 0 && h > 0) {
+    if (!hidden) {
+      // Project into a unit square first. A frame with no label in sight needn't force layout after HUD updates.
+      let w = 0, h = 0;
       for (const p of poses) {
-        if (!drawn(p.id) || !tagSpot(p, camera, w, h, this.spot)) continue;
+        if (!drawn(p.id) || !tagSpot(p, camera, 1, 1, this.spot)) continue;
+        if (!w) {
+          w = this.root.clientWidth;
+          h = this.root.clientHeight;
+          if (!(w > 0 && h > 0)) break;
+        }
         const tag = this.tagFor(p.id), name = scrub(this.nameOf(p.id)); // beta stage 10: a deleted name is blank squares
         if (tag.el.textContent !== name) tag.el.textContent = name; // a cut slot's new face goes by "Unnamed"
         tag.shown = true;
-        tag.el.style.transform = `translate(${this.spot.x.toFixed(1)}px, ${this.spot.y.toFixed(1)}px) translate(-50%, -100%)`;
+        tag.el.style.transform = `translate(${(this.spot.x * w).toFixed(1)}px, ${(this.spot.y * h).toFixed(1)}px) translate(-50%, -100%)`;
         tag.el.style.opacity = this.spot.alpha.toFixed(2);
       }
     }

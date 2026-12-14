@@ -197,6 +197,8 @@ describe('landmarks', () => {
     g.children.forEach((o, i) => {
       const p = centreOf(box(o));
       expect(worldToCell(p.x, p.z)).toBe(W.landmarks[i].cell);
+      expect(o.userData.mazeCell).toBe(W.landmarks[i].cell);
+      for (const v of worldVertices(o)) expect(worldToCell(v.x, v.z)).toBe(W.landmarks[i].cell);
       expect(o.name).toBe(`landmark-${W.landmarks[i].kind}`);
     });
   });
