@@ -70,15 +70,17 @@ export class TopWalk {
   private last: Float32Array | null = null;
   private readonly ride = { x: 0, z: 0 };
 
-  step(p: { x: number; z: number }, top: TopRule, layout: Layout, tp: TimePoint): void {
+  /** Returns just the support's translation this tick, without the walk or edge correction. */
+  step(p: { x: number; z: number }, top: TopRule, layout: Layout, tp: TimePoint): Readonly<{ x: number; z: number }> {
     const pose = shiftPoseAt(layout, tp), world = { layout, pose, raised: top.raised, pads: top.pads };
     if (this.last) {
       rideOf(world, p.x, p.z, top.y, this.last, pose, this.ride);
       p.x += this.ride.x;
       p.z += this.ride.z;
-    }
+    } else this.ride.x = this.ride.z = 0;
     this.last = pose;
     stepTop(world, p, top.y);
+    return this.ride;
   }
 
   reset(): void {

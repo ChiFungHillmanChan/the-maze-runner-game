@@ -283,7 +283,7 @@ function fnv(a: ArrayBufferView): number {
 const PINNED_CLIPS: Record<string, { duration: number; tracks: number; names: number; times: number; values: number }> = {
   crouchWalk: {duration: 1.25, tracks: 69, names: 3150629060, times: 3865377283, values: 1554575387},
   talk: {duration: 3, tracks: 69, names: 3150629060, times: 3984169845, values: 3530736352},
-  chop: {duration: 1.6, tracks: 69, names: 3150629060, times: 1098284724, values: 2169331737},
+  chop: {duration: 1.6, tracks: 69, names: 3150629060, times: 1098284724, values: 2289562049},
   dig: {duration: 1.6, tracks: 69, names: 3150629060, times: 1098284724, values: 3479460200},
 };
 

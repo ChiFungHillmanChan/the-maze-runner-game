@@ -103,19 +103,6 @@ const DIG_GESTURES: readonly Gesture[] = [
   { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 55 - 20 * push(p) },
 ];
 
-/**
- * chop: an axe in both hands, raised over the head (the hands meet in the middle) and brought down on the block in
- * front, the body leaning back on the raise and into the strike.
- */
-const CHOP_GESTURES: readonly Gesture[] = [
-  { part: 'torso', axis: BOW, degrees: (p) => 20 - 28 * lift(p) },
-  { part: 'head', axis: BOW, degrees: (p) => -8 * (1 - lift(p)) },
-  { part: 'upperarm', side: 'r', axis: UPPER_R, degrees: (p) => 35 + 120 * lift(p) },
-  { part: 'upperarm', side: 'l', axis: UPPER_L, degrees: (p) => 35 + 120 * lift(p) },
-  { part: 'lowerarm', side: 'r', axis: FORE_R, degrees: (p) => 12 + 33 * lift(p) },
-  { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 12 + 33 * lift(p) },
-];
-
 // The work motions. Each is a source clip of the pack's (Idle, or PickUp for the two that bend to the ground) played on
 // a time line of its own, with gestures turned in on top. Their angles were found by posing the sixteen real bodies and
 // measuring where the fists come to and what they clear (tests/render/workClips holds every one to its numbers).
@@ -339,6 +326,23 @@ const RING_MID_AT = 0.57;
 /** The axes about which each shoulder lifts toward the ear, measured as the arm axes were. */
 const SHRUG_R: [number, number, number] = [0, 0, -1];
 const SHRUG_L: [number, number, number] = [0, 0, 1];
+
+// The staged lift uses the shoulders for height. Straighten the elbows as the hands
+// approach the face and trace a shallow arc inwards so the fingers stay separated.
+// The right hand leads the left slightly throughout the motion.
+function chopArm(p: number, lead: number): Arm {
+  const up = lift(p);
+  return [53 + lead + 70 * up, -12.5 + 33.5 * up - 28 * up * (1 - up), 13 * (1 - up), 14 - 5 * up];
+}
+
+const CHOP_GESTURES: readonly Gesture[] = [
+  { part: 'torso', axis: BOW, degrees: (p) => 20 - 25 * lift(p) },
+  { part: 'head', axis: BOW, degrees: (p) => -8 + 6 * lift(p) },
+  { part: 'shoulder', side: 'r', axis: SHRUG_R, degrees: (p) => 18 * lift(p) },
+  { part: 'shoulder', side: 'l', axis: SHRUG_L, degrees: (p) => 18 * lift(p) },
+  ...arm('r', (p) => chopArm(p, 2)),
+  ...arm('l', (p) => chopArm(p, -2)),
+];
 
 /**
  * ring's hands on the rope, 0 (down at the chest) to 1 (up at the top of their reach): a moment at the top, the pull
