@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { FOOT_DOWN, phaseOf } from './footfall';
+import { LegChain } from './figure/legChain';
+import { FOOT_DOWN, phaseOf, type FootMotion } from './footfall';
 
 // The two Casual rigs have the same local dimensions and differ in root scale. Their feet
 // are targets beside Body, not children of the shins (the same rig clips.ts bends to crouch).
@@ -70,6 +71,11 @@ class Arm {
     this.bend = new THREE.Vector3(1, 0, left ? -0.625 : 0.59).normalize();
   }
 
+  rest(weight: number): void {
+    this.upper.pose(weight, .14, this.forward, .10, this.out);
+    this.lower.pose(weight, .65, this.bend);
+  }
+
   jump(lead: boolean, lift: number, tuck: number, impact: number, weight: number): void {
     // Opposite arm drives the lifted knee. Both open for balance on the descent.
     const swing = (lead ? -0.78 : 0.65) * lift + (lead ? -1.15 : 0.85) * tuck + 0.22 - 0.32 * impact;
@@ -78,29 +84,7 @@ class Arm {
   }
 }
 
-class Leg {
-  private readonly hip = new THREE.Vector3();
-  private readonly direction = new THREE.Vector3();
-  private readonly knee = new THREE.Vector3();
-  private readonly pole = new THREE.Vector3();
-  private readonly from = new THREE.Vector3();
-  private readonly to = new THREE.Vector3();
-  private readonly thigh = new THREE.Quaternion();
-  private readonly shin = new THREE.Quaternion();
-  private readonly swing = new THREE.Quaternion();
-  private readonly ankle = new THREE.Vector3();
-
-  constructor(
-    private readonly pelvis: THREE.Object3D, private readonly upper: THREE.Object3D,
-    private readonly lower: THREE.Object3D, readonly foot: THREE.Object3D,
-  ) {
-    // Locate the ankle in the shin's bind frame once, before any action plays.
-    const thigh = this.thigh.copy(pelvis.quaternion).multiply(upper.quaternion);
-    this.hip.copy(upper.position).applyQuaternion(pelvis.quaternion).add(pelvis.position);
-    this.knee.copy(lower.position).applyQuaternion(thigh).add(this.hip);
-    this.ankle.copy(foot.position).sub(this.knee).applyQuaternion(thigh.multiply(lower.quaternion).invert());
-  }
-
+class Leg extends LegChain {
   /** The first part of each cycle is a flat plant. Roll the heel up, fold under the hip,
    * reach forward then sweep back into the next plant with the same speed on both sides. */
   run(phase: number, distance: number, weight: number): void {
@@ -136,29 +120,11 @@ class Leg {
     this.foot.quaternion.slerp(this.swing.setFromAxisAngle(PITCH, pitch).multiply(FLAT), weight);
   }
 
-  /** Two rigid bones meet at the knee, on the forward side of the hip–ankle line.
-   * Preserve the clip's twist while turning the thigh and shin onto those two lines. */
-  solve(): void {
-    const { pelvis, upper, lower, foot, hip, knee, direction, pole, thigh, shin, swing, from, to } = this;
-    hip.copy(upper.position).applyQuaternion(pelvis.quaternion).add(pelvis.position);
-    const a = lower.position.length(), b = this.ankle.length();
-    const d = THREE.MathUtils.clamp(direction.copy(foot.position).sub(hip).length(), Math.abs(a - b) + 0.001, a + b - 0.001);
-    direction.normalize();
-    foot.position.copy(hip).addScaledVector(direction, d);
-    pole.set(0, 0, 1).addScaledVector(direction, -direction.z).normalize();
-    const along = (a * a - b * b + d * d) / (2 * d);
-    knee.copy(hip).addScaledVector(direction, along).addScaledVector(pole, Math.sqrt(Math.max(0, a * a - along * along)));
-
-    thigh.copy(pelvis.quaternion).multiply(upper.quaternion);
-    from.copy(lower.position).normalize().applyQuaternion(thigh);
-    to.copy(knee).sub(hip).normalize();
-    thigh.premultiply(swing.setFromUnitVectors(from, to));
-    shin.copy(thigh).multiply(lower.quaternion);
-    from.copy(this.ankle).normalize().applyQuaternion(shin);
-    to.copy(foot.position).sub(knee).normalize();
-    shin.premultiply(swing.setFromUnitVectors(from, to));
-    upper.quaternion.copy(pelvis.quaternion).invert().multiply(thigh);
-    lower.quaternion.copy(thigh).invert().multiply(shin);
+  settle(weight: number): void {
+    // Keep the loaded boot where the stride left it. Bring down only the
+    // lifted boot and tuck it slightly under the hip before taking weight.
+    const pos = this.foot.position;
+    this.place(SOLE, pos.z * (1 - .7 * ease(pos.y, SOLE, .20)), 0, weight);
   }
 }
 
@@ -171,6 +137,8 @@ export class PlayerPose {
   private drive = 0;
   private bank = 0;
   private sprint = 0;
+  private settle = 0;
+  private breath = 0;
   private readonly pelvis: THREE.Object3D;
   private readonly left: Leg;
   private readonly right: Leg;
@@ -190,7 +158,7 @@ export class PlayerPose {
     return new PlayerPose(root, idle);
   }
 
-  private constructor(root: THREE.Object3D, idle: THREE.AnimationClip) {
+  private constructor(private readonly root: THREE.Object3D, idle: THREE.AnimationClip) {
     const joint = (name: string): Joint => {
       const j = new Joint(root.getObjectByName(name)!, idle);
       this.joints.push(j);
@@ -216,10 +184,18 @@ export class PlayerPose {
   }
 
   reset(): void {
+    this.settle = this.breath = 0;
+    this.left.release();
+    this.right.release();
     this.lastYaw = NaN;
     this.airborne = false;
     this.leadLeft = true;
     this.momentum = this.sprint = this.drive = this.bank = 0;
+  }
+
+  ride(x: number, z: number): void {
+    this.left.ride(x, z);
+    this.right.ride(x, z);
   }
 
   /** Resume the suspended clip on the same contact the jump reached. No footstep
@@ -250,7 +226,10 @@ export class PlayerPose {
     this.lastYaw = yaw;
   }
 
-  apply(jog: THREE.AnimationAction, speed: number, yaw: number, dt: number, airPhase: number | null, landingAge: number): void {
+  apply(
+    jog: THREE.AnimationAction, speed: number, yaw: number, dt: number, airPhase: number | null, landingAge: number,
+    action: THREE.AnimationAction, pace: FootMotion | null, crouch: boolean,
+  ): void {
     // The game reports zero ground speed in flight. Hold the launch momentum, so
     // the legs never brake mid-jump and a running jump can reach for the next stride.
     if (airPhase === null) this.balance(speed, yaw, dt);
@@ -262,7 +241,14 @@ export class PlayerPose {
     const jump = airPhase === null ? 1 - ease(landingAge, 0.07, 0.32) : ease(airPhase, 0, 0.12);
     const launch = airPhase !== null && !this.airborne;
     this.airborne = airPhase !== null;
-    if (weight === 0 && jump === 0 && Math.abs(this.drive) + Math.abs(this.bank) < 0.001) return;
+    const holding = crouch && action.timeScale === 0;
+    this.settle = THREE.MathUtils.clamp(this.settle + (holding ? dt / .16 : -dt / .12), 0, 1);
+    if (jump > 0 || action.getEffectiveWeight() < .99) pace = null;
+    if (!pace && this.settle === 0 && weight === 0 && jump === 0 && Math.abs(this.drive) + Math.abs(this.bank) < 0.001) {
+      this.left.release();
+      this.right.release();
+      return;
+    }
     for (let i = 0; i < this.joints.length; i++) this.joints[i].save();
     this.applied = true;
     const approach = ease(airPhase ?? 1, 0.65, 1) * ease(speed, 1.5, 4) * weight;
@@ -279,7 +265,7 @@ export class PlayerPose {
     this.spine.lean(pitch, bank);
     this.head.lean(-0.65 * pitch, -0.6 * bank);
     const brake = Math.max(0, -this.drive);
-    if (brake > 0) {
+    if (brake > 0 && !crouch) {
       this.pelvis.position.y -= 0.11 * brake;
       this.pelvis.position.z -= 0.075 * brake;
       const stop = ease(brake, 0, 0.7) * (1 - ease(speed, 0, 2));
@@ -288,8 +274,36 @@ export class PlayerPose {
     }
     if (launch) this.leadLeft = this.left.foot.position.z >= this.right.foot.position.z;
     if (jump > 0) this.jump(airPhase ?? 1, landingAge, jump, approach);
-    this.left.solve();
-    this.right.solve();
+    if (this.settle > 0 && jump === 0) {
+      const settle = ease(this.settle, 0, 1);
+      this.left.settle(settle);
+      this.right.settle(settle);
+      // Sit back over the trailing sole. Otherwise the knee of a long step
+      // can reach the floor and fold the shin through the boot's upper.
+      const hip = this.pelvis.position;
+      const rear = Math.min(this.left.foot.position.z, this.right.foot.position.z);
+      hip.z += (THREE.MathUtils.clamp(rear + .19, -.27, 0) - hip.z) * settle;
+      hip.y += (.65 - hip.y) * settle;
+      // Soften the suspended arm swing and keep breathing above the held stride.
+      this.leftArm.rest(settle);
+      this.rightArm.rest(settle);
+      this.breath = (this.breath + dt) % 3.6;
+      const nod = .018 * settle * Math.sin(this.breath * (2 * Math.PI / 3.6));
+      this.spine.lean(nod + .12 * settle, 0);
+      this.head.lean(-.6 * nod - .12 * settle, 0);
+    }
+    if (pace) {
+      const phase = phaseOf(action);
+      const end = pace === 'jog' ? Math.min(.225, .94 * this.metres * jog.timeScale / (speed * jog.getClip().duration)) : .39;
+      this.left.plant(this.root, pace, phase, 0, end, dt);
+      this.right.plant(this.root, pace, phase, 1, end, dt);
+    } else {
+      this.left.easeOut(dt);
+      this.right.easeOut(dt);
+    }
+    const grounded = pace === 'walk' || pace === 'crouchWalk' || this.settle > 0;
+    this.left.solve(grounded);
+    this.right.solve(grounded);
   }
 
   private run(jog: THREE.AnimationAction, phase: number, speed: number, weight: number, jump: number): number {

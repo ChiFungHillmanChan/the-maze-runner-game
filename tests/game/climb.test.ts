@@ -66,18 +66,23 @@ test('beta stage 05: the walk on the tops keeps you on the strip, and a sliding 
   const top = { y: CONFIG.WALL_H, sit: false, raised: false, pads: [] };
   const from = shiftWallCenter(sw, shiftPoseAt(world, at(t0 + 1))[sw.id]);
   const p = { x: from.x, z: from.z }, walk = new TopWalk();
-  walk.step(p, top, world, at(t0 + 1));
+  expect(walk.step(p, top, world, at(t0 + 1))).toEqual({ x: 0, z: 0 });
   expect([p.x, p.z]).toEqual([from.x, from.z]);
-  walk.step(p, top, world, at(t0 + 4));
+  const ride = walk.step(p, top, world, at(t0 + 4));
   const to = shiftWallCenter(sw, shiftPoseAt(world, at(t0 + 4))[sw.id]);
+  expect(ride.x).toBeCloseTo(to.x - from.x, 6);
+  expect(ride.z).toBeCloseTo(to.z - from.z, 6);
   expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeGreaterThan(0.1);
   expect(p.x).toBeCloseTo(to.x, 6);
   expect(p.z).toBeCloseTo(to.z, 6);
   // A step off the strip's side is put back on it.
   p.x += edgeIsVertical(sw.edges[0]) ? 1 : 0;
   p.z += edgeIsVertical(sw.edges[0]) ? 0 : 1;
-  walk.step(p, top, world, at(t0 + 4));
+  const still = walk.step(p, top, world, at(t0 + 4));
+  expect(Math.hypot(still.x, still.z)).toBe(0);
   expect(Math.hypot(p.x - to.x, p.z - to.z)).toBeCloseTo(CONFIG.WALL_T / 2, 6);
+  walk.reset();
+  expect(walk.step(p, top, world, at(t0 + 1))).toEqual({ x: 0, z: 0 });
 });
 
 test("S20: on a set piece's pad its own Use is offered over the top's Sit (the floating wall's note, the desk)", () => {

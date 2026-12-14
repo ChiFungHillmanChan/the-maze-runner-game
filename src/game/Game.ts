@@ -1605,7 +1605,8 @@ export class Game {
     if (perch) holdOnWall(this.player, perch);
     // In the air (and the step it lands, before the story has said at what height) nothing puts you on the tops.
     if (top && !flew) {
-      this.topWalk.step(this.player, top, this.world, tp);
+      const ride = this.topWalk.step(this.player, top, this.world, tp);
+      this.you.ride(ride.x, ride.z);
       this.motion.placed(this.player);
     } else if (!top) this.topWalk.reset();
     night.up = liftOf(rules) > UP_SAFE;

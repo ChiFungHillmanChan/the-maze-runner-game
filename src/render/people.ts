@@ -548,6 +548,7 @@ export class PeopleView extends THREE.Group {
         this.mixersStepped++;
         // A step may write the bones' scale: the proportions go on after every one (ruling F6).
         if (f.bones) applyProportions(f.bones);
+        f.station?.stride(!directed && !put && pace && f.action!.getEffectiveWeight() >= .99 ? pace : null, f.paceTo, dt);
         if (!directed && !unnamed) f.station?.apply(pose, poses, this.seconds, this.truck, how === 'full' ? this.soilDust : undefined, offset, this.faceless);
         if (f.mixer.time < f.bedFadeEnd) f.station?.clearBed();
       }

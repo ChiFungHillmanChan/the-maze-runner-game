@@ -324,6 +324,13 @@ export class PlayerFigure extends THREE.Group {
 
   // ---- per call
 
+  /** Move planted feet with the wall, including ticks between rendered frames. */
+  ride(x: number, z: number): void {
+    this.built?.pose?.ride(x, z);
+    this.lastX += x;
+    this.lastZ += z;
+  }
+
   /** Chase state for update. The jump's own clock gives 0..1 in flight and null on
    * the ground, then seconds since landing. On a moving floor, use speed relative to it. */
   setMotionState(airPhase: number | null, landingAge: number, cameraDistance = Infinity, groundSpeed?: number): void {
@@ -446,8 +453,9 @@ export class PlayerFigure extends THREE.Group {
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
     b.bones?.hands?.(this.workingNow ?? this.gait.motion, entering || jumped ? Infinity : dt, this.gripRight);
-    if (!jumped && doing === null && (!crouched || !onGround || this.landingAge < 0.32)) {
-      b.pose?.apply(b.actions.jog, this.speed, yaw, dt, this.airPhase, this.landingAge);
+    if (!jumped && doing === null) {
+      b.pose?.apply(b.actions.jog, this.speed, yaw, dt, this.airPhase, this.landingAge,
+        b.action!, pace, this.gait.motion === 'crouchWalk');
     } else b.pose?.reset();
     if (work === null) b.lift?.apply(this.liftHeld, this.liftAction, this.liftSeconds);
     const distance = THREE.MathUtils.clamp((this.cameraDistance - CONFIG.CHASE.bodyArm) / 0.8, 0, 1);

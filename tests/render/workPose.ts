@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ConvexHull } from 'three/examples/jsm/math/ConvexHull.js';
 import type { BodyId } from '../../src/people/bodies';
+import { faceGeometry } from '../../src/render/figure/faceGeometry';
+import { faceAnchor } from '../../src/render/figure/faceLayer';
 import { applyProportions, makePerson, proportionBones, type CharacterKit, type ProportionBones } from '../../src/render/characters';
 
 // A real body posed in a clip and measured, for the work motions' gate (tests/render/workClips): one person of the kit
@@ -142,7 +144,7 @@ function headLayers(at: ReadonlyMap<number, THREE.Vector3>, triangles: readonly 
 }
 
 /** `body` of the kit as one person at the origin facing +z, standing in `rest` (Idle)'s first frame, its head's volume built there. */
-export function posedBody(kit: CharacterKit, body: BodyId, rest: THREE.AnimationClip): Posed {
+export function posedBody(kit: CharacterKit, body: BodyId, rest: THREE.AnimationClip, includeFace = false): Posed {
   const person = makePerson(kit.bodies.get(body)!, PALETTE);
   let mesh!: THREE.SkinnedMesh;
   person.traverse((o) => {
@@ -174,6 +176,18 @@ export function posedBody(kit: CharacterKit, body: BodyId, rest: THREE.Animation
   for (let t = 0; t < index.count; t += 3) {
     const corners = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
     if (corners.every((i) => main[i] === 'Head')) triangles.push(corners);
+  }
+  if (includeFace) {
+    // The close-up nose and ears are a separate instanced draw. Add their actual
+    // triangles to the skinned head in the same frame before slicing the hull.
+    const transform = f.proportions.head.matrixWorld.clone().multiply(faceAnchor(mesh, kit.bodies.get(body)!)!);
+    const face = faceGeometry(), pos = face.getAttribute('position'), ix = face.index!;
+    for (let i = 0; i < pos.count; i++) {
+      at.set(si.count + i, new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(transform));
+    }
+    for (let t = 0; t < ix.count; t += 3) {
+      triangles.push([si.count + ix.getX(t), si.count + ix.getX(t + 1), si.count + ix.getX(t + 2)]);
+    }
   }
   const box = new THREE.Box3().setFromPoints([...at.values()]);
   f.head = {

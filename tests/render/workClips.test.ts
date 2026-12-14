@@ -5,7 +5,7 @@ import { REACH, TASK_BEATS, TASK_SECONDS, TASK_STROKES, strokeSeconds, strokeTim
 import type { CharacterKit } from '../../src/render/characters';
 import { roundClip } from '../../src/render/clips';
 import { loadKit } from './playerHead';
-import { ARM_BONES, front, middle, play, posedBody, step, sweep, type Sample } from './workPose';
+import { ARM_BONES, front, headClearance, middle, play, posedBody, step, sweep, vertex, type Sample } from './workPose';
 
 // The work motions' gate: every one of the sixteen real bodies of the committed kit, posed in each clip with the
 // people's proportions on, thirty samples a second over a whole loop, and measured (tests/render/workPose). Lengths are
@@ -105,10 +105,35 @@ test('no fist or forearm comes within 3 cm of the head, in any work motion, on a
   for (const work of WORKS) onEveryBody(work, (s, at) => expect(least(s, (x) => x.clear), at).toBeGreaterThanOrEqual(HEAD_CLEAR));
 });
 
-// The clip the work motions replace: its fists swing through the head on every body. It is kept as it was (the story
-// still plays it), so this is the same check, failing, on record.
-test.fails('chop keeps its fists and forearms 3 cm clear of the head too', () => {
-  for (const [body, r] of readings) expect(least(r.chop, (x) => x.clear), `chop on ${body}`).toBeGreaterThanOrEqual(HEAD_CLEAR);
+test('the story chop keeps its feet planted, raises both hands and clears the trunk and head', () => {
+  for (const [body, r] of readings) {
+    expect(least(r.chop, (x) => x.clear), body).toBeGreaterThanOrEqual(HEAD_CLEAR);
+    expect(most(r.chop, (x) => x.depth), body).toBeLessThanOrEqual(most(r.idle, (x) => x.depth) + TRUNK_SLACK);
+    expect(strayed(r.chop), body).toBeLessThanOrEqual(strayed(r.idle) + FEET_SLACK);
+    expect(most(r.chop, (x) => Math.min(x.fistL.y, x.fistR.y)), body).toBeGreaterThan(1.65);
+    expect(least(r.chop, (x) => Math.max(x.fistL.y, x.fistR.y)), body).toBeLessThan(0.8);
+    expect(most(r.chop, (x) => x.fistL.distanceTo(x.fistR)), body).toBeLessThan(0.21);
+  }
+});
+
+test('even between chop keys the fingers stay apart and the arms clear the close-up face', () => {
+  const point = new THREE.Vector3();
+  const clip = kit.clips.get('chop')!;
+  for (const body of BODY_IDS) {
+    const f = posedBody(kit, body, kit.clips.get('idle')!, true);
+    play(f, clip);
+    let clear = Infinity, gap = Infinity;
+    for (let i = 0; i < clip.duration * 120; i++) {
+      step(f, i / 120);
+      clear = Math.min(clear, headClearance(f));
+      let left = Infinity, right = -Infinity;
+      for (const k of f.by.get('FistL')!) left = Math.min(left, vertex(f, k, point).x);
+      for (const k of f.by.get('FistR')!) right = Math.max(right, vertex(f, k, point).x);
+      gap = Math.min(gap, left - right);
+    }
+    expect(clear, body).toBeGreaterThanOrEqual(HEAD_CLEAR);
+    expect(gap, body).toBeGreaterThan(0);
+  }
 });
 
 test('no fist or forearm sinks into the trunk more than 1 cm deeper than Idle lets it, on that body', () => {

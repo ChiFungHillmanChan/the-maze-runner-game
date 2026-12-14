@@ -2,6 +2,8 @@ import { Object3D, Quaternion, Vector3 } from 'three';
 import type { NpcPose } from '../../people/routine';
 import { TASK_BEATS, TASK_SECONDS, beatIn, workMotion } from '../../people/work';
 import { BELL_ROPE, BOWL_SIDE, GRIP, HAND, PLANE_GRIP, PLANE_TILT } from '../held';
+import { LegChain } from './legChain';
+import type { FootMotion } from '../footfall';
 import { TARGET } from './stationTargets';
 
 // A layer over the kit's motions, applied after proportions. The pack's Feet are siblings of Body.
@@ -63,7 +65,33 @@ export class StationPose {
   readonly target = new Vector3();
   private lastStroke = -1;
 
-  private constructor(private readonly root: Object3D, private readonly bones: Bones) {}
+  private readonly left: LegChain;
+  private readonly right: LegChain;
+  private striding = false;
+
+  private constructor(private readonly root: Object3D, private readonly bones: Bones) {
+    this.left = new LegChain(bones.Body, bones.UpperLegL, bones.LowerLegL, bones.FootL);
+    this.right = new LegChain(bones.Body, bones.UpperLegR, bones.LowerLegR, bones.FootR);
+  }
+
+  /** Only fully animated walkers track a stance. Reuse the pose snapshot so even
+   * constant tracks are back in their unmodified state at the next mixer step. */
+  stride(pace: FootMotion | null, phase: number, dt: number): void {
+    if (!pace) {
+      this.striding = false;
+      this.left.release();
+      this.right.release();
+      return;
+    }
+    if (!this.striding && dt === 0) return;
+    this.striding = true;
+    this.start();
+    const end = pace === 'jog' ? .17 : .39;
+    this.left.plant(this.root, pace, phase, 0, end, dt);
+    this.right.plant(this.root, pace, phase, 1, end, dt);
+    this.left.solve(pace === 'walk');
+    this.right.solve(pace === 'walk');
+  }
 
   /** Blending directly into or out of the last lying key skips the clip's ankle lift.
    * Sweep each toe and heel over the mattress for those few frames (kit bind units). */
