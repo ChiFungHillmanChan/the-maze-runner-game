@@ -540,7 +540,6 @@ export class PeopleView extends THREE.Group {
         // outside of the bowl just as they do when eating. Keep the wrists on IK.
         const serving = pose.action === 'serve';
         f.bones?.hands?.(serving ? 'idle' : motion, f.shown && !serving ? f.pending : Infinity);
-        f.pending = 0;
         if (pace !== null) {
           f.pace = pace;
           f.paceTo = phaseOf(f.action!);
@@ -548,7 +547,10 @@ export class PeopleView extends THREE.Group {
         this.mixersStepped++;
         // A step may write the bones' scale: the proportions go on after every one (ruling F6).
         if (f.bones) applyProportions(f.bones);
-        f.station?.stride(!directed && !put && pace && f.action!.getEffectiveWeight() >= .99 ? pace : null, f.paceTo, dt);
+        // During a conversation the speaker keeps time but a walking bystander
+        // does not. Advance the boot's turn with its mixer, even on a held frame.
+        f.station?.stride(!directed && !put && pace && f.action!.getEffectiveWeight() >= .99 ? pace : null, f.paceTo, f.pending);
+        f.pending = 0;
         if (!directed && !unnamed) f.station?.apply(pose, poses, this.seconds, this.truck, how === 'full' ? this.soilDust : undefined, offset, this.faceless);
         if (f.mixer.time < f.bedFadeEnd) f.station?.clearBed();
       }

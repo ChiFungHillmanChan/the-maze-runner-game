@@ -158,3 +158,22 @@ test('pausing at a straight touch-down holds the whole leg, including the first 
   }
   view.dispose();
 });
+
+test('talking to someone else freezes a walker mid-bend even as conversation time advances', () => {
+  const view = new PeopleView(), camera = new THREE.PerspectiveCamera(70, 1);
+  view.setKit(kit);
+  camera.position.set(0, 2, 5);
+  const root = view.figure('rook')!.root;
+  const feet = ['FootL', 'FootR'].map(name => root.getObjectByName(name)!);
+  const dt = 1 / 60;
+  for (let i = 0; i < 100; i++) {
+    const yaw = i * 3 * dt;
+    const pose: NpcPose = { id: 'rook', x: -.4 * Math.cos(yaw), z: -.4 * Math.sin(yaw), yaw, gait: 'walk',
+      speed: 1.2, activity: 'idle', place: 'campfire', onStage: true };
+    view.update([pose], camera, dt, 'high');
+    const sampled = feet.map(foot => foot.position.clone());
+    view.update([pose], camera, dt, 'high', { id: 'ivo', x: 0, z: 2, y: 1.5 });
+    feet.forEach((foot, j) => expect(foot.position.distanceTo(sampled[j])).toBeLessThan(1e-5));
+  }
+  view.dispose();
+});
