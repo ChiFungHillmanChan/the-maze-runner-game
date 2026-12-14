@@ -262,7 +262,9 @@ export class PlayerPose {
     const launch = airPhase !== null && !this.airborne;
     this.airborne = airPhase !== null;
     const crouch = action === lowClip, holding = crouch && action.timeScale === 0;
-    const low = lowClip.isRunning() || lowClip.timeScale === 0 ? lowClip.getEffectiveWeight() : 0;
+    // A held crouch has no playback speed even while fading. A camera cut
+    // can stop that action altogether, leaving its last sampled weight behind.
+    const low = lowClip.isScheduled() ? lowClip.getEffectiveWeight() : 0;
     if (holding && !this.settle) {
       // Sitting straight down from idle leaves both boots in their original
       // stance, including when the very first visible frame is a crouch.

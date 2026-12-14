@@ -157,6 +157,25 @@ test('an arriving walker finishes putting a boot down before lifting the other t
 });
 
 for (const body of ['man', 'woman'] as const) {
+  test(`${body} stands on the first visible frame after leaving a held crouch out of view`, () => {
+    const fig = new PlayerFigure(body), dt = 1 / 60;
+    fig.setKit(kit);
+    fig.update(0, 0, 0, 0, false, true, dt);
+    const feet = boots(fig.figure!), idle = feet.map(at);
+    for (let i = 1; i <= 52; i++) fig.update(0, 0, -i * .03, 0, true, true, dt);
+    for (let i = 0; i < 30; i++) fig.update(0, 0, -1.56, 0, true, true, dt);
+    fig.update(0, 0, -1.56, 0, false, false, dt);
+    for (let i = 0; i < 30; i++) {
+      fig.update(0, 0, -1.56, 0, false, true, dt);
+      feet.forEach((foot, k) => {
+        const p = at(foot);
+        p.z += 1.56;
+        expect(p.distanceTo(idle[k])).toBeLessThan(.005);
+      });
+    }
+    fig.dispose();
+  });
+
   test(`${body} can lower straight down and clear the ground with both knees in a crouched bend`, () => {
     const fig = new PlayerFigure(body), dt = 1 / 60;
     fig.setKit(kit);
