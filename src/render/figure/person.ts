@@ -52,7 +52,7 @@ export function buildFigure(
   mesh.receiveShadow = true;
   const depth = castsInTurn(mesh, mayCast);
   const bones = proportionBones(root), anchor = faceAnchor(mesh, template);
-  const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(palette, iris) } : null;
+  const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(palette, iris, name) } : null;
   return { root, mesh, material, depth, bones, face };
 }
 

@@ -336,7 +336,11 @@ float strand = clamp( 0.48 + 3.15 * ( 0.5 - bodyRough ) + 1.1 * ( bodyAlbedo.r -
 // Fade the scalp shadow clear of the shared facial surface, including
 // the temples. Evaluate here so a coarse skull triangle cannot cross it.
 vec2 border = smoothstep( vec2( 2.727, 0.332 ), vec2( 2.84, 0.414 ), vBodyPos.yz );
-diffuseColor.rgb *= 1.0 - skinMask * ( 1.0 - vDrape.w ) * ( 1.0 - border.y * ( 1.0 - border.x ) );
+float frontSkin = skinMask * border.y * ( 1.0 - border.x );
+diffuseColor.rgb *= 1.0 - ( skinMask - frontSkin ) * ( 1.0 - vDrape.w );
+// Let the skin grain cross the cheek without a sudden change from the
+// head's strong normal map to the fine pigment of the face layer.
+bodyMapN.xy *= 1.0 - 0.72 * frontSkin;
 float hairLight = hairMask * vDrape.w;
 diffuseColor.rgb *= 1.0 + hairMask * ( 1.26 * strand - 0.46 );
 bodyRough += hairMask * 0.14 - hairLight * 0.07;

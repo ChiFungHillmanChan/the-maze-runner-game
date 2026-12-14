@@ -13,7 +13,7 @@ type FaceKind = (typeof FACE_KIND)[keyof typeof FACE_KIND];
 /**
  * Two 288-triangle lids, two 288-triangle irises, two 144-triangle pupils and two 144-triangle whites,
  * two 288-triangle sockets, two 120-triangle brows, two 256-triangle ears,
- * a 400-triangle mouth and the 1,380-triangle skin surface cost 4,836 triangles.
+ * a 448-triangle mouth and the 1,380-triangle skin surface cost 4,884 triangles.
  */
 const EYE_X = 0.16;
 export const IRIS = { x: EYE_X - 0.006, y: 2.546, radius: 0.04 } as const;
@@ -80,8 +80,14 @@ const SKULL_Y = (PROPORTIONS.crown / PROPORTIONS.depth) ** 2;
 // Match those slopes as the face recedes into the skull, including the outside of both eye sockets.
 function skinNormal(n: THREE.Vector3, x: number, y: number): void {
   const a = Math.abs(x), jaw = Math.max(0, 2.39 - y);
-  const nx = (1.35 + 5.4 * jaw) * x + Math.sign(x) * 1.44 * Math.max(0, a - 0.215 + 0.27 * jaw);
-  const ny = 0.61 * Math.max(0, y - 2.59) - (1.54 + 4.1 * a) * Math.max(0, 2.34 - y)
+  // The outer cheek turns towards the ear more sharply below the eye.
+  // Ease off that extra slope before the socket and the mouth.
+  const side = THREE.MathUtils.smoothstep(a, 0.205, 0.284);
+  const arch = side * Math.exp(-(((y - 2.394) / 0.059) ** 2));
+  const corner = side * Math.exp(-(((y - 2.32) / 0.053) ** 2));
+  const nx = (1.35 + 5.4 * jaw) * x + Math.sign(x) * (1.44 * Math.max(0, a - 0.215 + 0.27 * jaw)
+    + 0.087 * arch + 0.018 * corner);
+  const ny = 0.61 * Math.max(0, y - 2.59) - (1.54 + 4.1 * a) * Math.max(0, 2.34 - y) - 0.021 * arch - 0.039 * corner
     - 4.0 * Math.max(0, 2.21 - y) - 1.56 * Math.max(0, a - 0.19) * Math.min(1, Math.max(0, (2.49 - y) / 0.11));
   const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
   // Use the sculpted normals across the nose and inside the cheeks. The edge turns back
@@ -91,8 +97,20 @@ function skinNormal(n: THREE.Vector3, x: number, y: number): void {
   const bridge = Math.exp(-((a / 0.115) ** 4 + ((y - 2.411) / 0.161) ** 4));
   const cheek = 0.69 * Math.exp(-(((a - 0.158) / 0.068) ** 2 + ((y - 2.46) / 0.068) ** 2));
   const chin = 0.45 * Math.exp(-((a / 0.098) ** 4 + ((y - 2.225) / 0.048) ** 4));
-  const t = Math.min(0.92, bridge + cheek + chin);
+  // A soft turn under the nose leaves the deep shadow to the nostrils.
+  const underside = Math.exp(-((a / 0.079) ** 4 + ((y - 2.341) / 0.021) ** 2));
+  const t = Math.min(0.92, bridge + cheek + chin) * (1 - 0.39 * underside);
   n.set(SKULL_X * nx * (1 - t) + n.x * t, SKULL_Y * ny * (1 - t) + n.y * t, nz * (1 - t) + n.z * t).normalize();
+  // Follow the rounded mandible as the chin patch goes back under the skin.
+  const blend = (1 - THREE.MathUtils.smoothstep(y - 0.53 * a, 2.17, 2.216))
+    * (1 - THREE.MathUtils.smoothstep(y, 2.29, 2.347));
+  if (blend) {
+    const sx = (2.09 + 0.33 * Math.max(0, 1 - a / 0.12)) * x;
+    const sy = -0.296 - 4.43 * Math.max(0, 2.246 - y) + 1.44 * Math.max(0, y - 2.297);
+    const sz = Math.sqrt(Math.max(0, 1 - sx * sx - sy * sy));
+    n.set(n.x * (1 - blend) + sx * (PROPORTIONS.head / PROPORTIONS.depth) * blend,
+      n.y * (1 - blend) + sy * (PROPORTIONS.crown / PROPORTIONS.depth) * blend, n.z * (1 - blend) + sz * blend).normalize();
+  }
 }
 
 /** Closest spacing on the bridge and at the tip. Mirror the diagonals as well as the vertices. */
@@ -214,21 +232,25 @@ function eyebrow(side: number): Piece {
 }
 
 // Cross section from the lower lip, across the dark seam, up to the bow.
-// Height, depth, slope of the normal, tint and share of the opening carried by the vertex.
+// Height, depth, slope of the normal, tint, opening weight and optional enamel brightness.
 const LIP_ROWS = [
   [-0.028, 0.001, -0.25, 1.05, 1],
   [-0.022, 0.009, -0.43, 0.97, 1],
   [-0.014, 0.016, 0.04, 1.16, 1],
   [-0.008, 0.015, 0.3, 1.15, 1],
   [-0.002, 0.009, 0.04, 0.58, 1],
-  [0, 0.005, 0, 0.042, 0.5],
+  [-0.0014, 0.006, 0, 0.072, 0.90],
+  [-0.0008, 0.005, 0, 0.042, 0.44],
+  [-0.0002, 0.005, 0, 0.049, 0.32, 1.22],
+  [0.0004, 0.006, 0, 0.055, 0.16, 0.95],
+  [0.0011, 0.007, 0, 0.063, 0.07],
   [0.002, 0.008, -0.1, 0.36, 0],
   [0.006, 0.014, -0.38, 0.78, 0],
   [0.014, 0.016, -0.24, 0.93, 0],
   [0.019, 0.010, 0.12, 1.08, 0],
   [0.024, 0.001, 0.15, 1.14, 0],
 ] as const;
-const LIP_COLUMNS = 21;
+const LIP_COLUMNS = 17;
 
 /** Both lips are one continuous surface, including the opening. The two corners stay on the cheeks. */
 function mouth(): Piece {
@@ -237,7 +259,7 @@ function mouth(): Piece {
   for (let row = 0; row < LIP_ROWS.length; row++) {
     const [height, depth, slope] = LIP_ROWS[row];
     for (let i = 0; i < LIP_COLUMNS; i++) {
-      const u = (i - 10) / 10, x = MOUTH_HALF * u;
+      const u = 2 * i / (LIP_COLUMNS - 1) - 1, x = MOUTH_HALF * u;
       const round = 1 - u * u;
       const bow = Math.exp(-(((Math.abs(u) - 0.28) / 0.19) ** 2));
       const seam = 2.247 + 0.003 * u * u + 0.003 * bow;
@@ -321,11 +343,11 @@ function paint(detail: Uint8Array, offset: number, piece: Piece, i: number, x: n
     const cheek = lobe(0.177, 2.428, 0.082, 0.077), nose = lobe(0, 2.361, 0.078, 0.052);
     const underEye = lobe(0.145, 2.502, 0.076, 0.016);
     const wing = lobe(0.078, 2.338, 0.018, 0.03), tip = lobe(0, 2.373, 0.043, 0.023);
-    const nostril = lobe(0.042, 2.333, 0.018, 0.01);
+    const nostril = lobe(0.042, 2.330, 0.014, 0.0075);
     const smile = lobe(0.105 + 0.45 * (2.289 - y), 2.289, 0.024, 0.059);
     // Keep the socket, the nose and the corners of the lips legible in
     // ambient light. The blend goes back to the kit's skin at the temples.
-    const shade = 1 - 0.38 * lobe(EYE_X, 2.58, 0.085, 0.057) - 0.92 * nostril - 0.14 * wing + 0.065 * tip
+    const shade = 1 - 0.38 * lobe(EYE_X, 2.58, 0.085, 0.057) - 0.78 * nostril - 0.11 * wing + 0.065 * tip
       - 0.17 * lobe(0, 2.211, 0.067, 0.016) - 0.14 * underEye
       - 0.1 * lobe(0, 2.294, 0.014, 0.021) - 0.22 * lobe(0.109, 2.249, 0.018, 0.018) - 0.12 * smile;
     // The first latitude below the equator becomes the meeting line of the closed lids.
@@ -347,6 +369,16 @@ function paint(detail: Uint8Array, offset: number, piece: Piece, i: number, x: n
     r = shade * rim * (1 + 0.075 * warmth);
     g = shade * rim * (1 - 0.16 * warmth - 0.08 * underEye);
     b = shade * rim * (1 - 0.086 * warmth + 0.056 * underEye);
+    // The colour must reach the kit's unpainted skin before the two
+    // surfaces meet. Keep the moving eyelid and lash line independent.
+    if (!piece.closed && (!piece.socket || i >= 3 * SOCKET_STEPS)) {
+      const inside = (1 - THREE.MathUtils.smoothstep(a, 0.198, 0.255))
+        * THREE.MathUtils.smoothstep(y - 0.38 * a, 2.19, 2.223)
+        * (1 - THREE.MathUtils.smoothstep(y, 2.66, 2.72));
+      r = 1 + (r - 1) * inside;
+      g = 1 + (g - 1) * inside;
+      b = 1 + (b - 1) * inside;
+    }
   } else if (kind === FACE_KIND.white) {
     const edge = Math.min(1, Math.abs(a - EYE_X) / 0.082);
     const upper = Math.min(1, Math.max(0, (y - 2.529) / 0.039));
@@ -376,6 +408,13 @@ function paint(detail: Uint8Array, offset: number, piece: Piece, i: number, x: n
     const softEdge = Math.abs(1 - 2 * Math.floor(i / LIP_COLUMNS) / (LIP_ROWS.length - 1)) ** 4;
     g = r * (0.79 + 0.38 * softEdge);
     b = r * (0.92 + 0.27 * softEdge);
+    // Two closely spaced rows separate as the lower lip opens. The blue
+    // channel marks the recessed upper teeth, red carries their brightness.
+    if (row[5] !== undefined) {
+      r = row[5] * ((i % LIP_COLUMNS) % 2 ? 1 : 0.85);
+      g = 0;
+      b = 255 / 128;
+    }
     expression = row[4] * span;
   }
   detail[offset] = Math.round(r * 128);

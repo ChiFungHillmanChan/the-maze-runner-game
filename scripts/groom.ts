@@ -77,7 +77,10 @@ function shape(a: THREE.Vector3, phase: number, swept: boolean): THREE.Vector3 {
     // Keep the swept sides together. Leave tall crests at their original
     // height, which defines where a chase camera clears the head.
     const cap = ease(a.y, -0.05, 0.19) * (1 - ease(a.z, 0.36, 0.56)) * ease(radius, 0.46, 0.57);
-    const crown = 0.568 + 0.008 * ease(a.y, 0.16, 0.58);
+    // Give the swept locks a little loft where the parietal ridge
+    // otherwise breaks through the hair above each temple.
+    const lift = 0.02 * ease(azimuth, 0.66, 1.14) * ease(angle, 0.41, 0.61) * (1 - ease(angle, 0.86, 1.18));
+    const crown = 0.568 + 0.008 * ease(a.y, 0.16, 0.58) + lift;
     a.multiplyScalar(1 + 0.46 * cap * (1 - ease(a.y, 0.58, 0.70)) * (crown / radius - 1));
   }
   a.add(skull);
@@ -87,6 +90,25 @@ function shape(a: THREE.Vector3, phase: number, swept: boolean): THREE.Vector3 {
   if (swept) a.z -= 0.028 * ease(a.z, 0.21, 0.39) * (1 - ease(a.y, 2.71, 2.80));
   a.z -= 0.47 * Math.max(a.z - 0.49, 0);
   return a;
+}
+
+// A square lock meeting the forehead at an angle leaves a staircase.
+// Bend just the emerging section around a shallow, off-centre peak. Let
+// the outer fibres rise first and keep each fringe's free end untouched.
+function hairline(a: THREE.Vector3, phase: number, distance: (p: THREE.Vector3) => number): void {
+  const x = a.x;
+  if (a.z <= 0.2 || a.y < 2.58 || a.y > 3.08 || Math.abs(x) >= 0.38) return;
+  const depth = distance(a);
+  const peak = (x - 0.012) / 0.112;
+  const line = 2.925 - 1.23 * x * x - 0.064 * Math.exp(-peak * peak) + 0.004 * Math.sin(13 * x + 0.7);
+  const rise = line - a.y;
+  const weight = 0.95 * (1 - ease(Math.abs(depth), 0.012, 0.115)) * (1 - ease(Math.abs(rise), 0.055, 0.145))
+    * (1 - ease(Math.abs(x), 0.24, 0.38)) * ease(a.z, 0.2, 0.32);
+  if (!weight) return;
+  a.y += weight * (rise + 0.25 * depth + 0.002 * Math.sin(phase + 9 * x));
+  // Project the change in radial clearance onto the forward axis so
+  // the root stays buried without opening gaps between adjacent locks.
+  a.z -= (distance(a) - depth) * a.distanceTo(skull) / a.z;
 }
 
 type Encode = (i: number, across: number, along: number, shade: number) => void;
@@ -181,6 +203,7 @@ export function groom(t: BodyTemplate): void {
   const g = t.mesh.geometry, p = g.getAttribute('position'), joints = g.getAttribute('skinIndex');
   const part = g.getAttribute('part'), color = g.getAttribute('color'), skin = t.parts.indexOf('Skin');
   const bytes = new Uint8Array(p.count * 3);
+  const covered = t.parts.includes('Hat');
   const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
   const scalp: THREE.Vector3[] = [], distance = scalpDistance(t);
   const collapse = new Map<number, number>(), fibres: number[] = [];
@@ -209,6 +232,9 @@ export function groom(t: BodyTemplate): void {
     const phase = k * 2.4, swept = vertices.some(i => p.getZ(i) < 0);
     for (const i of vertices) {
       const a = shape(point(i), phase, swept);
+      hairline(a, phase, distance);
+      // Press down the front of the comb only beneath the hat's brim.
+      if (covered) a.z -= 0.022 * ease(a.y, 2.79, 2.93) * ease(a.z, 0.31, 0.47);
       p.setXYZ(i, a.x, a.y, a.z);
     }
     const sections = spine(faces);

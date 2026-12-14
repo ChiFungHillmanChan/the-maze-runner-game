@@ -696,7 +696,7 @@ test('dressPerson gives each person the body depth material; it is freed with th
 /** The body program with tailored folds, garment edges, strand highlights and skin lighting (Casual_Male, three r187). */
 const BODY_TEXT_HASH = {
   vertex: 'e23201e727c8c9d0d8f7d1eba7989b01756db8d71f6370ec3924a03a9fe9a92d',
-  fragment: '677f47b6cb472becd20085b3f94f2e35c080fe2204a94fc86a62bca183841e2b',
+  fragment: 'a51f7073928f2470d4240adb82d3843e95568e6b3897bfb67c555c12b42b7d54',
 } as const;
 
 test("the tailored body shader stays stable apart from the chase fade and light probe", () => {

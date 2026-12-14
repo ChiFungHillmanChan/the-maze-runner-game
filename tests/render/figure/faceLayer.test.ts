@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { PROBE_GLSL } from '../../../src/render/figure/probe';
 import { afterEach, expect, test, vi } from 'vitest';
 import { KIT_PATH } from '../../../scripts/bakeKit';
+import { CAST } from '../../../src/people/cast';
+import { faceProfile } from '../../../src/render/figure/features';
 import { BODY_IDS, type BodyId, type Palette } from '../../../src/people/bodies';
 import { applyProportions, makePerson, prepareBody, proportionBones, type BodyTemplate } from '../../../src/render/characters';
 import { ROLE_INDEX, ROLE_LOOK, SKIN_LIGHT, TERMINATOR_K, bodyMaterial } from '../../../src/render/figure/bodyMaterial';
@@ -259,6 +261,33 @@ test('a talk follows the eye in head space, stops at the lid, and never leaks in
   expect(shader.vertexShader).toContain('faceColour * faceDetail.rgb');
 });
 
+test('the same body can carry distinct features, independent of dyes, speech, slot and gaze', () => {
+  const layer = new FaceLayer(1), id = new THREE.Matrix4();
+  const a = attr(layer, 'aExpression');
+  const codes = new Set<number>();
+  for (const { id: name } of CAST) {
+    const code = faceProfile(name);
+    codes.add(code);
+    for (const divisor of [1, 8, 64, 512]) expect(Math.floor(code / divisor) % 8).toBeLessThanOrEqual(4);
+    for (const palette of [PALETTE, OTHER]) {
+      layer.begin();
+      layer.put(id, id, faceLook(palette, 0x213323, name), 0, 1, undefined, { x: 0, z: 3, opening: 0.5 });
+      expect(a.getW(0)).toBe(code);
+      expect(a.getZ(0)).toBe(0.5);
+    }
+  }
+  expect(codes.size).toBe(CAST.length);
+  layer.begin();
+  layer.put(id, id, look, 0, 1);
+  expect(a.getW(0)).toBe(faceProfile('you'));
+  expect(a.getZ(0)).toBe(0);
+  const s = compiled(layer.mesh.material as THREE.Material);
+  expect(s.vertexShader).toContain('aExpression.wwww / vec4( 1.0, 8.0, 64.0, 512.0 )');
+  expect(s.vertexShader).toContain('faceDetail.b > 0.9');
+  expect(s.fragmentShader).toContain('vFaceFade < 1.0 && vFaceFade < faceDoor(');
+  layer.dispose();
+});
+
 test('a face faded out, or with a fade that is no number, takes no instance', () => {
   const layer = new FaceLayer(4);
   layer.begin();
@@ -312,7 +341,7 @@ test('past capacity a face is dropped, not grown into', () => {
   expect(layer.mesh.count).toBe(2);
   expect([layer.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(layer, n).array)]).toEqual(arrays);
   expect(arrays.map((a) => a.length)).toEqual(lengths);
-  expect(lengths).toEqual([32, 6, 6, 6, 4, 8, 6]);
+  expect(lengths).toEqual([32, 6, 6, 6, 4, 8, 8]);
   expect(arrays.map((a) => Array.from(a))).toEqual(before);
 });
 
@@ -348,7 +377,7 @@ test('each layer has its own geometry and per-face data on the shared face\'s at
       const x = attr(layer, name);
       expect(x, name).toBeInstanceOf(THREE.InstancedBufferAttribute);
       expect(x.usage, name).toBe(THREE.DynamicDrawUsage);
-      expect(x.itemSize, name).toBe(name === 'aBlinkFade' ? 2 : name === 'aProbe' ? 4 : 3);
+      expect(x.itemSize, name).toBe(name === 'aBlinkFade' ? 2 : name === 'aProbe' || name === 'aExpression' ? 4 : 3);
       expect(x.array, name).toBeInstanceOf(Float32Array);
     }
     expect(layer.mesh.instanceMatrix.usage).toBe(THREE.DynamicDrawUsage);
@@ -412,7 +441,11 @@ test('one program for any layer; nothing glows; opaque and depth-tested, front f
   const stock = physicalShader();
   expect(sa.vertexShader).not.toBe(stock.vertexShader);
   expect(sa.fragmentShader).not.toBe(stock.fragmentShader);
-  for (const name of ['closed', 'faceKind', ...INSTANCED]) expect(sa.vertexShader, name).toMatch(new RegExp(`attribute (float|vec2|vec3|vec4) ${name};`));
+  for (const name of ['closed', 'faceKind', ...INSTANCED]) {
+    // Profile codes can be odd integers above 2048. Keep the packed value exact.
+    const type = name === 'aExpression' ? 'highp vec4' : '(float|vec2|vec3|vec4)';
+    expect(sa.vertexShader, name).toMatch(new RegExp(`attribute ${type} ${name};`));
+  }
   expect(sa.vertexShader).toContain('mix( position, closed, aBlinkFade.x )');
   expect(sa.fragmentShader).toContain('discard');
   // No flat varyings: the kind goes as a float and each stage rounds it.
@@ -742,8 +775,8 @@ const TERM_DIR_LINE =
 const sha = (t: string): string => createHash('sha256').update(t).digest('hex');
 /** The expression and material programs without the lighting patches (three r187). */
 const FACE_TEXT_HASH = {
-  vertex: 'a78248ef15ee3006b9b3819f7b7f089fe0aee3dff3b2898bb46634ed63d5ca98',
-  fragment: '2a5d1de008e3e79ccd748723b20df9a55671c0baf5b2436e073a565a6cccb158',
+  vertex: 'e94775d5fac1a98ac217b1e584e3a7de4f60a277e21e2f49dbbc46fea60d0623',
+  fragment: 'e94e5bcf8a54ca4e5e3be19a2533c80044468287379e829bdb1e3484995de4de',
 } as const;
 
 test("the face's sun shadow is looked up further out along the normal as a lid or the nose turns from the sun; the fire's and the lantern's lines are three's", () => {

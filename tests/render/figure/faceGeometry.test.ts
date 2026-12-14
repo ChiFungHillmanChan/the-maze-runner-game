@@ -215,6 +215,24 @@ test('the cheek and nasal wings project from the face, with warmth over the chee
   expect(tintAt(FACE_KIND.skin, 0.04, 2.328).x).toBeLessThan(0.5 * tintAt(FACE_KIND.skin, 0, 2.374).x);
 });
 
+test('enamel stays behind the lip rims, with a narrow strip revealed by speech', () => {
+  const p = attr('position'), d = attr('faceDetail'), k = kinds();
+  const enamel: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    if (k[i] !== FACE_KIND.lip || d.getZ(i) <= 0.9 || Math.abs(p.getX(i)) > .001) continue;
+    enamel.push(i);
+  }
+  expect(enamel.length).toBe(2);
+  const [bottom, top] = enamel;
+  const shut = p.getY(top) - p.getY(bottom);
+  const open = shut + .028 * (d.getW(bottom) - d.getW(top));
+  expect(shut).toBeLessThan(.001);
+  expect(open).toBeGreaterThan(.004);
+  expect(open).toBeLessThan(.008);
+  expect(d.getY(bottom)).toBe(0);
+  expect(d.getY(top)).toBe(0);
+});
+
 test('the iris and pupil share the same curved optical surface, including at the pupil edge', () => {
   const p = attr('position'), n = attr('normal'), k = kinds();
   for (const side of [-1, 1]) {
@@ -316,6 +334,50 @@ test('the instanced temple and cheek meet the skinned head under the same light 
     const skull = nearestNormal(point, head, 'part', t.parts.indexOf('Skin')).multiply(scale);
     const face = nearestNormal(point, faceGeometry(), 'faceKind', FACE_KIND.skin).divide(scale);
     expect(face.angleTo(skull)).toBeLessThan(0.025);
+  }
+});
+
+test('light crosses the chin, cheek and outer socket without a normal or pigment step', () => {
+  const t = kitBodies().get('OldClassy_Male')!;
+  const scale = new THREE.Vector3(PROPORTIONS.head, PROPORTIONS.crown, PROPORTIONS.depth);
+  // Sample the actual triangles where the two surfaces intersect. The head
+  // uses bone scaling and the instanced patch uses its inverse transpose.
+  function sample(x: number, y: number, patch: boolean) {
+    const g = patch ? faceGeometry() : t.mesh.geometry, index = g.index!;
+    const part = g.getAttribute(patch ? 'faceKind' : 'part');
+    const skin = patch ? FACE_KIND.skin : t.parts.indexOf('Skin');
+    const p = g.getAttribute('position'), n = g.getAttribute('normal');
+    let z = -Infinity;
+    const normal = new THREE.Vector3(), pigment = new THREE.Vector3();
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+      if (part.getX(a) !== skin) continue;
+      const ax = p.getX(a), ay = p.getY(a);
+      const bx = p.getX(b) - ax, by = p.getY(b) - ay, cx = p.getX(c) - ax, cy = p.getY(c) - ay;
+      const area = bx * cy - by * cx;
+      if (area <= 0) continue;
+      const u = ((x - ax) * cy - (y - ay) * cx) / area;
+      const v = ((y - ay) * bx - (x - ax) * by) / area;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      const depth = (1 - u - v) * p.getZ(a) + u * p.getZ(b) + v * p.getZ(c);
+      if (depth <= z) continue;
+      z = depth;
+      normal.set(0, 0, 0);
+      pigment.set(0, 0, 0);
+      for (const [j, w] of [[a, 1 - u - v], [b, u], [c, v]]) {
+        const dir = new THREE.Vector3().fromBufferAttribute(n, j);
+        normal.addScaledVector((patch ? dir.divide(scale) : dir.multiply(scale)).normalize(), w);
+        if (patch) pigment.addScaledVector(v3(attr('faceDetail'), j), w * 255 / 128);
+      }
+    }
+    return { z, normal, pigment };
+  }
+  for (const [x, y] of [[.03, 2.165], [.09, 2.193], [.134, 2.221], [.165, 2.249], [.25, 2.305],
+    [.283, 2.361], [.288, 2.389], [.287, 2.417], [.263, 2.494], [.266, 2.585]]) {
+    const head = sample(x, y, false), patch = sample(x, y, true);
+    expect(Math.abs(head.z - patch.z)).toBeLessThan(.006);
+    expect(head.normal.angleTo(patch.normal), String(y)).toBeLessThan(.055);
+    for (const channel of patch.pigment.toArray()) expect(Math.abs(1 - channel), String(y)).toBeLessThan(.025);
   }
 });
 
