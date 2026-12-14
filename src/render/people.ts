@@ -549,7 +549,10 @@ export class PeopleView extends THREE.Group {
         if (f.bones) applyProportions(f.bones);
         // During a conversation the speaker keeps time but a walking bystander
         // does not. Advance the boot's turn with its mixer, even on a held frame.
-        f.station?.stride(!directed && !put && pace && f.action!.getEffectiveWeight() >= .99 ? pace : null, f.paceTo, f.pending);
+        const near = how === 'full' && f.shown && !put;
+        const standing = near && !moved && (talking || (!directed && motion === 'idle' && !pose.action && pose.activity === 'idle'));
+        f.station?.stride(!directed && !put && pace && f.action!.getEffectiveWeight() >= .99 ? pace : null,
+          f.paceTo, f.pending, standing, near && !directed && pace !== null);
         f.pending = 0;
         if (!directed && !unnamed) f.station?.apply(pose, poses, this.seconds, this.truck, how === 'full' ? this.soilDust : undefined, offset, this.faceless);
         if (f.mixer.time < f.bedFadeEnd) f.station?.clearBed();

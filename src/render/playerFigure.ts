@@ -389,7 +389,7 @@ export class PlayerFigure extends THREE.Group {
       // the scene rule below for authored tracks, which have no ground-speed signal.
       if (this.relativeSpeed !== undefined && this.airPhase === null && speed > JUMP_SPEED && dx * dx + dz * dz > 1) {
         this.hidden = true;
-        this.built?.pose?.reset();
+        this.built?.pose?.reset(true);
       }
       jumped = this.relativeSpeed === undefined && this.airPhase === null && speed > JUMP_SPEED;
       this.speed = jumped ? 0 : this.relativeSpeed ?? speed;
@@ -455,7 +455,7 @@ export class PlayerFigure extends THREE.Group {
     b.bones?.hands?.(this.workingNow ?? this.gait.motion, entering || jumped ? Infinity : dt, this.gripRight);
     if (!jumped && doing === null) {
       b.pose?.apply(b.actions.jog, this.speed, yaw, dt, this.airPhase, this.landingAge,
-        b.action!, pace, this.gait.motion === 'crouchWalk');
+        b.action!, pace, b.actions.crouchWalk);
     } else b.pose?.reset();
     if (work === null) b.lift?.apply(this.liftHeld, this.liftAction, this.liftSeconds);
     const distance = THREE.MathUtils.clamp((this.cameraDistance - CONFIG.CHASE.bodyArm) / 0.8, 0, 1);

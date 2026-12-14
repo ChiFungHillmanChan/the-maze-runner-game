@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { LegChain } from './figure/legChain';
+import { LegChain, TurnSteps } from './figure/legChain';
 import { FOOT_DOWN, phaseOf, type FootMotion } from './footfall';
 
 // The two Casual rigs have the same local dimensions and differ in root scale. Their feet
@@ -72,8 +72,8 @@ class Arm {
   }
 
   rest(weight: number): void {
-    this.upper.pose(weight, .14, this.forward, .10, this.out);
-    this.lower.pose(weight, .65, this.bend);
+    this.upper.pose(weight, .24, this.forward, .14, this.out);
+    this.lower.pose(weight, .83, this.bend);
   }
 
   jump(lead: boolean, lift: number, tuck: number, impact: number, weight: number): void {
@@ -85,6 +85,18 @@ class Arm {
 }
 
 class Leg extends LegChain {
+  /** A low, short recovery under bent knees. Keep the clip's stride length,
+   * phase and contacts, but roll onto the toe before the shin folds under. */
+  sneak(phase: number, weight: number): void {
+    const p = phase < 0 ? phase + 1 : phase;
+    const heel = ease(p, .38, .56);
+    const roll = .445 * heel * (1 - ease(p, .55, .79));
+    const pitch = roll - .10 * ease(p, .74, .91) * (1 - ease(p, .91, 1));
+    const height = .122 * heel * (1 - ease(p, .8, 1));
+    const z = .46 + 2.12 * (ease(p, .38, .98) - p);
+    this.place(SOLE + height, z, pitch, weight);
+  }
+
   /** The first part of each cycle is a flat plant. Roll the heel up, fold under the hip,
    * reach forward then sweep back into the next plant with the same speed on both sides. */
   run(phase: number, distance: number, weight: number): void {
@@ -120,11 +132,11 @@ class Leg extends LegChain {
     this.foot.quaternion.slerp(this.swing.setFromAxisAngle(PITCH, pitch).multiply(FLAT), weight);
   }
 
-  settle(weight: number): void {
+  settle(weight: number, squat: boolean): void {
     // Keep the loaded boot where the stride left it. Bring down only the
     // lifted boot and tuck it slightly under the hip before taking weight.
     const pos = this.foot.position;
-    this.place(SOLE, pos.z * (1 - .7 * ease(pos.y, SOLE, .20)), 0, weight);
+    this.place(SOLE, squat ? -.045 : pos.z * (1 - .7 * ease(pos.y, SOLE, .10)), 0, weight);
   }
 }
 
@@ -138,7 +150,10 @@ export class PlayerPose {
   private bank = 0;
   private sprint = 0;
   private settle = 0;
+  private squat = false;
   private breath = 0;
+  private readonly turns = new TurnSteps();
+  private cut = 0;
   private readonly pelvis: THREE.Object3D;
   private readonly left: Leg;
   private readonly right: Leg;
@@ -183,7 +198,12 @@ export class PlayerPose {
     this.applied = false;
   }
 
-  reset(): void {
+  reset(relocated = false): void {
+    this.turns.reset();
+    this.squat = false;
+    // A cut into conversation can pan the body through half a turn. It
+    // lands with both soles down through the camera's blend.
+    this.cut = relocated ? CONFIG.CHASE.sceneBlend : 0;
     this.settle = this.breath = 0;
     this.left.release();
     this.right.release();
@@ -228,7 +248,7 @@ export class PlayerPose {
 
   apply(
     jog: THREE.AnimationAction, speed: number, yaw: number, dt: number, airPhase: number | null, landingAge: number,
-    action: THREE.AnimationAction, pace: FootMotion | null, crouch: boolean,
+    action: THREE.AnimationAction, pace: FootMotion | null, lowClip: THREE.AnimationAction,
   ): void {
     // The game reports zero ground speed in flight. Hold the launch momentum, so
     // the legs never brake mid-jump and a running jump can reach for the next stride.
@@ -241,10 +261,21 @@ export class PlayerPose {
     const jump = airPhase === null ? 1 - ease(landingAge, 0.07, 0.32) : ease(airPhase, 0, 0.12);
     const launch = airPhase !== null && !this.airborne;
     this.airborne = airPhase !== null;
-    const holding = crouch && action.timeScale === 0;
+    const crouch = action === lowClip, holding = crouch && action.timeScale === 0;
+    const low = lowClip.isRunning() || lowClip.timeScale === 0 ? lowClip.getEffectiveWeight() : 0;
+    if (holding && !this.settle) {
+      // Sitting straight down from idle leaves both boots in their original
+      // stance, including when the very first visible frame is a crouch.
+      this.squat = this.momentum < .02;
+      if (this.squat && low >= .99) this.settle = 1;
+    }
     this.settle = THREE.MathUtils.clamp(this.settle + (holding ? dt / .16 : -dt / .12), 0, 1);
-    if (jump > 0 || action.getEffectiveWeight() < .99) pace = null;
-    if (!pace && this.settle === 0 && weight === 0 && jump === 0 && Math.abs(this.drive) + Math.abs(this.bank) < 0.001) {
+    if (jump > 0 || action.getEffectiveWeight() < .99 || this.settle > 0) pace = null;
+    this.cut = Math.max(0, this.cut - dt);
+    const groundedIdle = airPhase === null && !jump && !this.cut && !weight && action.getEffectiveWeight() >= .99
+      && speed < .02 && (crouch ? holding && this.settle === 1 : !this.settle);
+    const turning = this.turns.advance(this.root.rotation.y, dt, groundedIdle, !pace && !jump);
+    if (!turning && !pace && !low && this.settle === 0 && weight === 0 && jump === 0 && Math.abs(this.drive) + Math.abs(this.bank) < 0.001) {
       this.left.release();
       this.right.release();
       return;
@@ -274,23 +305,45 @@ export class PlayerPose {
     }
     if (launch) this.leadLeft = this.left.foot.position.z >= this.right.foot.position.z;
     if (jump > 0) this.jump(airPhase ?? 1, landingAge, jump, approach);
+    if (low && !jump) {
+      // The low clip retains a full walking stride. Keep the hip back over
+      // the trailing ankle or the knee folds down into the toe at push-off.
+      const hip = this.pelvis.position;
+      if (this.squat && lowClip.timeScale === 0) {
+        // The held clip can still be fading out after the settling motion
+        // ends. Keep the idle footprint until that last contribution is gone.
+        const pin = speed < .02 ? 1 : low;
+        this.left.settle(pin, true);
+        this.right.settle(pin, true);
+      } else {
+        const phase = phaseOf(lowClip);
+        this.left.sneak(phase - FOOT_DOWN.crouchWalk[0], low);
+        this.right.sneak(phase - FOOT_DOWN.crouchWalk[1], low);
+      }
+      this.leftArm.rest(.72 * low);
+      this.rightArm.rest(.72 * low);
+      this.spine.lean(.11 * low, 0);
+      this.head.lean(-.11 * low, 0);
+      hip.z += (-.13 - hip.z) * low;
+      hip.y += (.70 - hip.y) * .85 * low;
+    }
     if (this.settle > 0 && jump === 0) {
       const settle = ease(this.settle, 0, 1);
-      this.left.settle(settle);
-      this.right.settle(settle);
+      this.left.settle(settle, this.squat);
+      this.right.settle(settle, this.squat);
       // Sit back over the trailing sole. Otherwise the knee of a long step
       // can reach the floor and fold the shin through the boot's upper.
       const hip = this.pelvis.position;
       const rear = Math.min(this.left.foot.position.z, this.right.foot.position.z);
-      hip.z += (THREE.MathUtils.clamp(rear + .19, -.27, 0) - hip.z) * settle;
-      hip.y += (.65 - hip.y) * settle;
+      hip.z += (THREE.MathUtils.clamp(rear + .19, -.27, 0) - hip.z) * settle * low;
+      hip.y += (.65 - hip.y) * settle * low;
       // Soften the suspended arm swing and keep breathing above the held stride.
       this.leftArm.rest(settle);
       this.rightArm.rest(settle);
       this.breath = (this.breath + dt) % 3.6;
       const nod = .018 * settle * Math.sin(this.breath * (2 * Math.PI / 3.6));
-      this.spine.lean(nod + .12 * settle, 0);
-      this.head.lean(-.6 * nod - .12 * settle, 0);
+      this.spine.lean(nod, 0);
+      this.head.lean(-.6 * nod, 0);
     }
     if (pace) {
       const phase = phaseOf(action);
@@ -301,7 +354,11 @@ export class PlayerPose {
       this.left.easeOut(dt);
       this.right.easeOut(dt);
     }
-    const grounded = pace === 'walk' || pace === 'crouchWalk' || this.settle > 0;
+    if (turning) {
+      this.turns.apply(this.pelvis, this.torso.bone, this.head.bone, this.left, this.right);
+      return;
+    }
+    const grounded = pace === 'walk' || low > 0 || this.settle > 0;
     this.left.solve(grounded);
     this.right.solve(grounded);
   }

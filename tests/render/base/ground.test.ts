@@ -7,6 +7,8 @@ import {
 import { WORN_CUT } from '../../../src/render/base/pure/grassField';
 import { BARE_WEAR, VERGE_WEAR, WORN_MOST } from '../../../src/render/base/pure/wear';
 import { treadPath, troddenMask } from '../../../src/render/base/trodden';
+import { buildPaths } from '../../../src/render/base/paths';
+import { CANYON } from '../../../src/render/maze/stone';
 import { MASK_SPAN } from '../../../src/render/gfx/paint/baseMask';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { PAINT_FLAT } from '../../../src/render/gfx/painters';
@@ -28,6 +30,22 @@ function shadersOf(m: THREE.Mesh) {
   (m.material as THREE.Material).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   return shader;
 }
+
+test('the grass and transparent path edge share one daylight bounce from missing sun, without re-sampling shadows', () => {
+  const fragments = [plane(), buildPaths()].map(mesh => {
+    const shader = shadersOf(mesh);
+    expect(shader.uniforms.uYardDay).toBe(CANYON.uDaylight);
+    const f = shader.fragmentShader;
+    const section = f.slice(f.indexOf('#include <lights_fragment_end>'), f.indexOf('#include <aomap_fragment>'));
+    expect(section).toContain('NUM_DIR_LIGHT_SHADOWS > 0');
+    expect(section).toContain('diffuseColor.rgb * directionalLights[0].color');
+    expect(section).toContain('max(vec3(0.0), yardLit - reflectedLight.directDiffuse)');
+    expect(section).toContain('indirectDiffuse += yardMissing * uYardDay');
+    expect(section).not.toMatch(/texture|getShadow/);
+    return section;
+  });
+  expect(fragments[0]).toBe(fragments[1]);
+});
 
 test('the plane it was: the same map, rough, pushed toward the eye, one draw of two triangles, under its own program key', () => {
   const g = plane(), mat = g.material as THREE.MeshStandardMaterial;

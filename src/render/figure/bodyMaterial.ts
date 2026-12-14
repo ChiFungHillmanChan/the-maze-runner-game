@@ -80,9 +80,10 @@ function partTable(parts: readonly string[], value: (part: string) => number, un
   return table;
 }
 
-/** Each part's ROLE_INDEX, in `parts` order, in 8 slots (the rest keep); throws over 8 parts. */
+/** The boots keep the kit's different dyes (roleOf) but take the leather texture
+ * of the accessories. All other parts are shaded according to their dye role. */
 export function roleTable(parts: readonly string[]): Float32Array {
-  return partTable(parts, (p) => ROLE_INDEX[roleOf(p)], ROLE_INDEX.keep);
+  return partTable(parts, (p) => ROLE_INDEX[p === 'Leather' ? 'accent' : roleOf(p)], ROLE_INDEX.keep);
 }
 
 /** 1 for each part of the model's face (FACE_PARTS), 0 for the rest, in `parts` order, in 8 slots; throws over 8 parts. */
@@ -202,6 +203,26 @@ vBodyPos = position; // the bind pose: the cloth stays on the body as it moves
 // The panel channel is spare on hair and skin. The light reaching the
 // roots and neck stays clear of the seam and stitching at zero.
 vDrape.w -= groom.z * ( 1.0 / 255.0 );
+if ( vRole == 0.0 ) {
+  // A tile wraps each forearm and calf separately. In the bind pose the
+  // arms run along X. Warm the thinner skin at elbows, knees and knuckles.
+  float x = abs( position.x );
+  if ( position.y < 0.88 ) {
+    vBodyPos.xz -= vec2( sign( position.x ) * 0.263, -0.015 ) - uFrame.xy;
+    vDrape.x = 1.0;
+    vDrape.y = 1.0 - smoothstep( 0.01, 0.14, abs( position.y - 0.546 ) );
+  } else if ( x > 0.41 && position.y < 2.1 ) {
+    vBodyPos.xz = uFrame.xy + vec2( sign( position.x ) * ( position.y - 1.87 ), position.z + 0.032 );
+    vBodyPos.y = 2.52 - x;
+    vDrape.x = 1.0;
+    vDrape.y = 1.0 - smoothstep( 0.0, 0.14, abs( x - 0.85 ) );
+    vDrape.y += 0.75 * smoothstep( 1.28, 1.45, x );
+  }
+}
+if ( vRole == 4.0 && position.y < 0.24 ) {
+  // Keep the back seam at the heel and the toe cap clear of the axis.
+  vBodyPos.xz += uFrame.xy - vec2( sign( position.x ) * 0.264, 0.024 );
+}
 if ( vRole == 1.0 ) {
   vColor.rgb *= vDrape.w;
   if ( groom.y > 0.0 ) {
@@ -305,6 +326,11 @@ float bodyRough = mix( 1.0, textureGrad( uAttireRough, bodyAt, bodyGx, bodyGy ).
 diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ bodyRole ] );
 // Pick out the raised, smooth strands using the same filtered samples as the rest of the hair.
 float skinMask = float( bodyRole == ${ROLE_INDEX.skin} );
+float limb = skinMask * vDrape.x;
+float flush = skinMask * vDrape.y;
+diffuseColor.rgb *= 1.0 + limb * 0.95 * ( bodyAlbedo.r - 0.865 ) - flush * vec3( 0.02, 0.18, 0.15 );
+bodyRough += 0.105 * limb + 0.055 * flush;
+bodyMapN.xy *= 1.0 + 0.44 * limb;
 float hairMask = float( bodyRole == ${ROLE_INDEX.hair} );
 float strand = clamp( 0.48 + 3.15 * ( 0.5 - bodyRough ) + 1.1 * ( bodyAlbedo.r - 0.9 ), 0.0, 1.0 );
 // Fade the scalp shadow clear of the shared facial surface, including
@@ -379,10 +405,16 @@ export const SKIN_LIGHT = /* glsl */ `
 float skinDay = skinMask * openDay;
 float skinShade = 1.0;
 #if NUM_DIR_LIGHTS > 0
-  skinShade -= smoothstep( -0.25, 0.54, dot( normal, directionalLights[ 0 ].direction ) );
+  float skinSun = dot( normal, directionalLights[ 0 ].direction );
+  skinShade -= smoothstep( -0.25, 0.54, skinSun );
+  // The transition from light into shade is warmer than the core shadow.
+  // Use the sampled fill so this can never shine through a dark scene.
+  float scatter = max( 0.0, 1.0 - 4.0 * skinSun * skinSun );
+  reflectedLight.indirectDiffuse *= 1.0 + skinDay * scatter * scatter * vec3( 0.56, 0.18, 0.095 );
 #endif
 reflectedLight.indirectDiffuse *= 1.0 + skinDay * skinShade * ( 0.42 + fillAmount ) * vec3( 0.49, 0.42, 0.38 );
-float skyFacing = max( 0.0, dot( normal, vec3( -0.28, 0.56, 0.78 ) ) );
+// The sky is above the world, including in close-ups and pitched views.
+float skyFacing = max( 0.0, dot( normal, normalize( geometryViewDir + 0.92 * viewMatrix[1].xyz ) ) );
 reflectedLight.indirectSpecular += skinDay * 0.066 * pow4( skyFacing ) * irradiance;
 // Under a dim sky the broad reflection still traces the brow, nose and
 // cheek. Use incoming sky light, with less fill on high-albedo surfaces

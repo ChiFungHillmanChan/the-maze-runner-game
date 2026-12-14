@@ -2,7 +2,7 @@ import { Object3D, Quaternion, Vector3 } from 'three';
 import type { NpcPose } from '../../people/routine';
 import { TASK_BEATS, TASK_SECONDS, beatIn, workMotion } from '../../people/work';
 import { BELL_ROPE, BOWL_SIDE, GRIP, HAND, PLANE_GRIP, PLANE_TILT } from '../held';
-import { LegChain } from './legChain';
+import { LegChain, TurnSteps } from './legChain';
 import type { FootMotion } from '../footfall';
 import { TARGET } from './stationTargets';
 
@@ -67,6 +67,7 @@ export class StationPose {
 
   private readonly left: LegChain;
   private readonly right: LegChain;
+  private readonly turns = new TurnSteps();
   private striding = false;
 
   private constructor(private readonly root: Object3D, private readonly bones: Bones) {
@@ -76,11 +77,21 @@ export class StationPose {
 
   /** Only fully animated walkers track a stance. Reuse the pose snapshot so even
    * constant tracks are back in their unmodified state at the next mixer step. */
-  stride(pace: FootMotion | null, phase: number, dt: number): void {
+  stride(pace: FootMotion | null, phase: number, dt: number, standing: boolean, leaving: boolean): void {
+    // A new idle or talk can still be fading out of a walk, a seat or a
+    // bed. Wait for its actual standing stance before lifting either boot.
+    const planted = standing && Math.abs(this.bones.FootL.position.y - .044) < .002
+      && Math.abs(this.bones.FootR.position.y - .044) < .002
+      && Math.abs(this.bones.FootL.position.z + .045) < .01 && Math.abs(this.bones.FootR.position.z + .045) < .01;
+    const turning = this.turns.advance(this.root.rotation.y, dt, planted, leaving);
     if (!pace) {
       this.striding = false;
       this.left.release();
       this.right.release();
+      if (turning) {
+        this.start();
+        this.turns.apply(this.bones.Body, this.bones.Torso, this.bones.Head, this.left, this.right);
+      }
       return;
     }
     if (!this.striding && dt === 0) return;
