@@ -1,6 +1,7 @@
 import { PROPORTIONS, type BodyTemplate } from '../src/render/characters';
 import { drape } from './garments';
 import { groom } from './groom';
+import { roundSkull } from './skull';
 
 function ramp(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -28,9 +29,12 @@ export function fitBody(t: BodyTemplate): void {
     if (skull) {
       rigid.push(i);
       if (part.getX(i) === skin) {
-        // Round off the lower jaw from ear to chin, keeping the front under the lip surface.
+        // Taper towards the chin and slope the underside up to the throat.
+        // Leave the depth under the lips and the crown inside the hair intact.
         const jaw = (1 - ramp(2.11, 2.49, y)) * ramp(0.16, 0.39, side);
-        p.setX(i, x * (1 - 0.21 * jaw));
+        const chin = (1 - ramp(2.12, 2.31, y)) * ramp(0.22, 0.42, z);
+        const throat = (1 - ramp(2.09, 2.285, y)) * (1 - ramp(0.08, 0.42, z));
+        p.setXYZ(i, x * (1 - 0.21 * jaw - 0.075 * chin), y + 0.046 * throat + 0.019 * chin, z);
       }
       continue;
     }
@@ -46,6 +50,7 @@ export function fitBody(t: BodyTemplate): void {
   drape(t);
   groom(t);
   g.computeVertexNormals();
+  roundSkull(t, rigid);
   // Three's skinned normals take the bone scale, while the instanced face uses its inverse transpose.
   // Precompensate the rigid head vertices so the cheek, brow and jaw catch the same light at the seam.
   const n = g.getAttribute('normal');
@@ -54,6 +59,4 @@ export function fitBody(t: BodyTemplate): void {
     const z = n.getZ(i) / PROPORTIONS.depth ** 2, len = Math.hypot(x, y, z);
     if (len > 0) n.setXYZ(i, x / len, y / len, z / len);
   }
-  // The file carries fresh attributes. Discard the upload version set by computeVertexNormals.
-  g.setAttribute('normal', g.getAttribute('normal').clone());
 }

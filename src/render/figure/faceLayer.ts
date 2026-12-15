@@ -5,6 +5,7 @@ import type { BodyTemplate } from '../characters';
 import { ATTIRE_LAYERS, attireStandIns } from '../gfx/paint/peopleSets';
 import { ROLE_INDEX, ROLE_LOOK, SKIN_LIGHT, SKIN_ROUGHNESS_LIFT } from './bodyMaterial';
 import { FACE_KIND, IRIS, faceFit, faceGeometry } from './faceGeometry';
+import { faceProfile } from './features';
 import { SCREEN_DOOR_GLSL } from './screenDoor';
 import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator';
 
@@ -16,7 +17,7 @@ import { TERMINATOR_PARS, TERM_K, terminatorShadowmapVertex } from './terminator
 // by blending, so it stays opaque and needs no sort (ruling F10).
 
 /** A person's face colours, in linear light: made once a person, read each frame. */
-export interface FaceLook { readonly skin: THREE.Color; readonly hair: THREE.Color; readonly iris: THREE.Color }
+export interface FaceLook { readonly skin: THREE.Color; readonly hair: THREE.Color; readonly iris: THREE.Color; readonly profile: number }
 
 /** Listener's eyes in world space, and the current speaker's mouth opening. */
 export interface FaceTarget {
@@ -27,9 +28,9 @@ export interface FaceTarget {
 }
 
 /** A person's face colours from their palette and iris colour (sRGB hex), in linear light. */
-export function faceLook(p: Palette, iris: number): FaceLook {
+export function faceLook(p: Palette, iris: number, name = 'you'): FaceLook {
   // THREE.Color takes sRGB hex into the linear working space.
-  return { skin: new THREE.Color(p.skin), hair: new THREE.Color(p.hair), iris: new THREE.Color(iris) };
+  return { skin: new THREE.Color(p.skin), hair: new THREE.Color(p.hair), iris: new THREE.Color(iris), profile: faceProfile(name) };
 }
 
 /**
@@ -232,7 +233,7 @@ attribute vec3 aSkin;
 attribute vec3 aHair;
 attribute vec3 aIris;
 attribute vec2 aBlinkFade;
-attribute vec3 aExpression;
+attribute highp vec4 aExpression;
 attribute vec4 faceDetail;
 attribute vec4 aProbe;
 varying vec4 personLight;
@@ -252,12 +253,35 @@ const VERTEX_BLINK = /* glsl */ `
 	float faceLid = float( any( notEqual( closed, position ) ) );
 	transformed = mix( position, closed, aBlinkFade.x ) + normal * ( ${LID_LIFT.toFixed(4)} * aBlinkFade.x * faceLid );
 	transformed.z -= aBlinkFade.x * FACE_SINK[ faceKindAt ];
+	// The head, sockets and eyes keep the common fit. Fade each sculpt
+	// before the shared seam and shape the lips with the skin underneath.
+	vec4 traits = mod( floor( aExpression.wwww / vec4( 1.0, 8.0, 64.0, 512.0 ) ), 8.0 ) - 2.0;
+	float side = abs( position.x );
+	if ( faceKindAt == ${FACE_KIND.brow} ) {
+		float along = clamp( ( side - 0.158 ) / 0.103, -1.0, 1.0 );
+		float lift = 1.0 - along * along;
+		// The lowest arch already sits on the socket. Lift away from it.
+		float arch = traits.y + 2.0;
+		transformed.y += ( 0.004 * arch + 0.0025 * aExpression.z ) * lift + 0.0015 * arch * along;
+		// Clear both the socket and the skull beneath the outer tips.
+		transformed.z += 0.00225;
+	} else if ( faceKindAt == ${FACE_KIND.skin} && side < 0.103 && position.y > 2.29 && position.y < 2.51 ) {
+		float ridge = ( 1.0 - smoothstep( 0.012, 0.096, side ) )
+			* smoothstep( 2.30, 2.369, position.y ) * ( 1.0 - smoothstep( 2.395, 2.509, position.y ) );
+		transformed.z += 0.010 * traits.x * ridge;
+	}
+	if ( side < 0.19 && position.y < 2.31 ) {
+		float region = ( 1.0 - smoothstep( 0.112, 0.188, side ) )
+			* smoothstep( 2.177, 2.22, position.y ) * ( 1.0 - smoothstep( 2.271, 2.31, position.y ) );
+		transformed.x *= 1.0 + ( 0.079 * traits.z - 0.045 * aExpression.z ) * region;
+		transformed.y += ( position.y - 2.247 ) * 0.087 * traits.w * region;
+	}
 	if ( faceKindAt == ${FACE_KIND.iris} || faceKindAt == ${FACE_KIND.pupil} ) {
 		transformed.xy += aExpression.xy;
 	} else if ( faceKindAt == ${FACE_KIND.lip} ) {
 		float jaw = faceDetail.w * aExpression.z;
 		transformed.y -= 0.028 * jaw;
-		transformed.z += 0.012 * jaw;
+		transformed.z += 0.0016 + 0.012 * jaw;
 	}
 	// The kind's colour, chosen here so one colour goes to the fragment stage.
 	vec3 faceColour = aSkin;
@@ -270,6 +294,12 @@ const VERTEX_BLINK = /* glsl */ `
 	if ( faceKindAt == ${FACE_KIND.brow} ) {
 		vec2 brow = faceDetail.rg * ( 255.0 / 128.0 );
 		vFaceColour = mix( aSkin * 0.82, faceColour * brow.r, brow.g );
+	}
+	// A thin band of upper enamel comes into view only on open vowels.
+	// The adjacent inner lip rows stay dark and roll back into the mouth.
+	if ( faceKindAt == ${FACE_KIND.lip} && faceDetail.b > 0.9 ) {
+		float show = smoothstep( 0.27, 0.83, aExpression.z ) * ( 1.0 - smoothstep( 0.043, 0.083, side ) );
+		vFaceColour = mix( aSkin * 0.03, vec3( 0.38, 0.32, 0.26 ) * faceDetail.r, show );
 	}
 	vFaceKind = faceKind;
 	personLight = aProbe;
@@ -293,7 +323,7 @@ ${SCREEN_DOOR_GLSL}`;
 
 const FRAGMENT_FADE = /* glsl */ `
 	// The fade: a screen door, so a face comes and goes with no blending (ruling F10).
-	if ( vFaceFade < faceDoor( gl_FragCoord.xy ) ) discard;`;
+	if ( vFaceFade < 1.0 && vFaceFade < faceDoor( gl_FragCoord.xy ) ) discard;`;
 
 /** The kind's colour (the vertex stage's) and, from here on, its look (FACE_KIND_LOOK). */
 const FRAGMENT_LOOK = /* glsl */ `
@@ -392,7 +422,8 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 
 /** Project the listener onto the posed head's axes. Iris and pupil return to centre before a lid reaches them. */
 function expression(
-  out: THREE.InstancedBufferAttribute, i: number, matrix: THREE.Matrix4, blink: number, target: FaceTarget | undefined, glance: number,
+  out: THREE.InstancedBufferAttribute, i: number, matrix: THREE.Matrix4, blink: number, target: FaceTarget | undefined,
+  glance: number, profile: number,
 ): void {
   let x = glance, y = 0;
   if (target) {
@@ -407,8 +438,8 @@ function expression(
     }
   }
   const visible = clamp01(1 - 5 * blink);
-  out.setXYZ(i, Math.max(-0.01, Math.min(0.01, x)) * visible,
-    Math.max(-0.005, Math.min(0.005, y)) * visible, clamp01(target?.opening ?? 0));
+  out.setXYZW(i, Math.max(-0.01, Math.min(0.01, x)) * visible,
+    Math.max(-0.005, Math.min(0.005, y)) * visible, clamp01(target?.opening ?? 0), profile);
 }
 
 /**
@@ -449,7 +480,7 @@ export class FaceLayer {
     this.iris = instanced(3);
     this.blinkFade = instanced(2);
     this.probe = instanced(4);
-    this.expression = instanced(3);
+    this.expression = instanced(4);
     geo.setAttribute('aExpression', this.expression);
     geo.setAttribute('aProbe', this.probe);
     geo.setAttribute('aSkin', this.skin);
@@ -489,7 +520,7 @@ export class FaceLayer {
     const i = this.mesh.count;
     if (i >= this.capacity) return;
     this.scratch.multiplyMatrices(head, anchor).toArray(this.mesh.instanceMatrix.array, 16 * i);
-    expression(this.expression, i, this.scratch, blink, target, glance);
+    expression(this.expression, i, this.scratch, blink, target, glance, look.profile);
     look.skin.toArray(this.skin.array, 3 * i);
     look.hair.toArray(this.hair.array, 3 * i);
     look.iris.toArray(this.iris.array, 3 * i);

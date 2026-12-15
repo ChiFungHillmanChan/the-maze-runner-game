@@ -61,3 +61,63 @@ test('each wisp tapers and grows from inside a lock on the same head bone', () =
     }
   }
 });
+
+test('the swept hair follows the brow, covers the temples and tucks under the brim', () => {
+  const ray = new Ray(), hit = new Vector3();
+  const outer = (triangles: Vector3[][]) => {
+    let distance = 0;
+    for (const [a, b, c] of triangles) {
+      if (ray.intersectTriangle(a, b, c, false, hit)) distance = Math.max(distance, ray.origin.distanceTo(hit));
+    }
+    return distance;
+  };
+  for (const [id, t] of loadKit().bodies) {
+    if (!t.parts.includes('Hair')) continue;
+    const g = t.mesh.geometry, p = g.getAttribute('position'), part = g.getAttribute('part'), index = g.index!;
+    const points = Array.from({ length: p.count }, (_, i) => new Vector3().fromBufferAttribute(p, i));
+    const upper = (name: string) => {
+      const triangles: Vector3[][] = [];
+      for (let i = 0; i < index.count; i += 3) {
+        if (t.parts[part.getX(index.getX(i))] !== name) continue;
+        const tri = [0, 1, 2].map(k => points[index.getX(i + k)]);
+        if (tri.some(v => v.y > 2.72)) triangles.push(tri);
+      }
+      return triangles;
+    };
+    const hair = upper('Hair'), skin = upper('Skin'), hat = upper('Hat');
+    // Sample the actual boundary on three exposed foreheads. Avoid the
+    // long, loose bangs that deliberately sweep in front of the brow.
+    if (id === 'Casual2_Female' || id === 'OldClassy_Male' || id === 'Casual_Male') {
+      ray.direction.set(0, 0, 1);
+      let previous = 0;
+      for (let i = -20; i <= 20; i++) {
+        let lo = 2.73, hi = 2.99;
+        for (let j = 0; j < 9; j++) {
+          const y = (lo + hi) / 2;
+          ray.origin.set(i * 0.01, y, 0);
+          if (outer(hair) > outer(skin)) hi = y;
+          else lo = y;
+        }
+        expect(hi, id).toBeGreaterThan(2.8);
+        expect(hi, id).toBeLessThan(2.96);
+        if (previous) expect(Math.abs(hi - previous), id).toBeLessThan(0.012);
+        previous = hi;
+      }
+    }
+    ray.origin.set(0, 2.6, 0);
+    // The cropped sides of the crest are intentionally bare.
+    if (id !== 'Casual2_Male') {
+      for (const side of [-1, 1]) for (const azimuth of [1.04, 1.08, 1.12, 1.55, 1.57, 1.6]) {
+        for (const tilt of [0.64, 0.66, 0.68, 0.72, 0.74]) {
+          ray.direction.set(side * Math.sin(azimuth), Math.tan(tilt), Math.cos(azimuth)).normalize();
+          expect(outer(hair), id).toBeGreaterThan(outer(skin));
+        }
+      }
+    }
+    if (hat.length) for (const v of new Set(hair.flat())) {
+      ray.direction.subVectors(v, ray.origin).normalize();
+      const brim = outer(hat);
+      if (brim > 0) expect(v.distanceTo(ray.origin), id).toBeLessThan(brim - 0.005);
+    }
+  }
+});
