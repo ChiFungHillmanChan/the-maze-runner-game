@@ -328,6 +328,7 @@ diffuseColor.rgb *= mix( vec3( 1.0 ), bodyAlbedo.rgb, ROLE_ALBEDO[ bodyRole ] );
 float skinMask = float( bodyRole == ${ROLE_INDEX.skin} );
 float limb = skinMask * vDrape.x;
 float flush = skinMask * vDrape.y;
+float thinSkin = 0.54 * flush;
 diffuseColor.rgb *= 1.0 + limb * 0.95 * ( bodyAlbedo.r - 0.865 ) - flush * vec3( 0.02, 0.18, 0.15 );
 bodyRough += 0.105 * limb + 0.055 * flush;
 bodyMapN.xy *= 1.0 + 0.44 * limb;
@@ -342,6 +343,17 @@ diffuseColor.rgb *= 1.0 - ( skinMask - frontSkin ) * ( 1.0 - vDrape.w );
 // head's strong normal map to the fine pigment of the face layer.
 bodyMapN.xy *= 1.0 - 0.72 * frontSkin;
 float hairLight = hairMask * vDrape.w;
+// Fine fibres follow the lock coordinates. Fade them out when their
+// spacing drops below two pixels to prevent shimmer.
+float fibrePixel = 154.0 * ( abs( bodyGx.x ) + abs( bodyGy.x ) );
+if ( hairMask > 0.0 && fibrePixel < 0.5 ) {
+  float lane = bodyUv.x * 154.0;
+  float seed = fract( floor( lane ) * 0.1031 );
+  seed = fract( seed * ( seed + 33.33 ) * ( seed + 3.17 ) );
+  float arc = 2.0 * fract( lane ) - 1.0;
+  float trace = ( seed - 0.5 ) * ( 1.0 - arc * arc ) * ( 1.0 - smoothstep( 0.15, 0.5, fibrePixel ) );
+  strand = clamp( strand + 0.45 * trace, 0.0, 1.0 );
+}
 diffuseColor.rgb *= 1.0 + hairMask * ( 1.26 * strand - 0.46 );
 bodyRough += hairMask * 0.14 - hairLight * 0.07;
 bodyMapN.xy *= 1.0 - 0.28 * hairMask;
@@ -406,33 +418,73 @@ material.sheenColor *= 1.0 - hairMask + hairLight * ( 0.16 + 1.05 * strand );`;
 /** Warm bounce across the shadow side and a broad sky reflection. Match the face to the head,
  * neck and fingers. Both terms use light arriving here, including the story fade to black. */
 export const SKIN_LIGHT = /* glsl */ `
-float skinDay = skinMask * openDay;
-float skinShade = 1.0;
-#if NUM_DIR_LIGHTS > 0
-  float skinSun = dot( normal, directionalLights[ 0 ].direction );
-  skinShade -= smoothstep( -0.25, 0.54, skinSun );
-  // The transition from light into shade is warmer than the core shadow.
-  // Use the sampled fill so this can never shine through a dark scene.
-  float scatter = max( 0.0, 1.0 - 4.0 * skinSun * skinSun );
-  reflectedLight.indirectDiffuse *= 1.0 + skinDay * scatter * scatter * vec3( 0.56, 0.18, 0.095 );
-#endif
-reflectedLight.indirectDiffuse *= 1.0 + skinDay * skinShade * ( 0.42 + fillAmount ) * vec3( 0.49, 0.42, 0.38 );
-// The sky is above the world, including in close-ups and pitched views.
-float skyFacing = max( 0.0, dot( normal, normalize( geometryViewDir + 0.92 * viewMatrix[1].xyz ) ) );
-reflectedLight.indirectSpecular += skinDay * 0.066 * pow4( skyFacing ) * irradiance;
-// Under a dim sky the broad reflection still traces the brow, nose and
-// cheek. Use incoming sky light, with less fill on high-albedo surfaces
-// and none where a room probe takes over. A story blackout stays black.
-float nightSkin = skinMask * ( 1.0 - uFigureDay ) * ( 1.0 - personLight.a ) * fillAmount;
-reflectedLight.indirectDiffuse *= 1.0 + nightSkin * vec3( 2.1, 1.75, 1.49 );
-reflectedLight.indirectSpecular += nightSkin * ( 0.005 + 0.091 * pow4( skyFacing ) ) * irradiance * vec3( 1.18, 0.97, 0.82 );`;
+vec3 skyHalf = normalize( geometryViewDir + 0.92 * viewMatrix[1].xyz );
+if ( skinMask > 0.0 ) {
+  float skinDay = skinMask * openDay;
+  float skinShade = 1.0;
+  #if NUM_DIR_LIGHTS > 0
+    float skinSun = dot( normal, directionalLights[ 0 ].direction );
+    skinShade -= smoothstep( -0.25, 0.54, skinSun );
+    // The transition from light into shade is warmer than the core shadow.
+    // Use the sampled fill so this can never shine through a dark scene.
+    float scatter = max( 0.0, 1.0 - 4.0 * skinSun * skinSun );
+    float rim = 1.0 - saturate( dot( normal, geometryViewDir ) );
+    float back = smoothstep( -0.12, 0.76, -skinSun );
+    // Red travels further through skin. Broaden the boundary and let
+    // ambient light reach the outer ear even when the head blocks the sun.
+    float wrap = scatter * scatter + back * ( 0.34 * rim + 0.78 * thinSkin );
+    reflectedLight.indirectDiffuse *= 1.0 + skinDay * wrap * vec3( 0.59, 0.19, 0.092 );
+    #if NUM_DIR_LIGHTS == 1 && defined( RE_Direct )
+      // Reuse the shadowed sun for the translucent fringe. Do not illuminate
+      // the far side of a wall or expose skin in a darkened cutscene.
+      float through = skinDay * thinSkin * back * ( 0.35 + 0.65 * rim );
+      reflectedLight.directDiffuse += through * diffuseColor.rgb * vec3( 0.063, 0.023, 0.013 ) * directLight.color;
+    #endif
+  #endif
+  reflectedLight.indirectDiffuse *= 1.0 + skinDay * skinShade * ( 0.42 + fillAmount ) * vec3( 0.49, 0.42, 0.38 );
+  // The sky is above the world, including in close-ups and pitched views.
+  float skyFacing = max( 0.0, dot( normal, skyHalf ) );
+  float skySheen = pow4( skyFacing );
+  reflectedLight.indirectSpecular += skinDay * ( 0.052 + 0.081 * skySheen ) * skySheen * irradiance;
+  // Under a dim sky the broad reflection still traces the brow, nose and
+  // cheek. Use incoming sky light, with less fill on high-albedo surfaces
+  // and none where a room probe takes over. A story blackout stays black.
+  float nightSkin = skinMask * ( 1.0 - uFigureDay ) * ( 1.0 - personLight.a ) * fillAmount;
+  reflectedLight.indirectDiffuse *= 1.0 + nightSkin * vec3( 2.1, 1.75, 1.49 );
+  reflectedLight.indirectSpecular += nightSkin * ( 0.005 + 0.091 * skySheen ) * irradiance * vec3( 1.18, 0.97, 0.82 );
+}`;
 
-/** The reflected band follows each lock as the head turns. The tangent comes from the normal map. */
+const FLOOR_LIGHT = /* glsl */ `
+// The floor blocks the lowest part of the light field on the boots.
+// Reconstruct height in metres after skinning, including a lifted foot.
+float floorHeight = cameraPosition.y - dot( vViewPosition, viewMatrix[1].xyz );
+float nearFloor = 1.0 - smoothstep( 0.028, 0.195, abs( floorHeight ) );
+reflectedLight.indirectDiffuse *= 1.0 - nearFloor * ( 0.19 - 0.13 * figureUp );`;
+
+/** A broad reflection of the sky and a narrower one of the sun. Along a fibre the
+ * incoming and outgoing slopes cancel at the highlight, even on mirrored locks. */
 const HAIR_LIGHT = /* glsl */ `
-float acrossLock = dot( bodyB * bodyS, geometryViewDir );
-float silk = max( 0.0, 1.0 - 3.0 * acrossLock * acrossLock );
-reflectedLight.indirectSpecular += hairLight * openDay * ( 0.006 + 0.070 * strand * strand )
-  * ( 0.23 + silk * silk ) * ( 0.62 + 0.38 * normal.y ) * irradiance;`;
+if ( hairMask > 0.0 ) {
+  // Groom v runs from root to tip. Ignore collapsed gradients on end caps
+  // and attenuate twice at the roots, on the way in and on the way out.
+  vec3 lockSlope = bodyB * bodyS;
+  float slope2 = dot( lockSlope, lockSlope );
+  vec3 lockAxis = lockSlope * inversesqrt( max( slope2, 0.004 ) );
+  float fibre = hairLight * vDrape.w * min( 1.0, 250.0 * slope2 ) * ( 0.16 + 0.84 * strand * strand );
+  float skySlope = dot( lockAxis, skyHalf );
+  float silk = max( 0.0, 1.0 - 3.6 * skySlope * skySlope );
+  float hairSky = openDay + 0.07 * ( 1.0 - uFigureDay ) * ( 1.0 - personLight.a );
+  reflectedLight.indirectSpecular += fibre * hairSky * ( 0.022 + 0.20 * silk * silk )
+    * ( 0.62 + 0.38 * figureUp ) * irradiance;
+  #if NUM_DIR_LIGHTS == 1 && defined( RE_Direct )
+    // The directional light runs last. Use its shadowed colour for
+    // the narrow band and leave the lantern and fire highlights intact.
+    float sunSlope = dot( lockAxis, geometryViewDir + directLight.direction );
+    float ribbon = max( 0.0, 1.0 - 4.6 * sunSlope * sunSlope );
+    float litFibre = fibre * max( 0.0, dot( normal, directLight.direction ) );
+    reflectedLight.directSpecular += 0.021 * litFibre * ribbon * ribbon * directLight.color;
+  #endif
+}`;
 
 /** `src` with `chunk`, which must be there exactly once, put in place of (`after` false) or followed by `text`. */
 function edit(src: string, chunk: string, text: string, after: boolean): string {
@@ -455,7 +507,7 @@ function bodyFragment(src: string): string {
   s = edit(s, '#include <roughnessmap_fragment>', FRAGMENT_ROUGHNESS, false);
   s = edit(s, '#include <normal_fragment_maps>', FRAGMENT_NORMAL, false);
   s = edit(s, '#include <lights_physical_fragment>', FRAGMENT_LIGHTS, true);
-  return edit(s, '#include <aomap_fragment>', PROBE_GLSL + SKIN_LIGHT + HAIR_LIGHT, true);
+  return edit(s, '#include <aomap_fragment>', PROBE_GLSL + SKIN_LIGHT + FLOOR_LIGHT + HAIR_LIGHT, true);
 }
 
 // ---- The materials ----------------------------------------------------------------------------------------------------

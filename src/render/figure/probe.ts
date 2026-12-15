@@ -37,8 +37,12 @@ export const PROBE_GLSL = /* glsl */ `
 float openDay = uFigureDay * (1.0 - personLight.a);
 float diffuseValue = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
 float fillAmount = mix(1.0, 0.19, smoothstep(0.1, 0.55, diffuseValue));
-reflectedLight.indirectDiffuse *= 1.0 + openDay * fillAmount * vec3(1.92, 1.65, 1.48);
+// The normal is in view space. A floor-facing surface must still see the
+// warm earth when the camera pitches up. Keep the yard out of room probes.
+float figureUp = clamp( dot( normal, viewMatrix[1].xyz ), -1.0, 1.0 );
+vec3 yardFill = vec3( 1.92, 1.65, 1.48 ) - figureUp * vec3( 0.93, 0.47, 0.06 );
+reflectedLight.indirectDiffuse *= 1.0 + openDay * fillAmount * yardFill;
 reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse,
-    diffuseColor.rgb * max(vec3(0.0), personLight.rgb) * (0.74 + 0.26 * normal.y), personLight.a);
+    diffuseColor.rgb * max(vec3(0.0), personLight.rgb) * (0.74 + 0.26 * figureUp), personLight.a);
 reflectedLight.directDiffuse *= 1.0 - 0.56 * personLight.a;
 reflectedLight.indirectSpecular *= 1.0 - 0.6 * personLight.a;`;
