@@ -138,12 +138,22 @@ export const COMPLEXION = {
 	float strength = 0.35 + 0.65 * fract( pigmentOffset.x + pigmentOffset.y );
 	// Curve the rows over the cheekbones to break up straight lines.
 	vec2 cells = cheek * vec2( 42.0, 50.0 ) + vec2( 12.0 * cheek.y, 24.0 * cheek.x * cheek.x );
-	vComplexion = vec3( cells + pigmentOffset, strength * patchFade.x * patchFade.y );
+	// Only the ears reach this far sideways, well past the cheek pigment.
+	// Use negative weights for light coming through the thin outer fold.
+	vec2 fold = ( position.yz - vec2( 2.437, 0.074 ) ) * vec2( 7.75, 10.99 );
+	fold.y += 0.24 * fold.x;
+	float pinna = smoothstep( 0.43, 0.51, abs( position.x ) ) * smoothstep( 0.26, 0.81, dot( fold, fold ) );
+	vComplexion = vec3( cells + pigmentOffset, strength * patchFade.x * patchFade.y - pinna );
 	// Reuse the same channels on disjoint pieces. The radial pattern rides
 	// the iris through a glance. The brow grain sweeps up towards each arch.
-	if ( faceKindAt == ${FACE_KIND.iris} || faceKindAt == ${FACE_KIND.pupil} ) {
+	if ( faceKindAt <= ${FACE_KIND.pupil} ) {
 		vec2 centre = vec2( sign( position.x ) * ${IRIS.x}, ${IRIS.y} );
-		vComplexion = vec3( ( position.xy - centre ) / ${IRIS.radius}, fract( pigmentOffset.x ) );
+		// The tear film stays against the lower lid as the iris slides.
+		// Match the inner curve of faceGeometry's socket in the final pose.
+		float outer = clamp( ( abs( transformed.x ) - 0.16 ) / 0.075, -1.0, 1.0 );
+		float arch = ( 0.031 + 0.005 * outer ) * ( 1.0 - 0.49 * outer * outer );
+		float sill = 2.55 + 0.006 * outer - 0.002 * outer * outer - arch * sqrt( max( 0.0, 1.0 - outer * outer ) );
+		vComplexion = vec3( position.xy - centre, transformed.y - sill ) / ${IRIS.radius};
 	} else if ( faceKindAt == ${FACE_KIND.brow} ) {
 		float along = ( abs( position.x ) - 0.16 ) * 10.0;
 		float arch = ( position.y - 2.647 ) + 0.02 * along * along - 0.005 * along;
@@ -154,6 +164,7 @@ export const COMPLEXION = {
   pixel: /* glsl */ `
 	vec2 pigmentPixel = fwidth( vComplexion.xy );`,
   fragment: /* glsl */ `
+	float thinSkin = skinMask * max( -vComplexion.z, 0.0 );
 	float footprint = max( pigmentPixel.x, pigmentPixel.y );
 	if ( faceKindAt == ${FACE_KIND.iris} && footprint < 0.22 ) {
 		// Fine radial fibres around a paler collarette and a deep limbal ring.
@@ -164,7 +175,9 @@ export const COMPLEXION = {
 		float angular = footprint / max( r, 0.35 );
 		float fibre = 0.0;
 		if ( angular < 0.20 ) {
-			float a = atan( eye.y, eye.x + step( r, 0.00001 ) ) + vComplexion.z;
+			// Turn the fibres by iris hue, independent of the moving lid.
+			float hue = vFaceColour.r / max( 0.001, vFaceColour.r + vFaceColour.g + vFaceColour.b );
+			float a = atan( eye.y, eye.x + step( r, 0.00001 ) ) + hue;
 			float grain = sin( 14.0 * a - 5.0 * r );
 			float threads = sin( 31.0 * a + 3.0 * r ) * grain;
 			float fine = 1.0 - smoothstep( 0.032, 0.061, angular );
@@ -177,6 +190,11 @@ export const COMPLEXION = {
 		float lift = 0.38 - 0.54 * smoothstep( 0.05, 0.16, max( vFaceColour.g, vFaceColour.b ) );
 		diffuseColor.rgb *= 1.0 + gain * ( ( lift + fibre + ridge * vec3( 0.53, 0.36, 0.17 ) )
 			* ( 1.0 - edge ) - 0.46 * edge );
+		// The iris sits behind the cornea. Shade the pupil rim and upper
+		// arc, leaving the coloured lower crescent in the light.
+		float crescent = smoothstep( 0.04, 0.6, -eye.y ) * ( 1.0 - edge );
+		float rim = 1.0 - smoothstep( 0.43, 0.54, r );
+		diffuseColor.rgb *= 1.0 + gain * ( 0.28 * crescent - 0.36 * rim - 0.18 );
 	} else if ( faceKindAt == ${FACE_KIND.brow} && footprint < 0.31 ) {
 		float grain = sin( vComplexion.x * 6.28 + sin( 13.0 * vComplexion.y ) )
 			* sin( vComplexion.x * 3.8 + vComplexion.y * 19.0 );
@@ -334,26 +352,31 @@ const FRAGMENT_ROUGH = /* glsl */ `
 	float skinMask = float( faceKindAt == ${FACE_KIND.skin} );
 	roughnessFactor = FACE_ROUGH[ faceKindAt ] + ${SKIN_ROUGHNESS_LIFT} * skinMask;`;
 
-/** The wet eye reflects the same patch of sky across the iris and pupil.
- * A room's light probe replaces the sky when the actor steps inside. */
+/** The iris and pupil share a curved cornea. Reflect a strip of sky with a
+ * brighter opening fixed in the world, so pitching the camera moves the
+ * reflection. The room probe replaces the sky indoors. */
 export const EYE_GLINT = /* glsl */ `
-	if ( faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris} ) {
-		vec3 halfEye = normalize( geometryViewDir + 0.15 * viewMatrix[1].xyz + vec3( -0.14, 0.0, 0.0 ) );
-		vec3 offset = normal - halfEye;
-		float radius = length( offset );
-		float aa = clamp( 0.3 * footprint, 0.009, 0.18 );
-		float core = 1.0 - smoothstep( 0.042 - aa, 0.077 + aa, radius );
-		float halo = 1.0 - smoothstep( 0.05, 0.16, radius );
-		float sky = ( 1.0 - smoothstep( 0.09, 0.36, radius ) ) * smoothstep( -0.12, 0.1, normal.y );
-		float glint = 0.14 * sky + ( 3.3 * core + 0.26 * halo ) * ( 1.0 - smoothstep( 0.11, 0.52, footprint ) );
-		if ( faceKindAt == ${FACE_KIND.iris} ) {
-			float crescent = smoothstep( 0.12, 0.54, -vComplexion.y );
-			glint += 0.026 * crescent * ( 1.0 - smoothstep( 0.7, 0.94, length( vComplexion.xy ) ) );
+	if ( faceKindAt <= ${FACE_KIND.pupil} ) {
+		// A narrow meniscus at the lid crosses the white and the iris.
+		float aa = clamp( 0.55 * footprint, 0.015, 0.18 );
+		float tear = 1.0 - smoothstep( 0.012, 0.056 + aa, abs( vComplexion.z - 0.04 ) );
+		float glint = 0.31 * tear * ( 1.0 - smoothstep( 0.04, 0.14, footprint ) );
+		if ( faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris} ) {
+			vec3 ray = reflect( -geometryViewDir, normal );
+			float elevation = dot( ray, viewMatrix[1].xyz );
+			float across = dot( ray, 0.96 * viewMatrix[0].xyz + 0.28 * viewMatrix[2].xyz );
+			float sky = smoothstep( -0.055 - aa, 0.24 + aa, elevation + 0.045 * across ) * ( 1.0 - smoothstep( 0.31, 0.66, elevation ) );
+			float radius = length( vec2( 0.71 * across, elevation - 0.27 ) );
+			// A brighter centre and a soft lower edge on the sky reflection.
+			float opening = 1.0 - smoothstep( 0.016, 0.119 + aa, radius );
+			float edge = 1.0 - smoothstep( 0.02, 0.057 + aa, abs( elevation - 0.14 + 0.04 * across ) );
+			float halo = 1.0 - smoothstep( 0.06, 0.31, radius );
+			glint += 0.15 * sky + ( 4.4 * opening + ( 0.24 + 0.42 * edge ) * halo ) * ( 1.0 - smoothstep( 0.10, 0.4, footprint ) );
+			reflectedLight.indirectDiffuse *= 1.0 + 0.31 * openDay;
 		}
 		reflectedLight.indirectSpecular += openDay * glint * irradiance;
 		reflectedLight.indirectSpecular += 0.09 * ( 1.0 - uFigureDay ) * ( 1.0 - personLight.a ) * glint * irradiance;
 		reflectedLight.indirectSpecular += 0.48 * glint * personLight.rgb * personLight.a;
-		reflectedLight.indirectDiffuse *= 1.0 + 0.31 * openDay;
 	}`;
 
 /** After three's own: the kind's clearcoat, sheen and specular, with three 0.187's clamps (lights_physical_fragment). */

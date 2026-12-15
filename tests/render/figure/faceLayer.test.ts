@@ -71,19 +71,84 @@ test('daylight bouncing onto skin follows the same sky and room weight for body 
   }
 });
 
+test('indirect light on both materials uses world up and keeps the yard out of a fully weighted room', () => {
+  expect(PROBE_GLSL).toContain('dot( normal, viewMatrix[1].xyz )');
+  expect(PROBE_GLSL).toContain('0.74 + 0.26 * figureUp');
+  expect(PROBE_GLSL).toContain('openDay * fillAmount * yardFill');
+  expect(PROBE_GLSL).not.toContain('normal.y');
+  for (const pitch of [-Math.PI / 3, 0, Math.PI / 3]) {
+    const view = new THREE.Matrix4().makeRotationX(pitch);
+    const up = new THREE.Vector3().setFromMatrixColumn(view, 1);
+    for (const y of [-1, -0.5, 0, 0.5, 1]) {
+      const n = new THREE.Vector3(0, y, Math.sqrt(1 - y * y)).transformDirection(view);
+      expect(n.dot(up)).toBeCloseTo(y, 10);
+    }
+  }
+});
+
+test('only the ear folds use negative pigment for transmission, clear of the cheek and the ear canal', () => {
+  expect(COMPLEXION.vertex).toContain('smoothstep( 0.43, 0.51, abs( position.x ) ) * smoothstep( 0.26, 0.81, dot( fold, fold ) )');
+  expect(COMPLEXION.fragment).toContain('skinMask * max( -vComplexion.z, 0.0 )');
+  expect(SKIN_LIGHT).toContain('skinDay * thinSkin * back');
+  expect(SKIN_LIGHT).toMatch(/directDiffuse \+= through .*\* directLight\.color/);
+  expect(SKIN_LIGHT).not.toMatch(/emissive|sampler|texture\(/);
+  const g = faceGeometry(), p = g.getAttribute('position'), kind = g.getAttribute('faceKind');
+  const outer = [0, 0], canal = [0, 0];
+  const smooth = THREE.MathUtils.smoothstep;
+  for (let i = 0; i < p.count; i++) {
+    if (kind.getX(i) !== FACE_KIND.skin) continue;
+    const x = Math.abs(p.getX(i)), side = p.getX(i) < 0 ? 0 : 1;
+    const y = (p.getY(i) - 2.437) * 7.75, z = (p.getZ(i) - 0.074) * 10.99 + 0.24 * y;
+    const transmission = smooth(x, 0.43, 0.51) * smooth(y ** 2 + z ** 2, 0.26, 0.81);
+    if (p.getZ(i) > 0.22) expect(transmission).toBe(0);
+    if (x > 0.49 && y ** 2 + z ** 2 < 0.13 && transmission === 0) canal[side]++;
+    if (transmission > 0.9) outer[side]++;
+  }
+  expect(Math.min(...outer)).toBeGreaterThan(8);
+  expect(Math.min(...canal)).toBeGreaterThan(8);
+});
+
 test('the wet eye shares a filtered sky reflection across the pupil rim and takes its indoor light from the room', () => {
   const { fragmentShader: f } = compiled(new FaceLayer(1).mesh.material as THREE.Material);
   expect(f).toContain(`faceKindAt == ${FACE_KIND.pupil} || faceKindAt == ${FACE_KIND.iris}`);
   expect(EYE_GLINT).not.toContain(`if ( faceKindAt == ${FACE_KIND.pupil} )`);
-  expect(f).toContain('normalize( geometryViewDir +');
-  expect(EYE_GLINT).toContain('float crescent = smoothstep(');
-  expect(EYE_GLINT).toContain('-vComplexion.y');
-  expect(EYE_GLINT).toContain('0.3 * footprint');
-  expect(EYE_GLINT).toContain('viewMatrix[1].xyz');
+  expect(EYE_GLINT).toContain('reflect( -geometryViewDir, normal )');
+  expect(EYE_GLINT).toContain('dot( ray, viewMatrix[1].xyz )');
+  expect(EYE_GLINT).toMatch(/dot\( ray, .*viewMatrix\[0\].*viewMatrix\[2\]/);
+  expect(EYE_GLINT).not.toContain('normal.y');
+  expect(EYE_GLINT).toContain('smoothstep( 0.10, 0.4, footprint )');
+  expect(COMPLEXION.fragment).toContain('0.28 * crescent - 0.36 * rim');
+  expect(COMPLEXION.fragment).toContain('0.6, -eye.y');
   expect(EYE_GLINT).toContain('glint * personLight.rgb * personLight.a');
   expect(EYE_GLINT).not.toMatch(/sampler|texture\(/);
   expect(f).toContain('openDay * glint * irradiance');
   expect(f.indexOf('openDay * glint * irradiance')).toBeGreaterThan(f.indexOf(PROBE_GLSL));
+});
+
+test('the tear film follows the lower socket through a glance, while the iris fibres follow the eye', () => {
+  const { vertexShader: v } = compiled(new FaceLayer(1).mesh.material as THREE.Material);
+  const wet = `faceKindAt <= ${FACE_KIND.pupil}`;
+  expect([FACE_KIND.white, FACE_KIND.iris, FACE_KIND.pupil]).toEqual([0, 1, 2]);
+  expect(v).toContain(wet);
+  expect(v.indexOf(wet)).toBeGreaterThan(v.indexOf('transformed.xy += aExpression.xy'));
+  expect(v).toContain('abs( transformed.x ) - 0.16');
+  expect(v).toContain('position.xy - centre, transformed.y - sill');
+  expect(EYE_GLINT).toContain(wet);
+  expect(EYE_GLINT).toContain('abs( vComplexion.z - 0.04 )');
+  expect(EYE_GLINT).toContain('1.0 - smoothstep( 0.04, 0.14, footprint )');
+  // The curve in the vertex shader must still match both sockets' lower
+  // rim. Exclude the two end points where the upper lid meets it.
+  const g = faceGeometry(), pos = g.getAttribute('position'), kind = g.getAttribute('faceKind');
+  const counts = [0, 0];
+  for (let i = 0; i < pos.count; i++) {
+    if (kind.getX(i) !== FACE_KIND.skin || pos.getZ(i) < 0.47) continue;
+    const x = pos.getX(i), outer = (Math.abs(x) - 0.16) / 0.075;
+    if (Math.abs(outer) > 0.99) continue;
+    const arch = (0.031 + 0.005 * outer) * (1 - 0.49 * outer ** 2);
+    const sill = 2.55 + 0.006 * outer - 0.002 * outer ** 2 - arch * Math.sqrt(1 - outer ** 2);
+    if (Math.abs(pos.getY(i) - sill) < 1e-6) counts[x < 0 ? 0 : 1]++;
+  }
+  expect(counts).toEqual([11, 11]);
 });
 
 test('the resting lashes fade only on the socket, leaving the closing lid free to cover the iris', () => {
@@ -102,7 +167,9 @@ test('pigment follows the bind pose and palette, fading off the cheeks and as sp
   expect(v).toMatch(/pigmentOffset = .*aSkin.*aHair.*aIris/);
   expect(v).toContain('fract( pigmentOffset.x + pigmentOffset.y )');
   expect(v).toContain('cells + pigmentOffset, strength * patchFade.x * patchFade.y');
-  expect(COMPLEXION.vertex).not.toMatch(/transformed|instance|aBlinkFade|aExpression/);
+  // Only the tear film, in the wet parts of the eye, uses the posed position.
+  const pigment = COMPLEXION.vertex.replace(/if \( faceKindAt <= 2 \) \{[^}]+\} else /, '');
+  expect(pigment).not.toMatch(/transformed|instance|aBlinkFade|aExpression/);
   expect(f).toContain(COMPLEXION.pixel);
   expect(f.indexOf(COMPLEXION.pixel)).toBeLessThan(f.indexOf('discard;'));
   expect(f).toContain(COMPLEXION.fragment);

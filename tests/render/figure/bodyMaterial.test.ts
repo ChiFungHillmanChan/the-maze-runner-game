@@ -285,9 +285,55 @@ test('hair uses the filtered strands and tangent frame already available to the 
   expect(f).toContain('hairMask * root');
   expect(f).toContain('float hairLight = hairMask * vDrape.w;');
   expect(f).toContain(`float hairMask = float( bodyRole == ${ROLE_INDEX.hair} )`);
-  expect(f).toContain('dot( bodyB * bodyS, geometryViewDir )');
-  expect(f).toContain('hairLight * openDay');
+  expect(f).toContain('vec3 lockSlope = bodyB * bodyS;');
+  expect(f).toContain('abs( bodyGx.x ) + abs( bodyGy.x )');
+  expect(f).toContain('hairMask > 0.0 && fibrePixel < 0.5');
+  expect(f).toContain('smoothstep( 0.15, 0.5, fibrePixel )');
+  expect(f).toContain('lockSlope * inversesqrt( max( slope2, 0.004 ) )');
+  expect(f).toContain('hairLight * vDrape.w * min( 1.0, 250.0 * slope2 )');
+  expect(f).toContain('dot( lockAxis, skyHalf )');
+  expect(f).toContain('0.62 + 0.38 * figureUp');
   expect(f.match(/\btexture\w*\s*\(/g)).toHaveLength(3);
+});
+
+test('the light reaching the boots follows height above the floor, including through a pitch or lifted step', () => {
+  const { fragmentShader: f } = compiled(bodyMaterial(kitBodies().get('Casual_Male')!, layeredStub()));
+  expect(f).toContain('cameraPosition.y - dot( vViewPosition, viewMatrix[1].xyz )');
+  expect(f).toContain('smoothstep( 0.028, 0.195, abs( floorHeight ) )');
+  expect(f).toContain('reflectedLight.indirectDiffuse *= 1.0 - nearFloor');
+  expect(f).toContain('float thinSkin = 0.54 * flush');
+  // vViewPosition points back from the vertex to the camera in view space.
+  const cam = new THREE.PerspectiveCamera();
+  for (const pitch of [-1, 0, 1]) {
+    cam.position.set(1, 1.6, 3);
+    cam.rotation.set(pitch, 0.34, -0.21);
+    cam.updateMatrixWorld();
+    const view = cam.matrixWorldInverse;
+    const up = new THREE.Vector3().setFromMatrixColumn(view, 1);
+    for (const y of [0.02, 0.1, 0.25, 1.8]) {
+      const towards = new THREE.Vector3(2, y, -4).applyMatrix4(view).negate();
+      expect(cam.position.y - towards.dot(up)).toBeCloseTo(y, 10);
+    }
+  }
+});
+
+test('the narrow hair reflection reuses the shadowed sun, never the torch or lantern', () => {
+  // At the end of the light loop, directLight holds the last punctual or directional light.
+  // Revisit that assumption on upgrading three, even if the body shader text stays unchanged.
+  const lights = THREE.ShaderChunk.lights_fragment_begin;
+  const sun = lights.indexOf('getDirectionalLightInfo( directionalLight, directLight );');
+  expect(sun).toBeGreaterThan(0);
+  expect(lights.slice(sun)).toMatch(/directLight\.color \*= .*getShadow\(/);
+  expect(lights.slice(sun + 1)).not.toMatch(/get\w+LightInfo\(/);
+  const f = compiled(bodyMaterial(kitBodies().get('OldClassy_Male')!, layeredStub())).fragmentShader;
+  const band = f.slice(f.indexOf('vec3 lockSlope ='), f.indexOf('vec3 totalDiffuse ='));
+  expect(band).toContain('#if NUM_DIR_LIGHTS == 1 && defined( RE_Direct )');
+  expect(band).toContain('dot( lockAxis, geometryViewDir + directLight.direction )');
+  expect(band).toContain('max( 0.0, dot( normal, directLight.direction ) )');
+  expect(band).toContain('strand * strand');
+  expect(band).toContain('* directLight.color;');
+  expect(band).toContain('* irradiance;');
+  expect(band).not.toMatch(/directionalLights\[|emissive|texture|normal\.y|directSpecular \*=/);
 });
 
 test('nothing glows and nothing is see-through', () => {
@@ -696,7 +742,7 @@ test('dressPerson gives each person the body depth material; it is freed with th
 /** The body program with tailored folds, garment edges, strand highlights and skin lighting (Casual_Male, three r187). */
 const BODY_TEXT_HASH = {
   vertex: 'e23201e727c8c9d0d8f7d1eba7989b01756db8d71f6370ec3924a03a9fe9a92d',
-  fragment: 'a51f7073928f2470d4240adb82d3843e95568e6b3897bfb67c555c12b42b7d54',
+  fragment: '2432f9943584e52a9e7d9e3926482fa036088b7347615b7e33576c0fd0c72656',
 } as const;
 
 test("the tailored body shader stays stable apart from the chase fade and light probe", () => {
