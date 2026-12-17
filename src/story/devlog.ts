@@ -269,6 +269,22 @@ export function readDev(raw: unknown): DevSave {
   return out;
 }
 
+/**
+ * Each log's change count (perf, 2026-12-17): appendEntry bumps it on every change it makes, a merge into an older entry's
+ * n included, so a reader that walks the whole log every frame (story/humanity's humanityOf, story/messages'
+ * messagesLeft: up to MAX_LOG entries, several times a frame) can keep its answer until the log changes. Kept beside
+ * the log, not in it, so the save's JSON is unchanged; a log read back (readDev) or copied (copyDev) is a new array,
+ * and starts from 0.
+ */
+const logRevs = new WeakMap<readonly LogEntry[], number>();
+
+/** How many changes appendEntry has made to `log`: with its length, the key a cache of anything read off it keeps. */
+export function logRev(log: readonly LogEntry[]): number {
+  return logRevs.get(log) ?? 0;
+}
+
+const bumpRev = (log: readonly LogEntry[]): void => void logRevs.set(log, logRev(log) + 1);
+
 /** `tp` in cycle seconds: 0 at the day's start (06:00), CYCLE at the end of its dawn. */
 export function ctOf(tp: TimePoint): number {
   return PHASE_START[tp.phase] + tp.t;
@@ -307,6 +323,7 @@ export function appendEntry(d: DevSave, e: LogEntry): boolean {
       if (x.p !== e.p || x.day !== e.day) break;
       if (x.kind === e.kind && x.subject === e.subject && x.place === e.place) {
         x.n = Math.min(MAX_N, x.n + n);
+        bumpRev(d.log);
         return true;
       }
     }
@@ -318,6 +335,7 @@ export function appendEntry(d: DevSave, e: LogEntry): boolean {
     partOf(last.tp) === partOf(e.tp)
   ) {
     last.n = Math.min(MAX_N, last.n + n);
+    bumpRev(d.log);
     return true;
   }
   if (d.log.length >= MAX_LOG) return false;
@@ -325,6 +343,7 @@ export function appendEntry(d: DevSave, e: LogEntry): boolean {
   if (e.subject !== undefined) entry.subject = e.subject;
   if (e.place !== undefined) entry.place = e.place;
   d.log.push(entry);
+  bumpRev(d.log);
   return true;
 }
 

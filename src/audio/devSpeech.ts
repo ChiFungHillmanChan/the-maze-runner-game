@@ -37,6 +37,20 @@ class Pending implements Utterance {
 /** The most lines `said` keeps. */
 const SAID_KEPT = 50;
 
+/**
+ * The most decoded audio the clips keep, in bytes (perf, 2026-12-17): a clip decodes to about 600 kB (3 s of 48 kHz
+ * float), and every clip heard was kept for the page's life, some 650 MB had all 1096 been heard. Past this, the clips
+ * heard longest ago are dropped (fetched and decoded again if a later line needs them; the browser's HTTP cache has the
+ * file). 32 MB is some fifty clips, far more than one line uses.
+ */
+export const CLIP_BYTES_KEPT = 32 * 1024 * 1024;
+
+/** The bytes `b` holds decoded: its samples, as 32-bit floats, on every channel. */
+const bytesOf = (b: Pick<AudioBuffer, 'length' | 'numberOfChannels'>): number => {
+  const n = b.length * b.numberOfChannels * 4;
+  return Number.isFinite(n) && n > 0 ? n : 0; // a stand-in buffer with no length counts nothing
+};
+
 const fetchWhole = (url: string): Promise<ArrayBuffer> =>
   fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url} answered ${r.status}`))));
 
@@ -57,7 +71,9 @@ export function soundSpan(b: Pick<AudioBuffer, 'getChannelData' | 'sampleRate' |
 export class DevSpeech {
   private manifest: Promise<Set<string>> | null = null;
   private readonly clips = new Map<string, Promise<Clip | null>>();
+  /** The clips decoded, heard longest ago first (a Map keeps insertion order: a clip used is put back at the end). */
   private readonly done = new Map<string, Clip | null>();
+  private doneBytes = 0;
   /** The templates said, newest last (SAID_KEPT at most): the browser smoke's read (window.__devVoice, dev only). */
   readonly said: string[] = [];
 
@@ -89,8 +105,11 @@ export class DevSpeech {
     const parts = u.parts.flatMap((p): (Clip | { gap: number })[] => {
       if ('gap' in p) return [p];
       const c = this.done.get(p.clip);
+      if (c) this.touch(p.clip, c);
       return c ? [c] : [];
     });
+    // A clip dropped since the line was ready (CLIP_BYTES_KEPT): never half a line, it is typed silent.
+    if (parts.length !== u.parts.length) return 0;
     const length = this.sound.speak(parts);
     if (length > 0) {
       this.said.push(u.template);
@@ -142,12 +161,38 @@ export class DevSpeech {
         .then((buffer) => ({ buffer, ...soundSpan(buffer) }))
         .catch(() => null)
         .then((c) => {
-          this.done.set(key, c);
           if (c === null) this.clips.delete(key); // a later line may try again
+          else this.keep(key, c);
           return c;
         });
       this.clips.set(key, p);
+    } else {
+      const c = this.done.get(key);
+      if (c) this.touch(key, c);
     }
     return p;
+  }
+
+  /** `c`, just decoded, kept as the newest; then the oldest dropped while the clips hold more than CLIP_BYTES_KEPT. */
+  private keep(key: string, c: Clip): void {
+    this.done.set(key, c);
+    this.doneBytes += bytesOf(c.buffer);
+    for (const [old, oc] of this.done) {
+      if (this.doneBytes <= CLIP_BYTES_KEPT || old === key) break;
+      this.done.delete(old);
+      this.clips.delete(old); // asked for again, it is fetched again
+      if (oc) this.doneBytes -= bytesOf(oc.buffer);
+    }
+  }
+
+  /** `key` used now: moved to the newest end, so it is dropped last. */
+  private touch(key: string, c: Clip): void {
+    this.done.delete(key);
+    this.done.set(key, c);
+  }
+
+  /** The bytes the decoded clips hold (a test's read). */
+  get keptBytes(): number {
+    return this.doneBytes;
   }
 }

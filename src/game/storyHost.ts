@@ -4,7 +4,7 @@ import type { DevSave, LogKind } from '../story/devlog';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { GameClock } from '../core/clock';
-import { worldToCell } from '../core/grid';
+import { worldToCell, type Walls } from '../core/grid';
 import type { RunState } from '../core/rules';
 import { isYard } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
@@ -127,9 +127,15 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
   };
   const poses = p.people.poses;
   let cover: ReturnType<typeof coverOf> | null = null;
+  // The walls are built when a beat first reads them this step, never before (perf, 2026-12-17): wallsAt copies the
+  // whole edge array (about 48 kB) and most steps read none of it, so building it every frame was garbage for nothing.
+  let walls: Walls | null = null;
   return {
     seed: p.seed, world: p.world, tp, dt, people, runner: p.runner, zone: zoneOf(p.runnerSys.rotaOn(tp.day), 'player'), story, run: p.run,
-    walls: wallsAt(p.world, tp, p.run), player, poses, husks: p.night.views(),
+    get walls(): Walls {
+      return (walls ??= wallsAt(p.world, tp, p.run));
+    },
+    player, poses, husks: p.night.views(),
     seenBy: (id) => {
       const w = poses.find((q) => q.id === id && q.onStage);
       return w !== undefined && seenBy(w, player, (cover ??= coverOf(people.beds)));

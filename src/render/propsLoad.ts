@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import type { Aware } from './gfx/aware';
 import type { GraphicsValues } from './gfx/settings';
 import type { TextureUploader } from './gfx/surfaces';
-import { KIT_SLICE_MS, yieldToBrowser, type YieldNow } from './kitLoad';
+import { KIT_SLICE_MS, inflateIfGzip, yieldToBrowser, type YieldNow } from './kitLoad';
 import { ATLAS_GRID, ROPE_CELL, atlasUv, decodePropsSteps, type PropId, type Props } from './propsFile';
 
-// The hand tools reach the page after its first frame: the one props file (render/propsFile) fetched as it is (it is
-// mostly JPEG, so the build does not gzip it), decoded in short steps with a turn for the browser each time KIT_SLICE_MS of
+// The hand tools reach the page after its first frame: the one props file (render/propsFile) fetched and inflated (the
+// build gzips it, as the kit: 32% smaller though mostly JPEG), decoded in short steps with a turn for the browser each time KIT_SLICE_MS of
 // work has passed, then one texture atlas and one material for every tool. Nothing waits on it: until it arrives nobody holds
 // a tool, and a file that fails prints one warning and the game plays on.
 
@@ -22,7 +22,7 @@ export async function loadProps(url: string, yieldNow: YieldNow = yieldToBrowser
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-    const steps = decodePropsSteps(new Uint8Array(await res.arrayBuffer()));
+    const steps = decodePropsSteps(new Uint8Array(await inflateIfGzip(await res.arrayBuffer()))); // the build gzips it (vite.config's kit-gzip)
     let sliceMs = 0;
     for (;;) {
       const start = now();

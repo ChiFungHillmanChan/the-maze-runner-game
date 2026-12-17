@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { fillKey, spokenFill, spokenText, textKey, voicePieces, voiceSteps } from '../../src/story/voicePlan';
 import { finalText } from '../../src/story/typer';
-import { DevSpeech, soundSpan, type SpeechSound } from '../../src/audio/devSpeech';
+import { CLIP_BYTES_KEPT, DevSpeech, soundSpan, type SpeechSound } from '../../src/audio/devSpeech';
 
 // How a dev line becomes clips (story/voicePlan) and how the speech loads and says them (audio/devSpeech).
 
@@ -84,6 +84,34 @@ describe('DevSpeech', () => {
     return { fetchBytes, asked };
   };
   const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  test('the decoded clips are kept up to CLIP_BYTES_KEPT, the one heard longest ago dropped first, and fetched again if asked', async () => {
+    // Each clip decodes to a third of the cap: three fit, a fourth drops the oldest.
+    const third = Math.floor(CLIP_BYTES_KEPT / 3 / 4);
+    const big = (): AudioBuffer => {
+      const d = new Float32Array(100).fill(0.5);
+      return { getChannelData: () => d, sampleRate: 100, duration: 1, length: third, numberOfChannels: 1 } as unknown as AudioBuffer;
+    };
+    const s: SpeechSound = { ready: true, decode: () => Promise.resolve(big()), speak: (parts) => parts.length, stopSpeech: () => {} };
+    const lines = ['One.', 'Two.', 'Three.', 'Four.'];
+    const f = files(lines.map((l) => textKey(l)));
+    const sp = new DevSpeech(s, '/v/', () => false, f.fetchBytes);
+    const sayNow = async (line: string): Promise<number> => {
+      const u = sp.prepare(line, {});
+      await settle();
+      await settle();
+      return sp.say(u);
+    };
+    for (const l of lines.slice(0, 3)) expect(await sayNow(l)).toBe(1);
+    expect(sp.keptBytes).toBe(third * 4 * 3);
+    expect(await sayNow('One.')).toBe(1); // heard again: now the newest, so Two is the oldest
+    expect(await sayNow('Four.')).toBe(1);
+    expect(sp.keptBytes).toBeLessThanOrEqual(CLIP_BYTES_KEPT);
+    const asked = (l: string): number => f.asked.filter((u) => u.endsWith(`${textKey(l)}.mp3`)).length;
+    expect(asked('One.')).toBe(1);
+    expect(await sayNow('Two.')).toBe(1); // dropped, so fetched again
+    expect(asked('Two.')).toBe(2);
+  });
 
   test("a line's clips load once, then it is said", async () => {
     const { s, spoken } = sound();

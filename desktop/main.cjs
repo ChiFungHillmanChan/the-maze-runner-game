@@ -11,8 +11,10 @@ const headers = {
     "media-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   'X-Content-Type-Options': 'nosniff',
 };
+// codeCache: V8 keeps the compiled JS of this scheme's scripts between launches, as it does for http(s), so the game's
+// 3 MB of JS is not compiled from scratch at every start (it needs `standard`).
 protocol.registerSchemesAsPrivileged([{
-  scheme: 'unsupervised', privileges: { standard: true, secure: true, supportFetchAPI: true },
+  scheme: 'unsupervised', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true },
 }]);
 
 function start() {

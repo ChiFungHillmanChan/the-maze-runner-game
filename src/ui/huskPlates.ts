@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Walls } from '../core/grid';
 import { segmentClear } from '../core/los';
+import { layerSize } from './layerSize';
 
 // The Husks' plates (beta spec §7.6, §17.8): a grey mono plate, `NPC_04`, over each Husk in sight, its old line under
 // it while it says it (story/huskLines), the name typed in once it is called right, a pink flash on a wrong one. A DOM
@@ -99,8 +100,7 @@ export class HuskPlates {
       for (const pose of poses) {
         if (!plateSpot(pose, camera, 1, 1, walls, this.spot)) continue;
         if (!w) {
-          w = this.root.clientWidth;
-          h = this.root.clientHeight;
+          ({ w, h } = layerSize(this.root)); // kept between frames: no layout read after the HUD's writes
           if (!(w > 0 && h > 0)) break;
         }
         this.spot.x *= w;

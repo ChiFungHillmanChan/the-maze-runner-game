@@ -34,6 +34,17 @@ test('the kit asset becomes gzip bytes that gunzip back to the input, under the 
   expect(Buffer.compare(gunzipSync(src), kitBytes)).toBe(0);
 });
 
+test('the props file is gzipped too (2026-12-17), and gunzips back to the input', () => {
+  const propsBytes = readFileSync('src/render/baked/props.bin');
+  const props: Asset = { type: 'asset', fileName: 'assets/props-Ghi789.bin', originalFileNames: ['src/render/baked/props.bin'], source: new Uint8Array(propsBytes) };
+  const bundle = { 'assets/props-Ghi789.bin': props };
+  run(bundle);
+  const src = bundle['assets/props-Ghi789.bin'].source as Uint8Array;
+  expect([src[0], src[1]]).toEqual([0x1f, 0x8b]);
+  expect(src.length).toBeLessThan(propsBytes.length * 0.8);
+  expect(Buffer.compare(gunzipSync(src), propsBytes)).toBe(0);
+});
+
 test('another asset is untouched, even one whose name looks like the kit\'s', () => {
   const lookalike: Asset = { ...other(), fileName: 'assets/kit-Zzz999.bin' };
   const bundle = { 'assets/kit-Abc123.bin': kit(), 'assets/other-Def456.bin': other(), 'assets/kit-Zzz999.bin': lookalike };

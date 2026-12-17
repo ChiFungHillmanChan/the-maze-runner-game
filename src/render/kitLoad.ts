@@ -77,12 +77,20 @@ async function inflateFflate(bytes: Uint8Array): Promise<ArrayBuffer> {
   return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
 }
 
-/** The kit's raw bytes: a gzipped file inflated (a KitError, `is broken`, if it will not), anything else as it is (dev, tests, a host that already decoded a transport encoding). */
-async function inflate(file: ArrayBuffer, url: string): Promise<ArrayBuffer> {
+/**
+ * A baked file's raw bytes: gzipped (the build's kit-gzip plugin: the kit and the props file), inflated off the main
+ * thread; anything else as it is (dev, tests, a host that already decoded a transport encoding). Rejects on broken gzip.
+ */
+export async function inflateIfGzip(file: ArrayBuffer): Promise<ArrayBuffer> {
   const bytes = new Uint8Array(file);
   if (!isGzip(bytes)) return file;
+  return typeof DecompressionStream === 'function' ? inflateNative(bytes) : inflateFflate(bytes);
+}
+
+/** The kit's raw bytes: a gzipped file inflated (a KitError, `is broken`, if it will not), anything else as it is (dev, tests, a host that already decoded a transport encoding). */
+async function inflate(file: ArrayBuffer, url: string): Promise<ArrayBuffer> {
   try {
-    return typeof DecompressionStream === 'function' ? await inflateNative(bytes) : await inflateFflate(bytes);
+    return await inflateIfGzip(file);
   } catch (e) { // the native stream's own error can have no message at all
     throw new KitError(`is broken (could not be inflated: ${messageOf(e) || 'the gzip data is cut off or corrupt'})`, url);
   }

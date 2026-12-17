@@ -8,3 +8,16 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+
+# The dev's voice clips (public/voice/dev, about 28 MB, fetched as lines need them). Their names are a hash of the words
+# said, but a clip may be made again under the same name, so not immutable: a browser keeps one a day without asking,
+# then up to 30 days more while it asks in the background, so a line is never held up by a round trip to check.
+# (Workers applies every rule a path matches, in byte order of the patterns: /voice/dev/* before the manifest's.)
+/voice/dev/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+
+# The clips' list is asked for fresh on every visit, as before, so a new line's clip is found at once: the rule above
+# detached ("! "), then Cloudflare's own default set back by hand (a detach would drop it too, leaving none).
+/voice/dev/manifest.json
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate

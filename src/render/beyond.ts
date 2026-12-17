@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 import { N, SIDE_UNIT, cellCenter } from '../core/grid';
 import type { ExitPlacement } from '../core/placements';
 import { STAND } from '../story/exitStand';
+import { DAWN_SKY_ORDER } from './gfx/skyDome';
 import { DISPLAY_GAIN } from './gfx/unlit';
 import { glowMaterial } from './props';
 import { slopeMaterial } from './cutscene/slopeLook';
@@ -193,7 +194,7 @@ export function createBeyond(exit: ExitPlacement): { group: THREE.Group; dispose
 
   const sky = new THREE.Mesh(skyGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
   sky.name = 'dawnSky';
-  sky.renderOrder = -1;
+  sky.renderOrder = DAWN_SKY_ORDER; // after the game's sky dome, which draws after the opaque world
   sky.frustumCulled = false;
 
   const sunMat = glowMaterial(SUN_COLOR, 0.9);

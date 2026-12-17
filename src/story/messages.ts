@@ -1,4 +1,4 @@
-import { PHASE_START, absOf, buildTime, type DevSave } from './devlog';
+import { PHASE_START, absOf, buildTime, logRev, type DevSave, type LogEntry } from './devlog';
 import { humanityOf, type HumanityStage } from './humanity';
 import { MESSAGE_IDS, MESSAGES, REPLIES, type MessageId } from './script/s8';
 import { plainLine } from './script/s9';
@@ -21,7 +21,18 @@ const STAGES: readonly HumanityStage[] = ['b', 'o', 's', 'k'];
 const isMessage = (s: string | undefined): s is MessageId => (MESSAGE_IDS as readonly (string | undefined)[]).includes(s);
 
 /** Every message left this pass, oldest first. */
-export function messagesLeft(d: DevSave): LeftMessage[] {
+export function messagesLeft(d: DevSave): readonly LeftMessage[] {
+  // Read twice a frame (the cast's step): kept until the log changes (devlog's logRev), its length or the pass does.
+  const rev = logRev(d.log), kept = messagesKept.get(d.log);
+  if (kept && kept.rev === rev && kept.length === d.log.length && kept.pass === d.pass) return kept.value;
+  const value: readonly LeftMessage[] = Object.freeze(messagesWalk(d));
+  messagesKept.set(d.log, { rev, length: d.log.length, pass: d.pass, value });
+  return value;
+}
+
+const messagesKept = new WeakMap<readonly LogEntry[], { rev: number; length: number; pass: number; value: readonly LeftMessage[] }>();
+
+function messagesWalk(d: DevSave): LeftMessage[] {
   return d.log.flatMap((e): LeftMessage[] => {
     if (e.p !== d.pass || e.kind !== 'message' || !isMessage(e.subject)) return [];
     const stage = (STAGES as readonly string[]).includes(e.place ?? '') ? (e.place as HumanityStage) : 'b';
