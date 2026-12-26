@@ -23,6 +23,7 @@ import { wheelSpot } from '../story/northGate';
 import { gateLines } from '../story/sites';
 import type { StorySave } from '../story/state';
 import { sunsetRun } from '../story/sunset';
+import type { ZoneProgress } from '../story/survey';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
 import type { TodoCard } from '../story/todos';
 import { worldSpots } from '../story/worldSpots';
@@ -49,7 +50,7 @@ export interface CoachFrame {
   replay: boolean;
   touch: boolean;
   below: boolean;
-  zoneCount?: number;
+  zone?: Pick<ZoneProgress, 'total' | 'of'>;
 }
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.z - q.z);
 const at = (p: Pt, label: string) => ({ x: p.x, z: p.z, label });
@@ -112,7 +113,7 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   if (stack) return `Logs here · ${stack.n} / 50`;
   const sunset = todayEvents(dev, day).find(e => e.kind === 'sunset' && e.place === 'top');
   if (sunset?.subject) return `Sunset · ${sunsetRun(dev, day, sunset.subject)} / 7`;
-  if (cell >= 0 && !isYard(cell) && i.zoneCount !== undefined) return [tr(SECTORS[sectorOfCell(cell)].name), i.zoneCount + ' / 4'].join(' · ');
+  if (cell >= 0 && !isYard(cell) && i.zone) return [tr(SECTORS[sectorOfCell(cell)].name), i.zone.total + ' / ' + i.zone.of].join(' · ');
   if (dist(i.player, north) <= 10 && ladderStep(dev) < 4) return 'Who drew those chalk marks by the north gate?';
   if (phase === 'dusk') return 'Face west. Stay still for 30 seconds.';
   if (day === 2 || day === 4 || day === 6) return 'Vaults open at midnight. Check the map.';

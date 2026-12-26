@@ -924,7 +924,7 @@ export class Game {
             poses: this.peopleSystem.poses, hud: this.ui.storyView.hud, lift: this.lift.run, learned: this.husks.learned,
             pages: this.run.pages, journal: this.ui.journal.isOpen, pin: this.ui.journal.mapPin, clue: pinnedClue(),
             idle: this.testStart.begun ? 0 : NO_RESPONSE_AFTER - this.testStart.left, replay: repeat && replay.quick, touch, below,
-            zoneCount: cell >= 0 ? this.ui.journal.chart?.zones[sectorOfCell(cell)]?.total : undefined,
+            zone: cell >= 0 ? this.ui.journal.chart?.zones[sectorOfCell(cell)] : undefined,
           }, checklist);
         },
         underground: () => ({ dev: this.betaLog.dev, lift: this.lift.run, extra: this.story.husks.extra }),

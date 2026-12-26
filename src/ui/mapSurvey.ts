@@ -81,7 +81,9 @@ const join = (...a: string[]): string => a.filter(Boolean).join(' · ');
 /** The pencil chart knows destinations, never the walls between them. It only credits personal observations. */
 export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoint, ctx: SurveyInput, here: number, pin: MapPin | null): SurveyChart {
   const { dev, people, pieces, story } = ctx;
+  const sites = tp.day >= 2 ? pieceSites(w) : [];
   const zones = zoneProgress(w, own, people, dev);
+  if (tp.day >= 2) for (const z of SECTORS) if (!sites.some((s) => s.zone === z.id)) zones[z.id]!.of = 2;
   const marks: SurveyMark[] = [], vaults: string[] = [];
   const add = (id: string, cell: number, symbol: string, label: string, detail = '', zone = sectorOfCell(cell)): void => {
     marks.push({ id, cell, ...cellCenter(cell), symbol, label, detail, zone });
@@ -113,9 +115,8 @@ export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoi
   DIRS.forEach((side, i) => add(side, edgeCells(w.base.gateEdges[side]).find(isYard)!, side, tr(GATES[i]!), '', -1));
   const clues = ['Cass', 'Oren', 'Ivo', 'Fen'];
   const memories = mementoSpots(w);
-  const sites = tp.day >= 2 ? pieceSites(w) : [];
   for (const z of SECTORS) {
-    const progress = zones[z.id]!, s = sites[z.id];
+    const progress = zones[z.id]!, s = sites.find((p) => p.zone === z.id);
     const loc = memories[z.id]!.place, cell = worldToCell(loc.x, loc.z);
     const name = w.landmarks.find((l) => l.cell === cell)!.name;
     if (s) {

@@ -3,7 +3,7 @@ import { YARD_CENTRE, cellIdx, edgeCells } from '../../src/core/grid';
 import { tpAt } from '../../src/core/hours';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
-import { SECTORS } from '../../src/core/sectors';
+import { SECTORS, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { newPeople, setFlag } from '../../src/people/state';
 import { newPieceRun } from '../../src/story/beats/setPieces';
@@ -98,4 +98,13 @@ test('pin a named destination or a custom floor tile at any zoom, ignoring the c
     expect(pinAt(250, 250, 500, view, c)?.id).toBe('base');
     expect(pinAt(PAD - 1, 250, 500, view, c)).toBeNull();
   }
+});
+
+test('in a maze with no room for the corridor every other piece keeps its own zone, and zone C asks for two things, not four', () => {
+  const lacking = createWorld(89), ctx = { dev: newDev(), pieces: newPieceRun(), people: newPeople(), story: newStory(), pink: SECTORS[1]!.name };
+  const c = surveyChart(lacking, new MapMemory(), newRun(), tpAt(2, '06:00'), ctx, YARD_CENTRE, null);
+  const pieces = c.marks.filter((m) => m.id.startsWith('piece'));
+  expect(pieces.map((m) => m.id)).toEqual(['piece0', 'piece1', 'piece3', 'piece4', 'piece5']);
+  for (const m of pieces) expect(m.id).toBe(`piece${sectorOfCell(m.cell)}`);
+  expect(c.zones.map((z) => z.of)).toEqual([4, 4, 2, 4, 4, 4]);
 });

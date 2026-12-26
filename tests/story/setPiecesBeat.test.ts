@@ -1,8 +1,8 @@
 import { humanityOf } from '../../src/story/humanity';
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
-import { cellCenter, edgeCells, worldToCell } from '../../src/core/grid';
-import { createWorld } from '../../src/core/world';
+import { CELL_COUNT, EDGE_COUNT, cellCenter, edgeCells, worldToCell } from '../../src/core/grid';
+import { createWorld, type World } from '../../src/core/world';
 import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { SEAL_AFTER, newPieceRun, setPiecesBeat, type PieceRun } from '../../src/story/beats/setPieces';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
@@ -17,13 +17,13 @@ const W = createWorld(4);
 const site = (id: PieceId): PieceSite => pieceSites(W).find((s) => s.id === id)!;
 const day = (d: number, t = 3000): TimePoint => ({ day: d, phase: 'day', t });
 
-function rig(dev: DevSave = newDev(), d = 2) {
+function rig(dev: DevSave = newDev(), d = 2, world: World = W) {
   const run: PieceRun = newPieceRun();
   const beat = setPiecesBeat(run);
   const st = { x: 0, z: 0, yaw: Math.PI, up: null as null | { y: number }, husks: [] as { id: number; x: number; z: number; mode: string }[], tp: day(d) };
   const said: string[] = [], logs: string[] = [], cues: StoryCue[] = [];
   const ctx = (dt: number): StoryCtx => ({
-    seed: 7, world: W, tp: st.tp, dt, dev,
+    seed: 7, world, tp: st.tp, dt, dev,
     player: { x: st.x, z: st.z, yaw: st.yaw, cell: worldToCell(st.x, st.z) },
     story: { climb: { up: st.up }, climbKept: { nowallPass: -1, flatPass: -1 } }, husks: st.husks,
   }) as unknown as StoryCtx;
@@ -331,5 +331,28 @@ test('E rewards a deliberate jump during the stillness prompt, never accidental 
     expect(r.logs).toContain('defy promptMark');
     expect(r.said.at(-1)).toBe('piece.promptMark.defy.0');
     expect(humanityOf(r.dev).n).toBe(1);
+  }
+});
+
+test('in a maze with no room for a piece the day runs on: its place is bare, and the others play', () => {
+  const noRing = createWorld(89), doors = pieceSites(noRing).find((s) => s.id === 'doors')!;
+  const r = rig(newDev(), 2, noRing);
+  r.wait(1);
+  r.at(doors.x, doors.z);
+  r.wait(0.5);
+  expect(r.said).toEqual([expect.stringMatching(/^piece\.doors\.predict\./)]);
+  expect(r.beat.uses!(r.ctx(0))).toEqual([]);
+  expect(r.beat.props!(r.ctx(0)).map((p) => p.id)).toEqual(expect.arrayContaining(['button', 'screen', 'floatWall', 'desk']));
+
+  // And with none of the six.
+  const none: World = { ...W, fixed: new Uint8Array(EDGE_COUNT), vaults: Array.from({ length: CELL_COUNT }, (_, cell) => ({ ...W.vaults[0]!, cell, door: -1 })) };
+  for (const rules of [[], ['P22', 'P23', 'P24', 'P25', 'P26']]) {
+    const dev = newDev();
+    dev.notes.push({ day: 2, build: 1, lines: rules.map((rule) => ({ id: 'patch.piece.doors', text: 'x', rule })) } as never);
+    const q = rig(dev, 3, none);
+    q.wait(1, [use('pieceButton'), use('pieceNote'), use('pieceDesk')]);
+    expect(q.cues).toEqual([]);
+    expect(q.beat.uses!(q.ctx(0))).toEqual([]);
+    expect(q.beat.props!(q.ctx(0))).toEqual([]);
   }
 });

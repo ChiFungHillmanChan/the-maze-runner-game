@@ -562,7 +562,8 @@ export class Journal {
     const lines = [f.symbol + '  ' + f.label, f.detail];
     if (z) {
       lines.push(tick(z.landmarks > 0) + tr('Landmarks') + ' ' + z.landmarks + '/3',
-        tick(z.memory) + tr('Put the memento back'), tick(z.investigated) + tr('Anomaly'), tick(z.secret) + tr('Developer secret'));
+        tick(z.memory) + tr('Put the memento back'));
+      if (z.of === 4) lines.push(tick(z.investigated) + tr('Anomaly'), tick(z.secret) + tr('Developer secret'));
     }
     if (this.mapPin) lines.push('◆ ' + this.mapPin.label);
     if (!this.touch) lines.push(['← →', 'T', tr('Pin')].join('  '));
