@@ -209,7 +209,9 @@ describe('the doors (part 6.3)', () => {
     const d = doors(), at = hutDoor(d), i = leafIndex(d), sound = vi.fn();
     d.sound = sound;
     const comer: Comer = { x: at.x + at.ox * (DOOR_NEAR - 0.2), z: at.z + at.oz * (DOOR_NEAR - 0.2), dx: -at.ox, dz: -at.oz };
+    expect(d.isOpen(hut)).toBe(false);
     d.step(0.1, [comer], 1);
+    expect(d.isOpen(hut)).toBe(true); // from its first move until it is shut
     expect(d.swingOf(i)).toBeCloseTo(0.1 / SWING_S, 6);
     expect(sound).toHaveBeenCalledWith(true, at.x, at.z);
     for (let k = 0; k < 10; k++) d.step(0.1, [comer], 1);
@@ -217,8 +219,12 @@ describe('the doors (part 6.3)', () => {
     // Gone: it waits SHUT_AFTER_S, then swings shut.
     for (let k = 0; k < Math.round(SHUT_AFTER_S / 0.1) - 1; k++) d.step(0.1, [], 0);
     expect(d.swingOf(i)).toBe(1);
+    d.step(0.1, [], 0);
+    d.step(0.1, [], 0);
+    expect(d.isOpen(hut)).toBe(true);
     for (let k = 0; k < 10; k++) d.step(0.1, [], 0);
     expect(d.swingOf(i)).toBe(0);
+    expect(d.isOpen(hut)).toBe(false);
     expect(sound).toHaveBeenLastCalledWith(false, at.x, at.z);
   });
 

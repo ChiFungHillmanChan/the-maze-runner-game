@@ -227,6 +227,12 @@ export class HouseDoors extends THREE.Group {
     return leaf.broken ? 1 : ease(leaf.at);
   }
 
+  /** Whether house `house`'s door stands open, or is on its way: anywhere but shut. */
+  isOpen(house: number): boolean {
+    const leaf = this.list[this.byHouse[house].first];
+    return leaf.open || leaf.at > 0;
+  }
+
   /** House `house`'s door is broken (or burnt): its leaves are gone, the breakables' look shows. Or mended: they hang again. */
   setBroken(house: number, broken: boolean): void {
     const h = this.byHouse[house];

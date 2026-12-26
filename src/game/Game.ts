@@ -1126,6 +1126,7 @@ export class Game {
         seed: this.seed, world: this.world, scene: this.view.scene, people: this.people, player: this.player, crowd: this.peopleSystem,
         timePoint: () => this.clock.timePoint(),
         doorShown: (prop, broken) => this.base.houses.setBroken(prop, broken),
+        doorOpen: (prop) => this.base.houses.doorOpen(prop),
         brand: { count: () => this.story.items.swings, spend: () => void (this.story.items.swings = Math.max(0, this.story.items.swings - 1)) },
         remembers: (id) => (id === 'bram' || id === 'cass') && remembers(this.people.story.flags, id),
         audio: this.audio, notify, journalOpen,

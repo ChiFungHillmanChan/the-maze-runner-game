@@ -234,6 +234,21 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(at(outYard.x, outYard.z, yawTo(outYard, outside)), only({}), newRun(), day, [anchor(outside, { walled: true })])).toEqual(ROOM);
   });
 
+  test('someone seen through a doorway is offered, from either side, and before the door; past the jamb they are not', () => {
+    const chart = BASE_PROPS.find((q) => q.kind === 'chartHouse')!, front = chart.d / 2;
+    const door: UseAnchor = { ...toWorld(chart, 0, front), reach: 2, priority: -1, target: { kind: 'break', id: 'door.charthouse', act: 'strike', prompt: '', verb: '' } };
+    const pell = (p: { x: number; z: number }) => talkAnchors([{ id: 'pell', x: p.x, z: p.z, onStage: true, activity: 'work' } as NpcPose]);
+    const seen = (from: { x: number; z: number }, to: { x: number; z: number }) =>
+      findInteraction(at(from.x, from.z, yawTo(from, to)), only({}), newRun(), day, [door, ...pell(to)]);
+    const inside = toWorld(chart, 0, front - 1), outside = toWorld(chart, 0, front + 0.8);
+    expect(seen(outside, inside)).toEqual({ kind: 'talk', npc: 'pell' });
+    expect(seen(inside, outside)).toEqual({ kind: 'talk', npc: 'pell' });
+    // The wall beside the doorway still stands between: the door is all there is.
+    expect(seen(toWorld(chart, 1.3, front + 0.9), toWorld(chart, 1.3, front - 1))).toMatchObject({ kind: 'break' });
+    // A duty's station never answers from the other side, doorway or not.
+    expect(findInteraction(at(outside.x, outside.z, yawTo(outside, inside)), only({}), newRun(), day, [anchor(inside, { walled: true })])).toBeNull();
+  });
+
   test('an extra anchor behind the player, or past its reach, is ignored', () => {
     const p = atPage();
     expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1, 180))])).toEqual(PAGE);

@@ -102,6 +102,12 @@ export class HouseView extends THREE.Group {
     const h = WALKIN_HOUSES.findIndex((p) => p.id === prop);
     if (h >= 0) this.doors.setBroken(h, broken);
   }
+
+  /** Whether the door of the house `prop` stands open (HouseDoors.isOpen). */
+  doorOpen(prop: string): boolean {
+    const h = WALKIN_HOUSES.findIndex((p) => p.id === prop);
+    return h >= 0 && this.doors.isOpen(h);
+  }
 }
 
 /**

@@ -1,9 +1,10 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
-import { BEDROLL_ANCHOR, SHELTER, footprint, roomAt } from '../core/baseLayout';
+import { BEDROLL_ANCHOR, SHELTER, WALKIN_HOUSES, footprint, houseWalls, roomAt } from '../core/baseLayout';
 import type { RunState } from '../core/rules';
 import type { TruckAct } from '../core/truck';
+import { segmentEntry } from '../core/wallBoxes';
 import type { World } from '../core/world';
 import type { BreakAct } from '../people/breakables';
 import type { NpcId } from '../people/cast';
@@ -46,6 +47,8 @@ export const VIEW_HALF_ANGLE = Math.PI / 3;
 
 const COS_VIEW = Math.cos(VIEW_HALF_ANGLE);
 const SHELTER_BOX = footprint(SHELTER);
+/** The walk-in houses' walls, each door's gap left. */
+const HOUSE_WALLS = WALKIN_HOUSES.flatMap((p) => houseWalls(p, false));
 
 /**
  * Sleep is allowed only once the night has begun properly: the gates shut, the big shift done and the Husks' scream
@@ -68,7 +71,7 @@ export interface UseAnchor {
   priority: number;
   /**
    * Answers only from the same walk-in house's room as (x, z), or with both outside (part 6b): a duty's station and a
-   * person, never used or talked to through a wall. Unset, an anchor answers from anywhere in its reach (the story's,
+   * person, never used or talked to through a wall. A person answers through the open doorway too. Unset, an anchor answers from anywhere in its reach (the story's,
    * such as the climb's logs at the workshop, reached round it).
    */
   walled?: boolean;
@@ -110,14 +113,22 @@ export function findInteraction(
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
   if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, REACH, 0)) best = { kind: 'bedroll' };
   // A walk-in house's walls stand between its room and the yard (part 6b): a walled anchor answers only from the same
-  // room as it, or both outside, so no station indoors is used, or anyone talked to, through a wall.
+  // room as it, or both outside, so no station indoors is used, or anyone talked to, through a wall. Someone seen through
+  // the doorway answers (it stands open with either of you this near), so they are offered and not the door they stand at.
   const room = roomAt(p.x, p.z);
   for (let i = 0; i < extra.length; i++) {
     const a = extra[i];
-    if (a.walled === true && roomAt(a.x, a.z) !== room) continue;
+    if (a.walled === true && roomAt(a.x, a.z) !== room && !(a.target.kind === 'talk' && throughDoorway(p, a))) continue;
     if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
   }
   return best;
+}
+
+/** Whether `a`, in its reach of `p`, is seen from there past every house's walls: through a doorway. */
+function throughDoorway(p: Readonly<{ x: number; z: number }>, a: UseAnchor): boolean {
+  if (Math.hypot(a.x - p.x, a.z - p.z) > a.reach) return false;
+  for (let i = 0; i < HOUSE_WALLS.length; i++) if (segmentEntry(p.x, p.z, a.x, a.z, HOUSE_WALLS[i], 0) !== Infinity) return false;
+  return true;
 }
 
 const NO_ANCHORS: readonly UseAnchor[] = Object.freeze([]);
@@ -154,8 +165,8 @@ function onWall(here: number, cell: number, side: Dir): boolean {
 
 /**
  * Everyone on stage can be talked to (spec §6.4): one anchor each where they stand, within CONFIG.PEOPLE.talkReach and
- * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins; never through a house's
- * wall (walled, part 6b). Asleep, out past the gate
+ * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins, and any of them before a
+ * door to break (game/breaks, -1); never through a house's wall (walled, part 6b), but through its doorway. Asleep, out past the gate
  * or out on a run (activity 'away', on stage when the maze shows them), nobody answers.
  */
 export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {

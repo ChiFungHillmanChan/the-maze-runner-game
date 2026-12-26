@@ -89,6 +89,8 @@ export interface BreakHost {
    * its door is broken, so the breakables' look shows alone. Told for every house's door each time the view is applied.
    */
   doorShown?(prop: string, broken: boolean): void;
+  /** Whether a house's door stands open: nobody breaks a door they can walk through. None: every door is shut. */
+  doorOpen?(prop: string): boolean;
   /** A base piece broke, by `by` (the dev log's P10: a house door). */
   onBroken?(piece: Breakable, by: Breaker): void;
   /** Beta 15a: whether `id` is in the base today (the roster's presence): Ewan mends only then. None: everyone is. */
@@ -194,8 +196,8 @@ export class BreakSystem implements RunSystem {
   }
 
   /**
-   * A break use at each piece in the player's reach that is shown and whole, not burning and not under an axe; none while
-   * the journal is open. Called every step, so a piece out of reach is passed over before anything is built for it (its
+   * A break use at each piece in the player's reach that is shown and whole, not burning, not under an axe and no open
+   * door; none while the journal is open. Called every step, so a piece out of reach is passed over before anything is built for it (its
    * anchor, its prompt, the search for an axe-holder): findInteraction would drop it by the same test. Out of reach of
    * them all, which is nearly always, it hands back the one empty list.
    */
@@ -349,9 +351,10 @@ export class BreakSystem implements RunSystem {
     return !(Math.hypot(t.at.x - p.x, t.at.z - p.z) > reach);
   }
 
-  /** Whether `t` can be used: whole, not burning and not under an axe. */
+  /** Whether `t` can be used: whole, not burning, not under an axe, and no door that stands open. */
   private open(t: Target): boolean {
-    return this.whole(t) && !this.burns.has(t.id) && !this.jobs.some((j) => j.target.id === t.id && !j.done);
+    return this.whole(t) && !this.burns.has(t.id) && !this.jobs.some((j) => j.target.id === t.id && !j.done)
+      && !(t.kind === 'house' && this.host.doorOpen?.(t.piece!.prop));
   }
 
   /** `t`'s use, with the act Use does there now: burn, then ask, then strike. */
