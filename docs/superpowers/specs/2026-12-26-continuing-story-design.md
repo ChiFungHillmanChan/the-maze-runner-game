@@ -57,8 +57,8 @@ What the 163 players who played the full week (90 minutes) heard:
 
 - **A dev who sounds like a counter.** "You did X. Again. Again." is the thing we are removing.
 - **Silence where the player needs to know something.** Tasks, hints and controls live on the screen, never only in speech.
-- **Giving away the night 7 talk.** The first game at fifteen, the mother's "that's it?", Juno's one line and why there
-  is no exit are that talk's. The thread may lean toward them and never says them.
+- **Giving away the night 7 talk.** The first game at fifteen, the mother's "that's it?", Juno waiting at the door, that
+  the exit was never built and why: these are that talk's. The thread may lean toward them and never says them.
 
 ## Approaches
 
@@ -85,26 +85,46 @@ What the 163 players who played the full week (90 minutes) heard:
 **The memory.** `story/heard.ts` (pure): a set of keys, one per English template the player has been shown. The key comes
 from the words, not the id, so shared lines count once. A line is heard when its caption begins.
 
-**Where it lives.** Its own store per save slot, `shiftwall.heard.v1.slot<n>`, written when a caption begins, not at dawn.
+**Where it lives.** Its own store per save slot, `shiftwall.heard.v1.slot<n>`, written when a caption begins, not at dawn. It
+also counts `starts`: how many times day 1 has begun in this game (New Game sets 1; a Reinstall or Back to Day 1 adds 1).
+The browser-wide test number cannot do that job, because Back to Day 1 leaves it alone.
 
 | Event | The memory |
 |---|---|
 | Caught, rollback ending, Back to Day 1, Reinstall, quit and Continue | kept |
 | New Game in the slot, or the slot deleted | emptied |
-| Export and import of a save | goes with the file |
+| Export and import of a save | goes with the file, as an optional block; without one it is filled from the log |
 | A save from before this change | filled from its log's `said` entries |
 
 **Choosing.** Every chooser takes the memory: `pickPool`, `LivePicker`, the lunch, dusk, build, night, caught, opener and
 fix lines. Each returns an unheard line or null. On null the picker tries the next want; when nothing is left the dev
-says nothing. `DevVoice.enqueue` is the one door every line goes through, so it also refuses a heard line as a last guard.
+says nothing. `DevVoice.enqueue` refuses a heard line as a last guard. Only `opening()` goes round it, with
+`Test #{n} started.`, which is the machine's line and not the dev's; it stays and is outside the rule.
 
 **Fills.** "It talked to {person} {n} times" is one line whatever the name and number.
+
+**Scenes seen again.** The rule holds inside scenes too, and no scene stops working because of it:
+- An ending reached a second time plays its pictures, sounds and card without the lines already said. S6's lines for a
+  repeated ending, already recorded, speak for it in the next test.
+- Night 6's question and the dev's answer to the pick are written on the board's card; they are spoken once.
+- The night 7 talk offers only the replies not picked before. The dev's side of an exchange already heard is written, not
+  spoken, and each new answer is spoken. So a second visit is a new conversation. When every reply has been used:
+  `We've said all of it.{p} Stay anyway?`
 
 **Exceptions**, because the player asked for them: the Prompt Mark's instructions while that piece is in play, and the
 board's written reply to a message sent again (shown on the slip, not spoken again).
 
-**Asking less.** The ignore ladder becomes: ask once, remind once with that TODO's own words, then stop. `ignored` is
-still logged, so the patch note still comes. The shared `LADDER` lines remain as single lines for the whole game.
+**No rule of the game may hang on a caption.** Two do today, and both move to an event of their own:
+- `ignored` is logged when a TODO's window ends, whether or not its ask was spoken. The screen always shows the ask.
+- P5's cut is fixed at 18:00 only if `dusk.cut` was said. It becomes fixed at 18:00 always, logged as `cutset`, and the
+  board names the person, so the second one cut is announced even when the dev has no new words for it.
+
+**Lines that stop being true.** Some old lines contradict the thread after a certain beat. Each gets a `closedBy` or a
+day it is closed on, listed by id in one table with a test:
+- After day 2's night beat: "They're just enemies…" (`hithusk`) and "…I'd forgotten that" (`callright`).
+- On day 7, a day off: the lunch pools, `DUSK_OPENERS`, and both `dawnUp` lines (a meeting, a tea "on the way in").
+
+**Asking less.** The ignore ladder becomes: ask once, remind once with that TODO's own words, then stop. The shared `LADDER` lines remain as single lines for the whole game.
 
 **When the dev runs out.** The first time a day has had no unheard reaction for five minutes and the thread has nothing
 due, once per game: "I've run out of things to say.{p} I'll just sit here, if that's all right."
@@ -125,9 +145,9 @@ script page 6 in the sealed zone, where almost nobody finds it. The thread says 
 |---|---|---|
 | 1 | Nobody has ever played this. It is the seventh game | Will it be finished? |
 | 2 | The dev reads the log twice, and has no reason for the second time | Who is out there at night? |
-| 3 | The Husks are people the dev cut | What did they leave behind? |
+| 3 | The Husks are people the dev cut | What were they carrying? |
 | 4 | The lost things belong to them | Why does the dev never finish? |
-| 5 | There is no exit | What happens when it ends? |
+| 5 | The exit is still on the list | Does the dev want this to end? |
 | 6 | One name too many | Will anyone be cut? |
 | 7 | The Send button | The ending the player earned |
 
@@ -146,60 +166,74 @@ script page 6 in the sealed zone, where almost nobody finds it. The thread says 
 - 06:30, otherwise: `The maze moved last night. That was me.{p} I hope the bot wasn't leaning on anything.`
 - 12:30 `I read the log twice today.{next}The first time was for bugs. I don't have a reason for the second time.`
 - 18:00 `The test plan says the bot walks into walls for a week.{p} It doesn't say anything about good company.`
-- after the chase, or 01:00: `Everyone out there at night used to have a name.{p} The bot can't ask me which ones. That's convenient.`
+- after the chase, or at night as below: `Everyone out there at night used to have a name.{p} The bot can't ask me which ones. That's convenient.`
 
 **Day 3**
 - 06:30 `That grey thing in the maze isn't a monster.{p} It's a first draft.`
-- 12:30 `I wrote twenty people for this game. It could hold ten.{p} I'm good at maths. It didn't help.`
-- 18:00 `When I cut somebody, they're meant to just stop.{next}They don't. They walk around outside, saying the last thing I wrote for them.`
-- 22:30 `One of them still waits by a door every night.{p} I wrote her that way. Then I stopped writing.`
+- 12:30 `When I cut somebody, they're meant to just stop.{next}They don't. They walk around outside, saying the last thing I wrote for them.`
+- 18:00 `I wrote twenty people for this game. It could hold ten.{p} I'm good at maths. It didn't help.`
+- 22:30 `I kept everything they were carrying.{p} I told myself it was to save time later.`
+
+The midday beat comes before the first cut is fixed at 18:00, while a talk can still save the person the screen names.
 
 **Day 4**
 - 06:30 `Today the bot puts lost things back. I wrote that task at two in the morning.{p} I may have been having a feeling.`
   From stage s: `Today you put lost things back. I wrote that task at two in the morning.{p} I may have been having a feeling.`
-- 12:30 `Someone at work asked if the game has a name. I said it has ten.{p} They laughed. I wasn't joking.`
+- 12:30 `Someone at work asked if the game has a name. I said it's full of them.{p} They laughed. I wasn't joking.`
 - 18:00 `I drew those things for people. Then I took the people away and left the things.{p} That's the wrong way round.`
-- 22:30 `I tried to work out the last time anyone stayed up with me.{p} I have a spreadsheet. It doesn't go back that far.`
+- 22:30 `I tried to work out when I last had company this late.{p} I have a spreadsheet. It doesn't go back that far.`
 
 **Day 5**
 - 06:30 `There's a door out there that I locked.{p} I kept the key. I don't know what I did with the reason.`
 - 12:30 `The demo form wants a picture of the exit.{p} I've sent them a very nice picture of a wall.`
-- 18:00 `There's no exit.{p} I should probably have said that on the first day.{next}It isn't broken. I never built one.`
-- 22:30 `Every time I get close to finishing a game, I start another one.{next}I've never seen what happens after.`
+- 18:00 `The exit's on my list.{p} It's been on there longer than the maze has.{next}I'll get to it. I say that about most things that end.`
+- 22:30 `I'm very good at starting games.{next}This one has a date on it.{p} The date was meant to help.`
 
 **Day 6**
 - 06:30 `The roster's one name too long for the demo.{p} I keep typing a name and then going to make tea.`
 - 12:30 `I put the list under my lunch so I wouldn't look at it.{p} Now it has soy sauce on it. It's still too long.`
-- 18:00, nobody cut: `It didn't pick anyone.{p} Good. …No. Not good. {p}Good.` From stage s: `You didn't pick anyone.{p} Good. …No. Not good. {p}Good.`
-- 18:00, someone cut: nothing. The TODO's own line has said it.
+- 20:59, nobody cut on the board and nobody cut by the rule tonight: `It didn't pick anyone.{p} Good. …No. Not good. {p}Good.` From stage s: `You didn't pick anyone.{p} Good. …No. Not good. {p}Good.`
+- 20:59, someone cut: nothing. The TODO's own line has said it. (The board takes cuts until 21:00, so 18:00 is too early.)
 - 22:30, below stage k: `Tomorrow I press Send.{next}I've written the email four times. It says “Here is the game.” I keep adding “sorry”.`
   At stage k the board's question (S7.1) is that night's beat.
 
 **Day 7**
 - 06:30 `I took the day off work. I told them I had a thing.{p} This is the thing.`
 - 12:30 `I've been looking at the Send button since breakfast.{p} Somebody should put a sign on it. “Do not press.”`
-- 18:00, every TODO done and Humanity under 5: `It did everything I asked. Every single thing.{p} I'm a bit sad about that, and there's no box for it on the form.`
-- 18:00, otherwise: `It didn't stick to my list, and I've never had a better week.{p} There's no box for that on the form.`
+- 18:00, every TODO of days 1 to 6 done, below stage s: `It did everything I asked. Every single thing.{p} I'm a bit sad about that, and there's no box for it on the form.`
+- 18:00, otherwise, below stage s: `It didn't stick to my list, and I've never had a better week.{p} There's no box for that on the form.`
 - 18:00, stage s: `I don't know what's been walking around in there.{p} I know I'd miss it.` At stage k night 6's choice has its own lines (S7.3, S7.4) and this beat is left out.
 - 20:59 the last-night line for the stage (S7.5, old), then the ending's own scene.
 
-**Timing.** A beat waits for a quiet moment. A missed one is said before the next, one at most. Five are never dropped:
-12:00 on day 1, 18:00 on days 3 and 5, 22:30 on day 6, 18:00 on day 7. Two beats are at least 40 real seconds apart.
-At lunch and dusk the beat takes the place of the closer, and at most one reaction comes with it.
+**Timing.** A beat waits for a quiet moment. Two beats are at least 40 real seconds apart. At lunch and dusk the beat
+takes the place of the closer, and at most one reaction comes with it.
+
+**The night beat** is said at 22:30 or when the player lies down, whichever comes first. The bedroll works from 14 s into
+the night and 22:30 falls at 28 s, so today a prompt sleeper would miss every one. The black of the sleep waits for the
+line, as the opening's black does (`BlackoutOpts.waitWhile`; its 8 s limit is short for the longest beat and is raised
+for the bedroll).
+
+**A missed beat** is dropped for that day and stays unheard, so it can be said on the same day if day 1 begins again. Five
+are not dropped: 12:00 on day 1, 12:30 on day 3, 18:00 on days 5 and 7 (said before the next beat), and day 6's night
+beat, which must come before dawn because it says "tomorrow".
+
+**A day played again.** After a catch or a rollback, a beat already heard is silent and the day goes on without it.
 
 **After an ending.** The dev's answer to it comes first (S6.1, old) and at once: today "Was that you last time?" comes
 about 53 seconds after the restart, and the wish to quit is highest in that gap (0.29, against 0.12 before it and 0.10
-after the line). The second test has a thread of its own, one beat a day at dusk:
+after the line). When `starts` is 2 or more, a dusk whose first beat has been
+heard gets one from a second thread. A player who starts again from day 3 hears these for days 1 to 3, then the first
+thread from the day they had not reached:
 
-1. `I'd swear I've read this log before.{p} I only installed it this morning.`
+1. `I'd swear I've read this log before.{p} It says Day 1 at the top.`
 2. `There's a wall I remember fixing.{p} The file says I never touched it.`
 3. `The grey ones were quiet today.{p} As if somebody had told them who was coming.`
 4. `I went to write a note about the bot, and there was one already. In my handwriting.{p} It said “be nice to it”.`
-5. `I looked for the exit again, in case I'd built it and forgotten.{p} That's a sentence I've now said out loud.`
-6. `The list is back. The same ten names.{p} I don't think I'm meant to get good at this.`
+5. `I checked the list again. The exit's still on it.{p} I was hoping it had built itself.`
+6. `The roster's too long again.{p} I don't think I'm meant to get good at this.`
 7. `If this is the second time, I'd like to do it better.{p} If it's the first, the same.`
 
-From the third test on there is no thread: only lines still unheard, and the endings.
+Once both threads are used up there are only lines still unheard, and the endings.
 
 ## Design 3: the first ten minutes
 
@@ -210,7 +244,7 @@ From the third test on there is no thread: only lines still unheard, and the end
    `The bot went to see about a button.{p} I'd have gone too.`
 3. **2:00** The Button (S20) stands near the north gate on day 1. In 40 test mazes the nearest fitting spot was 32 m
    away at the median, within 60 m in 33, within 100 m in 38. When none is within 100 m, the nearest one is used and the
-   guide leads there. First step into the maze, after the usual line: `There's a button about forty steps in.{p} I'm not saying that to be helpful.`
+   guide leads there. First step into the maze, after the usual line: `There's a button somewhere near here.{p} I'm not saying that to be helpful.`
 4. **3:30** Day 1's list is three people: Rook (the place), Kit (the maze) and Dace, who hears the
    walls move and so leads into the first build. The others are there and are not homework. Sol is not on it: he says
    nothing to a newcomer. Its words change
@@ -235,13 +269,22 @@ From the third test on there is no thread: only lines still unheard, and the end
 | 6 | Day 1 shows one line: what to do now | `game/guideCoach.ts` |
 | 7 | "You are here" and "you can use this" are the same distance at the gate wheel | `game/guide.ts`, `story/northGate.ts` |
 | 8 | Rook calls the healer's house Mara's | `story/tour.ts` |
-| 9 | The Husk chase moves to night 2, with the gates held open that night. "Stand in the centre" moves to day 3: `The bot would stand in the middle tonight.{p} If it was still there after, so was everyone else.` | `story/todos`, `game/todoWatch.ts`, `RunWalls.gatesHeld` |
-| 10 | Day 7 asks the player to be at the sealed door by 21:00, and that night does not end while they are on the way. From the camp it is a 271 s walk at the median, and only 165 s are left after the build. New ask: `At nine tonight the last wall goes up.{p} Be at the sealed door. I'd like somebody to be there.` | `game/todoWatch.ts`, `StoryRules.holdNight` |
+| 9 | The Husk chase moves to night 2, with the gates held open that night. "Stand in the centre" moves to day 3: `The bot would stand in the middle tonight.{p} It's the one spot I've never had to move.` | `story/todos`, `game/todoWatch.ts`, `RunWalls.gatesHeld` |
+| 10 | Day 7 can be finished: see below. New ask, in the morning: `At nine tonight the last wall goes up.{p} Be at the sealed door. I'd like somebody to be there.` | `game/todoWatch.ts`, `story/promptWatch.ts`, `story/beats/deadline.ts` |
+
+**Day 7's task.** Today it is asked at 21:00, when the gates have just shut, and Release comes 148 s later. The walk is
+271 s at the median. So:
+- It is asked at 06:30 and once more at 18:00. It counts from 20:00: standing within 4 m of the sealed door, or inside.
+- For a player in camp when the gates shut, Release comes at 148 s as it does today.
+- For a player out in the maze by then, Release comes 10 s after they reach the door, or at 420 s if they do not. The
+  clock already stands still on that night; only `deadlineBeat`'s moment changes.
+- At stage k the choice pinned on night 6 decides the night, and this task is not asked.
 
 ## Size and cost
 
-A project. About 51 new recorded lines (32 in the week's thread, 7 in the second test, 12 elsewhere), 10 short text-only
-introductions and one new talk, all in 12 translation files. Saves keep their format: the memory is a store of its own.
+A project. About 52 new recorded lines (32 in the week's thread, 7 in the second test, 13 elsewhere), 10 short text-only
+introductions and one new talk, all in 12 translation files. The save format stays as it is, because the
+memory is a store of its own; the export file gains one optional block.
 
 Order of building: the memory and its tests, the repairs, the thread, the first ten minutes. Each is its own commit and can
 be reviewed alone. Lines are recorded after the owner has approved the words.
@@ -249,9 +292,10 @@ be reviewed alone. Lines are recorded after the owner has approved the words.
 ## How we will know
 
 - **Test, no repeats:** 200 seeds, three tests of seven days each, with random events, catches, rollbacks, Continue in
-  the middle of a day and a Reinstall. No template is said twice. New Game says the first line again.
-- **Test, order:** the thread's beats come in order, and the five fixed ones are never lost, for a player who sleeps
-  every night, one who never stands still, and one who talks all day.
+  the middle of a day and a Reinstall. No line of the dev's is said twice. New Game says the first line again. Every scene still reaches its end when
+  all its lines have been heard.
+- **Test, order:** the thread's beats come in order, and the five fixed ones are never lost, for a player who goes to
+  bed as soon as the bedroll allows, one who never stands still, and one who talks all day.
 - **Test, words:** every new line fits its caption, has a voice file and has 12 translations, and none uses a banned word.
 - **Test, room:** all 991 mazes of the earlier check reach day 2 without a throw.
 - **The same simulated players again**, when credits allow, against today's numbers:
@@ -272,5 +316,9 @@ The targets are a judgement, not a forecast. Five people who have never seen the
 2. "A brand new game" means pressing New Game. An ending that reinstalls the game goes on with the story.
 3. When there is nothing new to say, silence is better than a repeat.
 4. The people in camp follow the same rule as the dev.
-5. The cutting rule (P5) stays. Today 160 of the 163 full-week players lose somebody at the day 3 build, without knowing
-   why. The day 2 warning by name stays, and the day 3 dusk beat now says what a cut is three hours before the first one.
+5. The cutting rule (P5) stays, and with it "Everyone, together." stays a hard ending, since it needs nobody cut. Today
+   160 of the 163 full-week players lose somebody at the day 3 build without knowing why. Now the dev says what a cut is
+   at midday on day 3, while the player can still act, and the screen names who is at risk (it already does, from day 3).
+   The softer choice is to start the rule on day 4.
+6. An ending seen twice plays without the lines already said, and a second night 7 talk offers only new replies.
+7. The fact that the exit was never built stays with the night 7 talk. Day 5 only leans toward it.
