@@ -102,7 +102,7 @@ test('it opens on Today, under the heading, with the four tags; Close takes the 
   const text = board.shown();
   expect(text).toContain('Day 1 · gates close in 7:20');
   expect(text).toContain('TODO · day 1');
-  expect(text).toContain('Talk to every character once. (dialogue test)');
+  expect(text).toContain('Say hello to Rook, Kit and Dace. (dialogue test)');
   expect(text).toContain('Today: Farming with Sol.');
   expect(board.find('duty-scrap').map((e) => e.textContent)).toEqual(['Box code: MICO']); // beta stage 10: the box's code, as the board has it
   board.find('mission-board-close')[0].click();
@@ -116,7 +116,7 @@ test('Today: a line done shows the dev\'s tick from the next lunch; once they kn
   expect(root.find('duty-todo-line').filter((l) => l.has('ticked')).length).toBe(0); // day 2 before its lunch
   panel.open(view(2, (_, d) => appendEntry(d, entryAt(d, { day: 1, phase: 'day', t: 5 }, 'todo', 'todo.1.a')), 400), 'h');
   const ticked = root.find('duty-todo-line').filter((l) => l.has('ticked'));
-  expect(ticked.map((l) => l.shown())).toEqual([[TICK, 'Talk to every character once. (dialogue test)']]);
+  expect(ticked.map((l) => l.shown())).toEqual([[TICK, 'Say hello to Rook, Kit and Dace. (dialogue test)']]);
   const knows = view(3, (_, d) => {
     for (let i = 0; i < 8; i++) appendEntry(d, entryAt(d, { day: 3, phase: 'day', t: 5 + i }, 'callright', `h${i}`));
   });

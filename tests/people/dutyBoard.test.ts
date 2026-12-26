@@ -33,7 +33,7 @@ test("today's notice: the day, then today's lines", () => {
 
 test("day 1's painted board: the day's TODO as the Today tab has it, and the ten by name", () => {
   const w = painted(newDev());
-  expect(w.notice).toEqual(['Day 1.', 'Talk to every character once. (dialogue test)', 'Be back in your room by 18:00.']);
+  expect(w.notice).toEqual(['Day 1.', 'Say hello to Rook, Kit and Dace. (dialogue test)', 'Be back in your room by 18:00.']);
   expect(w.roster).toEqual(THE_TEN);
   expect(w.roster).toEqual(ROSTER_START.map((id) => npcDef(id).name));
 });

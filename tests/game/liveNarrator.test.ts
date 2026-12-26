@@ -176,7 +176,7 @@ describe('the live narrator', () => {
     r.run(REACT_GAP + 0.1);
     r.log.logEvent('walkback');
     r.run(0.1);
-    expect(r.said.map((l) => l.id)).toEqual(['live.maze.rollCall', 'live.walkback.rollCall']);
+    expect(r.said.map((l) => l.id)).toEqual(['live.maze.rollCall', 'live.maze.button', 'live.walkback.rollCall']);
   });
 
   test('a correct call names the Husk, a wrong guess never leaks the name', () => {
@@ -218,7 +218,19 @@ describe('the live narrator', () => {
     expect(r.said).toEqual([]);
     r.st.pending = 0;
     r.run(0.1);
-    expect(r.said).toHaveLength(1);
+    expect(r.said.map((l) => l.id)).toEqual([expect.stringMatching(/^live\.maze\.1\./), 'live.maze.button']);
+  });
+
+  test("day 1's first steps into the maze: the button is near, unless it was pressed, or it is another day", () => {
+    const said = (day: number, pressed: boolean): boolean => {
+      const r = rig();
+      r.step(tpAt(day, '13:00'));
+      if (pressed) r.log.logEvent('setpiece', 'button', 'press');
+      r.log.logEvent('maze');
+      r.run(REACT_GAP + 0.1);
+      return r.said.some((l) => l.id === 'live.maze.button');
+    };
+    expect([said(1, false), said(1, true), said(2, false)]).toEqual([true, false, false]);
   });
 
   test('no reaction while a set piece is in play (S20): the piece has the floor', () => {

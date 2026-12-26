@@ -1,3 +1,4 @@
+import type { NpcId } from '../people/cast';
 import { LUNCH_START, absOf, todayEvents, type DevSave } from './devlog';
 import { humanityOf } from './humanity';
 import { NOTES } from './script/s8';
@@ -56,6 +57,9 @@ const DAY_TODOS: Readonly<Record<TodoDay, readonly TodoId[]>> = {
 
 /** Day `day`'s own TODO ids, in order (none past day 7). */
 export const dayTodos = (day: number): readonly TodoId[] => (isTodoDay(day) ? DAY_TODOS[day] : []);
+
+/** Whom day 1's list says hello to: the place, the maze, and who hears the walls move. */
+export const HELLOS: readonly NpcId[] = ['rook', 'kit', 'dace'];
 
 /** The nights the chase and the centre test are on, and the day of the last walk. */
 export const CHASE_NIGHT = 2;

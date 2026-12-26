@@ -48,7 +48,7 @@ describe('day 1', () => {
     const noon = day(1, 300);
     r.step(noon);
     for (const id of ['rook', 'mara', 'mara', 'sol'] as const) talk(r.dev, 1, id);
-    expect(r.w.checklist(noon)?.lines.map((l) => l.progress)).toEqual(['3 / 9', '5:00']);
+    expect(r.w.checklist(noon)?.lines.map((l) => l.progress)).toEqual(['1 / 3', '5:00']);
     r.step(day(1, PHASE_START.dusk - 1));
     expect(r.w.checklist(day(1, PHASE_START.dusk - 1))?.lines[1].progress).toBe('0:01');
     const bell = { day: 1, phase: 'dusk', t: 0 } as const;
@@ -60,12 +60,12 @@ describe('day 1', () => {
     expect(outside.w.checklist(bell)?.lines[1].expired).toBe(true);
   });
 
-  test('everyone on the roster who is in the base talked to: the first line, once', () => {
+  test('Rook, Kit and Dace talked to: the first line, once', () => {
     const r = rig();
-    for (const id of ['rook', 'mara', 'pell', 'kit', 'hollis', 'lio', 'tamsin', 'sol'] as const) talk(r.dev, 1, id);
+    for (const id of ['rook', 'mara', 'pell', 'kit', 'sol'] as const) talk(r.dev, 1, id);
     r.step(day(1, 100));
     expect(r.todos()).toEqual([]);
-    talk(r.dev, 1, 'dace'); // Tove is not in yet
+    talk(r.dev, 1, 'dace');
     r.step(day(1, 101));
     r.step(day(1, 102));
     expect(r.todos()).toEqual(['todo.1.a']);

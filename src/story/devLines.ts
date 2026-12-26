@@ -273,7 +273,7 @@ function lastNightTemplate(id: string): string | null {
 }
 
 const GLYPH_OF: readonly [RegExp, Glyph][] = [
-  [/^lunch\.|^open\.(wake|moved|moved_late|board_hint|backtowork)$|^thread\.\d\.(wake|noon)/, 'lunch'],
+  [/^lunch\.|^open\.(wake|moved|moved_late|people|button|board_hint|backtowork)$|^thread\.\d\.(wake|noon)/, 'lunch'],
   [/^dusk\.|^night\.|^open\.(dusk1|build1)$|^thread\.(\d\.(dusk|build)|again)/, 'editor'],
 ];
 /** The glyph line `id` has beside it. */

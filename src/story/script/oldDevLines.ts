@@ -12,6 +12,7 @@ const late = "And at last, the bot did as it was asked. Eventually. In its own t
 const lateAgain = "Oh. Now it listens. Fine. I'll take it. I'm not proud.";
 
 const OLD_LINES: Readonly<Record<string, OldLine>> = {
+  'open.board_hint': "Talk to everyone. It's on the board.{p} I did put it on the board, right?",
   'live.climbStart.1.0': { b: "The bot looked up at the wall, and thought, as bots do, of nothing at all.{next}…It's climbing. Of course it's climbing. There is no climb button.{next}I built that wall over a whole weekend in April. It's a very good wall.", k: "Careful up there. I never wrote fall damage properly.{next}It's on the TODO list. Everything's on the TODO list." },
   'live.climbStart.1.1': { b: "Our hero, a humble test bot, kept to the path laid out for it.{next}…It is not on the path. It is on the wall. Going up.{next}Fine. Bug four hundred and twelve: the bot has ambition." },
   'live.climbTop.1.0': beforeKnows("At last the bot stood atop the great maze, and beheld the world below.{next}…The world below is grey. I never textured up there.{next}Please don't look at the grey. Nobody was ever meant to see the grey."),
@@ -94,6 +95,12 @@ const OLD_LINES: Readonly<Record<string, OldLine>> = {
 
 /** The wording between, of lines reworded a second time (2026-12-26). */
 const SECOND_LINES: Readonly<Record<string, OldLine>> = {
+  'prompt.ask.1a.0': "One hello each, bot. No making friends on company time.",
+  'prompt.ask.1a.1': "Say hello to everyone once.{p} If it gets awkward, blame me. I wrote both sides.",
+  'prompt.again.1a.0': "Everyone gets a hello. The quiet ones count too.",
+  'prompt.done.1a.0': "Everyone got a hello.{p} No zeroes left in the log.",
+  'prompt.late.1a.0': "Even the quiet ones.{p} Thank you.",
+  'prompt.request.1a': "If you want, could you say hi to everyone? No pressure.{next}They've been waiting a while. So have I, a bit.",
   'prompt.ask.2b.0': "Centre of the base at nine. Stand still for eight seconds.{p} I'll move everything else.",
 };
 

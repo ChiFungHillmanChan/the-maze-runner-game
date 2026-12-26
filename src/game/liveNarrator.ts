@@ -17,7 +17,7 @@ import type { HumanityStage } from '../story/humanity';
 import { LivePicker, type Want } from '../story/liveLines';
 import { fixLines, nightWant } from '../story/nightLife';
 import { promptStep } from '../story/promptWatch';
-import type { LiveTrigger } from '../story/script/s19live';
+import { REPLIES, type LiveTrigger } from '../story/script/s19live';
 import { THREAD_DRY } from '../story/script/s21thread';
 import type { TodoId } from '../story/todos';
 import type { Fills } from '../story/typer';
@@ -164,7 +164,14 @@ export class LiveNarrator implements RunSystem {
     const day = this.prev?.day ?? 1;
     const inCamp = this.prev?.phase === 'day' && this.host.inCamp?.() === true;
     const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x), heard: this.host.voice.closed }, day, busy, inCamp);
-    if (line) this.say(line);
+    if (line) {
+      this.say(line);
+      // The first steps into the maze: the button is a corner or two off, and not pressed yet.
+      const dev = this.host.log.dev;
+      if (day === 1 && line.id.startsWith('live.maze.') && !dev.log.some((e) => e.p === dev.pass && e.kind === 'setpiece' && e.subject === 'button')) {
+        this.host.voice.sayCue('live.maze.button', REPLIES['live.maze.button']);
+      }
+    }
     // The player goes on, and there is nothing new left to say of it: the dev says that, once a game.
     else if (!busy && this.picker.dry && this.now - this.lastSaid >= DRY_AFTER) this.host.voice.sayCue('thread.dry', THREAD_DRY);
   }

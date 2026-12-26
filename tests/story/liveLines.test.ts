@@ -57,7 +57,7 @@ describe('the S19 table', () => {
       expect(lineTemplate(id, 'b'), id).toBe(text);
     }
     expect(lineTemplate('live.climbStart.2.0', 'b')).toBe(LIVE.climbStart[2].b[0]);
-    expect(lineTemplate('prompt.ask.1a.1', 'o')).toBe(PROMPTS['todo.1.a']!.ask.b[1]);
+    expect(lineTemplate('prompt.ask.1b.1', 'o')).toBe(PROMPTS['todo.1.b']!.ask.b[1]);
     expect(lineTemplate('prompt.request.getup', 'k')).toBe(PROMPTS['todo.getup']!.request);
     expect(lineTemplate('nightlife.rest.0', 'k')).toBe(NIGHT_LIFE.rest.k[0]);
     expect(lineTemplate('fix.P21', 's')).toBe(FIX_LINES.P21!.s);

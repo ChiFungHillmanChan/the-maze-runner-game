@@ -15,6 +15,7 @@ import type { PieceRun } from '../story/beats/setPieces';
 import type { DevSave } from '../story/devlog';
 import { mementoSpots } from '../story/mementos';
 import { S20_SCREEN } from '../story/script/s20';
+import { PIECE_ZONE, pieceDay, type PieceId } from '../story/pieceIds';
 import { pieceSites } from '../story/setPieces';
 import type { StorySave } from '../story/state';
 import { SECRET, zoneProgress, type ZoneProgress } from '../story/survey';
@@ -71,7 +72,7 @@ export function vaultTimer(v: Vault, tp: TimePoint): string {
 }
 
 const TASK = [
-  'Take the marked door on the right.', 'Press the button', 'Follow the chalk for three laps.',
+  'Press the button', 'Take the marked door on the right.', 'Follow the chalk for three laps.',
   'Climb at the X. Walk and jump to the slab.', 'Obey or jump when told to stand still.', 'Climb at the X. Walk and jump to the slab.',
 ];
 const GATES = ['north gate', 'east gate', 'south gate', 'west gate'];
@@ -81,7 +82,7 @@ const join = (...a: string[]): string => a.filter(Boolean).join(' · ');
 /** The pencil chart knows destinations, never the walls between them. It only credits personal observations. */
 export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoint, ctx: SurveyInput, here: number, pin: MapPin | null): SurveyChart {
   const { dev, people, pieces, story } = ctx;
-  const sites = tp.day >= 2 ? pieceSites(w) : [];
+  const sites = pieceSites(w).filter((s) => tp.day >= pieceDay(s.id));
   const zones = zoneProgress(w, own, people, dev);
   if (tp.day >= 2) for (const z of SECTORS) if (!sites.some((s) => s.zone === z.id)) zones[z.id]!.of = 2;
   const marks: SurveyMark[] = [], vaults: string[] = [];
@@ -113,7 +114,8 @@ export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoi
   });
   add('base', YARD_CENTRE, '⌂', tr('Base centre'), '', -1);
   DIRS.forEach((side, i) => add(side, edgeCells(w.base.gateEdges[side]).find(isYard)!, side, tr(GATES[i]!), '', -1));
-  const clues = ['Cass', 'Oren', 'Ivo', 'Fen'];
+  /** Whose memory a zone's landmark holds, and the piece whose secret says so (story/survey SECRET). */
+  const clues: readonly [string, PieceId][] = [['Cass', 'doors'], ['Oren', 'button'], ['', 'corridor'], ['Fen', 'floatWall']];
   const memories = mementoSpots(w);
   for (const z of SECTORS) {
     const progress = zones[z.id]!, s = sites.find((p) => p.zone === z.id);
@@ -130,7 +132,7 @@ export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoi
       if (s.passage !== undefined && pieces.open.includes(s.passage)) add('pass' + z.id, edgeCells(s.passage)[0], '↔', tr('Door'), secret, z.id);
     }
     if (tp.day >= 2 || own.seen[cell] >= 0) {
-      const who = progress.secret && z.id !== 2 ? clues[z.id] ?? '' : '';
+      const clue = clues[z.id], who = clue && zones[PIECE_ZONE[clue[1]]]!.secret ? clue[0] : '';
       const done = people.story.flags[`survey.memory.${z.id}`] === tp.day;
       add('memory' + z.id, cell, done ? '✓' : '◇', join(z.letter, tr(name), who), done ? '✓' : tr('Put the memento back'), z.id);
     }

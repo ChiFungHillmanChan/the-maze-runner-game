@@ -17,7 +17,8 @@ import { cameFlag } from '../people/lives';
 import type { HeardView } from '../story/heard';
 import type { NameSource } from '../story/huskNames';
 import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
-import { hasFlag, setFlag } from '../people/state';
+import { applyTrust, hasFlag, setFlag } from '../people/state';
+import { DOOR_FLAG, doorDue, doorPick, doorTalk } from '../story/beats/door';
 import {
   askView, decorateOpening, isAskPick, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, strikeFlag, strikeOffered, strikeView,
   unnamedTalk, zonesTonight,
@@ -105,6 +106,11 @@ export class CastSystem implements RunSystem {
   readonly talk: TalkBeta = {
     nameOf: (id) => this.nameOf(id),
     own: (id) => {
+      const h = this.host, { day } = h.timePoint();
+      if (id === 'rook' && doorDue(h.timePoint(), h.people, h.heard)) {
+        applyTrust(h.people, id, 'talk', day);
+        return doorTalk();
+      }
       if (!this.isUnnamed(id)) return null;
       this.host.log.logEvent('talk', UNNAMED_SUBJECT); // their actor's id names a Husk too: the log keeps them apart
       return unnamedTalk(id);
@@ -121,6 +127,14 @@ export class CastSystem implements RunSystem {
     },
     pick: (id, view, shown) => {
       if (isEndPick(view, shown)) return null;
+      const door = doorPick(view, shown);
+      if (door) {
+        const { day } = this.host.timePoint();
+        setFlag(this.host.people, DOOR_FLAG[door], day);
+        setFlag(this.host.people, `met.${id}`, day);
+        applyTrust(this.host.people, id, 'intro', day);
+        return null;
+      }
       if (isNamePick(view, shown)) {
         const name = nameOption(id, this.host.people.story.flags, this.host.log.dev);
         if (name === null) return null;

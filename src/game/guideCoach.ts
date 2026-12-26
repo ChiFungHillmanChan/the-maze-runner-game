@@ -25,8 +25,10 @@ import type { StorySave } from '../story/state';
 import { sunsetRun } from '../story/sunset';
 import type { ZoneProgress } from '../story/survey';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
+import { doorChoice } from '../story/beats/door';
 import { GATES_UNTIL } from '../story/beats/loop';
-import type { TodoCard } from '../story/todos';
+import { pieceSites } from '../story/setPieces';
+import { HELLOS, doneOn, type TodoCard } from '../story/todos';
 import { worldSpots } from '../story/worldSpots';
 import { BOARD_READ } from './cast';
 import { inRoom } from './todoWatch';
@@ -82,7 +84,7 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
   switch (line?.id) {
     case 'todo.1.a': {
       const seen = interactionsByPerson(dev, 1);
-      const people = rosterPeople(rosterOf(i.people)).filter(id => !seen[id] && !poses.some(p => p.id === id && p.activity === 'hurt'));
+      const people = HELLOS.filter(id => rosterPeople(rosterOf(i.people)).includes(id) && !seen[id] && !poses.some(p => p.id === id && p.activity === 'hurt'));
       const friends = people.map(id => personTarget({ poses }, id, targetSlot())).filter(p => !!p);
       return { ...g, target: friends.sort((a, b) => dist(a, player) - dist(b, player))[0] ?? null, how: use };
     }
@@ -123,6 +125,9 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   return undefined;
 }
 
+/** The button was pressed on day 1. */
+const pressed = (dev: DevSave): boolean => todayEvents(dev, 1).some(e => e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
+
 /** One test's optional orientation. No added story flags, no lock on the player's actions. */
 export class GuideCoach {
   private journal = false;
@@ -148,17 +153,20 @@ export class GuideCoach {
     const risk = phase === 'day' && day >= 3 ? cutTonight(dev, rosterOf(people), day, id => stayedBoth(people, id, day)) : null;
     const urgent = phase !== 'day' || tp.t >= CONFIG.DAY - HOME_WARN || !yard || !!i.pin;
     const lesson = nextLesson({ day, urgent, replay: i.replay, inside: !this.left, talked: hasFlag(people, 'met.rook') || !!interactionsByPerson(dev, 1).rook,
-      board: hasFlag(people, BOARD_READ), journal: this.journal, lift: this.lift, gate: this.gate });
+      listed: doneOn(dev, 'todo.1.a', 1), board: hasFlag(people, BOARD_READ), journal: this.journal, lift: this.lift, gate: this.gate });
     const use = touch ? 'Use' : 'E';
     let guide = daily(g, i, tp, card, risk);
-    const rook = lesson === 'rook' && personTarget({ poses }, 'rook', targetSlot());
-    if (lesson === 'leave') guide = once('Get up.', board, touch ? null : 'W A S D');
-    if (rook) guide = once('Talk to Rook', rook, use);
+    const rook = lesson === 'rook' || lesson === 'leave' ? personTarget({ poses }, 'rook', targetSlot()) : null;
+    if (lesson === 'leave') guide = once('Get up.', rook ?? board, touch ? null : 'W A S D');
+    else if (rook) guide = once('Talk to Rook', rook, use);
     if (lesson === 'board') guide = once('Read the duty board', board, use);
     if (lesson === 'journal') guide = once('Open the journal and check the map.', null, touch ? 'Journal' : 'J');
     if (lesson === 'lift') guide = once('Inspect the lift in the centre.', lift);
     if (lesson === 'gate') guide = once('Look beyond the north gate.', north);
     if (lesson) guide = { ...guide, title: 'First steps' };
+    const button = day === 1 && phase === 'day' && guide.source !== 'home' && doorChoice(people, day) === 'button' && !pressed(dev)
+      ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
+    if (button) guide = { ...once('Find the button.', at(button, 'Button'), use), title: 'First steps' };
     if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);
     if (day === 7 && choice === 'coop') guide = once('Use the desk in your room after 21:00.', at(ROOM_WAKE, 'Your room'), phase === 'night' ? use : null);

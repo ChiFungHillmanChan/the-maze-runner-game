@@ -9,15 +9,18 @@ import { S20 } from './script/s20';
 import type { Fills } from './typer';
 
 /** The six set pieces, one per zone. */
-export const PIECE_IDS = ['doors', 'button', 'corridor', 'floatWall', 'promptMark', 'desk'] as const;
+export const PIECE_IDS = ['button', 'doors', 'corridor', 'floatWall', 'promptMark', 'desk'] as const;
 export type PieceId = (typeof PIECE_IDS)[number];
 
-/** Each piece's zone (core/sectors id: A 0 … F 5). */
+/** Each piece's zone (core/sectors id: A 0 … F 5). The button is by the north gate, in zone A: day 1 leads there. */
 export const PIECE_ZONE: Readonly<Record<PieceId, number>> = {
-  doors: 0, button: 1, corridor: 2, floatWall: 3, promptMark: 4, desk: 5,
+  button: 0, doors: 1, corridor: 2, floatWall: 3, promptMark: 4, desk: 5,
 };
 
 export const isPieceId = (s: string): s is PieceId => (PIECE_IDS as readonly string[]).includes(s);
+
+/** The day a piece is first out: the button from the first, the others from day 2. */
+export const pieceDay = (id: PieceId): number => (id === 'button' ? 1 : 2);
 
 /** The patch rule that fixes each piece at a build (S20; the Prompt Mark has none). */
 export const PIECE_RULE: Readonly<Partial<Record<PieceId, string>>> = {

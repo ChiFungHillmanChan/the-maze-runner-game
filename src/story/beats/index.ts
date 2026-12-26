@@ -10,6 +10,7 @@ import { newLiftRun, type LiftRun } from '../lift';
 import { endingsABeat } from './endingsA';
 import { climbBeat } from './climb';
 import { deadlineBeat } from './deadline';
+import { doorBeat } from './door';
 import { makeFeatBeats } from './feats';
 import { makeFireBeats } from './fire';
 import { gunBoxBeat } from './gunBox';
@@ -42,7 +43,7 @@ import { makeLoopBeats } from './loop';
 export function makeBeats(lift: LiftRun = newLiftRun(), pieces: PieceRun = newPieceRun()): Beat[] {
   const deep = newDeep();
   return [
-    openBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
+    openBeat(), doorBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
     ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
     ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(),
     // Beta stage 07: the lift, then `_cut/` (the run's LiftRun shared, which Game reads), ahead of the deadline: Recycle

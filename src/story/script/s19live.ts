@@ -433,16 +433,13 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        "One hello each, bot. No making friends on company time.",
-        "Say hello to everyone once.{p} If it gets awkward, blame me. I wrote both sides.",
+        "Three hellos, bot. Rook, Kit and Dace.{p} If it gets awkward, blame me. I wrote both sides.",
       ],
     },
-    again: { b: ["Everyone gets a hello. The quiet ones count too."] },
     rephrase: { b: ['Let me put it nicely. Walk up to a person. Press talk. Then the next person.'] },
     lower: { b: ["One hello can keep a name on the roster."] },
-    done: { b: ["Everyone got a hello.{p} No zeroes left in the log."] },
-    late: { b: ["Even the quiet ones.{p} Thank you."] },
-    request: "If you want, could you say hi to everyone? No pressure.{next}They've been waiting a while. So have I, a bit.",
+    done: { b: ["Three hellos.{p} That's more than I managed today."] },
+    request: "If you want, could you say hi to Rook, Kit and Dace? No pressure.{next}They've been waiting a while. So have I, a bit.",
   },
   'todo.1.b': {
     ...LADDER,
@@ -676,6 +673,7 @@ export const REPLIES = {
   'nightlife.stillUp.answer': "I left the curtains shut.{p} I knocked back.",
   'nightlife.goodnight.wall': "Mum used to knock twice through the wall at bedtime.{p} It meant “still here”.",
   'live.sunset.here': "Still here.{p2} Mind if I watch with you?",
+  'live.maze.button': "There's a button somewhere near here.{p} I'm not saying that to be helpful.",
   'live.maze.rollCall': "Off to say hello to everyone, starting with the walls.{p} Very sociable walls.",
   'live.walkback.rollCall': "Changed its mind.{p} Was it something the wall said?",
   'live.talk.return': "Back to {person}.{p} I asked for one hello. That one's yours.",

@@ -141,6 +141,7 @@ import { KeepsakeCloseUp } from '../ui/keepsakeCloseUp';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction, type UseAnchor } from './interact';
 import { KeypadPrompt } from './keypadPrompt';
+import { BuildLook } from './buildLook';
 import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
@@ -395,6 +396,7 @@ export class Game {
   readonly story: StorySave;
   /** Day 1's start: the clock waits for the first input (beta stage 01). */
   readonly testStart: TestStart;
+  private readonly buildLook = new BuildLook();
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
@@ -1558,7 +1560,9 @@ export class Game {
     // Continue left still would reach it in the same second and Disconnected or A Week Late never could.
     const start = this.loadWindow.active ? 'wait' : this.testStart.step(this.clock.timePoint().day, dt, touched(input));
     if (start === 'idle') return this.reachEnding('idle');
-    const passed = this.doors.escaping || start === 'wait' || this.loadWindow.active ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
+    // On day 1 it stands still while the journal or the Chart House board is read, as it does in a talk and at the duty board.
+    const reading = this.clock.timePoint().day === 1 && (this.ui.journal.isOpen || this.ui.board.isOpen);
+    const passed = this.doors.escaping || start === 'wait' || this.loadWindow.active || reading ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
     else for (const e of this.clock.advance(passed)) this.onClockEvent(e);
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
@@ -1610,6 +1614,7 @@ export class Game {
       if (control && top && !flew && (move.forward || move.strafe)) this.ui.jumpCells = this.motion.jumpCells(this.player, move.sprint);
       this.ui.gun.show(null);
     }
+    this.buildLook.step(tp, dt, input, this.player, control && sees, jumped);
     this.rig.look(orbiting, input.lookDX * look, -input.lookDY * look, this.player.pitch);
     if (perch) holdOnWall(this.player, perch);
     // In the air (and the step it lands, before the story has said at what height) nothing puts you on the tops.

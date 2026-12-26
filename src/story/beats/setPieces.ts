@@ -3,7 +3,7 @@ import type { Beat, PropView, StoryCtx, StoryCue, StoryInput, StoryUse } from '.
 import type { DevSave } from '../devlog';
 import { NOTHING_HEARD } from '../heard';
 import { humanityOf } from '../humanity';
-import { pieceLine, type PieceId } from '../pieceIds';
+import { pieceDay, pieceLine, type PieceId } from '../pieceIds';
 import { BUTTON_PRESSES } from '../patches';
 import { SECRET } from '../survey';
 import { PROMPT_ORDER, S20_NOTES, S20_SCREEN, S20_UI, type PromptStepId } from '../script/s20';
@@ -12,7 +12,7 @@ import { ON_WALL, ROOM } from './climb';
 import type { Pad } from '../tops';
 
 // The maze's set pieces in a run (S20; design docs/superpowers/specs/2026-12-05-maze-set-pieces-design.md): six places
-// where the dev predicts, prompts and patches the bot. Each runs once a day from day 2 (story/setPieces pieceOpen): its
+// where the dev predicts, prompts and patches the bot. Each runs once a day from day 2, the button from day 1 (story/setPieces pieceOpen): its
 // first line on the way in (the piece's own, or `again` on a later day this pass, or `lastTime` in a later pass, or its
 // `fixed` line once the build has patched it), then its act, logged as `setpiece` for P22–P26. The only live wall edit
 // is the Two Doors' seal of the doorway it opened, kept on the shared PieceRun until the day ends; the Desk sends you
@@ -107,7 +107,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     return p !== null && up != null && Math.abs(up.y - p.y) < PAD_LEVEL && dist(c.player.x, c.player.z, p.x, p.z) <= p.half + 0.5;
   };
   const fixed = (c: StoryCtx, id: PieceId): boolean => c.dev !== undefined && pieceFixed(c.dev, id);
-  const shown = (c: StoryCtx): boolean => c.tp.day >= 2;
+  const isOpen = (c: StoryCtx, id: PieceId): boolean => c.dev !== undefined && pieceOpen(id, c.tp, c.dev, c.story.climbKept);
   const passage = (s: PieceSite | undefined): void => {
     if (s?.passage !== undefined && !run.open.includes(s.passage)) run.open.push(s.passage);
   };
@@ -379,8 +379,8 @@ export function setPiecesBeat(run: PieceRun): Beat {
   return {
     id: 'setPieces',
     uses(c): readonly StoryUse[] {
-      if (!c.dev || !pieceOpen(c.tp, c.dev, c.story.climbKept)) return [];
       const out: StoryUse[] = [];
+      if (!isOpen(c, 'button')) return out; // the first out: the others are open only when it is
       const b = site(c, 'button');
       if (b && dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt: S20_UI.pressVerb, verb: S20_UI.press });
       const w = padOf(c, 'floatWall');
@@ -399,10 +399,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
       }
       run.active = null;
       const cell = c.player.cell;
-      const go = c.dev !== undefined && pieceOpen(c.tp, c.dev, c.story.climbKept) && !c.husks.some((h) => dist(h.x, h.z, c.player.x, c.player.z) <= HUSK_NEAR);
-      if (go) {
+      const clear = !c.husks.some((h) => dist(h.x, h.z, c.player.x, c.player.z) <= HUSK_NEAR);
+      if (clear && isOpen(c, 'button')) button(c, inputs, out);
+      if (clear && isOpen(c, 'doors')) {
         doors(c, out);
-        button(c, inputs, out);
         corridor(c, out);
         floatWall(c, inputs, out);
         desk(c, inputs, out);
@@ -411,9 +411,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
       prevCell = cell;
     },
     props(c): readonly PropView[] {
-      if (!shown(c)) return [];
       const out: PropView[] = [];
       for (const s of pieceSites(c.world)) {
+        if (c.tp.day < pieceDay(s.id)) continue;
         // Existing chalk X props. The button grows a row, the loop gains another mark on each lap.
         const mark = (x: number, z: number, n: number): void => {
           out.push({ id: 'mark', key: `survey.${s.id}.${n}`, state: '*', x, z, yaw: s.yaw });

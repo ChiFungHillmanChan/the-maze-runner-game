@@ -5,7 +5,8 @@ import { cellCenter } from '../../src/core/grid';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { npcDef } from '../../src/people/cast';
 import { poseAt } from '../../src/people/routine';
-import { newDev } from '../../src/story/devlog';
+import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
+import { pieceSites } from '../../src/story/setPieces';
 import { worldSpots } from '../../src/story/worldSpots';
 import { newStory } from '../../src/story/state';
 import { CHAIN_AT, newLiftRun } from '../../src/story/lift';
@@ -46,6 +47,15 @@ test('the first route advances from live actions and hands off to the timed chec
   i.poses = [{ ...poseAt(npcDef('rook'), { day: 1, phase: 'day', t: 10 }, 875), x: -2, z: 1, onStage: true }];
   expect(show(1).target?.label).toBe('Rook');
   setFlag(i.people, 'met.rook', 1);
+  expect(show(1).source).toBe('todo'); // the list first, whichever of the three is nearest
+  setFlag(i.people, 'day1.button', 1);
+  expect(show(1)).toMatchObject({ title: 'First steps', target: { label: 'Button' } });
+  i.player = cellCenter(pieceSites(world).find((s) => s.id === 'button')!.cell);
+  expect(show(1).target?.label).toBe('Button'); // out in the maze too, until it is pressed
+  appendEntry(i.dev, entryAt(i.dev, { day: 1, phase: 'day', t: 20 }, 'setpiece', 'button', 'press'));
+  expect(show(1).source).toBe('todo');
+  i.player = { x: -10, z: 0 };
+  appendEntry(i.dev, entryAt(i.dev, { day: 1, phase: 'day', t: 30 }, 'todo', 'todo.1.a'));
   expect(show(1).steps[0].text).toBe('Read the duty board');
   setFlag(i.people, 'board.read', 1);
   expect(show(1).how).toBe('J');

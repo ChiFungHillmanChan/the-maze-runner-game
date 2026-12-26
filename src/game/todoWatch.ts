@@ -12,7 +12,7 @@ import type { StoryHud } from '../story/beat';
 import { mss } from '../ui/clockText';
 import { PHASE_START, absOf, buildTime, ctOf, interactionsByPerson, type DevSave, type LogKind } from '../story/devlog';
 import { GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
-import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT, CHASE_NIGHT, DOOR_DAY, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
+import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT, CHASE_NIGHT, DOOR_DAY, HELLOS, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
 import type { RunSystem, StepFrame } from './system';
 
 // The TODOs' detectors (beta spec §5.1): each watches the run for its day's line and logs a `todo` with its id
@@ -192,7 +192,7 @@ export class TodoWatch implements RunSystem {
     this.talkSeen = -1;
   }
 
-  /** Day 1's first line: everyone named on the roster and in the base has been talked to today. */
+  /** Day 1's first line: the three on the list have been talked to today, but one who is off the roster or out. */
   private everyoneTalked(day: number, ct: number): void {
     const dev = this.host.log.dev;
     if (dev.log.length === this.talkSeen) return; // nothing new logged since the last look
@@ -203,7 +203,7 @@ export class TodoWatch implements RunSystem {
 
   private contacts(day: number, ct: number): { met: number; total: number } {
     const interactions = interactionsByPerson(this.host.log.dev, day);
-    const here = rosterPeople(this.host.roster()).filter((id) => !this.host.absent(id, day, ct));
+    const on = rosterPeople(this.host.roster()), here = HELLOS.filter((id) => on.includes(id) && !this.host.absent(id, day, ct));
     return { met: here.filter((id) => (interactions[id] ?? 0) > 0).length, total: here.length };
   }
 

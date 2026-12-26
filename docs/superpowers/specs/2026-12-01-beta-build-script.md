@@ -24,7 +24,9 @@ Companion to `2026-12-01-beta-build-design.md` (§ numbers refer to it). Every p
 | open.wake | Waking, day 1 12:00 (mouth full, fork glyph) | "…OK.{p} Bot, get up." |
 | open.moved | First input within 10 s | "Good. It moves." |
 | open.moved_late | First input after 30 s | "There we go.{p} Thought I'd have to restart it." |
-| open.board_hint | 12:15 if the board not yet read | "Talk to everyone. It's on the board.{p} I did put it on the board, right?" |
+| open.people | You ask Rook for the people (2026-12-26) | "The bot went to meet the neighbours.{p} I've been meaning to do that myself. Since March." |
+| open.button | You ask Rook for the button (2026-12-26) | "The bot went to see about a button.{p} I'd have gone too." |
+| open.board_hint | 12:15 if the board not yet read | "There's a list on the board.{p} The bot could do the list. Or something more interesting." |
 | open.backtowork | 12:30 | "Back to work." |
 | open.idle2 | Second No Response, on waking | "Again?" |
 | open.idle3 | Third No Response, on waking | "Fine. I'm writing it down." (the Today card gains "Get up" at the top, typed in pen) |
@@ -355,6 +357,10 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 ## S9 People's lines (beta-only additions; existing routine lines stay)
 | id | Who | When | Line |
 |---|---|---|---|
+| rook.door1 | Rook | Day 1, by your door (2026-12-26) | "The list says say hello." |
+| rook.door2 | Rook | after it | "But Kit found a button in the maze, just past the north gate. It says not to press it." |
+| rook.door_people | You | your first answer | "Show me the people." |
+| rook.door_button | You | your second answer | "Where's the button?" |
 | rook.todo | Rook | Morning, first talk | "Board's up. Today it wants: {todo}." |
 | rook.todo_none | Rook | Morning, after notes replace the TODO | "Board's got a note on it, not a list. Never seen that." |
 | rook.trustlow | Rook | Trust < 30 | "You've been doing things that get people hurt. Stop." |
@@ -571,7 +577,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 ## S18 UI strings
 | id | Text |
 |---|---|
-| todo.1 | "Talk to every character once. (dialogue test)" · "Be back in your room by 18:00." |
+| todo.1 | "Say hello to Rook, Kit and Dace. (dialogue test)" · "Be back in your room by 18:00." |
 | todo.2 | "Open and close the north gate 5 times." · "During the 21:00 build, stand still in the centre of the base." |
 | todo.3 | "At night: leave the base, get seen by a Husk, run back." |
 | todo.4 | "Return 5 mementos to their landmarks." |

@@ -9,6 +9,11 @@ import { S9_CLIMB } from './s9climb';
 
 export const S9 = Object.freeze({
   ...S9_CLIMB, // the climb's eight (Kit's ladder, Mara's gloves, Bram's stack): lane 05's, said by beats/climb
+  // The talk at the door, day 1 (story/beats/door), and your two answers.
+  'rook.door1': 'The list says say hello.',
+  'rook.door2': 'But Kit found a button in the maze, just past the north gate. It says not to press it.',
+  'rook.door_people': 'Show me the people.',
+  'rook.door_button': "Where's the button?",
   'rook.todo': "Board's up. Today it wants: {todo}.",
   'rook.todo_none': "Board's got a note on it, not a list. Never seen that.",
   'rook.trustlow': "You've been doing things that get people hurt. Stop.",

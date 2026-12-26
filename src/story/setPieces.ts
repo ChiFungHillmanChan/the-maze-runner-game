@@ -1,26 +1,28 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import {
-  CELL_COUNT, DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeBetween, edgeCenter, edgeCenterInto,
+  CELL_COUNT, DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeCenterInto,
   edgeIsVertical, edgeOfSide, neighbor, worldToCell, type Dir,
 } from '../core/grid';
+import { bfsDistances } from '../core/pathfind';
 import { rngFor, type Rng } from '../core/rng';
 import { inSealed } from '../core/sealed';
 import { isYard, ringDist, sectorOfCell } from '../core/sectors';
+import { wallsForState } from '../core/shiftWalls';
 import { WALL_LENGTH, shiftWallCenter } from '../core/wallBoxes';
 import type { World } from '../core/world';
 import type { ClimbKept } from './climbSave';
 import type { DevSave } from './devlog';
 import { isRaised, ladderStep } from './ladder';
 import { flatDay } from './noWalls';
-import { PIECE_IDS, PIECE_RULE, PIECE_ZONE, type PieceId } from './pieceIds';
+import { PIECE_IDS, PIECE_RULE, PIECE_ZONE, pieceDay, type PieceId } from './pieceIds';
 import { isShortcut } from './shortcuts';
 import { WHITE_RING, wallTopY, type Pad } from './tops';
 import { wallNotes } from './wallNotes';
 
 // Where the maze's six set pieces stand (S20; design docs/superpowers/specs/2026-12-05-maze-set-pieces-design.md), and
-// what was done to them this pass. One per zone, near one of its landmarks where one fits, in cells the seed picks
-// (rngFor(seed, 'piece', id)): never the Yard, the sealed zone or a vault, so every one is reached from the Yard in every
+// what was done to them this pass. One per zone, near one of its landmarks where one fits (the button: the nearest fit
+// to the north gate), in cells the seed picks (rngFor(seed, 'piece', id)): never the Yard, the sealed zone or a vault, so every one is reached from the Yard in every
 // wall state, locks and all. A wall the pieces open or shut only ever has a way round on always-open edges (no shift
 // wall, gate, door or lock: story/shortcuts' rule), so no edit cuts a cell off or opens a way past a lock. A maze
 // with no room for a piece (1 seed in 100 has no ring for the corridor) goes without it. Pure; memoised per world.
@@ -185,6 +187,18 @@ function searchOrder(world: World, zone: number, rng: Rng): number[] {
   }
   for (const c of shuffled) if (!seen.has(c)) out.push(c);
   return out;
+}
+
+/** The button stands at least this many steps from the north gate: past the first corner, not in the gateway. */
+const BUTTON_MIN = 4;
+
+/** Zone A's cells by the walk from the north gate as day 1's walls stand, nearest first, from BUTTON_MIN steps on. */
+function fromNorthGate(world: World): number[] {
+  const start = edgeCells(world.base.gateEdges.N).find((c) => !isYard(c))!;
+  const walls = wallsForState(world, world.states[0], { gatesClosed: false, openVaults: [], coreDoorOpen: false, locks: [] });
+  const steps = bfsDistances(walls, [start]), out: number[] = [];
+  for (let c = 0; c < CELL_COUNT; c++) if (sectorOfCell(c) === PIECE_ZONE.button && steps[c] >= BUTTON_MIN) out.push(c);
+  return out.sort((a, b) => steps[a] - steps[b] || a - b);
 }
 
 type Fit = (g: Ground, c: number, rng: Rng) => Omit<PieceSite, 'id' | 'zone'> | null;
@@ -397,7 +411,7 @@ function placePiece(g: Ground, id: PieceId): PieceSite | null {
     }
     return pad;
   }
-  const order = searchOrder(g.world, zone, rng);
+  const order = id === 'button' ? fromNorthGate(g.world) : searchOrder(g.world, zone, rng);
   for (const fit of FITS[id]) {
     for (const c of order) {
       const s = fit(g, c, rng);
@@ -435,9 +449,9 @@ export function piecePads(world: World, dev: Dev): readonly Pad[] {
   return pieceSites(world).flatMap((s) => (s.pad && (s.id === 'desk' || !pieceFixed(dev, s.id)) ? [{ ...s.pad, y }] : []));
 }
 
-/** The pieces are out: from day 2, by day, and not on No Walls' flat day. */
-export function pieceOpen(tp: TimePoint, dev: Dev, kept: Pick<ClimbKept, 'nowallPass' | 'flatPass'>): boolean {
-  return tp.day >= 2 && tp.phase === 'day' && !flatDay(dev, tp, kept);
+/** Piece `id` is out: from its first day (pieceDay), by day, and not on No Walls' flat day. */
+export function pieceOpen(id: PieceId, tp: TimePoint, dev: Dev, kept: Pick<ClimbKept, 'nowallPass' | 'flatPass'>): boolean {
+  return tp.day >= pieceDay(id) && tp.phase === 'day' && !flatDay(dev, tp, kept);
 }
 
 /**

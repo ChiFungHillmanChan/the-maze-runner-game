@@ -61,7 +61,7 @@ export interface StoryParts {
   audio: AudioEngine;
   cutscene: CutscenePlayer;
   /** The dev's voice (beta stage 03): the story's lines as the dev go to its caption. None: said as a plain line. */
-  voice?: Pick<DevVoice, 'sayCue'>;
+  voice?: Pick<DevVoice, 'sayCue'> & Partial<Pick<DevVoice, 'pending'>>;
   kit: SceneKit;
   /** The story's props in the world (render/storyProps), made once a run with its trap light; the story system frees it. */
   props: Pick<StoryPropsView, 'apply' | 'dispose'>;
@@ -137,7 +137,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
       const w = poses.find((q) => q.id === id && q.onStage);
       return w !== undefined && seenBy(w, player, (cover ??= coverOf(people.beds)));
     },
-    talking: p.people.talkingTo,
+    talking: p.people.talkingTo, mayTalk: p.people.figuresReady && !p.voice?.pending,
     book: p.book(),
     ...(p.dev ? { dev: p.dev() } : {}),
     ...(p.heard ? { heard: p.heard } : {}),
