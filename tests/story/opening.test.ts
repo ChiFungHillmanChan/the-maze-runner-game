@@ -211,6 +211,12 @@ test('Rook walks over from the watchers and is there, talking, when he speaks', 
   expect(rook(found.lines.find((l) => l.who === 'kit')!.t).motion).toBe('walk');
 });
 
+test("the tour calls the healer's house by the healer who works in it", () => {
+  const stop = TOUR_STOPS.find((s) => s.place === 'healer')!, there = CAST.filter((d) => d.work === 'healer').map((d) => d.name);
+  expect(there).toHaveLength(1);
+  expect(stop.line).toMatch(new RegExp(`^${there[0]}'s house\\.`));
+});
+
 test("the tour's Chart House line names the wayfinders", () => {
   expect(TOUR_STOPS[3].line).toBe('The Chart House. Pell keeps the maps there, and the wayfinders bring them back.');
 });
