@@ -258,6 +258,7 @@ export const TAMSIN: Script = {
     { text: "I can tell who's sleeping badly from what they leave in the bowl. I won't say. Yet.", when: { days: [9, Infinity] } },
     { text: "Some days I think this kitchen's the only thing holding the place together.", when: { days: [9, Infinity] } },
   ],
+  again: "I'm Tamsin. I cook. You kept your hands off the pot. Somebody taught you well.",
   storyTopics: [
     { step: 2, topic: "the dish's name" },
     { step: 3, topic: 'who she cooks for in her head' },

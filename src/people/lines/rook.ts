@@ -403,6 +403,7 @@ export const ROOK: Script = {
     { text: 'Some nights I wonder how long we can keep this going. Then it gets light, and we do.', when: { days: [9, Infinity] } },
     { text: "You've been here long enough to have opinions. I'd like to hear them some time.", when: { days: [9, Infinity] } },
   ],
+  again: "Easy. Take a breath. I'm Rook. …Have I said that to you already? I say it to everyone.",
   storyTopics: [
     { step: 2, topic: 'the first person he lost' },
     { step: 3, topic: 'what you would change' },

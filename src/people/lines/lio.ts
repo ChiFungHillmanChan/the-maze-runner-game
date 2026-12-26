@@ -256,6 +256,7 @@ export const LIO: Script = {
     { text: 'Someone said I look tired. I said I always look like this. Which is true, sadly.', when: { days: [9, Infinity] } },
   ],
   caught: ['Oh. We were just going. Sorry.', "Can't stop, sorry. Work."],
+  again: "Oh! Hello. I'm Lio. You didn't make me jump. Everyone makes me jump.",
   storyTopics: [
     { step: 2, topic: 'what they found' },
     { step: 3, topic: 'why they hide it' },

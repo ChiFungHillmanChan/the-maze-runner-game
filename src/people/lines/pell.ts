@@ -340,6 +340,7 @@ export const PELL: Script = {
     { text: 'Some nights the chart and the walls agree perfectly. Those are good nights.', when: { days: [9, Infinity] } },
     { text: "I keep a corner of the chart in my head for you now. Don't worry. It's a good corner.", when: { days: [9, Infinity] } },
   ],
+  again: "Oh. Hello. I'm Pell. I keep the chart. You found your way over here very quickly.",
   storyTopics: [
     { step: 2, topic: 'the mistake that cost someone' },
     { step: 3, topic: 'checking her work' },

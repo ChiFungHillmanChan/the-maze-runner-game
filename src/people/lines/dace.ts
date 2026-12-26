@@ -268,6 +268,7 @@ export const DACE: Script = {
     { text: 'Fewer trees every week. One day we run out, and then what?', when: { days: [9, Infinity] } },
   ],
   caught: ["Move along. We're done here.", "Haven't you got work to do?"],
+  again: "Dace. I listen. You walk as if you know where the noise comes from.",
   storyTopics: [
     { step: 2, topic: 'what they found' },
     { step: 3, topic: 'why they hide it' },

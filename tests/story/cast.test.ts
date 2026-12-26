@@ -4,7 +4,7 @@ import { npcDef, type NpcId } from '../../src/people/cast';
 import { killNpc } from '../../src/people/lives';
 import { arrive, dropFromRoster, fillUnnamed, newRoster, rosterOf } from '../../src/people/roster';
 import { newPeople, setFlag, type PeopleSave } from '../../src/people/state';
-import { CUT_FROM_DAY, LIFT_SPOT, boardCutsFor, cutHandler, cutTonight, stayedBoth, wasCut, zeroToday } from '../../src/story/cast';
+import { CUT_FROM_DAY, LIFT_SPOT, boardCutsFor, cutHandler, cutTonight, markedCut, stayedBoth, wasCut, zeroToday } from '../../src/story/cast';
 import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { PatchRegistry, recordBuild, runBuild } from '../../src/story/patches';
 import { alongPath } from '../../src/story/beats/leaving';
@@ -107,7 +107,7 @@ describe("P5's note", () => {
     expect(fillUnnamed(r, 4)).toBe(1);
   });
 
-  test('once dusk.cut is said, the cut is fixed: a talk before 21:00 no longer saves them; unsaid, it does (beta 15a, decided)', () => {
+  test('the cut is fixed at 18:00, said or not: a talk before 21:00 no longer saves them', () => {
     const dusk = (n: number, t: number): TimePoint => ({ day: n, phase: 'dusk', t });
     // Said at dusk: Kit, talked to at 19:00, is still cut.
     const s = base(), d = newDev();
@@ -115,13 +115,16 @@ describe("P5's note", () => {
     appendEntry(d, entryAt(d, dusk(3, 2), 'said', 'dusk.cut', 'o:Kit'));
     talk(d, dusk(3, 20), 'kit');
     expect(night(s, d, 3)[0]).toBe('REMOVED  Kit. (0 interactions, 2 days)');
-    // Not said (no dusk line, or it was another day's): the talk saves Kit, as before.
+    // Not said (the dev has no new words for it): cut all the same, and the board has stamped the card since 18:00.
     const s2 = base(), d2 = newDev();
     talkAllBut(d2, [2, 3], 'kit');
-    appendEntry(d2, entryAt(d2, dusk(2, 2), 'said', 'dusk.cut', 'o:Kit'));
     talk(d2, dusk(3, 20), 'kit');
-    expect(night(s2, d2, 3).some((l) => l.startsWith('REMOVED'))).toBe(false);
-    // A talk before 18:00 still counts: the line was never said about them.
+    expect(markedCut(d2, s2, 3, absOf(3, 599))).toBeNull();
+    expect(markedCut(d2, s2, 3, absOf(3, 600))).toBe('kit');
+    expect(markedCut(d2, s2, 3, absOf(3, 659))).toBe('kit');
+    expect(night(s2, d2, 3)[0]).toBe('REMOVED  Kit. (0 interactions, 2 days)');
+    expect(markedCut(d2, s2, 3, buildTime(3, 1))).toBeNull(); // the build has cut them: the slot has its own stamp
+    // A talk before 18:00 still counts.
     const s3 = base(), d3 = newDev();
     talkAllBut(d3, [2, 3], 'kit');
     talk(d3, day(3, 500), 'kit');
@@ -143,6 +146,7 @@ describe("P5's note", () => {
     talkAllBut(d, [5, 6], 'kit', 'pell');
     dropFromRoster(s, 'pell', 6, 'board', absOf(6, 200));
     expect(boardCutsFor(rosterOf(s), 6).map((c) => c.id)).toEqual(['pell']);
+    expect(markedCut(d, s, 6, absOf(6, 610))).toBeNull(); // the board's cut is tonight's: nobody else is marked
     expect(night(s, d, 6).slice(0, 2)).toEqual(['REMOVED  Pell. (cut from the roster)', 'ADDED    Unnamed character ×1']);
     expect(rosterOf(s).cuts.map((c) => c.id)).toEqual(['pell']); // not Kit too
   });

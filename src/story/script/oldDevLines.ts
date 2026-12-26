@@ -36,6 +36,8 @@ const OLD_LINES: Readonly<Record<string, OldLine>> = {
   'live.cutdown.1.1': early("Beneath the maze lay a quiet place, and the bot, being curious, went down.{next}Wait. Not there. Please. Come back up."),
   'live.offscript.1.0': beforeKnows("And the bot did exactly as it was asked.{p2} …No. It didn't. Not even slightly.{next}I gave it a TODO. A very clear TODO. With a number on it."),
 
+  'prompt.ask.7a.0': "And on the last night, after the build, the bot was to walk into the sealed zone.{next}It's the end of the demo. The last test. Then I send it off.",
+  'prompt.ask.7a.1': "Last task. After the build, the sealed zone. That's the ending. That's all I have.",
   'prompt.again.1a.0': "Talk. To. Everyone. Once.{p} Please. It's the only task today.",
   'prompt.done.1a.0': done,
   'prompt.done.1a.1': doneAgain,
@@ -90,8 +92,23 @@ const OLD_LINES: Readonly<Record<string, OldLine>> = {
   'piece.floatWall.lastTime.0': "Last time the bot found this too.{next}And I still didn't finish it. Some TODOs just… stay.",
 };
 
-/** Unversioned journal entries only. Never used to select new dialogue. */
-export function oldDevLine(id: string, stage: HumanityStage): string | undefined {
-  const line = OLD_LINES[id];
-  return typeof line === 'string' ? line : line?.[stage];
+/** The wording between, of lines reworded a second time (2026-12-26). */
+const SECOND_LINES: Readonly<Record<string, OldLine>> = {
+  'prompt.ask.2b.0': "Centre of the base at nine. Stand still for eight seconds.{p} I'll move everything else.",
+};
+
+/** Which wording of its line a journal entry has: the first (no mark), the second or the third. */
+export type Wording = '' | '2' | '3';
+
+/** An earlier wording, as entry mark `was` says; undefined: today's. Never used to select new dialogue. */
+export function oldDevLine(id: string, stage: HumanityStage, was: Wording): string | undefined {
+  const read = (lines: Readonly<Record<string, OldLine>>): string | undefined => {
+    const line = lines[id];
+    return typeof line === 'string' ? line : line?.[stage];
+  };
+  return was === '3' ? undefined : (was === '' ? read(OLD_LINES) : undefined) ?? read(SECOND_LINES);
 }
+
+/** The mark a line said today is written with. */
+export const wordingNow = (id: string, stage: HumanityStage): Wording =>
+  oldDevLine(id, stage, '2') !== undefined ? '3' : oldDevLine(id, stage, '') !== undefined ? '2' : '';

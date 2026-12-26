@@ -17,7 +17,8 @@ import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
 import type { DutyWork as PlayerWork } from '../render/playerFigure';
 import type { ToolId } from '../render/propsFile';
-import type { DevSave } from '../story/devlog';
+import { markedCut } from '../story/cast';
+import { PHASE_START, absOf, buildTime, ctOf, type DevSave } from '../story/devlog';
 import { paintedRoster, paintedToday } from '../story/dutyBoard';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { DutyGuideView, FreeView, GuideTask } from './guide';
@@ -192,6 +193,7 @@ export interface DutyHost {
  */
 class BoardInputs {
   private day = 0;
+  private dusk = false;
   private dev: DevSave | null = null;
   private log: DevSave['log'] | null = null;
   private logLength = -1;
@@ -206,14 +208,15 @@ class BoardInputs {
   private readonly cutDay: number[] = [];
 
   /** Whether anything differs from the last call (the first call: yes), and keeps what it saw. */
-  changed(day: number, dev: DevSave, idles: number, roster: RosterSave): boolean {
+  changed(day: number, dusk: boolean, dev: DevSave, idles: number, roster: RosterSave): boolean {
     const last = dev.log.length > 0 ? dev.log[dev.log.length - 1].n : 0;
     if (
-      day === this.day && dev === this.dev && dev.log === this.log && dev.log.length === this.logLength && last === this.lastN
+      day === this.day && dusk === this.dusk && dev === this.dev && dev.log === this.log && dev.log.length === this.logLength && last === this.lastN
       && dev.notes === this.notes && dev.notes.length === this.noteCount && dev.pass === this.pass && dev.base === this.base
       && idles === this.idles && roster === this.roster && this.sameSlots(roster)
     ) return false;
     this.day = day;
+    this.dusk = dusk;
     this.dev = dev;
     this.log = dev.log;
     this.logLength = dev.log.length;
@@ -522,7 +525,7 @@ export class DutySystem implements RunSystem {
 
   /**
    * Tells the board its words (the beta's board: the day, today's TODO as the Today tab words it, the roster as the
-   * Roster tab names it) when they changed since it was last told, so its page repaints only then (G2). A frame with
+   * Roster tab names it, tonight's cut stamped from 18:00) when they changed since it was last told, so its page repaints only then (G2). A frame with
    * nothing new to read makes nothing (BoardInputs), and a read that words the board the same (a log entry that changes
    * no line) tells nothing; someone waiting or in reserve is off the ten, so nothing new to read. Nothing is told before
    * the first step has worked the day out. Today's duty and a runner day are the HUD's and the mission board's, and
@@ -531,8 +534,9 @@ export class DutySystem implements RunSystem {
   private tellBoard(): void {
     if (this.day === 0) return;
     const dev = this.host.dev(), idles = this.host.idles(), people = this.host.people;
-    if (!this.boardFrom.changed(this.day, dev, idles, rosterOf(people))) return;
-    const words = dutyBoardWords(this.day, paintedToday(dev, this.day, idles), paintedRoster(people, this.day));
+    const now = absOf(this.day, this.last ? ctOf(this.last) : 0), dusk = now >= absOf(this.day, PHASE_START.dusk) && now < buildTime(this.day, 1);
+    if (!this.boardFrom.changed(this.day, dusk, dev, idles, rosterOf(people))) return;
+    const words = dutyBoardWords(this.day, paintedToday(dev, this.day, idles), paintedRoster(people, this.day, markedCut(dev, people, this.day, now)));
     if (this.told && sameLines(this.told.notice, words.notice) && sameLines(this.told.roster, words.roster)) return;
     this.told = words;
     this.host.boardWords(words);

@@ -31,33 +31,22 @@ export function stayedBoth(s: PeopleSave, id: NpcId, day: number): boolean {
   return arrived(s, id, day - 1) && aliveOn(s, id, day);
 }
 
-/** `id`'s interactions on `day` of this pass before absOf second `until` (all of the day when null). */
-function talksOn(d: DevSave, id: string, day: number, until: number | null): number {
-  if (until === null) return interactionsOn(d, id, day);
-  return countKind(todayEvents(d, day).filter((e) => absOf(e.day, e.tp) < until), 'talk', id);
-}
-
-/**
- * When day `day`'s cut was fixed, in absOf seconds, or null: once the dev has said `dusk.cut` at that day's dusk (S4,
- * "Cutting." / "You could've stopped it."), the cut is the one that stood at 18:00, and a talk after it no longer saves
- * them (beta 15a, decided: `dusk.cut_warn` stays the warning). Unsaid, the 21:00 build decides on the whole day.
- */
-export function cutFixedAt(d: DevSave, day: number): number | null {
-  const said = d.log.some((e) => e.p === d.pass && e.day === day && e.kind === 'said' && e.subject === 'dusk.cut');
-  return said ? absOf(day, PHASE_START.dusk) : null;
-}
+/** `id`'s interactions on `day` of this pass before its dusk. */
+const talksByDusk = (d: DevSave, id: string, day: number): number =>
+  countKind(todayEvents(d, day).filter((e) => e.tp < PHASE_START.dusk), 'talk', id);
 
 /**
  * Who rule P5 cuts at day `day`'s 21:00 build, or null: of the named people on `r` who were in the base both days
- * (`stayed`), those with no interaction on `day` − 1 nor on `day` (on `day` only those before `until`, absOf seconds,
- * when given: cutFixedAt); of them the one with the fewest interactions this pass, the earlier slot on a tie. Nobody
- * before CUT_FROM_DAY, and nobody whose slot is theirs from today (back from `_cut/` this morning: beta 15d).
+ * (`stayed`), those with no interaction on `day` − 1 nor on `day`; of them the one with the fewest interactions this
+ * pass, the earlier slot on a tie. The cut is fixed at 18:00, whether or not the dev has words for it (story/heard): a
+ * talk after it saves nobody. Nobody before CUT_FROM_DAY, and nobody whose slot is theirs from today (back from `_cut/`
+ * this morning: beta 15d).
  */
-export function cutTonight(d: DevSave, r: RosterSave, day: number, stayed: (id: NpcId) => boolean, until: number | null = null): NpcId | null {
+export function cutTonight(d: DevSave, r: RosterSave, day: number, stayed: (id: NpcId) => boolean): NpcId | null {
   if (day < CUT_FROM_DAY) return null;
   let best: NpcId | null = null, fewest = Infinity;
   for (const id of rosterPeople(r)) {
-    if (!stayed(id) || talksOn(d, id, day, until) > 0 || interactionsOn(d, id, day - 1) > 0) continue;
+    if (!stayed(id) || talksByDusk(d, id, day) > 0 || interactionsOn(d, id, day - 1) > 0) continue;
     if (r.slots.some((s) => s.who === id && s.since >= day)) continue; // back from `_cut/` today: not two days in yet (beta 15d)
     const n = interactionsTotal(d, id);
     if (n < fewest) {
@@ -91,6 +80,16 @@ export function boardCutsFor(r: RosterSave, day: number): RosterCut[] {
   return r.cuts.filter((c) => c.how === 'board' && c.at !== undefined && c.at > from && c.at <= to);
 }
 
+/**
+ * Whom the board marks as cut before the build has cut them, or null: from 18:00 of `day` until its 21:00 build, tonight's
+ * (cutTonight), on a night the board cut nobody itself. `now` in absOf seconds.
+ */
+export function markedCut(d: DevSave, s: PeopleSave, day: number, now: number): NpcId | null {
+  if (now < absOf(day, PHASE_START.dusk) || now >= buildTime(day, 1)) return null;
+  const r = rosterOf(s);
+  return boardCutsFor(r, day).length > 0 ? null : cutTonight(d, r, day, (id) => stayedBoth(s, id, day));
+}
+
 /** Whether `id`'s cut left their slot empty (not taken at once by someone waiting): the unnamed character comes. */
 const leftEmpty = (r: RosterSave, id: NpcId): boolean => r.slots.some((s) => s.who === null && s.cut?.id === id);
 
@@ -117,7 +116,7 @@ export function cutHandler(host: CutHost): PatchHandler {
     for (const c of board) lines.push(patchLine('patch.cut_board', { person: host.nameOf(c.id) }, { rule: 'P5', changed: [`cut:${c.id}`] }));
     if (board.length === 0) {
       const dev = ctx.dev as DevSave;
-      const who = cutTonight(dev, r, ctx.day, (id) => stayedBoth(s, id, ctx.day), cutFixedAt(dev, ctx.day));
+      const who = cutTonight(dev, r, ctx.day, (id) => stayedBoth(s, id, ctx.day));
       if (who !== null) {
         host.cut(who, ctx.day);
         ids.push(who);

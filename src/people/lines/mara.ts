@@ -355,6 +355,7 @@ export const MARA: Script = {
     { text: "You've lasted. That's the first test, and nobody has to set it.", when: { days: [9, Infinity] } },
     { text: "Some mornings I'm out the gate before I'm properly awake. That's when mistakes happen.", when: { days: [9, Infinity] } },
   ],
+  again: "Mara. Clinic. You look like someone who's heard this already. Good. Ask.",
   storyTopics: [
     { step: 2, topic: 'the one she trained who stopped' },
     { step: 3, topic: 'timing her' },

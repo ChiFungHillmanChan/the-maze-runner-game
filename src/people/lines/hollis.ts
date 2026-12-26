@@ -136,6 +136,7 @@ export const HOLLIS: Script = {
     { text: "I wrote your name on the wall by the bench, so I'll keep it. Don't take it to heart.", when: { days: [9, Infinity] } },
     { text: 'Some mornings I wake at the bench and read my own notes to know where I am.', when: { days: [9, Infinity] } },
   ],
+  again: "Hollis. I mend things. You stepped over the loose board. Nobody does that on their first day.",
   storyTopics: [
     { step: 2, topic: 'the oldest thing on his bench' },
     { step: 3, topic: 'what the watch was for' },

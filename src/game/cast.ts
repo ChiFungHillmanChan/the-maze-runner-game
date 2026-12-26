@@ -10,9 +10,11 @@ import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/dev
 import type { BookId } from '../story/ids';
 import { canLeave, messageReplies, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
+import { plainLine } from '../story/script/s9';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { rescuedFlag } from '../people/husks';
 import { cameFlag } from '../people/lives';
+import type { HeardView } from '../story/heard';
 import type { NameSource } from '../story/huskNames';
 import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
 import { hasFlag, setFlag } from '../people/state';
@@ -38,6 +40,8 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   people: PeopleState;
   /** The dev log: the TODOs and the messages write to it. */
   log: { readonly dev: DevSave; logEvent(kind: LogKind, subject?: string, place?: string): void };
+  /** What was heard in this game (story/heard): a person's lead line is said once. */
+  heard?: HeardView;
   /** Ends the run with ending `id` (Too Soon, at the 21:00 after the message). */
   reachEnding(id: BookId): void;
   /** The people's sim, whose `absent` hook the cast wraps (after the runner's and the story's). */
@@ -107,10 +111,11 @@ export class CastSystem implements RunSystem {
     },
     opening: (id, view) => {
       const h = this.host, tp = h.timePoint(), st = h.people, trust = st.trust[id] ?? 0;
-      const lead = leadLine({
+      const fresh = (l: string | null): string | null => (l === null || h.heard?.has(plainLine(l)) === true ? null : l);
+      const lead = fresh(leadLine({
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
         idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
-      }) ?? p4Line(h.log.dev, id, this.nameOf(id), tp.day);
+      })) ?? fresh(p4Line(h.log.dev, id, this.nameOf(id), tp.day));
       const name = nameOption(id, st.story.flags, h.log.dev), ask = askOption(id, trust, st.story.flags);
       return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null, ask?.text ?? null);
     },

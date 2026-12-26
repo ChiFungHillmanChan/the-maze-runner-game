@@ -1,7 +1,7 @@
 # A story that goes on: no repeated talk, one thread to the ending, and a first ten minutes that explain the game
 
-Date: 2026-12-26. Branch: `feat/continuing-story`. Status: **draft, waiting for the owner's approval**. No game code is
-changed by this document.
+Date: 2026-12-26. Branch: `feat/continuing-story`. Status: **approved by the owner on 2026-12-26**: the English
+lines as written, rule P5 kept, and "the exit was never built" kept for night 7.
 
 ## Why
 
@@ -116,8 +116,8 @@ board's written reply to a message sent again (shown on the slip, not spoken aga
 
 **No rule of the game may hang on a caption.** Two do today, and both move to an event of their own:
 - `ignored` is logged when a TODO's window ends, whether or not its ask was spoken. The screen always shows the ask.
-- P5's cut is fixed at 18:00 only if `dusk.cut` was said. It becomes fixed at 18:00 always, logged as `cutset`, and the
-  board names the person, so the second one cut is announced even when the dev has no new words for it.
+- P5's cut is fixed at 18:00 only if `dusk.cut` was said. It becomes fixed at 18:00 always (only talks before 18:00
+  count, so no log entry is needed), and the board stamps the person's card from then until the build cuts them, so the second one cut is announced even when the dev has no new words for it.
 
 **Lines that stop being true.** Some old lines contradict the thread after a certain beat. Each gets a `closedBy` or a
 day it is closed on, listed by id in one table with a test:

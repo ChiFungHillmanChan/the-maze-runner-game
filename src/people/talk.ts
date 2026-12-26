@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import type { Phase } from '../core/clock';
 import { MISSION_IDS, type MissionId, type RescueOutcome, type SceneId, type StorySignal } from '../story/ids';
+import type { HeardView } from '../story/heard';
 import { withName } from '../story/names';
 import type { NpcId } from './cast';
 import type { PlaceId } from './places';
@@ -73,7 +74,8 @@ export interface Line {
  * everyday line comes before the node's lines. That line is taken from the first group of `everyday` that holds, in
  * list order (a group is every line whose `when` is the same), in turn by day. `silent` is a person who will not talk:
  * while it holds, approaching them gives one of its lines (in turn by day) and opens nothing. `caught` is a
- * whisperer's curt lines when a meeting breaks (Task 9). `storyTopics` names the personal story's later steps, which
+ * whisperer's curt lines when a meeting breaks (Task 9). `again` is a first meeting's words for a player who has heard the
+ * first meeting's (a Reinstall: they do not know you, you know them). `storyTopics` names the personal story's later steps, which
  * Phase 4 writes.
  */
 export interface Script {
@@ -83,6 +85,7 @@ export interface Script {
   everyday: Line[];
   silent?: { when: Cond; lines: string[] };
   caught?: string[];
+  again?: string;
   storyTopics: { step: 2 | 3 | 4; topic: string }[];
 }
 
@@ -90,7 +93,7 @@ export interface Script {
  * What a talk is gated on: the partner's trust (0..100), the day (the clock's tp.day), the act, the phase, the story's
  * flags (each the day it was set), what the player carries, whether the partner is in a meeting and whether the
  * player has a duty with them today; and the story: the name the player gave (null before one), how the rescue ended,
- * the base's stores and, where the caller knows it, the place the partner is at. Lines and replies say `{name}` for
+ * the base's stores, what was heard in this game and, where the caller knows it, the place the partner is at. Lines and replies say `{name}` for
  * the name ("newcomer" before one).
  */
 export interface TalkCtx {
@@ -107,6 +110,8 @@ export interface TalkCtx {
   rescue: RescueOutcome;
   stores: Stores;
   at?: PlaceId;
+  /** What was heard in this game (story/heard); none: nothing was, as a script's check walks it. */
+  heard?: HeardView;
 }
 
 /** What a talk shows: the node's lines, and only the replies that hold, each with `index`, its place in the node. */
@@ -180,20 +185,32 @@ function nodeOf(s: Script, id: string): TalkNode {
   return s.nodes[id];
 }
 
-/** The day's everyday line: from the first group that holds, in list order, taken in turn by day. Null when none holds. */
+/** Whether the player has heard `text`, said with their name, in this game. */
+const wasHeard = (text: string, ctx: TalkCtx): boolean => ctx.heard?.has(withName(text, ctx.name)) === true;
+
+/**
+ * The day's everyday line, among those not heard in this game: from the first group that holds, in list order, taken in
+ * turn by day; with that group heard out, the first new line of any other that holds. Null when there is none.
+ */
 function everydayLine(s: Script, ctx: TalkCtx): string | null {
-  const first = s.everyday.find((l) => holds(l.when, ctx));
-  if (!first) return null;
-  const group = groupOf(first.when);
-  return inTurn(s.everyday.filter((l) => groupOf(l.when) === group), ctx.day).text;
+  const open = s.everyday.filter((l) => holds(l.when, ctx));
+  if (open.length === 0) return null;
+  const group = groupOf(open[0]!.when), fresh = open.filter((l) => !wasHeard(l.text, ctx));
+  const own = fresh.filter((l) => groupOf(l.when) === group);
+  return own.length > 0 ? inTurn(own, ctx.day).text : fresh[0]?.text ?? null;
 }
 
+/**
+ * Node `node` as a talk shows it, after `lead` when there is one. A node heard in full is not said again: its lead alone
+ * stands before the replies, or, with none, its last line.
+ */
 function viewOf(s: Script, node: string, ctx: TalkCtx, lead: string | null): TalkView {
   const n = nodeOf(s, node);
+  const own = n.lines.every((l) => wasHeard(l, ctx)) ? (lead === null ? n.lines.slice(-1) : []) : n.lines;
   return {
     npc: s.npc,
     node,
-    lines: (lead === null ? [...n.lines] : [lead, ...n.lines]).map((l) => withName(l, ctx.name)),
+    lines: (lead === null ? [...own] : [lead, ...own]).map((l) => withName(l, ctx.name)),
     replies: n.replies.flatMap((r, index) => (holds(r.when, ctx) ? [{ text: withName(r.text, ctx.name), index }] : [])),
   };
 }
@@ -213,7 +230,10 @@ function afterEffects(ctx: TalkCtx, effects: readonly Effect[]): TalkCtx {
 
 /** A silent script's line while its `silent` holds, else whether some opener holds, and which. */
 function opening(s: Script, ctx: TalkCtx): { silent: string } | { opener: Script['openers'][number] } | null {
-  if (s.silent && s.silent.lines.length > 0 && holds(s.silent.when, ctx)) return { silent: withName(inTurn(s.silent.lines, ctx.day), ctx.name) };
+  if (s.silent && s.silent.lines.length > 0 && holds(s.silent.when, ctx)) {
+    const fresh = s.silent.lines.filter((l) => !wasHeard(l, ctx));
+    return { silent: withName(inTurn(fresh.length > 0 ? fresh : s.silent.lines, ctx.day), ctx.name) };
+  }
   const opener = s.openers.find((o) => holds(o.when, ctx));
   return opener ? { opener } : null;
 }
@@ -234,7 +254,10 @@ export function openTalk(s: Script, ctx: TalkCtx): { kind: 'talk'; view: TalkVie
   const o = opening(s, ctx);
   if (!o) return null;
   if ('silent' in o) return { kind: 'silent', line: o.silent };
-  return { kind: 'talk', view: viewOf(s, o.opener.node, ctx, o.opener.everyday ? everydayLine(s, ctx) : null) };
+  const { node, everyday } = o.opener;
+  // A first meeting the player has had in this game: their second words for it, once.
+  const again = s.again !== undefined && !Object.hasOwn(ctx.flags, `met.${s.npc}`) && !wasHeard(s.again, ctx) && nodeOf(s, node).lines.every((l) => wasHeard(l, ctx));
+  return { kind: 'talk', view: viewOf(s, node, ctx, again ? s.again! : everyday ? everydayLine(s, ctx) : null) };
 }
 
 /**
@@ -659,6 +682,7 @@ export function checkScript(s: Script): string[] {
   lines(s.everyday.map((l) => l.text), 'the everyday lines');
   if (s.silent) lines(s.silent.lines, 'the silent lines');
   if (s.caught) lines(s.caught, 'the caught lines');
+  if (s.again !== undefined) lines([s.again], 'the second first meeting');
   for (const step of [2, 3, 4]) {
     const n = s.storyTopics.filter((t) => t.step === step).length;
     if (n === 0) fault(`step ${step}`, `storyTopics: step ${step} is missing`);

@@ -814,7 +814,7 @@ export class Game {
         timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
         eyeY: () => (this.lastThird ? this.eye : this.view.camera.matrixWorld.elements[13]), // the eye, not the chase camera
         chaseAt: () => (this.lastThird ? this.view.camera.position : null), // R19: the people it passes through are not drawn
-        people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
+        people: this.people, heard: this.heard, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
         freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
       });
       const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
@@ -1036,7 +1036,7 @@ export class Game {
       this.cast = new CastSystem({
         people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
         testCount: () => this.ui.storyView.hud?.testCount,
-        log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
+        log: this.betaLog, heard: this.heard, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
         faceless: (ids) => this.peopleSystem.setFaceless(ids),
         nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
         say: (id, text) => this.voice.sayCue(id, text), // beta 15a: S8.2's replies, spoken
@@ -1084,7 +1084,7 @@ export class Game {
       let editor: EditorPanel | null = null, talk: NightTalkPanel | null = null;
       this.lastNights = new LastNights({
         world: this.world, people: this.people, player: this.player, timePoint: () => this.clock.timePoint(), dev: () => this.betaLog.dev,
-        logEvent: (kind, subject, place, n) => this.betaLog.logEvent(kind, subject, place, n), book: () => opts.hooks.book(),
+        logEvent: (kind, subject, place, n) => this.betaLog.logEvent(kind, subject, place, n), book: () => opts.hooks.book(), heard: this.heard,
         say: (id, text) => this.voice.sayCue(id, text), reachEnding: (id, site) => this.reachEnding(id, site),
         screens: new EndingScreens(this.ui.root, () => this.lastNights.facts(this.story.name)),
         editor: () => (editor ??= new EditorPanel(this.opts.uiRoot)), talk: () => (talk ??= new NightTalkPanel(this.opts.uiRoot)),

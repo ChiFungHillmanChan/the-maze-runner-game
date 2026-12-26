@@ -14,10 +14,10 @@ import { BUILD_CALLS, DUSK_OPENERS, DUSK_REACTIONS, EDIT_REMARKS, NIGHT_LINES } 
 import { CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from './script/s6';
 import { META_LINES } from './script/s16';
 import { COOP_CAP, S5 } from './script/s5';
-import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, lastNightLine } from './script/s7night';
+import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, NIGHT_TALK_DONE, lastNightLine } from './script/s7night';
 import { fillMarks, finalText, type Fills } from './typer';
 import { liveTemplate } from './liveIds';
-import { oldDevLine } from './script/oldDevLines';
+import { oldDevLine, wordingNow, type Wording } from './script/oldDevLines';
 import { lineKey, type HeardSave, type HeardView } from './heard';
 
 // What the dev says, and when (beta spec §15, §16, §17.1, §17.15; script S2, S3, S4, S6, S16): the composer. It picks
@@ -262,6 +262,7 @@ function lastNightTemplate(id: string): string | null {
   const last = /^n7\.([bosk])$/.exec(id);
   if (last) return lastNightLine(last[1] as HumanityStage);
   if (id === 'coop.cap') return COOP_CAP;
+  if (id === 'n7.talk.done') return NIGHT_TALK_DONE;
   const talk = /^n7\.talk\.([a-z]+)(?:\.([012]))?$/.exec(id);
   const x = talk && NIGHT_TALK.find((e) => e.id === talk[1]);
   if (x) return talk![2] === undefined ? x.dev : x.answers[Number(talk![2])]!;
@@ -273,10 +274,10 @@ const GLYPH_OF: readonly [RegExp, Glyph][] = [[/^lunch\.|^open\.(wake|moved|move
 /** A log label's printable ASCII: anything else becomes `?`, and `|` (the fills' joint) a `/`. */
 const labelText = (s: string): string => s.replace(/[^\x20-\x7e]/g, '?').replace(/\|/g, '/');
 
-/** Keep the id for reaction counts. Only a rewritten slot marks the stage with a 2, e.g. `s2:Kit`. */
+/** Keep the id for reaction counts. Only a rewritten slot marks the stage with its wording's number, e.g. `s2:Kit`. */
 export function saidEntry(l: Pick<DevLine, 'id' | 'text' | 'fills' | 'stage'>): { subject: string; place: string } {
   const values = fillMarks(l.text).map((k) => (Object.hasOwn(l.fills, k) ? labelText(String(l.fills[k])) : `{${k}}`));
-  const stage = oldDevLine(l.id, l.stage) === undefined ? l.stage : `${l.stage}2`;
+  const stage = `${l.stage}${wordingNow(l.id, l.stage)}`;
   const place = values.length > 0 ? `${stage}:${values.join('|')}` : stage;
   return { subject: l.id.slice(0, 40), place: place.slice(0, 40) };
 }
@@ -297,12 +298,12 @@ function tpOf(day: number, ct: number): TimePoint {
 }
 
 /** The template a `said` entry was said with, and its fills as written; null for one this composer cannot read back. */
-function saidTemplate(e: LogEntry): { template: string; values: string } | null {
+export function saidTemplate(e: LogEntry): { template: string; values: string } | null {
   if (e.kind !== 'said' || e.subject === undefined) return null;
   const [st, values = ''] = (e.place ?? 'b').split(/:(.*)/s);
-  const tag = /^([bosk])(2)?$/.exec(st!);
+  const tag = /^([bosk])([23])?$/.exec(st!);
   const stage = (tag?.[1] ?? 'b') as HumanityStage;
-  const original = tag?.[2] ? undefined : oldDevLine(e.subject, stage);
+  const original = oldDevLine(e.subject, stage, (tag?.[2] ?? '') as Wording);
   const template = original ?? lineTemplate(e.subject, stage);
   return template === null ? null : { template, values };
 }

@@ -314,6 +314,7 @@ export const KIT: Script = {
     { text: 'I know your walk now. I could pick you out from the tower in the dark.', when: { days: [9, Infinity] } },
     { text: 'Some nights I dream I ring the bell and nobody comes in.', when: { days: [9, Infinity] } },
   ],
+  again: "I'm Kit. I keep watch. You didn't look up at the sky this time. …This time? I don't know why I said that.",
   storyTopics: [
     { step: 2, topic: 'who the extra was' },
     { step: 3, topic: 'what she watches for' },

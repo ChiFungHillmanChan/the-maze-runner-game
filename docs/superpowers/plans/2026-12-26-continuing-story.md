@@ -68,9 +68,9 @@ export function heardFromLog(dev: Pick<DevSave, 'log'>): HeardSave;   // an old 
 
 ### Task 3: No rule hangs on a caption; scenes seen again
 
-**Files:** Modify `src/story/promptWatch.ts`, `cast.ts`, `devlog.ts` (log kind `cutset`), `src/game/cast.ts`, `lastNights.ts`, `src/ui/nightTalk.ts`, `src/story/script/s7night.ts`.
+**Files:** Modify `src/story/promptWatch.ts`, `cast.ts`, `devlog.ts` , `src/game/cast.ts`, `lastNights.ts`, `src/ui/nightTalk.ts`, `src/story/script/s7night.ts`.
 - `ignored` is logged when a TODO's window ends undone, whether or not its ask was spoken. The ladder is `ask`, one reminder, then nothing (`giveUp` lines stay as ordinary one-time lines).
-- The cut is fixed at 18:00 always: `cutset` with the person's id, read by `cutFixedAt`; the board names them.
+- The cut is fixed at 18:00 always: `cutTonight` counts only talks before it; the board stamps the card (`markedCut`).
 - Night 7's talk offers only replies not heard; the dev's side already heard is written on the panel, not spoken. `NIGHT_TALK_DONE = "We've said all of it.{p} Stay anyway?"`.
 - [ ] Tests for each, commit.
 
