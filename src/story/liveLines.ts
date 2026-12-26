@@ -4,6 +4,7 @@
 // A reaction's tier is how often its trigger has been said this pass
 // (1st, 2nd, 3rd+), and the 2nd and 3rd are said only some of the time; on a trigger's first time in a later pass the dev
 // may say it remembers instead (lastTime). Directed replies use their own ids for the journal and later callbacks.
+// A line is said once a game (story/heard): a want with nothing new to say lets the next one speak.
 
 import { rngFor } from '../core/rng';
 import { CONFIG } from '../config';
@@ -13,6 +14,9 @@ import { livePool, todoKey, type Rung } from './liveIds';
 import { DOUBT, LIVE, NIGHT_LIFE, PROMPTS, REPLIES, type ReplyId, type LivePools, type LiveTrigger, type NightLifeId } from './script/s19live';
 import { doneOn, type TodoId } from './todos';
 import type { Fills } from './typer';
+
+/** The one reminder of a TODO (story/promptWatch): its own other words, else its easier version, else the shared line. */
+export const REMINDERS = ['rephrase', 'lower', 'again'] as const satisfies readonly Rung[];
 
 /** What can ask to be said. */
 export type Want =
@@ -42,18 +46,18 @@ function waitFor(w: Want): number {
   return GAP;
 }
 
-function reply(c: VoiceCtx, id: ReplyId, fills: Fills = {}): DevLine {
-  return { id, text: REPLIES[id], stage: c.stage, fills, glyph: null };
+/** Directed reply `id`; null once it was heard. */
+function reply(c: VoiceCtx, id: ReplyId, fills: Fills = {}): DevLine | null {
+  return c.heard.has(REPLIES[id]) ? null : { id, text: REPLIES[id], stage: c.stage, fills, glyph: null };
 }
 
 /** The window only answers a hello the player actually gave. Sleeping through the scare still earns the memory. */
 function nightReply(c: VoiceCtx, id: NightLifeId, day: number): DevLine | null {
   if (id === 'rest' || id === 'dawnUp') return null;
-  const heard = (key: ReplyId) => saidThisPass(c.dev, key);
-  if (!heard('signal.twice') && !heard('signal.many')) return null;
-  if (id === 'notAsleep' && !heard('nightlife.notAsleep.window')) return reply(c, 'nightlife.notAsleep.window');
+  if (!saidThisPass(c.dev, 'signal.twice') && !saidThisPass(c.dev, 'signal.many')) return null;
+  if (id === 'notAsleep') return reply(c, 'nightlife.notAsleep.window');
   if (id === 'stillUp' && saidOnDay(c.dev, 'nightlife.notAsleep.window', day)) return reply(c, 'nightlife.stillUp.answer');
-  if (id === 'goodnight' && !heard('nightlife.goodnight.wall')) return reply(c, 'nightlife.goodnight.wall');
+  if (id === 'goodnight') return reply(c, 'nightlife.goodnight.wall');
   return null;
 }
 
@@ -141,8 +145,9 @@ export class LivePicker {
   }
 
   /**
-   * The line to say now, or null: none waits, it has gone stale, the gap since the last live line is short, the dev is
-   * busy (a talk, a scene, a scheduled line queued), or a reaction's odds said no (then it is let go).
+   * The line to say now, or null: none waits, it has gone stale, the gap since the last live line is short, or the dev
+   * is busy (a talk, a scene, a scheduled line queued). A want whose odds said no, or whose lines were all heard, is let
+   * go, and the next one is tried.
    */
   next(now: number, c: VoiceCtx, day: number, busy: boolean, inCamp = true): DevLine | null {
     if (this.wants.length) this.wants = this.wants.filter((x) => now - x.at <= STALE[x.w.kind]);
@@ -151,34 +156,38 @@ export class LivePicker {
       if (busy || now < this.listening.until) return null;
       const id = ANSWERS[Math.min(3, this.listening.jumps)]!;
       this.forget('react');
-      this.last = now;
-      return reply(c, id);
+      const line = reply(c, id);
+      if (line) this.last = now;
+      return line;
     }
     if (this.wants.length === 0 || busy) return null;
     // Of those whose gap has passed (a reaction's is shorter), the highest priority; the latest of equals.
     const since = now - this.last;
     if (since < REACT_GAP) return null;
-    let best: { w: Want; at: number } | null = null;
-    let callback: DevLine | null = null;
+    const ready: { w: Want; at: number }[] = [];
     for (const x of this.wants) {
       // A player's own signal takes precedence over chatter. The window closes at 01:00.
-      if (x.w.kind === 'night') {
-        callback = nightReply(c, x.w.id, day);
-        if (callback) {
-          best = x;
-          break;
-        }
-      }
+      const callback = x.w.kind === 'night' ? nightReply(c, x.w.id, day) : null;
+      if (callback) return this.say(x, callback, now);
       if (since < waitFor(x.w)) continue;
       if (x.w.kind === 'react' && x.w.trigger === 'jump' && x.w.inCamp && !inCamp) continue;
       // On a wall, wait for the landing so a fall or a gap crossing gets the line.
       if (x.w.kind === 'react' && x.w.trigger === 'jump' && !x.w.inCamp && now - x.at < CONFIG.JUMP.air + 0.1) continue;
-      if (!best || PRIORITY[x.w.kind] >= PRIORITY[best.w.kind]) best = x;
+      ready.unshift(x);
     }
-    if (!best) return null;
-    this.wants = this.wants.filter((x) => x !== best);
-    const line = callback ?? this.lineOf(best.w, c, day);
-    if (line) this.last = now;
+    ready.sort((a, b) => PRIORITY[b.w.kind] - PRIORITY[a.w.kind]); // stable: the latest of equals stays first
+    for (const x of ready) {
+      const line = this.lineOf(x.w, c, day);
+      if (line) return this.say(x, line, now);
+      this.wants = this.wants.filter((y) => y !== x);
+    }
+    return null;
+  }
+
+  /** `line` answers want `x`, now. */
+  private say(x: { w: Want; at: number }, line: DevLine, now: number): DevLine {
+    this.wants = this.wants.filter((y) => y !== x);
+    this.last = now;
     return line;
   }
 
@@ -191,9 +200,12 @@ export class LivePicker {
         const p = PROMPTS[w.todo];
         if (!p) return null;
         const key = todoKey(w.todo);
-        if (w.rung === 'request') return { id: `prompt.request.${key}`, text: p.request, fills: {}, glyph: null, stage: c.stage };
-        const pools = p[w.rung];
-        return pools ? this.fromPool(`prompt.${w.rung}.${key}`, pools, {}, c) : null;
+        if (w.rung === 'request') return c.heard.has(p.request) ? null : { id: `prompt.request.${key}`, text: p.request, fills: {}, glyph: null, stage: c.stage };
+        for (const rung of w.rung === 'rephrase' ? REMINDERS : [w.rung]) {
+          const line = p[rung] && this.fromPool(`prompt.${rung}.${key}`, p[rung], {}, c);
+          if (line) return line;
+        }
+        return null;
       }
       case 'night':
         return this.fromPool(`nightlife.${w.id}`, NIGHT_LIFE[w.id], {}, c);
@@ -205,26 +217,25 @@ export class LivePicker {
   private reaction(w: Extract<Want, { kind: 'react' }>, c: VoiceCtx, day: number): DevLine | null {
     const { trigger, fills = {}, subject } = w;
     const heard = (id: ReplyId) => saidThisPass(c.dev, id);
+    const fresh = (id: ReplyId) => !c.heard.has(REPLIES[id]);
     const count = saidCount(c.dev, `live.${trigger}.`, 'this');
     let tier = Math.min(3, count + 1) as 1 | 2 | 3;
     const rollCall = day === 1 && saidOnDay(c.dev, 'prompt.ask.1a.', day) && !doneOn(c.dev, 'todo.1.a', day);
-    // A load, scene or fall can interrupt the exchange. Try again another day until an answer actually played.
-    if (trigger === 'jump' && w.inCamp && c.stage !== 'k' && !saidOnDay(c.dev, 'live.jump.listen', day)
-        && !ANSWERS.some(heard)) return reply(c, 'live.jump.listen');
-    if (trigger === 'maze' && rollCall && !heard('live.maze.rollCall')) return reply(c, 'live.maze.rollCall');
-    if (trigger === 'walkback' && rollCall && heard('live.maze.rollCall') && !heard('live.walkback.rollCall')) return reply(c, 'live.walkback.rollCall');
+    if (trigger === 'jump' && w.inCamp && c.stage !== 'k' && fresh('live.jump.listen')) return reply(c, 'live.jump.listen');
+    if (trigger === 'maze' && rollCall && fresh('live.maze.rollCall')) return reply(c, 'live.maze.rollCall');
+    if (trigger === 'walkback' && rollCall && heard('live.maze.rollCall') && fresh('live.walkback.rollCall')) return reply(c, 'live.walkback.rollCall');
     if (trigger === 'talk' && subject) {
       const visits = countKind(todayEvents(c.dev, day).filter((e) => e.place !== 'duty'), 'talk', subject);
-      if (rollCall && visits >= 2 && !heard('live.talk.return')) return reply(c, 'live.talk.return', fills);
+      if (rollCall && visits >= 2 && fresh('live.talk.return')) return reply(c, 'live.talk.return', fills);
       // Different people are never a repeat visit. Don't narrate a whole roll call one name at a time.
       if (visits <= 1 && count >= 2) return null;
       tier = Math.min(3, Math.max(1, visits)) as 1 | 2 | 3;
     }
-    if (trigger === 'callright' && fills.person && !heard('live.callright.name')) return reply(c, 'live.callright.name', fills);
-    if (trigger === 'callwrong' && !heard('live.callwrong.name')) return reply(c, 'live.callwrong.name');
-    if (trigger === 'cutdown' && heard('nightlife.notAsleep.window') && !heard('live.cutdown.wall')) return reply(c, 'live.cutdown.wall');
-    if (trigger === 'sunset' && heard('nightlife.goodnight.wall') && !heard('live.sunset.here')) return reply(c, 'live.sunset.here');
-    if (trigger === 'fell' && (c.stage === 's' || c.stage === 'k' || heard('signal.twice') || heard('signal.many')) && !heard('live.fell.worry')) return reply(c, 'live.fell.worry');
+    if (trigger === 'callright' && fills.person && fresh('live.callright.name')) return reply(c, 'live.callright.name', fills);
+    if (trigger === 'callwrong' && fresh('live.callwrong.name')) return reply(c, 'live.callwrong.name');
+    if (trigger === 'cutdown' && heard('nightlife.notAsleep.window') && fresh('live.cutdown.wall')) return reply(c, 'live.cutdown.wall');
+    if (trigger === 'sunset' && heard('nightlife.goodnight.wall') && fresh('live.sunset.here')) return reply(c, 'live.sunset.here');
+    if (trigger === 'fell' && (c.stage === 's' || c.stage === 'k' || heard('signal.twice') || heard('signal.many')) && fresh('live.fell.worry')) return reply(c, 'live.fell.worry');
     const roll = rngFor(this.seed, 'live.odds', trigger, c.dev.pass, count, this.rolls++).next();
     if (roll >= TIER_ODDS[tier]) return null;
     if (tier === 1 && trigger !== 'lastTime' && c.dev.pass > 0 && saidCount(c.dev, `live.${trigger}.`, 'before') > 0 && roll < LAST_TIME_ODDS) {
@@ -232,14 +243,12 @@ export class LivePicker {
       const t = Math.min(3, n + 1) as 1 | 2 | 3;
       return this.fromPool(`live.lastTime.${t}`, LIVE.lastTime[t], fills, c);
     }
-    const slot = `live.${trigger}.${tier}`, pools = LIVE[trigger][tier];
-    if (tier === 3 && livePool(pools, c.stage).length === 1 && saidOnDay(c.dev, `${slot}.`, day)) return null;
-    return this.fromPool(slot, pools, fills, c);
+    return this.fromPool(`live.${trigger}.${tier}`, LIVE[trigger][tier], fills, c);
   }
 
-  private fromPool(slot: string, pools: LivePools, fills: Fills, c: VoiceCtx): DevLine {
+  private fromPool(slot: string, pools: LivePools, fills: Fills, c: VoiceCtx): DevLine | null {
     const pool = livePool(pools, c.stage);
-    const i = pickPool(c.dev, slot, pool.length, c.seed);
-    return { id: `${slot}.${i}`, text: pool[i]!, fills, glyph: null, stage: c.stage };
+    const i = pickPool(slot, pool, c.seed, c.heard);
+    return i === null ? null : { id: `${slot}.${i}`, text: pool[i]!, fills, glyph: null, stage: c.stage };
   }
 }

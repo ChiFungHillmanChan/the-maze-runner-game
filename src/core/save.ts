@@ -6,6 +6,7 @@ import { newRunner, readRunner, type RunnerSave } from '../people/runner';
 import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
 import { mergeBooks, readBook, type EndingsBook } from '../story/book';
 import { readDev, type DevSave } from '../story/devlog';
+import { readHeard, type HeardSave } from '../story/heard';
 import { loadKeep, readKeep, type Keep } from './keep';
 import { migrateOutcomes, readStory, type StorySave } from '../story/state';
 import type { RunState } from './rules';
@@ -35,6 +36,8 @@ export const ENDINGS_KEY = 'shiftwall.endings.v2';
 export const slotKey = (slot: number): string => `shiftwall.save.v2.slot${slot}`;
 /** Where slot `slot`'s map marks are kept, beside its run. */
 export const slotMarksKey = (slot: number): string => `shiftwall.marks.v2.slot${slot}`;
+/** Where what was heard in slot `slot`'s game is kept (story/heard): written as each line is said, not at a dawn. */
+export const slotHeardKey = (slot: number): string => `shiftwall.heard.v1.slot${slot}`;
 /** What an exported file says it is. */
 export const EXPORT_KIND = 'shiftwall-save';
 /**
@@ -273,10 +276,30 @@ export function loadSlot(kv: KV | null, slot: number): SaveData | null {
   return isSlot(slot) ? readSave(read(kv, slotKey(slot))) : null;
 }
 
-/** Empties `slot`: its run and its marks, which belong to that run's maze. */
+/** What was heard in `slot`'s game, or null when nothing (or nothing readable) is kept: a save from before it was. */
+export function loadHeard(kv: KV | null, slot: number): HeardSave | null {
+  return isSlot(slot) ? readHeard(read(kv, slotHeardKey(slot))) : null;
+}
+
+/** Keeps `heard` for `slot`'s game; false when there is no storage, no such slot, or the write was refused. */
+export function saveHeard(kv: KV | null, slot: number, heard: HeardSave): boolean {
+  return isSlot(slot) && write(kv, slotHeardKey(slot), heard);
+}
+
+/** Forgets what was heard in `slot`'s game. */
+export function clearHeard(kv: KV | null, slot: number): void {
+  if (!isSlot(slot)) return;
+  try {
+    kv?.removeItem(slotHeardKey(slot));
+  } catch {
+    // Storage is blocked: there is nothing to clear.
+  }
+}
+
+/** Empties `slot`: its run, its marks, which belong to that run's maze, and what was heard in its game. */
 export function clearSlot(kv: KV | null, slot: number): void {
   if (!isSlot(slot)) return;
-  for (const key of [slotKey(slot), slotMarksKey(slot)]) {
+  for (const key of [slotKey(slot), slotMarksKey(slot), slotHeardKey(slot)]) {
     try {
       kv?.removeItem(key);
     } catch {
@@ -352,19 +375,21 @@ export function hasLegacySave(kv: KV | null): boolean {
 /**
  * A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 4, save, marks }`, `seen` run-length
  * encoded, plus the browser's endings book as `book` when one is given (spec 10.2), and what else survives a Reinstall
- * (core/keep: the names book, the room, the test record, the last time played) as `keep` when given.
+ * (core/keep: the names book, the room, the test record, the last time played) as `keep` when given, and what was heard
+ * in the game as `heard`.
  */
-export function exportText(save: SaveData, strokes: Stroke[], book?: EndingsBook, keep?: Keep): string {
+export function exportText(save: SaveData, strokes: Stroke[], book?: EndingsBook, keep?: Keep, heard?: HeardSave | null): string {
   const file: Record<string, unknown> = { kind: EXPORT_KIND, v: 4, save: storedForm(save), marks: strokes };
   if (book) file.book = book;
   if (keep) file.keep = keep;
+  if (heard) file.heard = heard;
   return JSON.stringify(file);
 }
 
 /** `slot`'s save, its marks, the endings book and the rest kept in `kv` as a file's text, or null when the slot holds nothing resumable. */
 export function exportSlot(kv: KV | null, slot: number): string | null {
   const save = loadSlot(kv, slot);
-  return save && exportText(save, loadSlotMarks(kv, slot, save.seed), loadBook(kv), loadKeep(kv));
+  return save && exportText(save, loadSlotMarks(kv, slot, save.seed), loadBook(kv), loadKeep(kv), loadHeard(kv, slot));
 }
 
 /**
@@ -372,9 +397,9 @@ export function exportSlot(kv: KV | null, slot: number): string | null {
  * file, another version, a save that would not load from a slot, or marks this version's pen could not have drawn. A
  * file says v 2, 3 or 4, and its save the same: a v2 or v3 export migrates as a slot of its version does. `book` is null
  * when the file has none (an older export), and is read leniently otherwise: a damaged book never refuses the save.
- * `keep` likewise (core/keep readKeep): null when the file has none.
+ * `keep` and `heard` likewise (core/keep readKeep, story/heard readHeard): null when the file has none.
  */
-export function importSave(text: string): { save: SaveData; marks: Stroke[]; book: EndingsBook | null; keep: Keep | null } | null {
+export function importSave(text: string): { save: SaveData; marks: Stroke[]; book: EndingsBook | null; keep: Keep | null; heard: HeardSave | null } | null {
   if (text.length > MAX_IMPORT_CHARS) return null;
   let file: unknown;
   try {
@@ -383,12 +408,12 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[]; boo
     return null;
   }
   if (typeof file !== 'object' || file === null) return null;
-  const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown; book?: unknown; keep?: unknown };
+  const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown; book?: unknown; keep?: unknown; heard?: unknown };
   if (f.kind !== EXPORT_KIND || (f.v !== 2 && f.v !== 3 && f.v !== 4)) return null;
   if (typeof f.save !== 'object' || f.save === null || (f.save as { v?: unknown }).v !== f.v) return null;
   const save = readSave(f.save);
   const marks = readStrokes(f.marks);
-  return save && marks && { save, marks, book: f.book === undefined ? null : readBook(f.book), keep: f.keep === undefined ? null : readKeep(f.keep) };
+  return save && marks && { save, marks, book: f.book === undefined ? null : readBook(f.book), keep: f.keep === undefined ? null : readKeep(f.keep), heard: readHeard(f.heard) };
 }
 
 export function defaultSettings(reducedMotion: boolean = CONFIG.SETTINGS.reducedMotion): Settings {

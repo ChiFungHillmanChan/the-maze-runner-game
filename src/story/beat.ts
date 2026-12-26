@@ -17,6 +17,7 @@ import type { AnchorName, BookId, MissionId, SceneId, SceneMotion, StoryPropId, 
 import type { StorySave } from './state';
 import type { DevSave, LogKind } from './devlog';
 import type { Pad } from './tops';
+import type { HeardView } from './heard';
 import type { NameSource } from './huskNames';
 import type { LiftEvent } from './lift';
 
@@ -72,6 +73,8 @@ export interface StoryCtx {
   talking: NpcId | null;
   /** The dev's memory (game/betaLog), read only: the climb ladder and the sunset read it (beta stage 05). Missing in old rigs. */
   dev?: Readonly<DevSave>;
+  /** What was heard in this game (story/heard). Missing in old rigs: nothing was. */
+  heard?: HeardView;
   /** The browser's endings book as it stands: what a beat that waits on an ending reads. */
   book: EndingsBook;
 }

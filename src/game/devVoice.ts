@@ -4,9 +4,11 @@ import { rngFor } from '../core/rng';
 import { SECTORS } from '../core/sectors';
 import { testLabel } from '../story/book';
 import {
-  buildCall, caughtLine, devHistory, duskLines, lunchLines, nightLine, openLine, saidEntry, saidThisPass, type DevLine, type DuskExtra,
+  buildCall, caughtLine, devHistory, duskLines, lunchLines, nightLine, openLine, saidEntry, type DevLine, type DuskExtra,
   type Glyph, type LogRow, type VoiceCtx,
 } from '../story/devLines';
+import { lineKey, type Heard } from '../story/heard';
+import { isInstruction } from '../story/pieceIds';
 import { CYCLE, LUNCH_START, PHASE_START, absOf, buildTime, ctOf, type DevSave, type PatchNote } from '../story/devlog';
 import type { HumanityStage } from '../story/humanity';
 import { defaultNameOf } from '../story/patches';
@@ -21,7 +23,8 @@ import { scrub } from '../ui/scrub';
 // The dev's voice in a run (beta spec §15, §16, §17.1, §17.3; script S2–S4, S6, S16; beta stage 03). The one system that
 // speaks as the dev: it queues lines (they never overlap), types them on real seconds with key clicks (or shows them
 // whole with Instant text), holds them while the black or a card is up, and writes each line it begins into the dev log
-// (`said`: the pools' memory and the journal's Log tab). It fires the dev's moments by the clock (day 1's S2 lines,
+// (`said`: the journal's Log tab) and into the game's memory (story/heard). A line is said once a game: one heard, or
+// waiting already, is refused, whoever asks. It fires the dev's moments by the clock (day 1's S2 lines,
 // lunch on days 2–7, dusk, the build call, the night's two lines; none on a jump), the waking after a catch, the
 // opening's typed `Test #n started.`, the story's dev lines (storyHost: a `say` cue as the dev), and each build's slip.
 // What it says is story/devLines'; this only times and shows it.
@@ -54,6 +57,8 @@ export interface VoiceHost {
   readonly seed: number;
   timePoint(): TimePoint;
   readonly log: VoiceLog;
+  /** What was heard in this game. */
+  readonly heard: Heard;
   readonly caption: CaptionView;
   readonly slip: SlipView;
   /** The key clicks (AudioEngine.keyClick); none in a test's rig. */
@@ -207,7 +212,7 @@ export class DevVoice implements RunSystem {
     const now = absOf(f.tp.day, ctOf(f.tp));
     if (this.hintDue && (f.jumped || this.boardRead || !this.awaitingAnswer?.())) {
       this.hintDue = false;
-      if (!f.jumped && !this.boardRead && f.tp.day === 1 && now < AT.noon) this.sayOnce('open.board_hint');
+      if (!f.jumped && !this.boardRead && f.tp.day === 1 && now < AT.noon) this.sayOpen('open.board_hint');
     }
     const note = this.note;
     this.note = null;
@@ -249,22 +254,21 @@ export class DevVoice implements RunSystem {
   // ---- inside ----
 
   private ctx(): VoiceCtx {
-    return { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: this.nameOf ?? defaultNameOf };
+    return { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: this.nameOf ?? defaultNameOf, heard: this.host.heard };
   }
 
-  /** Day 1's first input: open.moved when it came soon, open.moved_late when it came late (once a pass). */
+  /** Day 1's first input: open.moved when it came soon, open.moved_late when it came late. */
   private checkMoved(tp: TimePoint): void {
     const w = this.host.waited();
     if (w === null) return;
     this.moved = true;
     if (tp.day !== 1) return;
     const id: S2Id | null = w <= MOVED_SOON ? 'open.moved' : w >= MOVED_LATE ? 'open.moved_late' : null;
-    if (id) this.sayOnce(id);
+    if (id) this.sayOpen(id);
   }
 
-  private sayOnce(id: S2Id): void {
-    const c = this.ctx();
-    if (!saidThisPass(c.dev, id)) this.enqueue(openLine(c, id));
+  private sayOpen(id: S2Id): void {
+    this.enqueue(openLine(this.ctx(), id));
   }
 
   private moment(m: Moment, day: number): void {
@@ -273,11 +277,11 @@ export class DevVoice implements RunSystem {
       case 'boardHint':
         if (day === 1 && !this.boardRead) {
           if (this.awaitingAnswer?.()) this.hintDue = true;
-          else this.sayOnce('open.board_hint');
+          else this.sayOpen('open.board_hint');
         }
         return;
       case 'noon':
-        if (day === 1) this.sayOnce('open.backtowork');
+        if (day === 1) this.sayOpen('open.backtowork');
         else for (const l of lunchLines(c, day)) this.enqueue(l);
         return;
       case 'dusk':
@@ -285,7 +289,7 @@ export class DevVoice implements RunSystem {
         return;
       case 'build': {
         const special = this.buildCallFor?.(day) ?? null;
-        for (const l of special ?? [buildCall(c, day)]) this.enqueue(l);
+        for (const l of special ?? [buildCall(c, day)]) if (l) this.enqueue(l);
         return;
       }
       case 'midnight':
@@ -298,6 +302,8 @@ export class DevVoice implements RunSystem {
   }
 
   private enqueue(line: DevLine): void {
+    const key = lineKey(line.text);
+    if (!isInstruction(line.id) && (this.host.heard.has(line.text) || [...this.queue, this.current].some((s) => s && lineKey(s.line.text) === key))) return;
     // A fast player can finish a test before the dev finishes reading it out. Only trim *unstarted*
     // instructions from that same test. Keep the opening, the reveal and the player's actual answer.
     if (line.id.startsWith('piece.promptMark.') || line.id.startsWith('piece.button.press')) {
@@ -327,6 +333,7 @@ export class DevVoice implements RunSystem {
   private logSaid(l: DevLine): void {
     const e = saidEntry(l);
     this.host.log.logEvent('said', e.subject, e.place);
+    this.host.heard.add(l.text);
     this.pushHistory();
   }
 

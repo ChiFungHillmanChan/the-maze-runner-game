@@ -1,16 +1,17 @@
 // The dev prompting its bot (S19.2; design docs/superpowers/specs/2026-12-05-live-dev-narrator-design.md, "Prompt and
-// disobey"): each of today's TODOs is said as a prompt once it can be done (its window opens), and while it is not done
-// the dev climbs a ladder spread over the window (say it again, rephrase it, lower the bar), giving up at the window's
-// end — which logs `ignored` (P21: the next build's notes retrain the bot). Done after the prompt: `done`, or `late`
-// once a rung was said. At the Knows stage the prompt is a request, said once, and nothing follows it. What was said is
-// read back from the dev log (this pass, today), so a reload neither repeats a prompt nor skips one. Pure.
+// disobey"; asked less since 2026-12-26-continuing-story-design.md): each of today's TODOs is said as a prompt once it
+// can be done (its window opens), and once more in other words while it is not done. The window's end logs `ignored`
+// (P21: the next build's notes retrain the bot), whether or not the prompt was spoken: the screen always shows the TODO,
+// and no rule may hang on a caption. Done after the prompt: `done`, or `late` once the reminder was said. At the Knows
+// stage the prompt is a request, said once, and nothing follows it. What was said is read back from the dev log (this
+// pass, today), so a reload neither repeats a prompt nor skips one. Pure.
 
 import { tpAt } from '../core/hours';
 import type { TimePoint } from '../core/clock';
 import { absOf, ctOf, type DevSave } from './devlog';
-import type { HumanityStage } from './humanity';
+import { humanityOf, type HumanityStage } from './humanity';
 import { todoKey, type Rung } from './liveIds';
-import { saidOnDay, type Want } from './liveLines';
+import { REMINDERS, saidOnDay, type Want } from './liveLines';
 import { PROMPTS } from './script/s19live';
 import { CENTRE_HOLD_SECONDS, doneOn, type TodoId } from './todos';
 
@@ -23,10 +24,10 @@ export const TODO_WINDOW: Readonly<Record<string, { from: string; until: string 
   'todo.getup': { from: '06:30', until: '12:00' },
 };
 const ANY_TIME = { from: '06:30', until: '20:00' } as const;
-/** The least game seconds between a prompt and a rung, or two rungs. */
-export const RUNG_GAP = 120;
-/** Where the ladder's rungs fall in the window, as fractions of it; give-up is its end. */
-const RUNG_AT: readonly [Rung, number][] = [['again', 0.3], ['rephrase', 0.55], ['lower', 0.8]];
+/** The least game seconds between the prompt and its reminder, and from the reminder to the window's end. */
+export const REMIND_GAP = 120;
+/** Where in the window the reminder falls, as a fraction of it. */
+const REMIND_AT = 0.55;
 
 /** What the watch asks for this step: lines to offer, and TODOs to log as ignored. */
 export interface PromptStep {
@@ -44,28 +45,16 @@ export function windowOf(id: TodoId, day: number): { from: number; until: number
   return { from, until };
 }
 
-/** The rungs of `id` that fit its window, with when each falls; give-up last, at the window's end. */
-export function rungsOf(id: TodoId, from: number, until: number): { rung: Rung; at: number }[] {
-  const p = PROMPTS[id];
-  if (!p) return [];
-  const out: { rung: Rung; at: number }[] = [];
-  let last = from;
-  for (const [rung, f] of RUNG_AT) {
-    if (!p[rung]) continue;
-    const at = from + (until - from) * f;
-    if (at - last >= RUNG_GAP && until - at >= RUNG_GAP) {
-      out.push({ rung, at });
-      last = at;
-    }
-  }
-  out.push({ rung: 'giveUp', at: until });
-  return out;
+/** When the one reminder falls in a window from `from` to `until`, or null in a window too short for one. */
+export function remindAt(from: number, until: number): number | null {
+  const at = from + (until - from) * REMIND_AT;
+  return at - from >= REMIND_GAP && until - at >= REMIND_GAP ? at : null;
 }
 
 /**
  * Today's prompts at `tp`: for each TODO of `todos` with lines, the prompt once its window is open (and the run has been
- * going `settled` s, so day 1's wake has had its say), each rung as its time passes, the reply once it is done, and the
- * give-up (with its `ignored`) at the window's end.
+ * going `settled` s, so day 1's wake has had its say), its one reminder, the reply once it is done, and at the window's
+ * end the give-up and its `ignored`.
  */
 export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, todos: readonly TodoId[], settledFrom: number): PromptStep {
   const now = absOf(tp.day, ctOf(tp));
@@ -87,24 +76,20 @@ export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, to
       if (!done && !said('request') && now < until) out.wants.push({ kind: 'prompt', todo: id, rung: 'request' });
       continue;
     }
-    const asked = said('ask');
+    const asked = said('ask'), reminded = REMINDERS.some(said);
     if (done) {
-      if (!asked || said('done') || said('late')) continue;
-      const laddered = rungsOf(id, open, until).some((r) => r.rung !== 'giveUp' && said(r.rung));
-      if (!said('giveUp')) out.wants.push({ kind: 'prompt', todo: id, rung: laddered ? 'late' : 'done' });
-      continue;
+      if (asked && !said('done') && !said('late') && !said('giveUp')) out.wants.push({ kind: 'prompt', todo: id, rung: reminded ? 'late' : 'done' });
+    } else if (now >= until) {
+      if (asked && !said('giveUp')) out.wants.push({ kind: 'prompt', todo: id, rung: 'giveUp' });
+      // The fault check comes up in the middle of the day it is first due: that day it is never late.
+      const fresh = id === 'todo.check' && humanityOf(dev).reached.o === tp.day;
+      if (!fresh && !dev.log.some((e) => e.kind === 'ignored' && e.p === dev.pass && e.day === tp.day && e.subject === id)) out.ignored.push(id);
+    } else if (!asked) {
+      out.wants.push({ kind: 'prompt', todo: id, rung: 'ask' });
+    } else if (!reminded) {
+      const at = remindAt(open, until);
+      if (at !== null && now >= at) out.wants.push({ kind: 'prompt', todo: id, rung: 'rephrase' });
     }
-    if (!asked) {
-      if (now < until) out.wants.push({ kind: 'prompt', todo: id, rung: 'ask' });
-      continue;
-    }
-    if (said('giveUp')) continue;
-    // In order: the first rung due and not yet said; the give-up once the window ends, whatever was missed before it.
-    const due = rungsOf(id, open, until).filter((r) => r.at <= now && !said(r.rung));
-    const top = due.find((r) => r.rung === 'giveUp') ?? due[0];
-    if (!top) continue;
-    out.wants.push({ kind: 'prompt', todo: id, rung: top.rung });
-    if (top.rung === 'giveUp' && !dev.log.some((e) => e.kind === 'ignored' && e.p === dev.pass && e.day === tp.day && e.subject === id)) out.ignored.push(id);
   }
   return out;
 }

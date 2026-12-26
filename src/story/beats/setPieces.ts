@@ -1,6 +1,7 @@
 import { edgeCells, cellCenter, edgeCenter } from '../../core/grid';
 import type { Beat, PropView, StoryCtx, StoryCue, StoryInput, StoryUse } from '../beat';
 import type { DevSave } from '../devlog';
+import { NOTHING_HEARD } from '../heard';
 import { humanityOf } from '../humanity';
 import { pieceLine, type PieceId } from '../pieceIds';
 import { BUTTON_PRESSES } from '../patches';
@@ -114,10 +115,15 @@ export function setPiecesBeat(run: PieceRun): Beat {
     out.push({ kind: 'toast', text: SECRET[id] });
   };
 
-  function say(c: StoryCtx, out: StoryCue[], id: PieceId, slot: string): void {
+  /** Says the first of `slots` with a line not heard in this game; nothing when they were all heard. */
+  function say(c: StoryCtx, out: StoryCue[], id: PieceId, ...slots: string[]): void {
     if (!c.dev) return;
-    const l = pieceLine(c.dev, c.seed, humanityOf(c.dev).stage, id, slot);
-    out.push({ kind: 'say', who: 'dev', id: l.id, text: l.text, fills: l.fills });
+    for (const slot of slots) {
+      const l = pieceLine(c.heard ?? NOTHING_HEARD, c.seed, humanityOf(c.dev).stage, id, slot);
+      if (l === null) continue;
+      out.push({ kind: 'say', who: 'dev', id: l.id, text: l.text, fills: l.fills });
+      return;
+    }
   }
   const log = (out: StoryCue[], id: PieceId, place: string): void => void out.push({ kind: 'log', log: 'setpiece', subject: id, place });
   /** The first line of `id` today: fixed, again, last time, or `first`. */
@@ -125,7 +131,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
     d.started.add(id);
     const h = c.dev ? history(c.dev, id, c.tp.day) : { before: false, lastPass: false };
     if (id === 'button') d.returningButton = h.before || h.lastPass;
-    say(c, out, id, h.before ? 'again' : h.lastPass ? 'lastTime' : first);
+    if (h.before) say(c, out, id, 'again');
+    else if (h.lastPass) say(c, out, id, 'lastTime');
+    else say(c, out, id, first, 'again'); // heard, with no log of it: a Reinstall forgot the log, not the player
   }
 
   function doors(c: StoryCtx, out: StoryCue[]): void {

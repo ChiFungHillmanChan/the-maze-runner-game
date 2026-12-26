@@ -7,6 +7,7 @@ import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../.
 import { GAP, LISTEN_SECONDS, REACT_GAP } from '../../src/story/liveLines';
 import { REPLIES } from '../../src/story/script/s19live';
 import type { TodoId } from '../../src/story/todos';
+import { heardOf } from '../story/heardOf';
 
 // The live narrator in a run (S19): what it hears, when it speaks, and what it leaves alone.
 
@@ -25,7 +26,7 @@ function rig(start = tpAt(1, '13:00')) {
     onEvent: (fn) => (heard.push(fn), () => heard.splice(heard.indexOf(fn), 1)),
   };
   const n = new LiveNarrator({
-    seed: 9, log, player, busy: () => st.busy, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
+    seed: 9, log, heard: heardOf(dev), player, busy: () => st.busy, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
     voice: {
       get pending() { return st.pending; },
       sayCue: (id, text, fills) => {
@@ -81,7 +82,7 @@ describe('two jumps for hello', () => {
     expect(r.said.map((l) => l.id)).toEqual([expect.stringMatching(/^live\.jumpgap\./)]);
   });
 
-  test('a piece or a clock jump cancels an unanswered question', () => {
+  test('a piece or a clock jump cancels an unanswered question, which is not asked again', () => {
     for (const piece of [true, false]) {
       const r = rig();
       r.step(r.st.tp);
@@ -97,12 +98,9 @@ describe('two jumps for hello', () => {
       r.run(REACT_GAP);
       r.log.logEvent('jump');
       r.run(LISTEN_SECONDS + 1);
-      expect(r.said.map((l) => l.id)).toEqual(['live.jump.listen', 'live.jump.listen', 'signal.none']);
-      r.step(tpAt(3, '11:00'));
-      r.run(REACT_GAP);
-      r.log.logEvent('jump');
-      r.run(1);
-      expect(r.said.filter((l) => l.id === 'live.jump.listen')).toHaveLength(2);
+      const ids = r.said.map((l) => l.id);
+      expect(ids.filter((id) => id === 'live.jump.listen')).toHaveLength(1);
+      expect(ids.filter((id) => id.startsWith('signal.'))).toEqual([]);
     }
   });
 
@@ -377,7 +375,7 @@ describe('the live narrator', () => {
   test('the ignored TODO is logged at its give-up', () => {
     const r = rig(tpAt(2, '07:00'));
     const n = new LiveNarrator({
-      seed: 1, log: r.log, player: r.player, busy: () => false, todos: () => ['todo.2.a'], nameOf: (s) => s,
+      seed: 1, log: r.log, heard: heardOf(r.dev), player: r.player, busy: () => false, todos: () => ['todo.2.a'], nameOf: (s) => s,
       voice: { pending: 0, sayCue: (id) => void appendEntry(r.dev, entryAt(r.dev, r.st.tp, 'said', id!, 'b')) },
     });
     const at = (hhmm: string): void => {

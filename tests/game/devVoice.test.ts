@@ -8,6 +8,7 @@ import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../.
 import type { HumanityStage } from '../../src/story/humanity';
 import { S2 } from '../../src/story/script/s2';
 import { finalText, type KeyKind } from '../../src/story/typer';
+import { Heard } from '../../src/story/heard';
 
 // The dev's voice in a run (beta stage 03): the moments by the clock, the queue, the typing and its clicks, Instant text,
 // the black, the opening's line, the catch's waking, the story's dev lines and the slips.
@@ -27,8 +28,10 @@ function rig(o: RigOpts = {}) {
   const shown: string[] = [];
   const clicks: KeyKind[] = [];
   const slips: PatchNote[] = [];
+  const heard = new Heard();
   const host: VoiceHost = {
     seed: 11,
+    heard,
     timePoint: () => st.tp,
     log: {
       dev,
@@ -68,7 +71,7 @@ function rig(o: RigOpts = {}) {
   const said = (): string[] =>
     dev.log.filter((e) => e.kind === 'said').map((e) => e.subject!.replace(/^((?:lunch|dusk)\.(?:open|close|edit|build)|caught)\.\d+$/, '$1.#'));
   const log = (tp: TimePoint, kind: LogKind, subject?: string): void => void appendEntry(dev, entryAt(dev, tp, kind, subject));
-  return { dev, st, host, voice, step, run, said, shown, clicks, slips, log };
+  return { dev, heard, st, host, voice, step, run, said, shown, clicks, slips, log };
 }
 
 describe("day 1's lines (S2)", () => {
@@ -119,7 +122,7 @@ describe("day 1's lines (S2)", () => {
     expect(b.voice.pending).toBe(0);
   });
 
-  test("the first input: soon is open.moved, late open.moved_late, between says nothing; once a pass", () => {
+  test("the first input: soon is open.moved, late open.moved_late, between says nothing; once a game", () => {
     for (const [waited, want] of [[4, ['open.moved']], [MOVED_LATE + 5, ['open.moved_late']], [20, []]] as const) {
       const r = rig();
       r.step(tpAt(1, '12:00'));
@@ -130,10 +133,38 @@ describe("day 1's lines (S2)", () => {
       expect(r.said(), String(waited)).toEqual(want);
     }
     const again = rig();
-    appendEntry(again.dev, entryAt(again.dev, tpAt(1, '12:00'), 'said', 'open.moved', 'b'));
+    again.heard.add(S2['open.moved']);
     again.st.waited = 1;
     again.step(tpAt(1, '12:00'));
     expect(again.voice.pending).toBe(0);
+  });
+
+  test('a line is said once a game, whoever asks: heard, waiting and on show are all refused; an instruction is not', () => {
+    const r = rig();
+    r.voice.sayCue('a', 'The same words.');
+    r.voice.sayCue('b', 'The same{p} words.');
+    expect(r.voice.pending).toBe(1);
+    r.run(0.1);
+    r.voice.sayCue('c', 'The same words.');
+    expect(r.voice.pending).toBe(1);
+    r.run(20);
+    r.voice.sayCue('d', 'The same words.');
+    expect(r.voice.pending).toBe(0);
+    expect(r.heard.has('The same words.')).toBe(true);
+    for (let i = 0; i < 2; i++) {
+      r.voice.sayCue('piece.promptMark.jump.0', 'Jump.');
+      expect(r.voice.pending, String(i)).toBe(1);
+      r.run(20);
+    }
+  });
+
+  test("the machine's own line over the black is outside the rule", () => {
+    const r = rig();
+    r.heard.add(S2['open.black']);
+    r.st.captioning = true;
+    r.voice.opening();
+    r.run(4);
+    expect(r.st.system).toBe('Test #003 started.');
   });
 
   test('a jump past a moment says nothing', () => {

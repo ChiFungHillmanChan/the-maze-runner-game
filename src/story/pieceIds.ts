@@ -2,7 +2,7 @@
 // Pure.
 
 import { pickPool, type DevLine } from './devLines';
-import type { DevSave } from './devlog';
+import { NOTHING_HEARD, type HeardView } from './heard';
 import type { HumanityStage } from './humanity';
 import { livePool } from './liveIds';
 import { S20 } from './script/s20';
@@ -24,13 +24,19 @@ export const PIECE_RULE: Readonly<Partial<Record<PieceId, string>>> = {
   doors: 'P22', button: 'P23', corridor: 'P24', floatWall: 'P25', desk: 'P26',
 };
 
-/** A set piece's line: `piece.<id>.<slot>.<i>`, from S20's pool at `stage` (nearest lower), never one of its last three. */
-export function pieceLine(dev: Pick<DevSave, 'log'>, seed: number, stage: HumanityStage, id: PieceId, slot: string, fills: Fills = {}): DevLine {
+/**
+ * Whether `said` is one of the Prompt Mark's instructions: the player stood on the mark for them, so they are said every
+ * time, the one thing the dev says twice in a game.
+ */
+export const isInstruction = (said: string): boolean => /^piece\.promptMark\.(?:mark|north|jump|still|speak|leave)\./.test(said);
+
+/** A set piece's line: `piece.<id>.<slot>.<i>`, from S20's pool at `stage` (nearest lower); null when all of it was heard. */
+export function pieceLine(heard: HeardView, seed: number, stage: HumanityStage, id: PieceId, slot: string, fills: Fills = {}): DevLine | null {
   const pools = S20[id][slot];
   if (!pools) throw new RangeError(`no S20 slot ${id}.${slot}`);
   const pool = livePool(pools, stage), key = `piece.${id}.${slot}`;
-  const i = pickPool(dev, key, pool.length, seed);
-  return { id: `${key}.${i}`, text: pool[i]!, fills, glyph: null, stage };
+  const i = pickPool(key, pool, seed, isInstruction(`${key}.`) ? NOTHING_HEARD : heard);
+  return i === null ? null : { id: `${key}.${i}`, text: pool[i]!, fills, glyph: null, stage };
 }
 
 /** The template of a said set-piece id (`piece.<id>.<slot>.<i>`) at `stage`, or null when it is not one. */

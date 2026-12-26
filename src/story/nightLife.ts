@@ -4,13 +4,14 @@
 // at 01:00, and up all night at dawn. A sleep jumps the night, so the good night is said on the morning after (the
 // narrator offers it on that wake). And as each build runs, what it is fixing: one line
 // per patch rule in the build's notes, the bot's own doing first. Each night line is said once a night, read back from
-// the dev log. Pure.
+// the dev log, and none is said twice in a game (story/heard). Pure.
 
 import { tpAt } from '../core/hours';
 import type { TimePoint } from '../core/clock';
 import { absOf, ctOf, type DevSave, type PatchNote } from './devlog';
 import { liveLine } from './liveIds';
 import { saidOnDay, type Want } from './liveLines';
+import type { HeardView } from './heard';
 import type { HumanityStage } from './humanity';
 import type { DevLine } from './devLines';
 import { FIX_LINES } from './script/s19live';
@@ -33,10 +34,11 @@ export function nightWant(tp: TimePoint, dev: DevSave): Want | null {
   return said('rest') ? null : { kind: 'night', id: 'rest' };
 }
 
-/** A build's fix lines: one per patch rule in its notes, the bot's own lines' rules first, FIX_MAX at most. */
-export function fixLines(note: PatchNote, stage: HumanityStage): DevLine[] {
+/** A build's fix lines: one per patch rule in its notes not heard yet, the bot's own lines' rules first, FIX_MAX at most. */
+export function fixLines(note: PatchNote, stage: HumanityStage, heard: HeardView): DevLine[] {
   const rules: string[] = [];
   const lines = [...note.lines].sort((a, b) => Number(b.mine) - Number(a.mine));
   for (const l of lines) if (l.rule && FIX_LINES[l.rule] && !rules.includes(l.rule)) rules.push(l.rule);
-  return rules.slice(0, FIX_MAX).map((r) => ({ id: `fix.${r}`, text: liveLine(FIX_LINES[r]!, stage), fills: {}, glyph: 'editor', stage }));
+  return rules.map((r): DevLine => ({ id: `fix.${r}`, text: liveLine(FIX_LINES[r]!, stage), fills: {}, glyph: 'editor', stage }))
+    .filter((l) => !heard.has(l.text)).slice(0, FIX_MAX);
 }

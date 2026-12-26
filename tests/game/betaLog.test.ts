@@ -12,6 +12,7 @@ import { CONFIG } from '../../src/config';
 import { META_TRIGGERS } from '../../src/story/devlog';
 import { duskLines, type VoiceCtx } from '../../src/story/devLines';
 import { defaultNameOf } from '../../src/story/patches';
+import { heardOf } from '../story/heardOf';
 
 // The dev log as a run system (game/betaLog), on a stand-in run: what it sees for itself, what it is told, the builds
 // at their hours and caught up after a sleep, and the memory it saves.
@@ -289,7 +290,7 @@ describe('S16 end to end (beta stage 10): each meta trigger, as the game feeds i
     dev.log.push({ p: 0, day: 1, tp: 5, kind: 'room', subject: 'chair', n: 1 });
     const s = stand(dev, day(2, 0), { continued: true });
     const view = new ViewWatch('third');
-    const ctx = (): VoiceCtx => ({ dev: s.log.dev, seed: 9, stage: 'b', nameOf: defaultNameOf });
+    const ctx = (): VoiceCtx => ({ dev: s.log.dev, seed: 9, stage: 'b', nameOf: defaultNameOf, heard: heardOf(s.log.dev) });
     /** Day `d`'s dusk: the S16 lines it says, each then logged as said (game/devVoice logSaid). */
     const dusk = (d: number): string[] => {
       const metas = duskLines(ctx(), d, 'Zone').map((l) => l.id).filter((id) => id.startsWith('meta.'));

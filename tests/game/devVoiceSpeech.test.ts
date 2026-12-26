@@ -3,6 +3,7 @@ import { tpAt } from '../../src/core/hours';
 import type { Utterance } from '../../src/audio/devSpeech';
 import { DevVoice, SPEECH_WAIT, type SpeechPort, type VoiceHost } from '../../src/game/devVoice';
 import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
+import { Heard } from '../../src/story/heard';
 
 // The dev's spoken lines in DevVoice (a test, owner 2026-12-05): a line is asked for as it is queued, said as it starts
 // typing, waits a moment for clips still loading, and keeps its caption up till the voice ends.
@@ -29,7 +30,7 @@ function rig() {
     stop: () => {},
   };
   const host: VoiceHost = {
-    seed: 1, timePoint: () => tpAt(1, '12:00'),
+    seed: 1, timePoint: () => tpAt(1, '12:00'), heard: new Heard(),
     log: { dev, logEvent: (kind, subject, place) => void appendEntry(dev, entryAt(dev, tpAt(1, '12:00'), kind, subject, place)), stage: () => 'b', onBuild: null },
     caption: { show: (text) => void (st.caption = text), hide: () => void (st.caption = null), showSystem: () => {}, hideSystem: () => {}, dispose: () => {} },
     slip: { show: () => {}, step: () => {}, dispose: () => {} },

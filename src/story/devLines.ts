@@ -18,14 +18,15 @@ import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, lastNightLine } from './scr
 import { fillMarks, finalText, type Fills } from './typer';
 import { liveTemplate } from './liveIds';
 import { oldDevLine } from './script/oldDevLines';
+import { lineKey, type HeardSave, type HeardView } from './heard';
 
 // What the dev says, and when (beta spec §15, §16, §17.1, §17.15; script S2, S3, S4, S6, S16): the composer. It picks
 // the lines of each moment from the dev log (story/devlog) and Humanity's stage, by the script's tables: lunch (S3), dusk
 // (S4: opener, up to two reactions in S4.0's order, an editing remark), the build call, the night's two lines, the
-// waking after a catch (S6.3) and the meta reactions (S16, low priority, once a run). Pools never repeat one of the last
-// three picks of their slot (S1), seeded by the run. Every line said goes into the log as a `said` entry (game/devVoice):
-// its id as the subject, its stage and fills as the place; that is the pools' memory and the journal's Log tab, read back
-// by devHistory. Pure.
+// waking after a catch (S6.3) and the meta reactions (S16, low priority, once a run). A line is said once a game: every
+// choice here is among the lines not heard yet (story/heard), and a moment with none left says nothing. Every line said
+// goes into the log as a `said` entry (game/devVoice): its id as the subject, its stage and fills as the place; that is
+// the journal's Log tab, read back by devHistory. Pure.
 
 /** A small glyph beside the caption (§17.1): the fork and bowl at lunch, the editor at dusk; none at night. */
 export type Glyph = 'lunch' | 'editor' | null;
@@ -62,31 +63,13 @@ const poolOf = (slot: string, stage: HumanityStage): readonly string[] => {
   return Array.isArray(p) ? p : (p as StagePools)[stage];
 };
 
-/** The indexes of `slot`'s pool said so far (any pass), oldest first. */
-function picksOf(dev: Pick<DevSave, 'log'>, slot: string): number[] {
-  const out: number[] = [];
-  const prefix = `${slot}.`;
-  for (const e of dev.log) {
-    if (e.kind !== 'said' || e.subject === undefined || !e.subject.startsWith(prefix)) continue;
-    const i = Number(e.subject.slice(prefix.length));
-    if (Number.isInteger(i) && i >= 0) out.push(i);
-  }
-  return out;
-}
-
 /**
- * An index of `slot`'s pool of `size` lines: not one of its last three picks (as many of them as leaves one to pick: a
- * pool of three keeps out the last two), and among `allowed` when given (lines a moment can say). Seeded by the run's
- * seed and how many picks the slot has had, so one run says the same as it replays.
+ * An index of `slot`'s `pool`, among the lines not heard in this game (and `allowed`, when given: the lines a moment can
+ * say); null when every one was. Seeded by the run's seed and how many are left, so one run says the same as it replays.
  */
-export function pickPool(dev: Pick<DevSave, 'log'>, slot: string, size: number, seed: number, allowed?: readonly number[]): number {
-  const all = allowed ?? Array.from({ length: size }, (_, i) => i);
-  if (all.length === 0) return 0;
-  const picks = picksOf(dev, slot);
-  const keepOut = Math.min(3, all.length - 1);
-  const recent = new Set(keepOut > 0 ? picks.slice(-keepOut) : []);
-  const free = all.filter((i) => !recent.has(i));
-  return rngFor(seed, 'dev.pool', slot, picks.length).pick(free.length > 0 ? free : all);
+export function pickPool(slot: string, pool: readonly string[], seed: number, heard: HeardView, allowed?: readonly number[]): number | null {
+  const free = pool.flatMap((t, i) => ((allowed === undefined || allowed.includes(i)) && !heard.has(t) ? [i] : []));
+  return free.length === 0 ? null : rngFor(seed, 'dev.pool', slot, free.length).pick(free);
 }
 
 /** What the composer reads: the dev's memory, the run's seed, the stage, and how a subject is printed. */
@@ -96,18 +79,23 @@ export interface VoiceCtx {
   stage: HumanityStage;
   /** A subject's printed name ({person}, {husk}): story/patches defaultNameOf unless a later lane prints plates. */
   nameOf(subject: string): string;
+  /** What was heard in this game: a line is said once. */
+  heard: HeardView;
 }
 
 const line = (c: VoiceCtx, id: string, text: string, glyph: Glyph, fills: Fills = {}): DevLine => ({ id, text, fills, glyph, stage: c.stage });
 
-/** A pool's line for this moment: `<slot>.<i>`. */
-function fromPool(c: VoiceCtx, slot: string, glyph: Glyph, fills: Fills = {}): DevLine {
+/** A pool's line for this moment, `<slot>.<i>`; none when all of it was heard. */
+function fromPool(c: VoiceCtx, slot: string, glyph: Glyph, fills: Fills = {}): DevLine[] {
   const pool = poolOf(slot, c.stage);
-  const i = pickPool(c.dev, slot, pool.length, c.seed);
-  return line(c, `${slot}.${i}`, pool[i]!, glyph, fills);
+  const i = pickPool(slot, pool, c.seed, c.heard);
+  return i === null ? [] : [line(c, `${slot}.${i}`, pool[i]!, glyph, fills)];
 }
 
-/** Whether line `id` has been said this pass (a Back to Day 1 starts a pass: day 1's S2 lines are said again). */
+/** `lines` without those heard in this game. */
+const unheard = (c: VoiceCtx, lines: readonly DevLine[]): DevLine[] => lines.filter((l) => !c.heard.has(l.text));
+
+/** Whether line `id` has been said this pass (a Back to Day 1 starts a pass). */
 export function saidThisPass(dev: Pick<DevSave, 'log' | 'pass'>, id: string): boolean {
   return dev.log.some((e) => e.p === dev.pass && e.kind === 'said' && e.subject === id);
 }
@@ -140,8 +128,8 @@ export const MAX_REACTIONS = 2;
 
 /**
  * Lunch on `day` (S3; days 2–7 at 12:30): an opener, one or two morning reactions (story/devlog lunchReactions, highest
- * first), the S16 lines due after them (low priority), and a closer, all with the fork glyph. Day 1 has none of its own
- * (its 12:30 is S2's open.backtowork).
+ * first), the S16 lines due after them (low priority), and a closer, all with the fork glyph, each only if it was not
+ * heard. Day 1 has none of its own (its 12:30 is S2's open.backtowork).
  */
 export function lunchLines(c: VoiceCtx, day: number): DevLine[] {
   if (day <= 1) return [];
@@ -151,7 +139,7 @@ export function lunchLines(c: VoiceCtx, day: number): DevLine[] {
   });
   const metas = metaLines(c, day, 'lunch');
   const told = found.length === 1 && found[0]!.id === 'lunch.none' && metas.length > 0 ? metas : [...found, ...metas];
-  return [fromPool(c, 'lunch.open', 'lunch'), ...told.slice(0, MAX_REACTIONS), fromPool(c, 'lunch.close', 'lunch')];
+  return [...fromPool(c, 'lunch.open', 'lunch'), ...unheard(c, told).slice(0, MAX_REACTIONS), ...fromPool(c, 'lunch.close', 'lunch')];
 }
 
 /** What a later lane hands dusk (DevVoice.duskExtra): tonight's cut (lane 04), yesterday's zero (lane 04), the bench (lane 05). */
@@ -175,10 +163,11 @@ const CUT_WARN_RANK = DUSK_PRIORITY.indexOf('talkmany') + 0.5;
 /**
  * Dusk on `day` (S4; 18:00): the opener (S2's open.dusk1 on day 1), up to two reactions (the log since the last dusk in
  * S4.0's order, story/devlog duskReactions, with the later lanes' extras; then the S16 lines due; `dusk.none` when there
- * is nothing), and one editing remark, with the editor glyph. `zone` fills the remark's {zone}.
+ * is nothing), and one editing remark, with the editor glyph, each only if it was not heard. `zone` fills the remark's
+ * {zone}.
  */
 export function duskLines(c: VoiceCtx, day: number, zone: string, extra: DuskExtra = {}): DevLine[] {
-  const opener = day <= 1 && !saidThisPass(c.dev, 'open.dusk1') ? openLine(c, 'open.dusk1') : fromPool(c, 'dusk.open', 'editor');
+  const opener = day <= 1 && !c.heard.has(S2['open.dusk1']) ? [openLine(c, 'open.dusk1')] : fromPool(c, 'dusk.open', 'editor');
   const { from, to } = duskWindow(day);
   const found: { id: string; rank: number; subject?: string; n?: number }[] = [];
   if (extra.cut !== undefined) found.push({ id: 'dusk.cut', rank: -1, subject: extra.cut });
@@ -196,25 +185,24 @@ export function duskLines(c: VoiceCtx, day: number, zone: string, extra: DuskExt
   for (const f of found.sort((a, b) => a.rank - b.rank)) react(f.id, f.subject, f.n);
   said.push(...metaLines(c, day, 'editor'));
   if (said.length === 0) react('dusk.none');
-  return [opener, ...said.slice(0, MAX_REACTIONS), fromPool(c, 'dusk.edit', 'editor', { zone })];
+  return [...opener, ...unheard(c, said).slice(0, MAX_REACTIONS), ...fromPool(c, 'dusk.edit', 'editor', { zone })];
 }
 
-/** The build call at 20:59 (S4.4; S2's open.build1 on day 1, the first time this pass), with the editor glyph. */
-export function buildCall(c: VoiceCtx, day: number): DevLine {
-  return day <= 1 && !saidThisPass(c.dev, 'open.build1') ? openLine(c, 'open.build1') : fromPool(c, 'dusk.build', 'editor');
+/** The build call at 20:59 (S4.4; S2's open.build1 on day 1, the first time), with the editor glyph; null once all were heard. */
+export function buildCall(c: VoiceCtx, day: number): DevLine | null {
+  return day <= 1 && !c.heard.has(S2['open.build1']) ? openLine(c, 'open.build1') : fromPool(c, 'dusk.build', 'editor')[0] ?? null;
 }
 
 /** S4.5: at the 00:00 build (`2`), `night.00` for Suspicion and Knows; at the 05:00 hotfix (`dawn`), `night.dawn` for Knows; at 03:00 nothing. */
 export function nightLine(c: VoiceCtx, at: 2 | 3 | 'dawn'): DevLine | null {
-  if (at === 2 && (c.stage === 's' || c.stage === 'k')) return line(c, 'night.00', NIGHT_LINES['night.00'], 'editor');
-  if (at === 'dawn' && c.stage === 'k') return line(c, 'night.dawn', NIGHT_LINES['night.dawn'], 'editor');
-  return null;
+  const id = at === 2 && (c.stage === 's' || c.stage === 'k') ? 'night.00' : at === 'dawn' && c.stage === 'k' ? 'night.dawn' : null;
+  return id === null || c.heard.has(NIGHT_LINES[id]) ? null : line(c, id, NIGHT_LINES[id], 'editor');
 }
 
 /**
- * The waking after a catch (S6.3), or null with no catch in this pass's log: `{husk}` is the last catch's subject (the
- * Husk's owner). The same Husk a second time this pass: `{husk}. Twice now.` (a third is Stand-In, not a waking). A catch
- * by something with no name (the truck's trap) says a line with no {husk} in it.
+ * The waking after a catch (S6.3), or null with no catch in this pass's log, or nothing left to say of one: `{husk}` is
+ * the last catch's subject (the Husk's owner). The same Husk a second time this pass: `{husk}. Twice now.` (a third is
+ * Stand-In, not a waking). A catch by something with no name (the truck's trap) says a line with no {husk} in it.
  */
 export function caughtLine(c: VoiceCtx): DevLine | null {
   const catches = c.dev.log.filter((e) => e.p === c.dev.pass && e.kind === 'caught');
@@ -222,12 +210,12 @@ export function caughtLine(c: VoiceCtx): DevLine | null {
   if (!last) return null;
   const who = last.subject, named = who !== undefined && who !== 'other';
   const fills: Fills = named ? { husk: c.nameOf(who) } : {};
-  if (named && catches.filter((e) => e.subject === who).length >= 2) return line(c, 'caught.twice', CAUGHT_TWICE, null, fills);
+  if (named && catches.filter((e) => e.subject === who).length >= 2 && !c.heard.has(CAUGHT_TWICE)) return line(c, 'caught.twice', CAUGHT_TWICE, null, fills);
   const pool = CAUGHT_LINES[c.stage];
   const ok = pool.flatMap((t, i) => (named || !t.includes('{husk}') ? [i] : []));
-  if (ok.length === 0) return line(c, 'caught.plain', CAUGHT_LINES.b[0]!, null);
-  const i = pickPool(c.dev, 'caught', pool.length, c.seed, ok);
-  return line(c, `caught.${i}`, pool[i]!, null, fills);
+  if (ok.length === 0) return c.heard.has(CAUGHT_LINES.b[0]!) ? null : line(c, 'caught.plain', CAUGHT_LINES.b[0]!, null);
+  const i = pickPool('caught', pool, c.seed, c.heard, ok);
+  return i === null ? null : line(c, `caught.${i}`, pool[i]!, null, fills);
 }
 
 /**
@@ -308,15 +296,32 @@ function tpOf(day: number, ct: number): TimePoint {
   return { day, phase: 'day', t: 0 };
 }
 
-/** The line a `said` entry stands for, or null for one this composer cannot read back. */
-function rowOf(e: LogEntry): LogRow | null {
+/** The template a `said` entry was said with, and its fills as written; null for one this composer cannot read back. */
+function saidTemplate(e: LogEntry): { template: string; values: string } | null {
   if (e.kind !== 'said' || e.subject === undefined) return null;
   const [st, values = ''] = (e.place ?? 'b').split(/:(.*)/s);
   const tag = /^([bosk])(2)?$/.exec(st!);
   const stage = (tag?.[1] ?? 'b') as HumanityStage;
   const original = tag?.[2] ? undefined : oldDevLine(e.subject, stage);
   const template = original ?? lineTemplate(e.subject, stage);
-  if (template === null) return null;
+  return template === null ? null : { template, values };
+}
+
+/** The memory of a save from before there was one (story/heard): every line its log says was said, one start a pass. */
+export function heardFromLog(dev: Pick<DevSave, 'log' | 'pass'>): HeardSave {
+  const keys = new Set<string>();
+  for (const e of dev.log) {
+    const s = saidTemplate(e);
+    if (s) keys.add(lineKey(s.template));
+  }
+  return { v: 1, starts: dev.pass + 1, keys: [...keys] };
+}
+
+/** The line a `said` entry stands for, or null for one this composer cannot read back. */
+function rowOf(e: LogEntry): LogRow | null {
+  const s = saidTemplate(e);
+  if (s === null) return null;
+  const { template, values } = s;
   const fills: Record<string, string> = {};
   const parts = values === '' ? [] : values.split('|');
   fillMarks(template).forEach((k, i) => {

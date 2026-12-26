@@ -20,6 +20,7 @@ import type { NpcId } from '../people/cast';
 import type { HuskStand, SceneSite, StoryCtx, StoryCue, StoryInput } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { NameSource } from '../story/huskNames';
+import type { HeardView } from '../story/heard';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import type { LiftEvent } from '../story/lift';
@@ -98,6 +99,8 @@ export interface StoryParts {
   keypad?: KeypadOpener;
   /** The dev's memory (game/betaLog), read by the beats as StoryCtx.dev (beta stage 05). */
   dev?(): Readonly<DevSave>;
+  /** What was heard in this game (story/heard). */
+  heard?: HeardView;
   /** An entry for the dev's log (its `log` cue: betaLog.logEvent). */
   log?(kind: LogKind, subject?: string, place?: string, n?: number): void;
   /** A fall of more than 10 m (its `oob` cue): black at once, under the `OUT OF BOUNDS` flash. */
@@ -137,6 +140,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
     talking: p.people.talkingTo,
     book: p.book(),
     ...(p.dev ? { dev: p.dev() } : {}),
+    ...(p.heard ? { heard: p.heard } : {}),
   };
 }
 

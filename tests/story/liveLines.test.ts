@@ -6,11 +6,13 @@ import type { HumanityStage } from '../../src/story/humanity';
 import { liveTemplate } from '../../src/story/liveIds';
 import { GAP, LivePicker, REACT_GAP } from '../../src/story/liveLines';
 import { fixLines, nightWant } from '../../src/story/nightLife';
-import { promptStep, rungsOf, windowOf } from '../../src/story/promptWatch';
+import { promptStep, remindAt, windowOf } from '../../src/story/promptWatch';
 import { DOUBT, FIX_LINES, LIVE, LIVE_TRIGGERS, NIGHT_LIFE, PROMPTS, REPLIES } from '../../src/story/script/s19live';
 import { dayTodos, type TodoId } from '../../src/story/todos';
 import { CAPTION_ROWS, captionPages, wrapCaption } from '../../src/story/typer';
 import { voicePieces } from '../../src/story/voicePlan';
+import { Heard } from '../../src/story/heard';
+import { heardOf } from './heardOf';
 
 // S19, the live lines (the spoken dev's test branch): the table, the picker's pacing and tiers, the TODO prompts and
 // their ladder, and the dev's night and fixes.
@@ -65,7 +67,7 @@ describe('the S19 table', () => {
 });
 
 function ctx(dev: DevSave, stage: HumanityStage = 'b'): VoiceCtx {
-  return { dev, seed: 5, stage, nameOf: (s) => s };
+  return { dev, seed: 5, stage, nameOf: (s) => s, heard: heardOf(dev) };
 }
 /** Writes a `said` entry of `id` on day 1, as DevVoice does for a line it begins. */
 const said = (dev: DevSave, id: string, day = 1): void => void appendEntry(dev, entryAt(dev, tpAt(day, '12:00'), 'said', id, 'b'));
@@ -170,22 +172,37 @@ describe('promptStep', () => {
     const at = (hhmm: string) => promptStep(tpAt(1, hhmm), dev, 'b', todos, 0).wants;
     expect(at('12:10')).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'ask' }]);
     said(dev, 'prompt.ask.1a.0');
-    expect(at('16:30')).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'again' }]); // 1.b's window not yet open
+    expect(at('16:30')).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'rephrase' }]); // 1.b's window not yet open
     expect(at('17:05').map((w) => w.kind === 'prompt' && w.todo)).toContain('todo.1.b');
   });
 
-  test('rungs spread over the window, give-up at its end, logged once', () => {
+  test('one reminder, past the middle of the window (none in a short one), then nothing more till its end', () => {
     const { from, until } = windowOf('todo.2.a', 2);
-    const rungs = rungsOf('todo.2.a', from, until);
-    expect(rungs.map((r) => r.rung)).toEqual(['again', 'rephrase', 'lower', 'giveUp']);
-    expect(rungsOf('todo.1.b', ...Object.values(windowOf('todo.1.b', 1)) as [number, number]).map((r) => r.rung)).toEqual(['giveUp']);
+    const at = remindAt(from, until)!;
+    expect((at - from) / (until - from)).toBeCloseTo(0.55);
+    expect(remindAt(...Object.values(windowOf('todo.1.b', 1)) as [number, number])).toBeNull();
     const dev = newDev();
     said(dev, 'prompt.ask.2a.0', 2);
+    const wants = (hhmm: string) => promptStep(tpAt(2, hhmm), dev, 'b', ['todo.2.a'], 0).wants;
+    expect(wants('12:00')).toEqual([]);
+    expect(wants('14:30')).toEqual([{ kind: 'prompt', todo: 'todo.2.a', rung: 'rephrase' }]);
+    said(dev, 'prompt.rephrase.2a.0', 2);
+    expect(wants('18:00')).toEqual([]);
     const end = promptStep(tpAt(2, '20:00'), dev, 'b', ['todo.2.a'], 0);
     expect(end.wants).toEqual([{ kind: 'prompt', todo: 'todo.2.a', rung: 'giveUp' }]);
     expect(end.ignored).toEqual(['todo.2.a']);
     appendEntry(dev, entryAt(dev, tpAt(2, '20:00'), 'ignored', 'todo.2.a'));
     expect(promptStep(tpAt(2, '20:00'), dev, 'b', ['todo.2.a'], 0).ignored).toEqual([]);
+  });
+
+  test('no rule hangs on a caption: a TODO whose prompt was never spoken is ignored all the same, without a word', () => {
+    const end = promptStep(tpAt(2, '20:00'), newDev(), 'b', ['todo.2.a'], 0);
+    expect(end).toEqual({ wants: [], ignored: ['todo.2.a'] });
+    // The fault check first shows in the middle of a day: that day it cannot be late.
+    const dev = newDev();
+    for (const s of ['a', 'b', 'c', 'd', 'e', 'f']) appendEntry(dev, entryAt(dev, tpAt(2, '19:50'), 'callright', s));
+    expect(promptStep(tpAt(2, '20:10'), dev, 'b', ['todo.check'], 0).ignored).toEqual([]);
+    expect(promptStep(tpAt(3, '20:10'), dev, 'b', ['todo.check'], 0).ignored).toEqual(['todo.check']);
   });
 
   test('done after a rung says late; done before any says done', () => {
@@ -195,7 +212,7 @@ describe('promptStep', () => {
     expect(promptStep(tpAt(1, '13:00'), dev, 'b', ['todo.1.a'], 0).wants).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'done' }]);
     const dev2 = newDev();
     said(dev2, 'prompt.ask.1a.0');
-    said(dev2, 'prompt.again.1a.0');
+    said(dev2, 'prompt.rephrase.1a.0');
     appendEntry(dev2, entryAt(dev2, tpAt(1, '17:00'), 'todo', 'todo.1.a'));
     expect(promptStep(tpAt(1, '17:00'), dev2, 'b', ['todo.1.a'], 0).wants).toEqual([{ kind: 'prompt', todo: 'todo.1.a', rung: 'late' }]);
   });
@@ -227,8 +244,11 @@ describe('the night', () => {
   });
 
   test("a build's fix lines: one per rule, the bot's own first, three at most", () => {
+    const heard = new Heard();
     const line = (rule: string, mine: boolean) => ({ id: 'x', text: 'x', mine, rule });
-    const ls = fixLines({ day: 1, build: 1, lines: [line('P6', false), line('P3', true), line('P3', true), line('P10', false), line('P11', true)] } as never, 'b');
+    const ls = fixLines({ day: 1, build: 1, lines: [line('P6', false), line('P3', true), line('P3', true), line('P10', false), line('P11', true)] } as never, 'b', heard);
     expect(ls.map((l) => l.id)).toEqual(['fix.P3', 'fix.P11', 'fix.P6']);
+    heard.add(FIX_LINES.P3!.b);
+    expect(fixLines({ day: 2, build: 1, lines: [line('P3', true)] } as never, 'b', heard)).toEqual([]);
   });
 });

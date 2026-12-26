@@ -57,6 +57,7 @@ import { StoryPropsView } from '../render/storyProps';
 import { LiftHand } from '../render/liftHand';
 import { LiftActions } from './liftActions';
 import { makeTextures } from '../render/textures';
+import { Heard } from '../story/heard';
 import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
 import { burrowBoxes, isBelow } from '../story/burrow';
@@ -329,6 +330,8 @@ export interface GameOptions {
   kv: KV | null;
   /** What a Continue opens on when it is not the run as saved (beta stage 10, game/buildGuard brokenStart): none by default. */
   broken?: Broken | null;
+  /** What was heard in this game (story/heard), held by the session across a reload; none: nothing was. */
+  heard?: Heard;
   /** Read every frame, so a change applies at once. */
   settings: Settings;
   hooks: GameHooks;
@@ -404,6 +407,8 @@ export class Game {
   readonly worldSys: WorldSystem;
   /** The dev's voice (beta stage 03): the captions, the slips, the dev's moments by the clock. */
   readonly voice: DevVoice;
+  /** What was heard in this game (story/heard): the dev's lines and the camp's, each said once. */
+  readonly heard: Heard;
   /** The endings' effects (beta stage 11, game/endingFx): their screens and sounds, the frame held, No Walls' walls, the bin's beds. */
   private endFx: EndingFxSystem | null = null;
   /** The run's Husks (beta stage 06): names learned, calling, catches, the raid. Later stages' hooks: Game.husks.learn and the rest. */
@@ -670,6 +675,7 @@ export class Game {
     const stored = startStored(opts.save, opts.reload, () => saveSlot(kv, slot, save, []));
     this.saveWarning = new SaveWarning(opts.reload?.saveWarned);
     this.testStart = new TestStart(opts.testStart !== true);
+    this.heard = opts.heard ?? new Heard();
     this.latest = save;
     this.seed = save.seed;
     this.body = save.body ?? opts.body ?? 'man';
@@ -872,7 +878,7 @@ export class Game {
       this.systems.push(this.cutscene);
       // The dev's voice (beta stage 03), after the cutscenes and before the story, whose dev lines it types.
       this.voice = new DevVoice({
-        seed: this.seed, timePoint: () => this.clock.timePoint(), log: this.betaLog, caption: new DevCaption(this.ui.root), slip: new PatchSlip(this.ui.root),
+        seed: this.seed, timePoint: () => this.clock.timePoint(), log: this.betaLog, heard: this.heard, caption: new DevCaption(this.ui.root), slip: new PatchSlip(this.ui.root),
         audio: this.audio, speech: opts.speech ?? null, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
       }, { caught: opts.reload != null && opts.reload.ending == null });
@@ -1005,6 +1011,7 @@ export class Game {
         keypad: this.keypad,
         // Beta stage 05: the dev's memory for the climb ladder and the sunset, its log, and a fall's OUT OF BOUNDS.
         dev: () => this.betaLog.dev,
+        heard: this.heard,
         log: (kind, subject, place, n) => this.betaLog.logEvent(kind, subject, place, n),
         oob: () => {
           this.cutscene.unsay();
@@ -1057,7 +1064,7 @@ export class Game {
       // Resolve the cast’s TODOs before the narrator judges missed deadlines on this same frame.
       // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
       const narrator = new LiveNarrator({
-        seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player,
+        seed: this.seed, log: this.betaLog, heard: this.heard, voice: this.voice, player: this.player,
         busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
           || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
         todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],

@@ -1,7 +1,7 @@
 // The live narrator in a run (S19; design docs/superpowers/specs/2026-12-05-live-dev-narrator-design.md): the dev
 // talking while you play. It hears every dev-log event as it is written (game/betaLog onEvent) and offers a reaction
 // (story/liveLines LivePicker), sometimes an "I didn't ask for that" for an act no TODO asked for; it watches today's
-// TODOs for their prompts and the ignore ladder (story/promptWatch, logging `ignored` at a give-up), the dev's own night
+// TODOs for their prompts and reminders (story/promptWatch, logging `ignored` as a TODO's time ends), the dev's own night
 // (story/nightLife), standing still, and long quiet (a doubt). No live lines during a talk, a scene, a set piece,
 // the black or a card, or while the dev's own lines are queued: those come first. As a build
 // runs it says what it is fixing, straight after the build's own lines. It speaks through DevVoice.sayCue, so caption,
@@ -12,6 +12,7 @@ import { tpAt } from '../core/hours';
 import { rngFor } from '../core/rng';
 import type { DevLine } from '../story/devLines';
 import { absOf, buildTime, ctOf, type DevSave, type LogKind, type PatchNote } from '../story/devlog';
+import type { HeardView } from '../story/heard';
 import type { HumanityStage } from '../story/humanity';
 import { LivePicker, type Want } from '../story/liveLines';
 import { fixLines, nightWant } from '../story/nightLife';
@@ -34,6 +35,8 @@ export interface NarratorLog {
 export interface NarratorHost {
   readonly seed: number;
   readonly log: NarratorLog;
+  /** What was heard in this game (story/heard). */
+  readonly heard: HeardView;
   readonly voice: { sayCue(id: string | undefined, text: string, fills?: Fills): void; readonly pending: number };
   /** A talk, a scene, the black, a card or a menu is up: no live line now. */
   busy(): boolean;
@@ -123,7 +126,7 @@ export class LiveNarrator implements RunSystem {
     const note = this.note;
     this.note = null;
     if (note && !f.jumped && abs - buildTime(note.day, note.build) <= FIX_FRESH) {
-      for (const l of fixLines(note, stage)) this.say(l);
+      for (const l of fixLines(note, stage, this.host.heard)) this.say(l);
     }
     if (f.jumped) return;
     const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom);
@@ -157,7 +160,7 @@ export class LiveNarrator implements RunSystem {
     const busy = this.host.voice.pending > 0;
     const day = this.prev?.day ?? 1;
     const inCamp = this.prev?.phase === 'day' && this.host.inCamp?.() === true;
-    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x) }, day, busy, inCamp);
+    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x), heard: this.host.heard }, day, busy, inCamp);
     if (line) this.say(line);
   }
 
