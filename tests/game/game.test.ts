@@ -925,7 +925,7 @@ describe('the dev log (beta stage 02)', () => {
     (g as unknown as { onCaught(): void }).onCaught();
     r.ui.blackout.finish();
     const dev = r.deaths.at(-1)?.dev;
-    expect(dev?.log.map((e) => [e.kind, e.subject])).toEqual([['talk', 'rook'], ['pause', undefined], ['caught', 'other']]);
+    expect(dev?.log.filter((e) => e.kind !== 'said').map((e) => [e.kind, e.subject])).toEqual([['talk', 'rook'], ['pause', undefined], ['caught', 'other']]);
   });
 });
 
@@ -3999,7 +3999,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
   /** Frames of a tenth of a second while the black is up; the seconds it took to lift. */
   const lift = (r: ReturnType<typeof rig>): number => {
     let n = 0;
-    for (; n < 100 && r.ui.blackout.active; n++) r.tick(100);
+    for (; n < 300 && r.ui.blackout.active; n++) r.tick(100);
     expect(r.ui.blackout.active).toBe(false);
     return n / 10;
   };
@@ -4091,7 +4091,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       atDawn.push({ kind: 'ending', id: 'scare' });
       r.input.next = { interact: true };
       r.tick();
-      expect([b.active, veil.text]).toEqual([true, null]); // the sleep's fade
+      expect([b.active, veil.text]).toEqual([true, '']); // the sleep's fade, with the dev's words for the night over it
       lift(r);
       expect(g.clock.timePoint()).toMatchObject({ day: 4, phase: 'dawn' });
       expect([g.lastSave.cycle, r.endings.map((e) => e.id), r.deaths]).toEqual([4, ['scare'], []]);
@@ -4099,6 +4099,25 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect([b.active, veil.text]).toEqual([true, endingTitle('scare')]);
       expect(reached()).toEqual(['scare']);
       expect([r.deaths, r.restarts.map((x) => x.after)]).toEqual([[], ['reinstall']]); // Too Soon reinstalls
+    });
+
+    test("the sleep's black waits for the dev's words over it, and lifts once they are read; a night with nothing to say has the usual black", () => {
+      const c = cueRig(), { r, g, veil } = c;
+      for (let i = 0; i < 300; i++) r.tick(100); // day 1's own beat, told
+      toBed(c);
+      const sleep = (): number => {
+        r.input.next = { interact: true };
+        r.tick();
+        return lift(r);
+      };
+      const told = sleep();
+      expect(told).toBeGreaterThan(6);
+      expect(told).toBeLessThan(26);
+      expect(g.betaLog.dev.log.filter((e) => e.subject === 'thread.4.night')).toMatchObject([{ day: 4 }]);
+      expect(g.clock.timePoint()).toMatchObject({ day: 4, phase: 'dawn' });
+      toBed(c);
+      expect(sleep()).toBeLessThan(4);
+      expect(veil.text).toBeNull();
     });
 
     test("a second ending (or a catch) is refused, and the console says which and why: under an ending's scene, under an ending's own black, and while another waits on a cut", () => {

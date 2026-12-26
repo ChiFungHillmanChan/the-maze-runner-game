@@ -228,6 +228,8 @@ function nearBack(c: Readonly<ChaseCam>, tracked: boolean, x: number, eye: numbe
 const WORK_FACE_MIN = 0.2;
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
+/** The longest the sleep's black waits for the dev's words over it (s): the longest is night 6's, about 13 s spoken. */
+const SLEEP_WAIT = 24;
 const CAUGHT_FADE_OUT = 1.5;
 /** Seconds a New Game's opening black holds its caption (S2 open.black) before the hold and fade back in. */
 const OPEN_HOLD = 2;
@@ -880,6 +882,7 @@ export class Game {
       this.voice = new DevVoice({
         seed: this.seed, timePoint: () => this.clock.timePoint(), log: this.betaLog, heard: this.heard, caption: new DevCaption(this.ui.root), slip: new PatchSlip(this.ui.root),
         audio: this.audio, speech: opts.speech ?? null, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
+        quiet: () => !this.taken() && this.pieceRun.active === null && !this.night.husks.some((h) => h.mode === 'chase'),
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
       }, { caught: opts.reload != null && opts.reload.ending == null });
       this.systems.push(this.voice);
@@ -1064,9 +1067,7 @@ export class Game {
       // Resolve the cast’s TODOs before the narrator judges missed deadlines on this same frame.
       // The live narrator (S19, the spoken dev's test branch): the dev talking while you play, through the voice above.
       const narrator = new LiveNarrator({
-        seed: this.seed, log: this.betaLog, heard: this.heard, voice: this.voice, player: this.player,
-        busy: () => this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
-          || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false),
+        seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player, busy: () => this.taken(),
         todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
         nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
         pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
@@ -1834,13 +1835,21 @@ export class Game {
     else if (t.kind === 'hide') this.night.hide(t.spot, this.player);
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4). The clock jumps there, so waves 2 and 3 and
-      // the vault doors are applied under the fade: the walls are read from the time.
+      // the vault doors are applied under the fade: the walls are read from the time. The dev's words for the night are
+      // said over it (DevVoice.goToSleep), and it waits for them.
+      const told = !this.ui.blackout.active && this.voice.goToSleep();
       this.asleep = this.ui.blackout.start(SLEEP_FADE_OUT, () => {
         this.asleep = false;
         this.flow({ kind: 'sleep', night: this.clock.day });
-      });
+      }, told ? '' : null, told ? { waitWhile: () => this.voice.tellingOverBlack, waitMax: SLEEP_WAIT } : {});
       this.ui.use = null;
     }
+  }
+
+  /** Something has the player's ear: a talk, a scene, the black, a card, a menu. */
+  private taken(): boolean {
+    return this.peopleSystem.talkingTo !== null || this.cutscene.playingId !== null || this.ui.blackout.active || this.ui.endingCard.isOpen
+      || this.opts.hooks.menuOpen() || this.systems.some((s) => s.holding?.() ?? false);
   }
 
   private pagesFound(): number {

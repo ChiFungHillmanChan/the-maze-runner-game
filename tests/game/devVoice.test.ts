@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { tpAt } from '../../src/core/hours';
-import { DevVoice, HOLD_MAX, LINE_GAP, MOVED_LATE, QUEUE_MAX, type VoiceHost } from '../../src/game/devVoice';
+import { BEAT_REST, DevVoice, HOLD_MAX, LINE_GAP, MOVED_LATE, QUEUE_MAX, type VoiceHost } from '../../src/game/devVoice';
 import type { StepFrame } from '../../src/game/system';
 import { devHistory, type Glyph, type LogRow } from '../../src/story/devLines';
 import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../../src/story/devlog';
@@ -9,6 +9,7 @@ import type { HumanityStage } from '../../src/story/humanity';
 import { S2 } from '../../src/story/script/s2';
 import { finalText, type KeyKind } from '../../src/story/typer';
 import { Heard } from '../../src/story/heard';
+import { THREAD } from '../../src/story/script/s21thread';
 
 // The dev's voice in a run (beta stage 03): the moments by the clock, the queue, the typing and its clicks, Instant text,
 // the black, the opening's line, the catch's waking, the story's dev lines and the slips.
@@ -17,6 +18,8 @@ interface RigOpts {
   stage?: HumanityStage;
   caught?: boolean;
   start?: TimePoint;
+  /** The thread is still to be told (story/thread; its own tests are tests/story/thread). Missing: told already. */
+  thread?: true;
 }
 
 function rig(o: RigOpts = {}) {
@@ -29,6 +32,7 @@ function rig(o: RigOpts = {}) {
   const clicks: KeyKind[] = [];
   const slips: PatchNote[] = [];
   const heard = new Heard();
+  if (!o.thread) heard.add(...Object.values(THREAD));
   const host: VoiceHost = {
     seed: 11,
     heard,
@@ -172,6 +176,68 @@ describe("day 1's lines (S2)", () => {
     r.step(tpAt(1, '12:00'));
     r.step(tpAt(1, '19:00'), true);
     expect(r.voice.pending).toBe(0);
+  });
+});
+
+describe('the thread, as it is told', () => {
+  test('after the waking, then a silence; with a beat to follow, lunch and dusk have one reaction and no closer', () => {
+    const r = rig({ thread: true, start: tpAt(1, '12:00') });
+    r.st.waited = 20;
+    r.step(tpAt(1, '12:00'));
+    r.voice.sayCue('open.wake', S2['open.wake']);
+    r.run(4);
+    expect(r.said()).toEqual(['open.wake']);
+    while (r.st.caption === null || r.said().at(-1) === 'open.wake') r.run(0.1);
+    expect(r.said()).toEqual(['open.wake', 'thread.1.wake']);
+    while (r.st.caption !== null) r.run(0.1);
+    expect(r.voice.pending).toBe(1); // nobody talks over the end of it
+    r.run(BEAT_REST + 0.1);
+    expect(r.voice.pending).toBe(0);
+    r.voice.noteBoard();
+    r.step(tpAt(1, '12:31'));
+    r.run(60);
+    expect(r.said().slice(2)).toEqual(['thread.1.noon']); // in place of "Back to work."
+    r.log(tpAt(1, '15:00'), 'climb', 'north');
+    r.log(tpAt(1, '15:10'), 'vault', '0');
+    r.step(tpAt(1, '18:00'));
+    r.run(60);
+    expect(r.said().slice(3)).toEqual(['open.dusk1', 'dusk.climb', 'thread.1.dusk']);
+  });
+
+  test('lying down: the night beat is said over the black, in that night, and the black waits until it is read', () => {
+    const r = rig({ thread: true, start: tpAt(4, '21:30') });
+    r.step(tpAt(4, '21:30'));
+    r.st.veiled = r.st.captioning = true;
+    expect(r.voice.goToSleep()).toBe(true);
+    r.step(tpAt(4, '05:00'), true); // the clock goes to the dawn under the black
+    r.run(2);
+    expect([r.voice.tellingOverBlack, r.st.caption]).toEqual([true, null]);
+    expect(finalText(THREAD['4.night']).startsWith(r.st.system!.trim())).toBe(true);
+    let s = 2;
+    for (; r.voice.tellingOverBlack; s += 0.5) r.run(0.5);
+    expect(s).toBeGreaterThan(5);
+    expect(r.st.system).toBe(finalText(THREAD['4.night'])); // up until the black lifts
+    r.st.veiled = r.st.captioning = false;
+    r.run(1);
+    expect(r.st.system).toBeNull();
+    expect(r.said()).toEqual(['thread.4.night']);
+    expect(r.st.rows).toMatchObject([{ day: 4, text: finalText(THREAD['4.night']) }]);
+    expect(r.voice.goToSleep()).toBe(false); // told
+  });
+
+  test('lying down in the middle of it: it goes on over the black, said once', () => {
+    const r = rig({ thread: true, start: tpAt(4, '22:29') });
+    r.step(tpAt(4, '22:29'));
+    r.step(tpAt(4, '22:31'));
+    r.run(1.5);
+    const before = r.st.caption!.text;
+    r.st.veiled = r.st.captioning = true;
+    expect(r.voice.goToSleep()).toBe(true);
+    r.run(0.1);
+    expect(r.st.caption).toBeNull();
+    expect(r.st.system!.startsWith(before)).toBe(true);
+    r.run(20);
+    expect([r.voice.tellingOverBlack, r.said()]).toEqual([false, ['thread.4.night']]);
   });
 });
 

@@ -1,19 +1,20 @@
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { tpAt } from '../../src/core/hours';
-import { DOUBT_AFTER, LiveNarrator, STILL_AFTER, type NarratorLog } from '../../src/game/liveNarrator';
+import { DRY_AFTER, DOUBT_AFTER, LiveNarrator, STILL_AFTER, type NarratorLog } from '../../src/game/liveNarrator';
 import type { StepFrame } from '../../src/game/system';
 import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../../src/story/devlog';
 import { GAP, LISTEN_SECONDS, REACT_GAP } from '../../src/story/liveLines';
 import { REPLIES } from '../../src/story/script/s19live';
 import type { TodoId } from '../../src/story/todos';
+import { THREAD_DRY } from '../../src/story/script/s21thread';
 import { heardOf } from '../story/heardOf';
 
 // The live narrator in a run (S19): what it hears, when it speaks, and what it leaves alone.
 
 function rig(start = tpAt(1, '13:00')) {
   const dev = newDev();
-  const st = { tp: start, busy: false, pending: 0, piece: false, defer: false, camp: true, todos: [] as TodoId[] };
+  const st = { tp: start, busy: false, pending: 0, piece: false, defer: false, camp: true, dry: false, todos: [] as TodoId[] };
   const heard: ((k: LogKind, s?: string, p?: string) => void)[] = [];
   const said: { id: string; text: string; person?: string | number }[] = [];
   const player = { x: 0, z: 0 };
@@ -26,9 +27,10 @@ function rig(start = tpAt(1, '13:00')) {
     onEvent: (fn) => (heard.push(fn), () => heard.splice(heard.indexOf(fn), 1)),
   };
   const n = new LiveNarrator({
-    seed: 9, log, heard: heardOf(dev), player, busy: () => st.busy, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
+    seed: 9, log, player, busy: () => st.busy, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
     voice: {
       get pending() { return st.pending; },
+      closed: { has: (t) => (st.dry && t !== THREAD_DRY) || heardOf(dev).has(t) },
       sayCue: (id, text, fills) => {
         said.push({ id: id!, text, person: fills?.person });
         if (st.defer) st.pending++;
@@ -372,11 +374,34 @@ describe('the live narrator', () => {
     expect(after.filter((id) => /^nightlife\.(notAsleep|stillUp|dawnUp)\./.test(id))).toEqual([]);
   });
 
+  test("with nothing new to say of what the player does, five quiet minutes on the dev says so", () => {
+    const r = rig();
+    r.st.dry = true; // every line of the game was heard
+    r.step(r.st.tp);
+    const act = (seconds: number): void => {
+      for (let i = 0; i < seconds; i += 10) {
+        r.player.x += 1;
+        r.log.logEvent('map');
+        r.run(10);
+      }
+    };
+    act(DRY_AFTER - 10);
+    expect(r.said).toEqual([]);
+    act(30);
+    expect(r.said[0]).toMatchObject({ id: 'thread.dry', text: THREAD_DRY });
+    // Not for someone who does nothing at all: that is no lack of words.
+    const idle = rig();
+    idle.st.dry = true;
+    idle.step(idle.st.tp);
+    idle.run(DRY_AFTER + 30);
+    expect(idle.said.filter((l) => l.id !== 'thread.dry')).toEqual([]);
+  });
+
   test('the ignored TODO is logged at its give-up', () => {
     const r = rig(tpAt(2, '07:00'));
     const n = new LiveNarrator({
-      seed: 1, log: r.log, heard: heardOf(r.dev), player: r.player, busy: () => false, todos: () => ['todo.2.a'], nameOf: (s) => s,
-      voice: { pending: 0, sayCue: (id) => void appendEntry(r.dev, entryAt(r.dev, r.st.tp, 'said', id!, 'b')) },
+      seed: 1, log: r.log, player: r.player, busy: () => false, todos: () => ['todo.2.a'], nameOf: (s) => s,
+      voice: { pending: 0, closed: heardOf(r.dev), sayCue: (id) => void appendEntry(r.dev, entryAt(r.dev, r.st.tp, 'said', id!, 'b')) },
     });
     const at = (hhmm: string): void => {
       r.st.tp = tpAt(2, hhmm);

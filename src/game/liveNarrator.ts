@@ -18,6 +18,7 @@ import { LivePicker, type Want } from '../story/liveLines';
 import { fixLines, nightWant } from '../story/nightLife';
 import { promptStep } from '../story/promptWatch';
 import type { LiveTrigger } from '../story/script/s19live';
+import { THREAD_DRY } from '../story/script/s21thread';
 import type { TodoId } from '../story/todos';
 import type { Fills } from '../story/typer';
 import type { RunSystem, StepFrame } from './system';
@@ -35,9 +36,8 @@ export interface NarratorLog {
 export interface NarratorHost {
   readonly seed: number;
   readonly log: NarratorLog;
-  /** What was heard in this game (story/heard). */
-  readonly heard: HeardView;
-  readonly voice: { sayCue(id: string | undefined, text: string, fills?: Fills): void; readonly pending: number };
+  /** The dev's voice: how many lines wait there, and what it will not say now (DevVoice.closed). */
+  readonly voice: { sayCue(id: string | undefined, text: string, fills?: Fills): void; readonly pending: number; readonly closed: HeardView };
   /** A talk, a scene, the black, a card or a menu is up: no live line now. */
   busy(): boolean;
   /** A set piece is in play (S20, beats/setPieces): its lines are the dev's, so no reaction is offered. */
@@ -66,6 +66,8 @@ export const STILL_AFTER = 45;
 const STILL_MOVE = 0.5;
 /** Real seconds with no event before the dev may doubt itself. */
 export const DOUBT_AFTER = 60;
+/** Real seconds the dev has said nothing, with something to say something of, before "I've run out of things to say". */
+export const DRY_AFTER = 300;
 /** A day's TODOs are prompted only once the run has gone this many game seconds (day 1's wake lines first). */
 const SETTLE = 30;
 /** A build's fix lines only when the build is this recent (game s): a load's catch-up builds say nothing. */
@@ -75,6 +77,7 @@ export class LiveNarrator implements RunSystem {
   private readonly picker: LivePicker;
   private now = 0;
   private lastEvent = 0;
+  private lastSaid = 0;
   private stillAt = { x: 0, z: 0, since: 0, told: false };
   private prev: TimePoint | null = null;
   /** The day number of the night last slept through: its dawn is no night stayed up (nightWant held). */
@@ -126,7 +129,7 @@ export class LiveNarrator implements RunSystem {
     const note = this.note;
     this.note = null;
     if (note && !f.jumped && abs - buildTime(note.day, note.build) <= FIX_FRESH) {
-      for (const l of fixLines(note, stage, this.host.heard)) this.say(l);
+      for (const l of fixLines(note, stage, this.host.voice.closed)) this.say(l);
     }
     if (f.jumped) return;
     const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom);
@@ -160,8 +163,10 @@ export class LiveNarrator implements RunSystem {
     const busy = this.host.voice.pending > 0;
     const day = this.prev?.day ?? 1;
     const inCamp = this.prev?.phase === 'day' && this.host.inCamp?.() === true;
-    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x), heard: this.host.heard }, day, busy, inCamp);
+    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x), heard: this.host.voice.closed }, day, busy, inCamp);
     if (line) this.say(line);
+    // The player goes on, and there is nothing new left to say of it: the dev says that, once a game.
+    else if (!busy && this.picker.dry && this.now - this.lastSaid >= DRY_AFTER) this.host.voice.sayCue('thread.dry', THREAD_DRY);
   }
 
   dispose(): void {
@@ -179,6 +184,8 @@ export class LiveNarrator implements RunSystem {
 
   private heard(kind: LogKind, subject?: string, place?: string): void {
     if (kind === 'said') {
+      this.lastSaid = this.now;
+      this.picker.dry = false;
       if (subject === 'live.jump.listen') this.picker.listen(this.now);
       return;
     }

@@ -96,6 +96,8 @@ export class LivePicker {
   private last = -Infinity;
   private rolls = 0;
   private listening: { until: number; jumps: number } | null = null;
+  /** Something was to be said of what the player did, and every line for it was heard. */
+  dry = false;
 
   constructor(private readonly seed: number) {}
 
@@ -243,7 +245,9 @@ export class LivePicker {
       const t = Math.min(3, n + 1) as 1 | 2 | 3;
       return this.fromPool(`live.lastTime.${t}`, LIVE.lastTime[t], fills, c);
     }
-    return this.fromPool(`live.${trigger}.${tier}`, LIVE[trigger][tier], fills, c);
+    const line = this.fromPool(`live.${trigger}.${tier}`, LIVE[trigger][tier], fills, c);
+    if (!line) this.dry = true;
+    return line;
   }
 
   private fromPool(slot: string, pools: LivePools, fills: Fills, c: VoiceCtx): DevLine | null {

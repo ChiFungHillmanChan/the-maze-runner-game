@@ -61,9 +61,10 @@ describe('pools', () => {
 });
 
 describe('lunch (S3)', () => {
-  test('none on day 1; days 2–7: an opener, the morning\'s reactions by priority (two at most), a closer, all with the fork', () => {
+  test('"Back to work." alone on day 1; days 2–7: an opener, the morning\'s reactions by priority (two at most), a closer, all with the fork', () => {
     const d = newDev();
-    expect(lunchLines(ctx(d), 1)).toEqual([]);
+    expect(lunchLines(ctx(d), 1).map((l) => l.id)).toEqual(['open.backtowork']);
+    expect(lunchLines(ctx(d), 1, true)).toEqual([]); // the thread's beat in its place
     log(d, tpAt(2, '07:00'), 'maze');
     for (let i = 0; i < 4; i++) log(d, tpAt(2, '08:00'), 'talk', 'kit');
     log(d, tpAt(2, '09:00'), 'climb', 'north');

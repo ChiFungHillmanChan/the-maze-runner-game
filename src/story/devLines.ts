@@ -17,6 +17,7 @@ import { COOP_CAP, S5 } from './script/s5';
 import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, NIGHT_TALK_DONE, lastNightLine } from './script/s7night';
 import { fillMarks, finalText, type Fills } from './typer';
 import { liveTemplate } from './liveIds';
+import { threadTemplate } from './thread';
 import { oldDevLine, wordingNow, type Wording } from './script/oldDevLines';
 import { lineKey, type HeardSave, type HeardView } from './heard';
 
@@ -123,23 +124,25 @@ function metaLines(c: VoiceCtx, day: number, glyph: Glyph): DevLine[] {
   });
 }
 
-/** Reactions a moment says: up to two. */
+/** Reactions a moment says: up to two, and one when a beat of the thread is told at that moment (story/thread). */
 export const MAX_REACTIONS = 2;
+const reactions = (c: VoiceCtx, lines: readonly DevLine[], beat: boolean): DevLine[] => unheard(c, lines).slice(0, beat ? 1 : MAX_REACTIONS);
 
 /**
  * Lunch on `day` (S3; days 2–7 at 12:30): an opener, one or two morning reactions (story/devlog lunchReactions, highest
  * first), the S16 lines due after them (low priority), and a closer, all with the fork glyph, each only if it was not
- * heard. Day 1 has none of its own (its 12:30 is S2's open.backtowork).
+ * heard. Day 1 has none of its own: its 12:30 is S2's open.backtowork. With a `beat` of the thread to follow, that beat is
+ * the closer.
  */
-export function lunchLines(c: VoiceCtx, day: number): DevLine[] {
-  if (day <= 1) return [];
+export function lunchLines(c: VoiceCtx, day: number, beat = false): DevLine[] {
+  if (day <= 1) return beat ? [] : unheard(c, [openLine(c, 'open.backtowork')]);
   const found = lunchReactions(c.dev, day).flatMap((r) => {
     const t = stageLine(LUNCH_REACTIONS[`lunch.${r.id}`], c.stage);
     return t === null ? [] : [line(c, `lunch.${r.id}`, t, 'lunch', reactionFills(c, r.subject, r.n))];
   });
   const metas = metaLines(c, day, 'lunch');
   const told = found.length === 1 && found[0]!.id === 'lunch.none' && metas.length > 0 ? metas : [...found, ...metas];
-  return [...fromPool(c, 'lunch.open', 'lunch'), ...unheard(c, told).slice(0, MAX_REACTIONS), ...fromPool(c, 'lunch.close', 'lunch')];
+  return [...fromPool(c, 'lunch.open', 'lunch'), ...reactions(c, told, beat), ...(beat ? [] : fromPool(c, 'lunch.close', 'lunch'))];
 }
 
 /** What a later lane hands dusk (DevVoice.duskExtra): tonight's cut (lane 04), yesterday's zero (lane 04), the bench (lane 05). */
@@ -164,9 +167,9 @@ const CUT_WARN_RANK = DUSK_PRIORITY.indexOf('talkmany') + 0.5;
  * Dusk on `day` (S4; 18:00): the opener (S2's open.dusk1 on day 1), up to two reactions (the log since the last dusk in
  * S4.0's order, story/devlog duskReactions, with the later lanes' extras; then the S16 lines due; `dusk.none` when there
  * is nothing), and one editing remark, with the editor glyph, each only if it was not heard. `zone` fills the remark's
- * {zone}.
+ * {zone}. With a `beat` of the thread to follow, that beat is told in place of the remark.
  */
-export function duskLines(c: VoiceCtx, day: number, zone: string, extra: DuskExtra = {}): DevLine[] {
+export function duskLines(c: VoiceCtx, day: number, zone: string, extra: DuskExtra = {}, beat = false): DevLine[] {
   const opener = day <= 1 && !c.heard.has(S2['open.dusk1']) ? [openLine(c, 'open.dusk1')] : fromPool(c, 'dusk.open', 'editor');
   const { from, to } = duskWindow(day);
   const found: { id: string; rank: number; subject?: string; n?: number }[] = [];
@@ -185,7 +188,7 @@ export function duskLines(c: VoiceCtx, day: number, zone: string, extra: DuskExt
   for (const f of found.sort((a, b) => a.rank - b.rank)) react(f.id, f.subject, f.n);
   said.push(...metaLines(c, day, 'editor'));
   if (said.length === 0) react('dusk.none');
-  return [...opener, ...unheard(c, said).slice(0, MAX_REACTIONS), ...fromPool(c, 'dusk.edit', 'editor', { zone })];
+  return [...opener, ...reactions(c, said, beat), ...(beat ? [] : fromPool(c, 'dusk.edit', 'editor', { zone }))];
 }
 
 /** The build call at 20:59 (S4.4; S2's open.build1 on day 1, the first time), with the editor glyph; null once all were heard. */
@@ -250,7 +253,7 @@ export function lineTemplate(id: string, stage: HumanityStage): string | null {
   if (end && Object.hasOwn(S5, end[1]!)) return S5[end[1] as BookId].lines[Number(end[2])]?.text ?? null;
   const pool = /^([a-z.]+)\.(\d+)$/.exec(id);
   if (pool && Object.hasOwn(POOLS, pool[1]!)) return poolOf(pool[1]!, stage)[Number(pool[2])] ?? null;
-  return lastNightTemplate(id) ?? liveTemplate(id, stage) ?? pieceTemplate(id, stage); // S19: the live lines; S20: the set pieces
+  return threadTemplate(id) ?? lastNightTemplate(id) ?? liveTemplate(id, stage) ?? pieceTemplate(id, stage); // S19: the live lines; S20: the set pieces
 }
 
 /** Beta stage 12's lines: an ending scene's (S5), S7.3 after the pick, S7.4's talk, S7.5 and S5.1 (game/lastNights). */
@@ -269,7 +272,12 @@ function lastNightTemplate(id: string): string | null {
   return null;
 }
 
-const GLYPH_OF: readonly [RegExp, Glyph][] = [[/^lunch\.|^open\.(wake|moved|moved_late|board_hint|backtowork)$/, 'lunch'], [/^dusk\.|^night\.|^open\.(dusk1|build1)$/, 'editor']];
+const GLYPH_OF: readonly [RegExp, Glyph][] = [
+  [/^lunch\.|^open\.(wake|moved|moved_late|board_hint|backtowork)$|^thread\.\d\.(wake|noon)/, 'lunch'],
+  [/^dusk\.|^night\.|^open\.(dusk1|build1)$|^thread\.(\d\.(dusk|build)|again)/, 'editor'],
+];
+/** The glyph line `id` has beside it. */
+export const glyphOf = (id: string): Glyph => GLYPH_OF.find(([re]) => re.test(id))?.[1] ?? null;
 
 /** A log label's printable ASCII: anything else becomes `?`, and `|` (the fills' joint) a `/`. */
 const labelText = (s: string): string => s.replace(/[^\x20-\x7e]/g, '?').replace(/\|/g, '/');
@@ -328,7 +336,7 @@ function rowOf(e: LogEntry): LogRow | null {
   fillMarks(template).forEach((k, i) => {
     if (parts[i] !== undefined) fills[k] = parts[i]!;
   });
-  return { day: e.day, time: clockLabel(tpOf(e.day, e.tp)), text: finalText(tr(template), Object.fromEntries(Object.entries(fills).map(([k, v]) => [k, tr(v)]))), glyph: GLYPH_OF.find(([re]) => re.test(e.subject!))?.[1] ?? null };
+  return { day: e.day, time: clockLabel(tpOf(e.day, e.tp)), text: finalText(tr(template), Object.fromEntries(Object.entries(fills).map(([k, v]) => [k, tr(v)]))), glyph: glyphOf(e.subject!) };
 }
 
 /** Everything the dev has said this run (every pass), oldest first: the journal's Log tab (§17.1). */

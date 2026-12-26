@@ -4,15 +4,17 @@ import { rngFor } from '../core/rng';
 import { SECTORS } from '../core/sectors';
 import { testLabel } from '../story/book';
 import {
-  buildCall, caughtLine, devHistory, duskLines, lunchLines, nightLine, openLine, saidEntry, type DevLine, type DuskExtra,
+  buildCall, caughtLine, devHistory, duskLines, glyphOf, lunchLines, nightLine, openLine, saidEntry, type DevLine, type DuskExtra,
   type Glyph, type LogRow, type VoiceCtx,
 } from '../story/devLines';
-import { lineKey, type Heard } from '../story/heard';
+import { lineKey, type Heard, type HeardView } from '../story/heard';
 import { isInstruction } from '../story/pieceIds';
 import { CYCLE, LUNCH_START, PHASE_START, absOf, buildTime, ctOf, type DevSave, type PatchNote } from '../story/devlog';
 import type { HumanityStage } from '../story/humanity';
 import { defaultNameOf } from '../story/patches';
 import type { S2Id } from '../story/script/s2';
+import { ThreadClock, beatFacts, closedNow, isBeat, threadLine, type BeatMoment, type ThreadLine } from '../story/thread';
+import { CHASE_NIGHT, doneOn } from '../story/todos';
 import { tr } from '../core/i18n';
 import { CHAR_MS, columns, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
 import { CONFIG } from '../config';
@@ -25,7 +27,8 @@ import { scrub } from '../ui/scrub';
 // whole with Instant text), holds them while the black or a card is up, and writes each line it begins into the dev log
 // (`said`: the journal's Log tab) and into the game's memory (story/heard). A line is said once a game: one heard, or
 // waiting already, is refused, whoever asks. It fires the dev's moments by the clock (day 1's S2 lines,
-// lunch on days 2–7, dusk, the build call, the night's two lines; none on a jump), the waking after a catch, the
+// lunch on days 2–7, dusk, the build call, the night's two lines; none on a jump), the thread's beats, each in a quiet
+// moment (story/thread; the night's over the black as the player goes to sleep), the waking after a catch, the
 // opening's typed `Test #n started.`, the story's dev lines (storyHost: a `say` cue as the dev), and each build's slip.
 // What it says is story/devLines'; this only times and shows it.
 
@@ -72,6 +75,8 @@ export interface VoiceHost {
   instantText(): boolean;
   /** True while the black (Blackout) or an ending's card is up: dev captions wait. */
   veiled(): boolean;
+  /** True when a beat of the thread may begin: no talk, scene, set piece, menu or chase. None: always. */
+  quiet?(): boolean;
   /** True while the black's caption time lasts (Blackout.captioning): the opening's typed line shows. */
   captioning(): boolean;
   /** The run's test number (`Test #{n}`). */
@@ -114,17 +119,27 @@ const CLICKS_MAX = 3;
 /** A build's slip shows only when its build is this recent (game seconds): a load's catch-up builds put none up. */
 const SLIP_FRESH = 30;
 
-/** When in a day (cycle seconds) each of the dev's moments comes. */
+/** Seconds of silence kept after a beat of the thread, before the dev talks of anything else. */
+export const BEAT_REST = 4;
+
+/** When in a day (cycle seconds) each of the dev's moments comes, in order. */
 const AT = {
+  morning: ctOf(tpAt(1, '06:30')),
   boardHint: ctOf(tpAt(1, '12:15')),
   noon: LUNCH_START,
   dusk: PHASE_START.dusk,
   build: ctOf(tpAt(1, '20:59')),
+  late: ctOf(tpAt(1, '22:30')),
   midnight: PHASE_START.night + CONFIG.WAVE_TIMES[1]!,
+  small: ctOf(tpAt(1, '04:30')),
   dawn: PHASE_START.dawn,
 } as const;
 type Moment = keyof typeof AT;
 const MOMENTS = Object.keys(AT) as Moment[];
+/** The moments that have a beat of the thread, and which. */
+const BEAT_AT: Readonly<Partial<Record<Moment, BeatMoment>>> = { morning: 'morning', noon: 'noon', dusk: 'dusk', build: 'build', late: 'night' };
+/** The run's first words after a waking (story/beats/open). */
+const WAKING = /^(?:open\.(?:wake|idle\d)$|next\.|again\.)/;
 
 /** A line in the queue, or on show. */
 interface Saying {
@@ -157,7 +172,12 @@ export class DevVoice implements RunSystem {
   private readonly queue: Saying[] = [];
   private current: Saying | null = null;
   private gap = 0;
-  private system: { plan: TypePlan; ms: number; done?: boolean; speech: Utterance | null } | null = null;
+  /** The line over the black: the opening's, or the night's beat as the player goes to sleep (`beat`, kept till read). */
+  private system: { plan: TypePlan; ms: number; done?: boolean; speech: Utterance | null; beat?: Saying } | null = null;
+  private readonly thread = new ThreadClock((day, at) => this.beatLine(day, at));
+  /** Real seconds drawn, and until when the silence after a beat lasts. */
+  private real = 0;
+  private restUntil = 0;
   private prev: number | null = null;
   private moved = false;
   private boardRead = false;
@@ -201,9 +221,44 @@ export class DevVoice implements RunSystem {
     return this.system !== null && this.system.done !== true;
   }
 
-  /** The lines waiting and on show, for the tests and the gallery. */
+  /** The lines waiting and on show, a beat that is due or has only just been told with them: nobody else talks then. */
   get pending(): number {
-    return this.queue.length + (this.current ? 1 : 0);
+    const beat = this.real < this.restUntil || (this.thread.ready(this.real) && this.quiet());
+    return this.queue.length + (this.current ? 1 : 0) + (beat ? 1 : 0);
+  }
+
+  /** What the dev will not say now: the lines heard, and those the story has made untrue (story/thread closedNow). */
+  get closed(): HeardView {
+    const tp = this.host.timePoint();
+    return closedNow(absOf(tp.day, ctOf(tp)), this.host.heard);
+  }
+
+  /**
+   * The player lies down for the night: the night's beat, if it is still to come or is being said, is said over the black.
+   * Returns whether the black has a line to wait for (tellingOverBlack).
+   */
+  goToSleep(): boolean {
+    const waiting = this.queue.findIndex((s) => isBeat(s.line.id));
+    let s: Saying | null = null;
+    if (this.current && isBeat(this.current.line.id)) {
+      s = this.current;
+      s.speech = null; // being spoken already
+      this.current = null;
+      this.host.caption.hide();
+    } else {
+      const l = waiting >= 0 ? null : this.beatLine(this.host.timePoint().day, 'night');
+      s = waiting >= 0 ? this.queue.splice(waiting, 1)[0]! : l && this.saying(this.devLine(l));
+      if (s) this.logSaid(s.line); // now, while it is still that night
+    }
+    this.thread.endNight();
+    if (!s) return false;
+    this.system = { plan: s.plan, ms: 0, speech: null, beat: s };
+    return true;
+  }
+
+  /** The beat over the black is not yet read: the sleep's black waits for it. */
+  get tellingOverBlack(): boolean {
+    return this.system?.beat !== undefined;
   }
 
   // ---- the run system ----
@@ -220,16 +275,23 @@ export class DevVoice implements RunSystem {
     if (!this.moved) this.checkMoved(f.tp);
     const from = this.prev;
     this.prev = now;
-    if (from === null || f.jumped || now <= from) return;
+    if (from === null && now < AT.boardHint) this.thread.open(1, 'wake'); // after the waking's own line, which this step queues
+    if (from === null || now <= from) return;
+    if (f.jumped) this.thread.endNight();
     for (let day = Math.floor(from / CYCLE) + 1; day <= f.tp.day; day++) {
       for (const m of MOMENTS) {
         const at = absOf(day, AT[m]);
-        if (from < at && at <= now) this.moment(m, day);
+        if (from >= at || at > now) continue;
+        if (!f.jumped) this.moment(m, day);
+        else if (BEAT_AT[m]) this.thread.miss(day, BEAT_AT[m]);
       }
     }
+    // Home from the chase: the night's beat is about who was out there.
+    if (f.tp.day === CHASE_NIGHT && f.tp.phase === 'night' && doneOn(this.host.log.dev, 'todo.3.a', CHASE_NIGHT)) this.beat(CHASE_NIGHT, 'night');
   }
 
   draw(_dt: number, realDt: number): void {
+    this.real += realDt;
     this.host.slip.step(realDt);
     this.drawSystem(realDt);
     if (this.host.veiled()) {
@@ -240,6 +302,10 @@ export class DevVoice implements RunSystem {
       this.caughtDue = false;
       const l = caughtLine(this.ctx());
       if (l) this.enqueue(l);
+    }
+    if (!this.current && this.queue.length === 0 && this.quiet()) {
+      const l = this.thread.take(this.real);
+      if (l) this.enqueue(this.devLine(l));
     }
     this.drawCaption(realDt);
   }
@@ -254,7 +320,26 @@ export class DevVoice implements RunSystem {
   // ---- inside ----
 
   private ctx(): VoiceCtx {
-    return { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: this.nameOf ?? defaultNameOf, heard: this.host.heard };
+    return { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: this.nameOf ?? defaultNameOf, heard: this.closed };
+  }
+
+  private quiet(): boolean {
+    return (this.host.quiet?.() ?? true) && !this.awaitingAnswer?.();
+  }
+
+  private beatLine(day: number, at: BeatMoment): ThreadLine | null {
+    const { log, heard } = this.host;
+    return threadLine(day, at, beatFacts(log.dev, log.stage(), heard.starts, day === 6 && this.duskExtra?.(day).cut !== undefined), heard);
+  }
+
+  private devLine(l: ThreadLine): DevLine {
+    return { ...l, fills: {}, glyph: glyphOf(l.id), stage: this.host.log.stage() };
+  }
+
+  /** The thread's moment: says the fixed beats still waiting, and returns whether this one has a beat to follow. */
+  private beat(day: number, at: BeatMoment): boolean {
+    for (const l of this.thread.open(day, at)) this.enqueue(this.devLine(l));
+    return this.thread.waits(day, at);
   }
 
   /** Day 1's first input: open.moved when it came soon, open.moved_late when it came late. */
@@ -274,6 +359,15 @@ export class DevVoice implements RunSystem {
   private moment(m: Moment, day: number): void {
     const c = this.ctx();
     switch (m) {
+      case 'morning':
+        this.beat(day, 'morning');
+        return;
+      case 'late':
+        this.beat(day, 'night');
+        return;
+      case 'small':
+        for (const l of this.thread.flush()) this.enqueue(this.devLine(l)); // night 6's says "tomorrow"
+        return;
       case 'boardHint':
         if (day === 1 && !this.boardRead) {
           if (this.awaitingAnswer?.()) this.hintDue = true;
@@ -281,15 +375,18 @@ export class DevVoice implements RunSystem {
         }
         return;
       case 'noon':
-        if (day === 1) this.sayOpen('open.backtowork');
-        else for (const l of lunchLines(c, day)) this.enqueue(l);
+        for (const l of lunchLines(c, day, this.beat(day, 'noon'))) this.enqueue(l);
         return;
-      case 'dusk':
-        for (const l of duskLines(c, day, this.zoneOf?.(day) ?? zoneFor(this.host.seed, day), this.duskExtra?.(day) ?? {})) this.enqueue(l);
+      case 'dusk': {
+        const beat = this.beat(day, 'dusk');
+        for (const l of duskLines(c, day, this.zoneOf?.(day) ?? zoneFor(this.host.seed, day), this.duskExtra?.(day) ?? {}, beat)) this.enqueue(l);
         return;
+      }
       case 'build': {
-        const special = this.buildCallFor?.(day) ?? null;
-        for (const l of special ?? [buildCall(c, day)]) if (l) this.enqueue(l);
+        // The build is a minute off: night 6's beat takes the call's place at once.
+        const beat = this.beat(day, 'build') ? this.beatLine(day, 'build') : null;
+        this.thread.flush();
+        for (const l of this.buildCallFor?.(day) ?? [beat ? this.devLine(beat) : buildCall(c, day)]) if (l) this.enqueue(l);
         return;
       }
       case 'midnight':
@@ -303,7 +400,7 @@ export class DevVoice implements RunSystem {
 
   private enqueue(line: DevLine): void {
     const key = lineKey(line.text);
-    if (!isInstruction(line.id) && (this.host.heard.has(line.text) || [...this.queue, this.current].some((s) => s && lineKey(s.line.text) === key))) return;
+    if (!isInstruction(line.id) && (this.closed.has(line.text) || [...this.queue, this.current].some((s) => s && lineKey(s.line.text) === key))) return;
     // A fast player can finish a test before the dev finishes reading it out. Only trim *unstarted*
     // instructions from that same test. Keep the opening, the reveal and the player's actual answer.
     if (line.id.startsWith('piece.promptMark.') || line.id.startsWith('piece.button.press')) {
@@ -316,6 +413,14 @@ export class DevVoice implements RunSystem {
       }
     }
     if (this.queue.length >= QUEUE_MAX) return;
+    const saying = this.saying(line);
+    // Input on the first playable frame reaches the voice before the story's wake cue.
+    if (WAKING.test(line.id) && this.queue[0]?.line.id === 'open.moved') this.queue.unshift(saying);
+    else this.queue.push(saying);
+  }
+
+  /** `line`, planned to be said. */
+  private saying(line: DevLine): Saying {
     // Beta stage 10: a deleted name is blank squares in the caption too (ui/scrub keeps each length, so {del:N} holds).
     // The line in the language on now (its markup is the translation's own), and each word it fills in too (a zone's name).
     const fills = Object.fromEntries(Object.entries(line.fills ?? {}).map(([k, v]) => [k, typeof v === 'string' ? scrub(tr(v)) : v]));
@@ -324,10 +429,7 @@ export class DevVoice implements RunSystem {
     const hold = Math.min(HOLD_MAX, Math.max(quick ? 1.1 : HOLD_MIN, columns(plan.last) * HOLD_PER_CHAR));
     // The voice says the English line, with each fill's own value (a deleted name: a silence, audio/devSpeech).
     const speech = this.host.speech?.prepare(line.text, line.fills ?? {}) ?? null;
-    const saying = { line, plan, ms: 0, held: null, hold, speech, knocked: false, waited: 0, voiceLeft: 0 };
-    // Input on the first playable frame reaches the voice before the story's wake cue.
-    if (line.id === 'open.wake' && this.queue[0]?.line.id === 'open.moved') this.queue.unshift(saying);
-    else this.queue.push(saying);
+    return { line, plan, ms: 0, held: null, hold, speech, knocked: false, waited: 0, voiceLeft: 0 };
   }
 
   private logSaid(l: DevLine): void {
@@ -350,6 +452,10 @@ export class DevVoice implements RunSystem {
       return;
     }
     const instant = this.host.instantText();
+    if (s.beat) {
+      this.drawNightBeat(s.beat, realDt, instant);
+      return;
+    }
     const from = s.ms;
     if (from === 0 && s.speech && s.speech.state !== 'loading') {
       this.host.speech?.say(s.speech);
@@ -360,6 +466,36 @@ export class DevVoice implements RunSystem {
     const t = instant ? { text: s.plan.final, done: true } : typedAt(s.plan, s.ms);
     s.done = t.done;
     this.host.caption.showSystem(t.text, t.done);
+  }
+
+  /** The night's beat over the black: typed and spoken as a caption is, and gone once it has been read. */
+  private drawNightBeat(s: Saying, realDt: number, instant: boolean): void {
+    this.thread.telling(this.real);
+    if (s.ms === 0) {
+      if (s.speech?.state === 'loading' && s.waited < SPEECH_WAIT) {
+        s.waited += realDt;
+        return;
+      }
+      if (s.speech) s.voiceLeft = this.host.speech?.say(s.speech) ?? 0;
+    }
+    const done = this.type(s, realDt, instant);
+    this.host.caption.showSystem(typedAt(s.plan, s.ms).text, s.held !== null);
+    if (done) this.system = { plan: s.plan, ms: s.plan.length, speech: null, done: true }; // up until the black's caption time ends
+  }
+
+  /** Types `s` on by `realDt`; true once it has been whole for its reading time and its voice has ended. */
+  private type(s: Saying, realDt: number, instant: boolean): boolean {
+    s.voiceLeft -= realDt;
+    if (s.held === null) {
+      const from = s.ms;
+      s.ms = from < 0 ? 0 : from + realDt * 1000;
+      if (instant) s.ms = Math.max(s.ms, s.plan.length);
+      else this.click(s.plan, from, s.ms);
+      if (typedAt(s.plan, s.ms).done) s.held = 0;
+      return false;
+    }
+    s.held += realDt;
+    return s.held >= s.hold && s.voiceLeft <= -SPEECH_AFTER;
   }
 
   private drawCaption(realDt: number): void {
@@ -391,20 +527,15 @@ export class DevVoice implements RunSystem {
       next.ms = -1e-6;
     }
     const s = this.current;
-    const instant = this.host.instantText();
-    s.voiceLeft -= realDt;
-    if (s.held === null) {
-      const from = s.ms;
-      s.ms = from < 0 ? 0 : from + realDt * 1000;
-      if (instant) s.ms = Math.max(s.ms, s.plan.length);
-      else this.click(s.plan, from, s.ms);
+    const beat = isBeat(s.line.id), typing = s.held === null;
+    if (beat) this.thread.telling(this.real);
+    const over = this.type(s, realDt, this.host.instantText());
+    if (typing) {
       const t = typedAt(s.plan, s.ms);
       this.host.caption.show(t.text, s.line.glyph, t.done);
-      if (t.done) s.held = 0;
-      return;
     }
-    s.held += realDt;
-    if (s.held >= s.hold && s.voiceLeft <= -SPEECH_AFTER) {
+    if (over) {
+      if (beat) this.restUntil = this.real + BEAT_REST;
       this.current = null;
       this.gap = LINE_GAP;
       this.host.caption.hide();
