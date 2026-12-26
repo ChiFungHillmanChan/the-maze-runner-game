@@ -1,13 +1,16 @@
 import type { Beat, PropView, StoryUse } from '../beat';
-import { absOf, buildTime, ctOf } from '../devlog';
+import { CONFIG } from '../../config';
+import { edgeCenter } from '../../core/grid';
+import { tpAt } from '../../core/hours';
+import { PHASE_START, absOf, buildTime, ctOf } from '../devlog';
 import { GATE_PAIRS, WHEEL_REACH, newNorthGate, stepGate, turnWheel, wheelSpot } from '../northGate';
 import { LOOP_UI } from '../script/s18loop';
 import { mementosBeat } from './mementos';
-import { doneOn } from '../todos';
+import { CENTRE_NIGHT, CHASE_NIGHT, doneOn } from '../todos';
 
-// The daily loop's beats (beta 15d): night 2's ten things waking under the base centre (§5.1 day 2's second line: you
-// stand in the centre through the 21:00 build, and under you ten things wake, the run's first hint of the Husks under
-// the base), and the north gate's wheel (day 2's first line, story/northGate).
+// The daily loop's beats (beta 15d): the ten things waking under the base centre on the centre test's night (§5.1: you
+// stand in the centre through the 21:00 build, and under you ten things wake), the gates held open on the chase's night,
+// so that whoever goes out to be seen can run home through one, and the north gate's wheel (day 2, story/northGate).
 
 /** Metres from the base centre that count as standing in it: todoWatch CENTRE_R's six. */
 export const STIR_R = 6;
@@ -15,17 +18,50 @@ export const STIR_R = 6;
 const CROSS_MAX = 5;
 const CENTRE = Object.freeze({ x: 0, z: 0 });
 
-/** Night 2's 21:00, crossed in a step while you stand in the base centre: the `stir` sound under it, once. */
+/** The centre test's 21:00, crossed in a step while you stand in the base centre: the `stir` sound under it, once. */
 export function stirBeat(): Beat {
   let last = -1;
   return {
     id: 'stir',
     step(c, _inputs, out) {
-      const now = absOf(c.tp.day, ctOf(c.tp)), build = buildTime(2, 1);
-      const crossed = c.tp.day === 2 && last >= 0 && last < build && now >= build && now - last <= CROSS_MAX;
+      const now = absOf(c.tp.day, ctOf(c.tp)), build = buildTime(CENTRE_NIGHT, 1);
+      const crossed = c.tp.day === CENTRE_NIGHT && last >= 0 && last < build && now >= build && now - last <= CROSS_MAX;
       last = now;
       if (crossed && Math.hypot(c.player.x - CENTRE.x, c.player.z - CENTRE.z) <= STIR_R) out.push({ kind: 'sound', id: 'stir', at: CENTRE });
     },
+  };
+}
+
+/** Night seconds the chase's gates stay open until: 01:00. */
+export const GATES_UNTIL = ctOf(tpAt(CHASE_NIGHT, '01:00')) - PHASE_START.night;
+/** What the screen says of them. */
+export const GATES_OPEN = 'The gates stay open until 01:00 tonight.';
+/** Metres from every gate at which it may shut behind the player: it shuts at once, so never where they would see it. */
+export const GATE_CLEAR = 14;
+
+/**
+ * The gates on the chase's night (story/todos CHASE_NIGHT): held open from the moment they would shut, until the player
+ * has been out, seen and home again, or 01:00, and then only once no gate is near them. Husks wait at the line, as on
+ * any held night (NightFlow.step).
+ */
+export function chaseGatesBeat(): Beat {
+  let held = false;
+  return {
+    id: 'chaseGates',
+    step(c) {
+      const { phase, t, day } = c.tp;
+      if (day !== CHASE_NIGHT || (phase !== 'night' && !(phase === 'dusk' && t >= CONFIG.DUSK - CONFIG.GATE_CLOSE))) {
+        held = false;
+        return;
+      }
+      const due = phase === 'dusk' || (t < GATES_UNTIL && !(c.dev && doneOn(c.dev, 'todo.3.a', day)));
+      const near = Object.values(c.world.base.gateEdges).some((e) => {
+        const g = edgeCenter(e);
+        return Math.hypot(c.player.x - g.x, c.player.z - g.z) < GATE_CLEAR;
+      });
+      held = due || (held && near);
+    },
+    rules: () => (held ? { gatesHeld: true } : {}),
   };
 }
 
@@ -64,5 +100,5 @@ export function northGateBeat(): Beat {
 
 /** The loop's beats, in their order in makeBeats: the mementos are beats/mementos'. */
 export function makeLoopBeats(): Beat[] {
-  return [stirBeat(), northGateBeat(), mementosBeat()];
+  return [stirBeat(), chaseGatesBeat(), northGateBeat(), mementosBeat()];
 }

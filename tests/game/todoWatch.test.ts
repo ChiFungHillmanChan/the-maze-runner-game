@@ -3,7 +3,10 @@ import { BASE_PROPS, ROOM_WAKE } from '../../src/core/baseLayout';
 import type { TimePoint } from '../../src/core/clock';
 import { cellCenter } from '../../src/core/grid';
 import type { HuskMode } from '../../src/core/husk';
+import { tpAt } from '../../src/core/hours';
+import { DOOR_R } from '../../src/core/sealed';
 import { createWorld } from '../../src/core/world';
+import { GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
 import type { NpcId } from '../../src/people/cast';
 import { newRoster, type RosterSave } from '../../src/people/roster';
 import type { StepFrame } from '../../src/game/system';
@@ -81,30 +84,7 @@ describe('day 1', () => {
   });
 });
 
-describe('day 2', () => {
-  test('centre progress counts only a valid hold and marks a broken one as expired', () => {
-    const r = rig();
-    const start = { day: 2, phase: 'night', t: 0 } as const;
-    r.step(start, 1, 1);
-    const middle = { ...start, t: 4 };
-    r.step(middle, 1, 1);
-    expect(r.w.checklist(middle)?.lines[1].progress).toBe('4 / 8');
-    r.step({ ...middle, t: 5 }, 8, 8);
-    expect(r.w.checklist({ ...middle, t: 5 })?.lines[1].expired).toBe(true);
-  });
-
-  test('standing still in the centre from before the 21:00 build until STILL_SECS after it', () => {
-    const r = rig();
-    const b = buildTime(2, 1) - absOf(2, 0);
-    const night = (cs: number): TimePoint => ({ day: 2, phase: 'night', t: cs - PHASE_START.night });
-    for (let cs = b - 2; cs <= b + STILL_SECS; cs += 0.5) r.step(night(cs), 1, 1, 0.5);
-    expect(r.todos()).toEqual(['todo.2.b']);
-    expect(Math.hypot(1, 1)).toBeLessThan(CENTRE_R);
-    const late = rig();
-    for (let cs = b + 1; cs <= b + STILL_SECS + 2; cs += 0.5) late.step(night(cs), 1, 1, 0.5); // came after the build
-    expect(late.todos()).toEqual([]);
-  });
-
+describe('day 2: the gate', () => {
   test('the gate line is marked by whoever opens the gate by hand: done(id) logs it once', () => {
     const r = rig();
     r.step(day(2, 10));
@@ -114,16 +94,43 @@ describe('day 2', () => {
   });
 });
 
-describe('day 3: out at night, seen by a Husk, back', () => {
+describe("day 3: the base's centre through the build", () => {
+  test('centre progress counts only a valid hold and marks a broken one as expired', () => {
+    const r = rig();
+    const start = { day: 3, phase: 'night', t: 0 } as const;
+    r.step(start, 1, 1);
+    const middle = { ...start, t: 4 };
+    r.step(middle, 1, 1);
+    expect(r.w.checklist(middle)?.lines[0].progress).toBe('4 / 8');
+    r.step({ ...middle, t: 5 }, 8, 8);
+    expect(r.w.checklist({ ...middle, t: 5 })?.lines[0].expired).toBe(true);
+  });
+
+  test('standing still in the centre from before the 21:00 build until STILL_SECS after it', () => {
+    const r = rig();
+    const b = buildTime(3, 1) - absOf(3, 0);
+    const night = (cs: number): TimePoint => ({ day: 3, phase: 'night', t: cs - PHASE_START.night });
+    for (let cs = b - 2; cs <= b + STILL_SECS; cs += 0.5) r.step(night(cs), 1, 1, 0.5);
+    expect(r.todos()).toEqual(['todo.2.b']);
+    expect(Math.hypot(1, 1)).toBeLessThan(CENTRE_R);
+    const late = rig();
+    for (let cs = b + 1; cs <= b + STILL_SECS + 2; cs += 0.5) late.step(night(cs), 1, 1, 0.5); // came after the build
+    expect(late.todos()).toEqual([]);
+  });
+});
+
+describe('day 2: out at night, seen by a Husk, back', () => {
   test('out, a chase, back in the yard: done; back without a chase: not', () => {
     const r = rig();
     const out = cellCenter(WORLD.vaults[0].cell);
-    const n = (t: number): TimePoint => ({ day: 3, phase: 'night', t });
+    const n = (t: number): TimePoint => ({ day: 2, phase: 'night', t });
     r.step(n(1), out.x, out.z);
     r.step(n(2), out.x, out.z);
     r.husks.push({ mode: 'chase' });
     r.step(n(3), out.x, out.z);
-    expect(r.w.checklist(n(3))?.lines[0]).toMatchObject({ progress: '2 / 3', hint: expect.stringContaining('before dawn') });
+    const line = (t: number) => r.w.checklist(n(t))?.lines.find((l) => l.id === 'todo.3.a');
+    expect(line(3)).toMatchObject({ progress: '2 / 3', hint: 'Get back inside' });
+    expect(line(GATES_UNTIL + 1)).toMatchObject({ progress: '2 / 3', hint: expect.stringContaining('before dawn') });
     r.husks.length = 0;
     r.step(n(4), 0, 4);
     expect(r.todos()).toEqual(['todo.3.a']);
@@ -131,15 +138,16 @@ describe('day 3: out at night, seen by a Husk, back', () => {
     calm.step(n(1), out.x, out.z);
     calm.step(n(2), 0, 4);
     expect(calm.todos()).toEqual([]);
+    expect(calm.w.checklist({ day: 2, phase: 'dusk', t: 5 })?.lines.find((l) => l.id === 'todo.3.a')?.hint).toBe(GATES_OPEN);
   });
 });
 
 describe('beta 15d: todo_fast on every route line', () => {
   const fast = (dev: DevSave): string[] => dev.log.filter((e) => e.kind === 'todo_fast').map((e) => e.subject!);
 
-  test('day 3: out, seen and back with no stop on the way is todo_fast; a stop out there (hiding counts) is not', () => {
+  test('day 2: out, seen and back with no stop on the way is todo_fast; a stop out there (hiding counts) is not', () => {
     const out = cellCenter(WORLD.vaults[0].cell);
-    const n = (t: number): TimePoint => ({ day: 3, phase: 'night', t });
+    const n = (t: number): TimePoint => ({ day: 2, phase: 'night', t });
     const r = rig();
     r.step(n(1), out.x, out.z, 1);
     r.husks.push({ mode: 'chase' });
@@ -155,20 +163,18 @@ describe('beta 15d: todo_fast on every route line', () => {
     expect([hid.todos(), fast(hid.dev)]).toEqual([['todo.3.a'], []]);
   });
 
-  test("day 7: from the build's first step to the sealed zone with no stop is todo_fast; waiting out the build is no stop", () => {
-    const inside = cellCenter(WORLD.base.sealed.inside);
-    const b = buildTime(7, 1) - absOf(7, 0) - PHASE_START.night;
-    const n = (t: number): TimePoint => ({ day: 7, phase: 'night', t });
+  test('day 7: from the base to the sealed door with no stop is todo_fast; standing in the base before is no stop', () => {
+    const door = cellCenter(WORLD.base.sealed.outside);
     const r = rig();
-    for (let i = 0; i < 60; i++) r.step(n(b - 1 + i * 0.1), 0, 4, 0.1); // standing through the build
-    r.step(n(b + 6), inside.x / 2, inside.z / 2, 1);
-    r.step(n(b + 7), inside.x, inside.z, 1);
+    for (let i = 0; i < 60; i++) r.step(day(7, 100 + i * 0.1), 0, 4, 0.1);
+    r.step(day(7, 200), door.x / 2, door.z / 2, 1);
+    r.step(tpAt(7, '20:01'), door.x, door.z, 1);
     expect([r.todos(), fast(r.dev)]).toEqual([['todo.7.a'], ['todo.7.a']]);
     const slow = rig();
-    slow.step(n(b + 1), 0, 4, 1);
-    slow.step(n(b + 2), inside.x / 2, inside.z / 2, 1);
-    for (let i = 0; i < 40; i++) slow.step(n(b + 2.1 + i * 0.1), inside.x / 2, inside.z / 2, 0.1);
-    slow.step(n(b + 8), inside.x, inside.z, 1);
+    slow.step(day(7, 100), 0, 4, 1);
+    slow.step(day(7, 200), door.x / 2, door.z / 2, 1);
+    for (let i = 0; i < 40; i++) slow.step(day(7, 201 + i * 0.1), door.x / 2, door.z / 2, 0.1);
+    slow.step(tpAt(7, '20:01'), door.x, door.z, 1);
     expect([slow.todos(), fast(slow.dev)]).toEqual([['todo.7.a'], []]);
   });
 });
@@ -206,15 +212,19 @@ describe('days 6 and 7', () => {
     expect(r.todos()).toEqual(['todo.6.a']);
   });
 
-  test('day 7: in the sealed zone after the 21:00 build', () => {
-    const r = rig();
-    const s = WORLD.base.sealed;
-    const inside = cellCenter(s.inside);
-    const b = buildTime(7, 1) - absOf(7, 0);
-    r.step({ day: 7, phase: 'night', t: b - PHASE_START.night - 1 }, inside.x, inside.z);
-    expect(r.todos()).toEqual([]);
-    r.step({ day: 7, phase: 'night', t: b - PHASE_START.night + 1 }, inside.x, inside.z);
-    expect(r.todos()).toEqual(['todo.7.a']);
+  test('day 7: at the sealed door from 20:00, on its outer side or inside; not before, not metres off', () => {
+    const { inside, outside } = WORLD.base.sealed;
+    const door = cellCenter(outside);
+    const at = (tp: TimePoint, x: number, z: number): string[] => {
+      const r = rig();
+      r.step(tp, x, z);
+      return r.todos();
+    };
+    expect(at(tpAt(7, '19:59'), door.x, door.z)).toEqual([]);
+    expect(at(tpAt(7, '20:00'), door.x, door.z)).toEqual(['todo.7.a']);
+    expect(at(tpAt(7, '20:00'), door.x + DOOR_R + 1, door.z + DOOR_R + 1)).toEqual([]);
+    expect(at(tpAt(7, '23:00'), cellCenter(inside).x, cellCenter(inside).z)).toEqual(['todo.7.a']);
+    expect(at(tpAt(6, '23:00'), door.x, door.z)).toEqual([]);
   });
 });
 

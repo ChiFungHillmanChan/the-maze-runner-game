@@ -471,7 +471,7 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        "Centre of the base at nine. Stand still for eight seconds.{p} I'll move everything else.",
+        "The bot would stand in the middle tonight.{p} It's the one spot I've never had to move.",
       ],
     },
     rephrase: { b: ["Centre of the base. Nine. Eight seconds."] },
@@ -537,8 +537,7 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        'And on the last night, after the build, the bot was to walk into the sealed zone.{next}It\'s the end of the demo. The last test. Then I send it off.',
-        "Last task. After the build, the sealed zone. That's the ending. That's all I have.",
+        "At nine tonight the last wall goes up.{p} Be at the sealed door. I'd like somebody to be there.",
       ],
     },
     rephrase: { b: ["The build ends. The bot walks. The sealed zone. In. Then we're done.{p} Then we're done."] },

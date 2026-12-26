@@ -185,7 +185,7 @@ test("lunch on day 2 and dusk's reactions read the log; the night's lines come b
   expect(r.shown.length).toBe(3);
   r.step({ day: 2, phase: 'night', t: 57 }); // past 18:00, 20:59 and the 00:00 build in one step of play
   r.run(60);
-  expect(r.said().slice(3)).toEqual(['dusk.open.#', 'dusk.todo_none', 'dusk.edit.#', 'dusk.build.#', 'night.00']);
+  expect(r.said().slice(3)).toEqual(['dusk.open.#', 'dusk.none', 'dusk.edit.#', 'dusk.build.#', 'night.00']);
   r.step(tpAt(2, '05:01'));
   r.run(10);
   expect(r.said().at(-1)).toBe('night.dawn');

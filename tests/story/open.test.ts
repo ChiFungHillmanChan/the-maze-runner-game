@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import { cellCenter, worldToCell } from '../../src/core/grid';
 import { RUN_DAYS } from '../../src/core/hours';
+import { createWorld } from '../../src/core/world';
 import { hasFlag, livePeople, newPeople, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue } from '../../src/story/beat';
 import { makeBeats, runBeats } from '../../src/story/beats';
-import { deadlineBeat, deadlineNight } from '../../src/story/beats/deadline';
+import { DOOR_WAIT, OUT_WAIT, deadlineBeat, deadlineNight } from '../../src/story/beats/deadline';
 import { WOKE, openBeat, wakeLine } from '../../src/story/beats/open';
 import { S2, spoken } from '../../src/story/script/s2';
 import { NEXT_LINE } from '../../src/story/script/s6';
@@ -15,8 +17,10 @@ import type { Phase } from '../../src/core/clock';
 
 // The beta's opening and the night-7 deadline (beta stage 01, task 8): S2's lines, the waking's line, Release at the hold.
 
+const WORLD = createWorld(3);
+const HOME = { x: 0, z: 4, cell: worldToCell(0, 4) };
 const ctx = (day: number, story: StorySave, people: PeopleState = livePeople(newPeople()), phase: Phase = 'day', t = 0): StoryCtx =>
-  ({ tp: { day, phase, t }, dt: 1 / 60, people, story }) as unknown as StoryCtx;
+  ({ tp: { day, phase, t }, dt: 1 / 60, people, story, world: WORLD, player: HOME }) as unknown as StoryCtx;
 const said = (cues: readonly StoryCue[]): string[] => cues.flatMap((c) => (c.kind === 'say' ? [c.who === 'dev' ? finalText(c.text, c.fills) : c.text] : []));
 
 test("S2's lines are the script's, word for word", () => {
@@ -90,6 +94,27 @@ test('the deadline: night 7 is held, and at the hold Release is reached, once', 
   b.step(ctx(7, story, undefined, 'night', CONFIG.FINAL.holdAt), [], out);
   b.step(ctx(7, story, undefined, 'night', CONFIG.FINAL.holdAt), [], out);
   expect(out).toEqual([{ kind: 'ending', id: 'ship' }]);
+});
+
+test("Release waits for whoever is out on the way to the sealed door: ten seconds after they reach it, seven minutes at most", () => {
+  const door = cellCenter(WORLD.base.sealed.outside), away = cellCenter(WORLD.vaults[0].cell);
+  const spot = (p: { x: number; z: number }) => ({ ...p, cell: worldToCell(p.x, p.z) });
+  /** Seconds after 21:00 at which Release came. The clock stands at its hold, as Game holds it; `where` is the player by the second. */
+  const comes = (where: (s: number) => { x: number; z: number }): number | null => {
+    const b = deadlineBeat(), out: StoryCue[] = [];
+    const people = livePeople(newPeople()), story = newStory();
+    for (let s = 0; s <= 600; s++) {
+      b.step({ ...ctx(RUN_DAYS, story, people, 'night', Math.min(s, CONFIG.FINAL.holdAt)), dt: 1, player: spot(where(s)) } as StoryCtx, [], out);
+      if (out.length > 0) return s;
+    }
+    return null;
+  };
+  expect(comes(() => HOME)).toBe(CONFIG.FINAL.holdAt);
+  expect(comes(() => door)).toBe(DOOR_WAIT); // waiting there as the wall goes up
+  expect(comes((s) => (s < 300 ? away : door))).toBe(300 + DOOR_WAIT);
+  expect(comes(() => away)).toBe(OUT_WAIT);
+  expect(comes((s) => (s < 60 ? away : HOME))).toBe(OUT_WAIT); // gave up and went home
+  expect(comes((s) => (s < 60 ? HOME : away))).toBe(CONFIG.FINAL.holdAt); // in the base at nine: as always
 });
 
 test('both are registered: the opening steps first, the deadline once; the old opening (Found) is not', () => {

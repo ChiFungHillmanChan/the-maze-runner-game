@@ -55,7 +55,7 @@ export function makeBeats(lift: LiftRun = newLiftRun(), pieces: PieceRun = newPi
     endingsABeat(), // beta stage 11: Not Responding's line at the next dusk, Bram's at the pile
     worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
     setPiecesBeat(pieces), // S20: the maze's six set pieces (the spoken dev's test branch)
-    ...makeLoopBeats(), // beta 15d: night 2's ten things waking, the north gate's wheel, the mementos
+    ...makeLoopBeats(), // beta 15d: the ten things waking, the chase night's gates, the north gate's wheel, the mementos
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), climbBeat(),
     ...makeFeatBeats(),

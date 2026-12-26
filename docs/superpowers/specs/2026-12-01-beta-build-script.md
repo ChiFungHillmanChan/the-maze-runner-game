@@ -71,7 +71,7 @@ Lunch plays: one opener, one or two morning reactions (from the log since 06:00,
 Dusk plays: an opener (S4.1), up to two event reactions (S4.2, by priority S4.0), one editing remark (S4.3), and the build call (S4.4). The first reaction is always about something the player did today; if nothing qualifies, `dusk.none`.
 
 ### S4.0 Priority (highest first)
-rescue, delete, cutdown_first, swap_console_seen, chain2, chain1, glass, shaft, door, gray_return, climb, sunset, stack, callright, callwrong, caught, fell, vault, breakdoor, truck, hithusk, shortcut, texture, talkmany, room, walkback, sleep, todo_fast, todo_none, none.
+rescue, delete, cutdown_first, swap_console_seen, chain2, chain1, glass, shaft, door, gray_return, climb, sunset, stack, callright, callwrong, caught, fell, vault, breakdoor, truck, hithusk, shortcut, texture, talkmany, room, walkback, sleep, todo_fast, talks, longwalk, jumps, todo_none, none.
 
 ### S4.1 Openers
 | stage | pool |
@@ -114,7 +114,10 @@ rescue, delete, cutdown_first, swap_console_seen, chain2, chain1, glass, shaft, 
 | dusk.room | Placed things in the room | "It's moving the furniture." | "It's decorating. Bots don't decorate." | "Your room's starting to look like someone lives there." | "I like what you did with the room." |
 | dusk.walkback | Walked back the way it came | "It turned around. Pathfinding bug?" | "It went back. For nothing. Like it forgot something." | "You went back. Did you forget something?" | "Did you find what you went back for?" |
 | dusk.todo_fast | Finished a TODO by the shortest route | "Fast. Good bot." | "Quick. Efficient. Weird today, though." | "Fast. Too fast. Like you wanted it done." | "You don't have to do those any more." |
-| dusk.todo_none | Did no TODO today | "It did nothing on the list." | "Nothing on the list. Again." | "You skipped the list. On purpose?" | "Good. Skip them." |
+| dusk.talks | Did no TODO, talked to 3 or more people (added 2026-12-26) | "Nothing on the list.{p} But it said hello to {n} people. I haven't said hello to {n} people since spring." | — | "Nothing on the list.{p} But you said hello to {n} people. I haven't said hello to {n} people since spring." | — |
+| dusk.longwalk | Did no TODO, walked 150 or more cells of the maze (added 2026-12-26) | "It walked a long way today, and not to anywhere.{p} I do that too, when the code won't compile." | — | "You walked a long way today, and not to anywhere.{p} I do that too, when the code won't compile." | — |
+| dusk.jumps | Did no TODO, jumped 15 or more times (added 2026-12-26) | "The log says it jumped {n} times.{p} Nothing to jump over. It just seemed to like the landing." | — | "The log says you jumped {n} times.{p} Nothing to jump over. You just seemed to like the landing." | — |
+| dusk.todo_none | Did nothing at all today (2026-12-26: it was "no TODO") | "It did nothing on the list." | "Nothing on the list. Again." | "You skipped the list. On purpose?" | "Good. Skip them." |
 | dusk.swap_console_seen | Stood at the console by day | "Why is it staring at my console?" | "It keeps looking at the console." | "That's mine." | "That's mine. …You can look." |
 | dusk.none | Nothing notable | "Nothing interesting today. Good." | "Quiet day for the bot." | "Quiet day. You OK?" | "Quiet day. Those are nice too." |
 
@@ -309,6 +312,7 @@ Six exchanges, 21:00 to 05:00. Each: the dev's lines, three replies (any is fine
    - Dev: "It's almost five. Hotfix time.{p} I'm not going to fix anything."
    - Replies: "Good." / "Sleep." / "Thank you."
    - Answers: "Good." / "After. I want to see this." / "No. Thank you."
+- On a later night 7 of the same game only the replies whose answer was not heard are offered. With every answer heard, the dev says once, at 21:00: "We've said all of it.{p} Stay anyway?" (added 2026-12-26)
 - At dawn: the last patch notes slip `REMOVED  Roster cap.` then the Everyone scene.
 
 ### S7.5 Night 7 without Everyone (Release; the dev's lines before the build)
@@ -574,6 +578,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | todo.5 | "Walk to the outer vault door and back." |
 | todo.6 | "Cut one character on the roster. (testing the remove feature)" |
 | todo.7 | "After the 21:00 build, walk into the sealed zone." |
+| (2026-12-26) | The chase, `todo.3`, is on night 2, with the gates held open until 01:00; the centre test, the second line of `todo.2`, is on day 3. Their ids and words stay. |
 | todo.getup | "Get up." |
 | todo.check | "Stand at the board for a fault check." |
 | hud.next | `next build {time} · {mm:ss}` |

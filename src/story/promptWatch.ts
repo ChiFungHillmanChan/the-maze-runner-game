@@ -15,12 +15,15 @@ import { REMINDERS, saidOnDay, type Want } from './liveLines';
 import { PROMPTS } from './script/s19live';
 import { CENTRE_HOLD_SECONDS, doneOn, type TodoId } from './todos';
 
-/** When each TODO can be done (its prompt) and when the dev gives up on it, as clock times on its day. */
-export const TODO_WINDOW: Readonly<Record<string, { from: string; until: string }>> = {
+/**
+ * When each TODO can be done (its prompt) and when the dev gives up on it, as clock times on its day; `remind`: its
+ * reminder's own hour.
+ */
+export const TODO_WINDOW: Readonly<Record<string, { from: string; until: string; remind?: string }>> = {
   'todo.1.b': { from: '17:00', until: '18:00' },
   'todo.2.b': { from: '20:30', until: '21:00' },
   'todo.3.a': { from: '21:00', until: '05:00' },
-  'todo.7.a': { from: '21:00', until: '04:30' },
+  'todo.7.a': { from: '06:30', until: '04:30', remind: '18:00' }, // asked in the morning: the walk there is long
   'todo.getup': { from: '06:30', until: '12:00' },
 };
 const ANY_TIME = { from: '06:30', until: '20:00' } as const;
@@ -36,13 +39,13 @@ export interface PromptStep {
 }
 
 /** The window of `id` on `day`, in absolute game seconds (absOf); a window that ends after midnight ends that night. */
-export function windowOf(id: TodoId, day: number): { from: number; until: number } {
-  const w = TODO_WINDOW[id] ?? ANY_TIME;
+export function windowOf(id: TodoId, day: number): { from: number; until: number; remind: number | null } {
+  const w: { from: string; until: string; remind?: string } = TODO_WINDOW[id] ?? ANY_TIME;
   const from = absOf(day, ctOf(tpAt(day, w.from)));
   let until = absOf(day, ctOf(tpAt(day, w.until)));
   if (id === 'todo.2.b') until += CENTRE_HOLD_SECONDS;
   if (until <= from) until = from + 1;
-  return { from, until };
+  return { from, until, remind: w.remind === undefined ? null : absOf(day, ctOf(tpAt(day, w.remind))) };
 }
 
 /** When the one reminder falls in a window from `from` to `until`, or null in a window too short for one. */
@@ -68,11 +71,13 @@ export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, to
       if (!said('refuse')) out.wants.push({ kind: 'prompt', todo: id, rung: 'refuse' });
       continue;
     }
-    const { from, until } = windowOf(id, tp.day);
+    const { from, until, remind } = windowOf(id, tp.day);
     const open = Math.max(from, settledFrom);
     if (now < open) continue;
     const done = doneOn(dev, id, tp.day);
     if (stage === 'k') {
+      // The last night is decided by the choice pinned on night 6, not by a walk.
+      if (id === 'todo.7.a') continue;
       if (!done && !said('request') && now < until) out.wants.push({ kind: 'prompt', todo: id, rung: 'request' });
       continue;
     }
@@ -87,7 +92,7 @@ export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, to
     } else if (!asked) {
       out.wants.push({ kind: 'prompt', todo: id, rung: 'ask' });
     } else if (!reminded) {
-      const at = remindAt(open, until);
+      const at = remind ?? remindAt(open, until);
       if (at !== null && now >= at) out.wants.push({ kind: 'prompt', todo: id, rung: 'rephrase' });
     }
   }

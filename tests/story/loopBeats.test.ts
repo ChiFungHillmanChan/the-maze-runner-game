@@ -3,39 +3,85 @@ import type { TimePoint } from '../../src/core/clock';
 import { CENTRE_R } from '../../src/game/todoWatch';
 import { createWorld } from '../../src/core/world';
 import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
-import { STIR_R, northGateBeat, stirBeat } from '../../src/story/beats/loop';
-import { PHASE_START, newDev } from '../../src/story/devlog';
+import { CONFIG } from '../../src/config';
+import { edgeCenter } from '../../src/core/grid';
+import { GATES_UNTIL, GATE_CLEAR, STIR_R, chaseGatesBeat, northGateBeat, stirBeat } from '../../src/story/beats/loop';
+import { PHASE_START, appendEntry, entryAt, newDev } from '../../src/story/devlog';
+import { CHASE_NIGHT } from '../../src/story/todos';
 import { GATE_PAIRS, GATE_TURN, WHEEL_REACH, wheelSpot } from '../../src/story/northGate';
 
 // Beta 15d: the daily loop's beats (story/beats/loop).
 
-describe("night 2's ten things waking", () => {
+describe("the ten things waking, on the centre test's night", () => {
   const at = (beat: ReturnType<typeof stirBeat>, tp: TimePoint, x = 1, z = 1): StoryCue[] => {
     const out: StoryCue[] = [];
     beat.step({ tp, player: { x, z } } as unknown as StoryCtx, [], out);
     return out;
   };
-  const before: TimePoint = { day: 2, phase: 'dusk', t: PHASE_START.night - PHASE_START.dusk - 0.5 };
-  const after: TimePoint = { day: 2, phase: 'night', t: 0.2 };
+  const before: TimePoint = { day: 3, phase: 'dusk', t: PHASE_START.night - PHASE_START.dusk - 0.5 };
+  const after: TimePoint = { day: 3, phase: 'night', t: 0.2 };
 
   test('21:00 crossed in the base centre: the stir under its centre, once', () => {
     expect(STIR_R).toBe(CENTRE_R);
     const b = stirBeat();
     expect(at(b, before)).toEqual([]);
     expect(at(b, after)).toEqual([{ kind: 'sound', id: 'stir', at: { x: 0, z: 0 } }]);
-    expect(at(b, { day: 2, phase: 'night', t: 1 })).toEqual([]);
+    expect(at(b, { day: 3, phase: 'night', t: 1 })).toEqual([]);
   });
 
   test('not out of the centre, not on another night, not over a jump', () => {
     const away = stirBeat();
     at(away, before, 9, 0);
     expect(at(away, after, 9, 0)).toEqual([]);
-    const night3 = stirBeat();
-    at(night3, { ...before, day: 3 });
-    expect(at(night3, { ...after, day: 3 })).toEqual([]);
+    const night2 = stirBeat();
+    at(night2, { ...before, day: 2 });
+    expect(at(night2, { ...after, day: 2 })).toEqual([]);
     const jump = stirBeat();
-    at(jump, { day: 2, phase: 'day', t: 100 });
+    at(jump, { day: 3, phase: 'day', t: 100 });
     expect(at(jump, after)).toEqual([]);
+  });
+});
+
+describe("the gates on the chase's night", () => {
+  const W = createWorld(4);
+  const gate = edgeCenter(W.base.gateEdges.N);
+  const FAR = { x: 0, z: 0 };
+  const rig = () => {
+    const b = chaseGatesBeat(), dev = newDev();
+    const held = (tp: TimePoint, player: { x: number; z: number } = FAR): boolean => {
+      const c = { world: W, tp, dt: 0.5, dev, player } as unknown as StoryCtx;
+      b.step(c, [], []);
+      return b.rules!(c).gatesHeld === true;
+    };
+    return { dev, held };
+  };
+  const dusk = (t: number, day = CHASE_NIGHT): TimePoint => ({ day, phase: 'dusk', t });
+  const night = (t: number, day = CHASE_NIGHT): TimePoint => ({ day, phase: 'night', t });
+  const shut = CONFIG.DUSK - CONFIG.GATE_CLOSE;
+
+  test('held from the moment they would shut until 01:00, on that night only', () => {
+    const { held } = rig();
+    expect(GATES_UNTIL).toBe(75);
+    expect(held(dusk(shut - 0.1))).toBe(false);
+    expect(held(dusk(shut))).toBe(true);
+    expect(held(night(0))).toBe(true);
+    expect(held(night(GATES_UNTIL - 0.1))).toBe(true);
+    expect(held(night(GATES_UNTIL))).toBe(false);
+    expect(held(night(GATES_UNTIL + 5))).toBe(false);
+    for (const day of [1, 3, 7]) expect(rig().held(night(10, day)), `night ${day}`).toBe(false);
+  });
+
+  test('let go once they are home, seen or not at all; never while they stand by a gate', () => {
+    const { dev, held } = rig();
+    expect(held(night(20))).toBe(true);
+    appendEntry(dev, entryAt(dev, night(21), 'todo', 'todo.3.a'));
+    expect(held(night(21), gate)).toBe(true); // just in through it
+    expect(held(night(22), { x: gate.x, z: gate.z + GATE_CLEAR + 0.5 })).toBe(false);
+    expect(held(night(23), gate)).toBe(false); // shut stays shut
+    const late = rig();
+    expect(late.held(night(GATES_UNTIL - 1), gate)).toBe(true);
+    expect(late.held(night(GATES_UNTIL + 9), gate)).toBe(true);
+    expect(late.held(night(GATES_UNTIL + 10))).toBe(false);
   });
 });
 

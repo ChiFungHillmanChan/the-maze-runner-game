@@ -68,11 +68,11 @@ test('map pins yield to work and the dusk warning, and can guide back into the y
   const { i, show } = start();
   i.player = cellCenter(world.vaults[0].cell);
   i.pin = { x: 0, z: 0, label: 'Lift' };
-  expect(show(2).target).toEqual(i.pin);
-  expect(trailLeads(show(2), true)).toBe(true);
-  expect(show(2, 'dusk').target).not.toEqual(i.pin);
+  expect(show(4).target).toEqual(i.pin);
+  expect(trailLeads(show(4), true)).toBe(true);
+  expect(show(4, 'dusk').target).not.toEqual(i.pin);
   const work: Guide = { ...NO_CARD, source: 'task' };
-  expect(show(2, 'day', work)).toBe(work);
+  expect(show(4, 'day', work)).toBe(work);
 });
 test('an ending pin and a below-ground follower both stay legible without covering the wake meter', () => {
   const { i, show } = start();

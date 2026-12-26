@@ -6639,8 +6639,8 @@ describe('beta 15d: the patches that change the world', () => {
       press();
       ticks(30);
     }
-    // Day 3: out at night, seen by a Husk, back.
-    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    // Night 2 too: out, seen by a Husk, back.
+    g.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
     ticks(2);
     const still = vi.spyOn(g.night, 'step').mockReturnValue('none');
     const out = cellCenter(g.world.vaults[0].cell);
@@ -6652,6 +6652,10 @@ describe('beta 15d: the patches that change the world', () => {
     Object.assign(g.player, { x: 0, z: 4 });
     ticks(2);
     still.mockRestore();
+    // Day 3: still in the base's centre through the 21:00 build.
+    g.clock.jumpTo({ day: 3, phase: 'dusk', t: CONFIG.DUSK - 1 });
+    Object.assign(g.player, { x: 0, z: 0 });
+    ticks(100);
     // Day 4: five mementos back on their landmarks.
     g.clock.jumpTo({ day: 4, phase: 'day', t: 50 });
     ticks(2);
@@ -6683,7 +6687,7 @@ describe('beta 15d: the patches that change the world', () => {
     board.onCut(board.view!.roster.cards.find((c) => c.cuttable)!.id!);
     board.clickClose();
     ticks(2);
-    expect(todos()).toEqual(['1:todo.1.b', '2:todo.2.a', '3:todo.3.a', '4:todo.4.a', '5:todo.5.a', '6:todo.6.a']);
+    expect(todos()).toEqual(['1:todo.1.b', '2:todo.2.a', '2:todo.3.a', '3:todo.2.b', '4:todo.4.a', '5:todo.5.a', '6:todo.6.a']);
     expect(zeroTodoDays(dev, 7)).toEqual([]);
     const facts = variantFacts(dev, rosterOf(g.people), null, false);
     expect(humanityOf(dev).reached.o).toBe(0);

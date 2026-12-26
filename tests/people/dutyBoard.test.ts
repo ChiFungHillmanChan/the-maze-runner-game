@@ -49,9 +49,9 @@ test("no cut character's name is painted on day 1, nor on any day of the test wi
 
 test("today's lines are the Today tab's: today's card, the extras, the dev's note once they know", () => {
   const dev = newDev();
-  expect(paintedToday(dev, 2)).toEqual([...TODO_LINES[2]]);
+  expect(paintedToday(dev, 2)).toEqual([TODO_LINES[2][0], TODO_LINES[3][0]]);
   expect(paintedToday(dev, 6)).toEqual(['Cut one character on the roster. (testing the remove feature)']);
-  expect(paintedToday(dev, 3, 3)).toEqual([TODO_LINES[3][0], TODO_EXTRA.getup]); // the third No Response
+  expect(paintedToday(dev, 3, 3)).toEqual([TODO_LINES[2][1], TODO_EXTRA.getup]); // the third No Response
   // On a day with no TODO of its own, the latest card the tab still pins, under its head; then nothing.
   expect(paintedToday(dev, 9)).toEqual(['TODO · day 7', TODO_LINES[7][0]]);
   expect(paintedToday(dev, 10)).toEqual([]);

@@ -31,12 +31,12 @@ describe("each day's lines", () => {
 
   test("the Today tab: today's card on top, then two before it; ticks only once the next lunch has come", () => {
     const d = newDev();
-    log(d, day(2, 50), 'todo', 'todo.2.b');
-    log(d, day(3, 50), 'todo', 'todo.3.a');
+    log(d, day(2, 50), 'todo', 'todo.3.a');
+    log(d, day(3, 50), 'todo', 'todo.2.b');
     const cards = todayCards(d, 4, absOf(4, 0));
     expect(cards.map((c) => c.day)).toEqual([4, 3, 2]);
-    expect(cards[1].lines).toEqual([{ id: 'todo.3.a', text: TODO_LINES[3][0], done: true, ticked: false }]); // before day 4's lunch
-    expect(cards[2].lines[1]).toMatchObject({ id: 'todo.2.b', done: true, ticked: true });
+    expect(cards[1].lines).toEqual([{ id: 'todo.2.b', text: TODO_LINES[2][1], done: true, ticked: false }]); // before day 4's lunch
+    expect(cards[2].lines[1]).toMatchObject({ id: 'todo.3.a', done: true, ticked: true });
     expect(todayCards(d, 4, absOf(4, LUNCH_START))[1].lines[0].ticked).toBe(true);
     expect(todayCards(d, 9, absOf(9, 0)).map((c) => c.day)).toEqual([7]); // past the test: only day 7's, still up
     expect(todayCards(d, 10, absOf(10, 0))).toEqual([]);

@@ -94,7 +94,8 @@ describe('what it sees for itself', () => {
     s.into(maze[4]);
     s.into(maze[3]);
     s.into(maze[2]);
-    expect(kinds(s.log.dev)).toEqual(['maze', 'vault', 'vault']);
+    expect(kinds(s.log.dev)).toEqual(['maze', 'walk', 'vault', 'vault']);
+    expect(s.log.dev.log.find((e) => e.kind === 'walk')?.n).toBe(7); // a cell at a time, in the day's one entry
     s.into(maze[1]);
     expect(s.log.dev.log.at(-1)).toMatchObject({ kind: 'walkback', n: WALKBACK_CELLS });
     s.into(maze[0]); // the same walk back goes on: logged once

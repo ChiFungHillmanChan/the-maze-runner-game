@@ -453,8 +453,8 @@ describe('a beta run (15b): the missions graph is gone, and the night is for sta
     expect(beta(TODO, { tp: day3, duties: d }).source).toBe('task');
   });
 
-  test('outside on night three the test must not advise waiting until dawn', () => {
-    const g = beta(TODO, { tp: night, player: MAZE });
+  test("out on the chase's night the test must not advise waiting until dawn", () => {
+    const g = beta(TODO, { tp: night, player: MAZE, beta: { todo: TODO, checklist: { day: 2, lines: [{ id: 'todo.3.a', text: TODO, done: false, ticked: false }] } } });
     expect(g.source).toBe('todo');
     expect(g.steps[0].text).not.toContain('until dawn');
     expect(beta(null, { tp: night, player: MAZE }).source).toBe('home');

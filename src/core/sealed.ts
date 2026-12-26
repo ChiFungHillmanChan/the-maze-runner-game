@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { DIRS, N, cellIdx, cellXY, edgeBetween, neighbor, type Dir } from './grid';
+import { DIRS, N, cellCenter, cellIdx, cellXY, edgeBetween, neighbor, worldToCell, type Dir } from './grid';
 import { rngFor } from './rng';
 
 /**
@@ -58,4 +58,13 @@ export function inSealed(s: Sealed, c: number): boolean {
 /** The side of the outside cell the core door is on: the way into the block. */
 export function coreDoorSide(s: Sealed): Dir {
   return DIRS.find((d) => neighbor(s.outside, d) === s.inside)!;
+}
+
+/** Metres from the core door, on its outer side, that count as at it. */
+export const DOOR_R = 4;
+
+/** Whether `p` is at the core door: within DOOR_R m of its outer side, or in the sealed zone. */
+export function atSealedDoor(sealed: Sealed, p: { readonly x: number; readonly z: number }): boolean {
+  const cell = worldToCell(p.x, p.z), door = cellCenter(sealed.outside);
+  return Math.hypot(p.x - door.x, p.z - door.z) <= DOOR_R || (cell >= 0 && inSealed(sealed, cell));
 }

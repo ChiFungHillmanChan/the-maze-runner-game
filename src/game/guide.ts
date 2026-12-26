@@ -15,7 +15,7 @@ import type { LiftRun } from '../story/lift';
 import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
 import { BOARD_LINES } from '../story/script/s18';
 import { homeTarget } from '../story/targets';
-import { todoText, type TodoCard } from '../story/todos';
+import { CHASE_NIGHT, DOOR_DAY, type TodoCard } from '../story/todos';
 import { PLACE } from '../ui/taskHud';
 
 // The guide (docs/superpowers/specs/2026-11-29-guide-design.md §4): what the HUD's Today card says to do now, how and
@@ -265,9 +265,8 @@ function fromHome(i: GuideInput): Guide | null {
   const cell = worldToCell(i.player.x, i.player.z);
   if (i.held || cell < 0 || isYard(cell)) return null;
   const { phase, t } = i.tp;
-  // The tests on nights three and seven require being outside when the gates close.
-  if ((i.tp.day === 3 && i.beta?.todo === todoText('todo.3.a'))
-    || (i.tp.day === 7 && i.beta?.todo === todoText('todo.7.a'))) return null;
+  // The chase and the last night's walk are out there on purpose.
+  if (i.beta?.checklist?.lines.some((l) => !l.done && (l.id === 'todo.3.a' || l.id === 'todo.7.a'))) return null;
   if (phase === 'night') return { title: HOME_TITLE, label: 'Now', steps: one(NIGHT_STEP), how: null, target: null, source: 'home', mission: null };
   if (phase !== 'dusk' && !(phase === 'day' && t >= CONFIG.DAY - HOME_WARN)) return null;
   return { title: HOME_TITLE, label: 'Now', steps: one(HOME_STEP), how: null, target: plain(homeTarget(cell)), source: 'home', mission: null };
@@ -459,7 +458,7 @@ export function guideFor(i: GuideInput): Guide {
   const urgent = fromStory(i) ?? fromHome(i);
   if (urgent) return urgent;
   const todo = fromTodo(i);
-  if (i.held) return fromMission(i) ?? (i.tp.day === 7 ? todo : null) ?? NO_CARD;
+  if (i.held) return fromMission(i) ?? (i.tp.day === CHASE_NIGHT || i.tp.day === DOOR_DAY ? todo : null) ?? NO_CARD;
   const work = fromTask(i) ?? (i.duties?.known ? todo : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
   if (work) return work;
   // A beta night with the TODO done: no card, never the old bedroll line.

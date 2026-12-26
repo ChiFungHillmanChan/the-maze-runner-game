@@ -136,7 +136,7 @@ describe('DutySystem (game/duties)', () => {
     r.setDay(2);
     r.frame({}, null);
     expect(r.painted).toHaveLength(2);
-    expect(r.painted[1].notice).toEqual(['Day 2.', ...TODO_LINES[2]]);
+    expect(r.painted[1].notice).toEqual(['Day 2.', TODO_LINES[2][0], TODO_LINES[3][0]]);
   });
 
   test("day 1's painted words name no cut character: not Bram, Juno, Ewan, Fen or any of the nine in _cut/", () => {
@@ -180,7 +180,7 @@ describe('DutySystem (game/duties)', () => {
     r.setIdles(3); // the third No Response puts "Get up." up
     r.frame({}, null);
     expect(r.painted).toHaveLength(2);
-    expect(r.painted[1].notice).toEqual(['Day 3.', TODO_LINES[3][0], TODO_EXTRA.getup]);
+    expect(r.painted[1].notice).toEqual(['Day 3.', TODO_LINES[2][1], TODO_EXTRA.getup]);
   });
 
   // Main's E opened the board's papers with a toast; in the beta E opens the mission board (beta stage 04), which wins.

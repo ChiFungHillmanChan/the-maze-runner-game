@@ -2,7 +2,8 @@ import { BASE_PROPS, SHELTER, footprint } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import type { HuskMode } from '../core/husk';
 import { cellCenter, worldToCell } from '../core/grid';
-import { inSealed } from '../core/sealed';
+import { tpAt } from '../core/hours';
+import { atSealedDoor } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
@@ -10,16 +11,17 @@ import { rosterPeople, type RosterSave } from '../people/roster';
 import type { StoryHud } from '../story/beat';
 import { mss } from '../ui/clockText';
 import { PHASE_START, absOf, buildTime, ctOf, interactionsByPerson, type DevSave, type LogKind } from '../story/devlog';
-import { CENTRE_HOLD_SECONDS, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
+import { GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
+import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT, CHASE_NIGHT, DOOR_DAY, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
 import type { RunSystem, StepFrame } from './system';
 
 // The TODOs' detectors (beta spec §5.1): each watches the run for its day's line and logs a `todo` with its id
 // (story/todos) once that day, which ticks the line the next lunch, feeds the dev's dusk and the Shelved count. Day
 // 2's gate line and day 4's mementos need what later stages build: the north gate's hand lever and the mementos call
 // `done` with their id. A route line done without ever stopping is also `todo_fast` (§6: obeying like a bot): 3a (out,
-// seen, back), 5a (the vault and back) and 7a (from the build to the sealed zone) here, 4a in the mementos' beat.
+// seen, back), 5a (the vault and back) and 7a (from the base to the sealed door) here, 4a in the mementos' beat.
 
-/** Metres from the base centre that count as standing in it (day 2's 21:00 line). */
+/** Metres from the base centre that count as standing in it (the centre test's 21:00 line). */
 export const CENTRE_R = 6;
 /** Game seconds still from the 21:00 build on that count as standing through it. */
 export const STILL_SECS = CENTRE_HOLD_SECONDS;
@@ -29,6 +31,8 @@ export const STILL_SPEED = 0.3;
 export const STOP_SECS = 3;
 /** Metres from the vault's cell centre that count as at its door. */
 export const VAULT_R = 6;
+/** From when on day 7 being at the sealed door counts, in cycle seconds. */
+export const DOOR_FROM = ctOf(tpAt(DOOR_DAY, '20:00'));
 /** Metres from the board that count as at it, and real seconds still there, for the fault check. */
 export const BOARD_R = 2.5;
 export const CHECK_SECS = 10;
@@ -66,9 +70,10 @@ export class TodoWatch implements RunSystem {
   private stillFor = 0;
   /** absOf seconds the player has stood still in the base centre since, or null. */
   private centreSince: number | null = null;
-  private night3: { out: boolean; seen: boolean; stopped: boolean } = { out: false, seen: false, stopped: false };
-  /** Day 7 after the build: moving yet (the stops count from there, not while the walls move), stopped since. */
-  private night7 = { moving: false, stopped: false };
+  /** The chase: out of the base, seen by a Husk, stood still out there. */
+  private chase = { out: false, seen: false, stopped: false };
+  /** Day 7's walk to the sealed door: whether they stood still since they last left the base. */
+  private rested = false;
   private trip: Trip | null = null;
   private wasInRoom = false;
   private atBoardFor = 0;
@@ -103,14 +108,18 @@ export class TodoWatch implements RunSystem {
       } else if (l.id === 'todo.2.a' && tp.phase !== 'day') l.expired = true;
       else if (l.id === 'todo.2.b') {
         l.hint = 'Stand still in the base centre from 21:00 for 8 seconds.';
-        const build = buildTime(2, 1), elapsed = absOf(tp.day, ct) - build;
+        const build = buildTime(CENTRE_NIGHT, 1), elapsed = absOf(tp.day, ct) - build;
         if (elapsed >= 0 && (this.centreSince === null || this.centreSince > build)) l.expired = true;
         else if (elapsed >= 0) l.progress = `${Math.floor(elapsed)} / ${STILL_SECS}`;
       } else if (l.id === 'todo.3.a' && tp.phase === 'dusk') {
-        l.hint = 'Plan a way back over the wall. The gates stay shut until dawn.';
+        l.hint = GATES_OPEN;
       } else if (l.id === 'todo.3.a' && tp.phase === 'night') {
-        if (this.night3.seen) l.hint = 'Get back inside before dawn. Look for a climb or a gap.';
-        l.progress = `${this.night3.seen ? 2 : this.night3.out ? 1 : 0} / 3`;
+        const open = tp.t < GATES_UNTIL;
+        if (this.chase.seen) l.hint = open ? 'Get back inside' : 'Get back inside before dawn. Look for a climb or a gap.';
+        else if (open) l.hint = GATES_OPEN;
+        l.progress = `${this.chase.seen ? 2 : this.chase.out ? 1 : 0} / 3`;
+      } else if (l.id === 'todo.7.a' && tp.phase !== 'night') {
+        l.hint = 'Be at the sealed door from 20:00. It is about five minutes on foot.';
       } else if (l.id === 'todo.5.a') {
         if (this.trip?.reached) l.hint = 'Get back inside';
         l.progress = `${this.trip?.reached ? 1 : 0} / 2`;
@@ -139,13 +148,13 @@ export class TodoWatch implements RunSystem {
     if (day === 1) {
       this.everyoneTalked(day, ct);
       if (!f.jumped && this.lastCt >= 0 && this.lastCt < PHASE_START.dusk && ct >= PHASE_START.dusk && room) this.done('todo.1.b');
-    } else if (day === 2) {
+    } else if (day === CENTRE_NIGHT) {
       const near = Math.hypot(player.x, player.z) <= CENTRE_R;
       this.centreSince = near && still ? (this.centreSince ?? now) : null;
-      const build = buildTime(2, 1);
+      const build = buildTime(CENTRE_NIGHT, 1);
       if (this.centreSince !== null && this.centreSince <= build && now >= build + STILL_SECS) this.done('todo.2.b');
-    } else if (day === 3 && tp.phase === 'night') {
-      const n = this.night3;
+    } else if (day === CHASE_NIGHT && tp.phase === 'night') {
+      const n = this.chase;
       if (!yard) n.out = true;
       if (!yard && this.stillFor >= STOP_SECS) n.stopped = true;
       if (n.out && !yard && this.host.husks().some((h) => h.mode === 'chase')) n.seen = true;
@@ -154,13 +163,10 @@ export class TodoWatch implements RunSystem {
       this.vaultTrip(player.x, player.z, yard);
     } else if (day === 6) {
       if (this.host.roster().cuts.some((c) => c.how === 'board' && c.day === 6)) this.done('todo.6.a');
-    } else if (day === 7) {
-      const s = this.night7;
-      if (now > buildTime(7, 1)) {
-        if (!still) s.moving = true;
-        else if (s.moving && this.stillFor >= STOP_SECS) s.stopped = true;
-        if (cell >= 0 && inSealed(this.host.world.base.sealed, cell)) this.routeDone('todo.7.a', s.stopped);
-      }
+    } else if (day === DOOR_DAY) {
+      if (yard) this.rested = false;
+      else if (this.stillFor >= STOP_SECS) this.rested = true;
+      if (ct >= DOOR_FROM && atSealedDoor(this.host.world.base.sealed, player)) this.routeDone('todo.7.a', this.rested);
     }
 
     const extras = extraTodos(this.host.log.dev, day, this.host.idles());
@@ -179,8 +185,8 @@ export class TodoWatch implements RunSystem {
   private newDay(day: number): void {
     this.day = day;
     this.centreSince = null;
-    this.night3 = { out: false, seen: false, stopped: false };
-    this.night7 = { moving: false, stopped: false };
+    this.chase = { out: false, seen: false, stopped: false };
+    this.rested = false;
     this.trip = null;
     this.atBoardFor = 0;
     this.talkSeen = -1;

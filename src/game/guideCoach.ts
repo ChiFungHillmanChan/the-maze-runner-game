@@ -24,6 +24,7 @@ import { gateLines } from '../story/sites';
 import type { StorySave } from '../story/state';
 import { sunsetRun } from '../story/sunset';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
+import { GATES_UNTIL } from '../story/beats/loop';
 import type { TodoCard } from '../story/todos';
 import { worldSpots } from '../story/worldSpots';
 import { BOARD_READ } from './cast';
@@ -86,9 +87,9 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
     }
     case 'todo.2.a': return { ...g, target: at(wheelSpot(world), 'Turn the gate wheel'), how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
     case 'todo.3.a':
-      if (line.progress === '2 / 3') return { ...g, lead: 'Break sight. Climb back before dawn.' };
-      if (tp.phase === 'night') return { ...g, lead: 'Plan a way back over the wall. The gates stay shut until dawn.' };
-      return { ...g, target: isYard(worldToCell(player.x, player.z)) ? north : null, lead: 'Leave before the gates shut. Listen to the Husk.' };
+      if (tp.phase === 'night' && tp.t >= GATES_UNTIL) return { ...g, lead: line.progress === '2 / 3' ? 'Break sight. Climb back before dawn.' : 'Plan a way back over the wall. The gates stay shut until dawn.' };
+      if (line.progress === '2 / 3') return { ...g, target: homeTarget(worldToCell(player.x, player.z)) };
+      return { ...g, target: isYard(worldToCell(player.x, player.z)) ? north : null };
     case 'todo.4.a': {
       const t = i.hud?.mementoTarget;
       return t ? { ...g, target: at(t, t.returning ? 'Put the memento back' : 'Take the memento'), how: use,
