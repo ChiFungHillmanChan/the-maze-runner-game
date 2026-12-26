@@ -7,7 +7,7 @@ import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { AFTER_AXE, AXE_SECONDS, BURN_SECONDS, BreakSystem, type BreakHost } from '../../src/game/breaks';
 import type { InputFrame } from '../../src/game/input';
-import { findInteraction, type Interaction, type UseAnchor } from '../../src/game/interact';
+import { findInteraction, talkAnchors, type Interaction, type UseAnchor } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import { BASE_BREAKABLES, breakable, burntFlag, lookOf, setBroken, type Breakable } from '../../src/people/breakables';
@@ -229,24 +229,57 @@ describe("P10's patch (beta 15d): doors made stronger", () => {
 });
 
 describe('an open door (the first-time players, 2026-12-26: every open door said "Break")', () => {
-  test('is never offered to break, burn or strike; shut again, it is', () => {
-    const ajar = new Set(['hut3']), r = rig(at(5, 'day', 150), { ajar, swings: 1 });
+  const ajar3 = (o: RigOpts = {}) => {
+    const ajar = new Set(['hut3']), r = rig(at(5, 'day', 150), { ajar, ...o });
     r.stand(HUT3.spot.x, HUT3.spot.z, HUT3.spot.yaw);
+    return { r, ajar };
+  };
+
+  test('standing, it is neither offered nor struck; shut again, it is', () => {
+    const { r, ajar } = ajar3({ swings: 1 });
     expect(r.target()).toBeNull();
-    r.player.crouched = true; // the firebrand's burn
-    expect(r.target()).toBeNull();
-    r.player.crouched = false;
     ajar.clear();
-    const shut = r.target()!;
-    expect(shut).toMatchObject({ kind: 'break', id: 'door.hut3', act: 'strike' });
+    const shut = breakTarget(r);
+    expect(shut).toMatchObject({ id: 'door.hut3', act: 'strike' });
     // It opened between the prompt and the press: the press does nothing.
     ajar.add('hut3');
     for (let i = 0; i < 40; i++) r.sys.use(shut, r.frame());
     expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('intact');
     expect(r.sounds.tool).toEqual([]);
     // The pen's gate has no leaf to stand open.
-    r.stand(GATE.spot.x, GATE.spot.z, GATE.spot.yaw);
-    expect(r.target()).toMatchObject({ kind: 'break', id: 'pen.gate' });
+    atGate(r);
+    expect(breakTarget(r).id).toBe('pen.gate');
+  });
+
+  test("crouched, it breaks as a shut one does, in the same words; standing up stops it; the brand's crouch still sets alight", () => {
+    const { r } = ajar3(), broken: string[] = [];
+    r.host.onBroken = (piece, by) => void broken.push(`${piece.id} ${by}`);
+    r.player.crouched = true;
+    expect(breakTarget(r)).toEqual({ kind: 'break', id: 'door.hut3', act: 'strike', prompt: `Break ${HUT3.name}`, verb: 'Break' });
+    r.strikes(4);
+    r.player.crouched = false;
+    expect(r.target()).toBeNull();
+    r.strikes(8);
+    expect(r.tools('chop')).toBe(4);
+    r.player.crouched = true;
+    r.strikes(8);
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('broken');
+    expect(broken).toEqual(['door.hut3 you']);
+
+    const lit = ajar3({ swings: 1 }).r;
+    expect(lit.target()).toBeNull();
+    lit.player.crouched = true;
+    expect(breakTarget(lit)).toMatchObject({ id: 'door.hut3', act: 'burn' });
+  });
+
+  test('someone at the door is offered before it, standing or crouched', () => {
+    const { r } = ajar3(), { x, z } = r.player;
+    const kit = pose('kit', x + (HUT3.at.x - x) * 0.9, z + (HUT3.at.z - z) * 0.9);
+    const offered = (): Interaction | null => findInteraction(r.player, WORLD, newRun(), r.tp(), [...r.sys.anchors(r.tp()), ...talkAnchors([kit])]);
+    expect(offered()).toEqual({ kind: 'talk', npc: 'kit' });
+    r.player.crouched = true;
+    expect(r.sys.anchors(r.tp())).toHaveLength(1);
+    expect(offered()).toEqual({ kind: 'talk', npc: 'kit' });
   });
 });
 
