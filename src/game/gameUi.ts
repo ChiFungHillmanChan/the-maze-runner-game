@@ -706,8 +706,8 @@ export class GameUi {
     const { player } = this.r, w = this.whereShown;
     if (isBelow(player.x, player.z) !== isBelow(t.x, t.z)) return null;
     const dx = t.x - player.x, dz = t.z - player.z;
-    const m = along ?? Math.sqrt(dx * dx + dz * dz);
-    const metres = whereMetres(m) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
+    const crow = Math.sqrt(dx * dx + dz * dz), m = along ?? crow;
+    const metres = whereMetres(t, m, crow) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
     if (w.text !== null && w.label === t.label && w.arrow === arrow && w.metres === metres) return w.text;
     w.label = t.label;
     w.arrow = arrow;
@@ -725,7 +725,7 @@ export class GameUi {
     if (card === null || g.mission === card.id) return null;
     const t = pinTarget(card, this.storyView.hud?.target, this.storyView.pinAt), { player } = this.r, p = this.pinShown;
     const dx = t === null ? 0 : t.x - player.x, dz = t === null ? 0 : t.z - player.z;
-    const metres = t === null ? -1 : whereMetres(Math.sqrt(dx * dx + dz * dz)) ?? -1;
+    const crow = Math.sqrt(dx * dx + dz * dz), metres = t === null ? -1 : whereMetres(t, crow, crow) ?? -1;
     const arrow = t === null || metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
     const label = t?.label ?? null, text = pinLine(card);
     if (p.pin !== null && p.id === card.id && p.pin.text === text && p.label === label && p.arrow === arrow && p.metres === metres) return p.pin;

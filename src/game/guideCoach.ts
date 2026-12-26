@@ -19,7 +19,7 @@ import { ladderStep } from '../story/ladder';
 import { axedDue, strikeReady } from '../story/lastNights';
 import { CHAIN_AT, type LiftRun } from '../story/lift';
 import { pickedChoice } from '../story/nightSix';
-import { wheelSpot } from '../story/northGate';
+import { WHEEL_REACH, wheelSpot } from '../story/northGate';
 import { gateLines } from '../story/sites';
 import type { StorySave } from '../story/state';
 import { sunsetRun } from '../story/sunset';
@@ -85,7 +85,7 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
       const friends = people.map(id => personTarget({ poses }, id, targetSlot())).filter(p => !!p);
       return { ...g, target: friends.sort((a, b) => dist(a, player) - dist(b, player))[0] ?? null, how: use };
     }
-    case 'todo.2.a': return { ...g, target: at(wheelSpot(world), 'Turn the gate wheel'), how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
+    case 'todo.2.a': return { ...g, target: { ...at(wheelSpot(world), 'Turn the gate wheel'), reach: WHEEL_REACH }, how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
     case 'todo.3.a':
       if (line.progress === '2 / 3') return { ...g, lead: 'Break sight. Climb back before dawn.' };
       if (tp.phase === 'night') return { ...g, lead: 'Plan a way back over the wall. The gates stay shut until dawn.' };

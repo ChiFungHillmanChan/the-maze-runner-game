@@ -47,6 +47,8 @@ export interface GuideTarget {
   x: number;
   z: number;
   label: string;
+  /** How near (m) its use answers, for a place the where line must not call `here` any sooner. Unset: HERE. */
+  reach?: number;
 }
 
 export interface Guide {
@@ -226,15 +228,22 @@ export function arrowIndex(target: Pt, player: Pt, yaw: number): number {
   return ((k % 8) + 8) % 8;
 }
 
-/** Metres as the where line tells them, to the nearest ROUND; null under HERE. */
-export const whereMetres = (m: number): number | null => (m < HERE ? null : Math.round(m / ROUND) * ROUND);
+/**
+ * The metres to `target` as the where line tells them, `m` along the way and `crow` as the crow flies: to the nearest
+ * ROUND, or null for `here`, under HERE. A target with a reach of its own is `here` only within it, measured as its use
+ * is (game/interact), and in whole metres from there out to HERE.
+ */
+export function whereMetres(target: Pick<GuideTarget, 'label' | 'reach'>, m: number, crow: number): number | null {
+  if (target.reach === undefined ? m < HERE : crow <= target.reach) return null;
+  return m < HERE ? Math.ceil(Math.max(m, crow)) : Math.round(m / ROUND) * ROUND;
+}
 
 /**
  * The where line: `↙ woodpile · 50 m`, the arrow from where the player faces and the distance along `pathLength` when
- * given (the trail's way), else as the crow flies; `woodpile · here` under HERE.
+ * given (the trail's way), else as the crow flies; `woodpile · here` under HERE, or in the target's own reach.
  */
 export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number): string {
-  const m = whereMetres(pathLength ?? Math.hypot(target.x - player.x, target.z - player.z));
+  const crow = Math.hypot(target.x - player.x, target.z - player.z), m = whereMetres(target, pathLength ?? crow, crow);
   const label = tr(target.label);
   return m === null ? `${label} · here` : `${ARROWS[arrowIndex(target, player, yaw)]} ${label} · ${m} m`;
 }
