@@ -1,0 +1,302 @@
+{
+ "run": {
+  "name": "2026-12-26",
+  "mind": "jev",
+  "model": "jev-1.16.0",
+  "players": 1000,
+  "minutes": 30,
+  "longMinutes": 90,
+  "longEvery": 5,
+  "seed": null,
+  "note": "815 of 1000 players: the credits ran out. Each player had a random maze. The first 43 players were done in an earlier start that kept no count of its time and calls.",
+  "sessions": [
+   {
+    "from": "2026-12-26",
+    "game": "23c44c44",
+    "atOnce": 14,
+    "players": 772,
+    "minutes": 78,
+    "calls": 127170,
+    "tokens": 183400000
+   }
+  ]
+ },
+ "players": 815,
+ "weekPlayers": 163,
+ "hoursPlayed": 573.5,
+ "decisions": 136862,
+ "brokenGames": 2,
+ "measures": [
+  {
+   "key": "story5",
+   "label": "Can explain the story at 5 min",
+   "unit": "%",
+   "value": 0.228,
+   "low": 0.2186,
+   "high": 0.2374,
+   "n": 815
+  },
+  {
+   "key": "story30",
+   "label": "Can explain the story at 30 min",
+   "unit": "%",
+   "value": 0.3548,
+   "low": 0.3415,
+   "high": 0.368,
+   "n": 814
+  },
+  {
+   "key": "story90",
+   "label": "Can explain the story at 90 min",
+   "unit": "%",
+   "value": 0.4548,
+   "low": 0.4184,
+   "high": 0.4912,
+   "n": 163
+  },
+  {
+   "key": "why10",
+   "label": "Knows why they are doing it, first 10 min",
+   "unit": "0-1",
+   "value": 0.1793,
+   "low": 0.1719,
+   "high": 0.1867,
+   "n": 815
+  },
+  {
+   "key": "fun10",
+   "label": "Fun, 0-10 min",
+   "unit": "0-4",
+   "value": 2.2441,
+   "low": 2.2055,
+   "high": 2.2826,
+   "n": 815
+  },
+  {
+   "key": "fun30",
+   "label": "Fun, 10-30 min",
+   "unit": "0-4",
+   "value": 1.9609,
+   "low": 1.9209,
+   "high": 2.001,
+   "n": 815
+  },
+  {
+   "key": "fun90",
+   "label": "Fun, 30-90 min",
+   "unit": "0-4",
+   "value": 1.6805,
+   "low": 1.5847,
+   "high": 1.7764,
+   "n": 163
+  },
+  {
+   "key": "playing30",
+   "label": "Still playing at 30 min",
+   "unit": "%",
+   "value": 0.6908,
+   "low": 0.6767,
+   "high": 0.7048,
+   "n": 815,
+   "note": "47% to 88% by the harder and the milder scale"
+  },
+  {
+   "key": "met3",
+   "label": "Met three people by 18:00 on day 1",
+   "unit": "%",
+   "value": 0.4429,
+   "low": 0.4092,
+   "high": 0.4772,
+   "n": 815
+  },
+  {
+   "key": "maze",
+   "label": "First step into the maze (those who went)",
+   "unit": "min",
+   "value": 20.3,
+   "low": 18.375,
+   "high": 21.4917,
+   "n": 575
+  },
+  {
+   "key": "maze30",
+   "label": "Been in the maze by 30 min",
+   "unit": "%",
+   "value": 0.6184,
+   "low": 0.5846,
+   "high": 0.6511,
+   "n": 815
+  },
+  {
+   "key": "special10",
+   "label": "Seen anything special by 10 min",
+   "unit": "%",
+   "value": 0.0368,
+   "low": 0.0259,
+   "high": 0.0521,
+   "n": 815
+  },
+  {
+   "key": "special30",
+   "label": "Seen anything special by 30 min",
+   "unit": "%",
+   "value": 0.1767,
+   "low": 0.152,
+   "high": 0.2044,
+   "n": 815
+  },
+  {
+   "key": "tasks1",
+   "label": "Did all of day 1's tasks, by 30 min",
+   "unit": "%",
+   "value": 0.0074,
+   "low": 0.0034,
+   "high": 0.016,
+   "n": 815,
+   "note": "1.a 3.2%, 1.b 22.5%"
+  },
+  {
+   "key": "tasks2",
+   "label": "Did all of day 2's tasks, by 30 min",
+   "unit": "%",
+   "value": 0.1779,
+   "low": 0.1532,
+   "high": 0.2057,
+   "n": 815,
+   "note": "2.a 63.7%, 2.b 18.4%"
+  },
+  {
+   "key": "tasks3",
+   "label": "Did all of day 3's tasks, by 90 min",
+   "unit": "%",
+   "value": 0,
+   "low": 0,
+   "high": 0.023,
+   "n": 163
+  },
+  {
+   "key": "tasks4",
+   "label": "Did all of day 4's tasks, by 90 min",
+   "unit": "%",
+   "value": 0,
+   "low": 0,
+   "high": 0.023,
+   "n": 163
+  },
+  {
+   "key": "tasks5",
+   "label": "Did all of day 5's tasks, by 90 min",
+   "unit": "%",
+   "value": 0.0368,
+   "low": 0.017,
+   "high": 0.078,
+   "n": 163
+  },
+  {
+   "key": "tasks6",
+   "label": "Did all of day 6's tasks, by 90 min",
+   "unit": "%",
+   "value": 0.0307,
+   "low": 0.0132,
+   "high": 0.0698,
+   "n": 163
+  },
+  {
+   "key": "tasks7",
+   "label": "Did all of day 7's tasks, by 90 min",
+   "unit": "%",
+   "value": 0,
+   "low": 0,
+   "high": 0.023,
+   "n": 163
+  },
+  {
+   "key": "repeats1",
+   "label": "Dev lines heard before, day 1",
+   "unit": "%",
+   "value": 0.1473,
+   "low": 0.122,
+   "high": 0.1725,
+   "n": 163,
+   "note": "41 lines a player"
+  },
+  {
+   "key": "repeats2",
+   "label": "Dev lines heard before, day 2",
+   "unit": "%",
+   "value": 0.1748,
+   "low": 0.1528,
+   "high": 0.1968,
+   "n": 163,
+   "note": "35 lines a player"
+  },
+  {
+   "key": "repeats3",
+   "label": "Dev lines heard before, day 3",
+   "unit": "%",
+   "value": 0.224,
+   "low": 0.2099,
+   "high": 0.2381,
+   "n": 163,
+   "note": "31 lines a player"
+  },
+  {
+   "key": "repeats4",
+   "label": "Dev lines heard before, day 4",
+   "unit": "%",
+   "value": 0.3346,
+   "low": 0.32,
+   "high": 0.3491,
+   "n": 158,
+   "note": "33 lines a player"
+  },
+  {
+   "key": "repeats5",
+   "label": "Dev lines heard before, day 5",
+   "unit": "%",
+   "value": 0.4021,
+   "low": 0.3793,
+   "high": 0.4248,
+   "n": 145,
+   "note": "30 lines a player"
+  },
+  {
+   "key": "repeats6",
+   "label": "Dev lines heard before, day 6",
+   "unit": "%",
+   "value": 0.2882,
+   "low": 0.2677,
+   "high": 0.3087,
+   "n": 121,
+   "note": "26 lines a player"
+  },
+  {
+   "key": "repeats7",
+   "label": "Dev lines heard before, day 7",
+   "unit": "%",
+   "value": 0.4472,
+   "low": 0.3933,
+   "high": 0.501,
+   "n": 72,
+   "note": "11 lines a player"
+  },
+  {
+   "key": "repeats",
+   "label": "Dev lines heard before, all days",
+   "unit": "%",
+   "value": 0.2539,
+   "low": 0.2445,
+   "high": 0.2633,
+   "n": 163
+  },
+  {
+   "key": "repeatsSpoken",
+   "label": "The same, without the patch slips",
+   "unit": "%",
+   "value": 0.2729,
+   "low": 0.2631,
+   "high": 0.2827,
+   "n": 163
+  }
+ ]
+}

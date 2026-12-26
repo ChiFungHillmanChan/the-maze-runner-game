@@ -1,0 +1,146 @@
+# First-time players
+
+A test that sends simulated people into the real game as if they had never seen it, and measures what they understand, do and miss. It was first run on 2026-12-26 with 815 players. Run it again after a change to the story or the first day, and compare.
+
+Two parts:
+
+- **The simulated players**: hundreds, by `scripts/first-time-players/`. They give numbers.
+- **Four blind play-throughs**: one person or agent each, with pictures. They give reasons.
+
+## What it can and cannot tell
+
+It can tell whether players get to a thing at all, when, and what stands in the way: who reaches the maze, who meets three people before 18:00, which tasks nobody does, how often the dev says the same line. These come from the real game's own rules and log. It also finds crashes.
+
+It can compare two versions of the game on understanding and mood, because the same players answer the same questions.
+
+It cannot tell you what real people feel. Simulated players are not people. They are a language model's guess at what such a person would do. "35% can explain the story" does not mean 35 people in 100. It is a figure to hold against another run. Five real people who have never seen the game are still worth more on any question of taste.
+
+## How a player works
+
+1. Each player has a type (follower, messer, analyser, lost), a history with games, a reading speed, a level of English and a patience. Player 17 is the same person in every run, and gets the same maze.
+2. The game of this checkout runs in headless Chrome: New Game, slot 3, a throwaway profile. Slots 1 and 2 are never used. Nothing is drawn, and the page's clock is stepped by the test, so half an hour of play takes about a minute.
+3. The player gets only what the screen shows: the task box, the prompt, people and places in view, the part of a talk that fits in its box. Captions can be missed or gone before they are read. Time passes in the game while they read and decide.
+4. TypeSafe's model Jev is asked what this person does next. One of the options is drawn by its chances, so players differ. The choice is carried out with keys, mouse and clicks.
+5. Every 40 seconds Jev is asked how the player feels: would they quit, do they know what to do, do they know why, is it fun. At 5, 15, 30, 60 and 88 minutes there is a short quiz on the story.
+6. Nobody stops early. One player in five plays 90 minutes, which can cover the whole week. The rest play 30. Who would have left is worked out afterwards.
+
+## Running it
+
+Run `npm ci` once. Google Chrome must be installed (`--chrome <path>` if it is not in the usual place on a Mac). Do not edit `src` during a run: use a separate worktree if you want to keep working.
+
+### Free smoke: is the machinery sound?
+
+```
+node scripts/first-time-players/run.mjs --smoke
+```
+
+8 players, 5 minutes of play each, no key and no cost. A fixed rule for each type of player takes the place of Jev. It took about 20 seconds on an Apple silicon Mac. It ends with 1 if a player crashes, the game throws an error, or its clock stops. It says nothing about understanding or mood.
+
+Always do this first. To look deeper, still free:
+
+```
+node scripts/first-time-players/run.mjs --smoke --players 40 --minutes 90
+```
+
+Six players for 90 minutes took one minute. If a player fails, the line names their maze: `--seed <number>` puts everybody in it.
+
+### Small: 40 players
+
+```
+export TYPESAFE_API_KEY=...
+node scripts/first-time-players/run.mjs my-change --players 40
+node scripts/first-time-players/analyse.mjs my-change
+```
+
+The key is read from that variable only and is never printed. With the key in an ignored `.env` file, `node --env-file=.env scripts/...` does the same.
+
+Not timed on its own. Worked out from the big run: about 7,000 calls, 10 million tokens and 10 to 15 minutes. Enough to see a large change, such as 23% becoming 60%. Only 8 of the 40 play the whole week, so read days 3 to 7 with care.
+
+### Full: 1000 players
+
+```
+node scripts/first-time-players/run.mjs my-change-full --players 1000 --at-once 14
+node scripts/first-time-players/analyse.mjs my-change-full
+```
+
+The run of 2026-12-26 logged 772 players in 78 minutes with 14 side by side: 127,170 calls and 183 million input tokens. At the price the runner used that day, 0.021 US dollars per million, that was 3.85 dollars. The other 43 players came from an earlier start that kept no count. For 1000 players expect about 170,000 calls, 250 million tokens and up to two hours. Check the price before you start.
+
+Each player side by side needs a share of the processor. Use fewer if the machine is needed for something else, and `--yield-to <name>` to start nobody while a program of that name runs. Plug a laptop in.
+
+All of a run is written to `output/first-time-players/<name>/`, which is not committed: `run.json` (settings, time, calls), `results.jsonl` (one player a line), `log/` (every decision) and `summary.json`. The options are listed at the top of `run.mjs`.
+
+## Reading the numbers
+
+`analyse` prints each measure with the range that chance alone would give (about 95%) and the number of players behind it.
+
+| Measure | What it means | 2026-12-26 |
+|---|---|---|
+| Can explain the story | Could they tell it to a friend in two correct sentences? The mean of the model's answers, at 5, 30 and 90 minutes | 23%, 35%, 45% |
+| Knows why | Do they see the point of what they are doing? 0 to 1, first ten minutes | 0.18 |
+| Fun | 0 wants to stop, 2 neutral, 4 delighted | 2.2, falling to 1.7 |
+| Still playing at 30 min | See "weak spots": the least sure number here | 69% (47% to 88%) |
+| Met three people by 18:00 | On day 1 | 44% |
+| First step into the maze | The middle player of those who went at all (575 of 815) | 20 min |
+| Anything special | A landmark, a Husk or a set piece, by 10 and 30 minutes | 4%, 18% |
+| All of a day's tasks | Days 1 and 2 by 30 minutes, the rest by 90, of the players who played that long | day 1: 0.7%, day 2: 18%, days 3, 4 and 7: 0% |
+| Dev lines heard before | Of the dev's captions and patch slips on that day, how many had been shown word for word earlier in the same game. New Game starts afresh, an ending that reinstalls does not. The English text is counted | 15, 17, 22, 33, 40, 29, 45% on days 1 to 7; 25% in all |
+
+As a yardstick, the same players were asked the same questions about a written summary of a well-known narrator game. After five minutes 70% could explain it, and "knows why" lay between 0.53 and 0.70 over the first ten minutes.
+
+## Comparing
+
+```
+node scripts/first-time-players/compare.mjs baseline my-change
+```
+
+`baseline` is `docs/testing/first-time-players-baseline.json`, the summary of the 815 players. Two run names work as well. A `*` marks a change larger than chance would give. With some 30 measures one or two get a `*` by luck, so trust changes that agree with each other, and none that rest on fewer than about 20 players.
+
+Compare runs with the same `--minutes`, `--long-minutes` and `--long-every`. The time of the first step into the maze depends on how many play for 90 minutes.
+
+Make a new baseline only when the game it describes has shipped: `analyse.mjs <run> --out docs/testing/first-time-players-baseline.json`. Keep the old figures in git history.
+
+## The four blind play-throughs
+
+Numbers say that players do not reach the maze. A diary says why. Do these for each large change, one player at a time, by four people or four agents:
+
+- **The follower** does what the game asks, step by step.
+- **The messer** plays around, breaks things, goes where they should not.
+- **The analyser** reads everything and tests theories.
+- **The lost one** is 45, rarely plays, reads English slowly, and does not know the usual keys.
+
+**What the player may be told: nothing.** Not the name of the genre, not the keys, not what the voice is, not what you changed. Say "a friend sent you this link, try it". If they ask, say you cannot answer until the end.
+
+By hand:
+
+1. Run `npm run dev` and open the page in a private window, so no old save or setting is there.
+2. Ask them to take save slot 3, and give no other help.
+3. They play 15 to 20 minutes. Every minute or so write down: the minute, what they see, what they think they are meant to do, what they tried, what happened, what confused them, fun 0 to 10, and the wish to quit 0 to 10.
+4. When they would really close the page, write `QUIT POINT`, the minute and the honest reason. Then ask them to go on, and mark the rest `after quit`.
+
+With an agent, the same, and also:
+
+- Start it fresh, without this project's notes or memory. Forbid it to read code, documents or the web. It may only press keys, move the mouse, and look at pictures of the page.
+- It must open each picture. Text read out of the page is only a help: a person sees the picture.
+- Freeze the game between its commands, or a day goes by while it thinks. The tool used on 2026-12-26 did this and is not part of this folder. `page-clock.js` shows how it can be done.
+- Stop after 100 to 125 commands, which was 13 to 21 minutes of play.
+
+Read the four diaries next to each other. What three of them trip over is a problem of the game. On 2026-12-26 two of the four had a quit point, both at about 9.6 minutes, on the first night, when nothing told them what to do.
+
+## Weak spots of the method
+
+- **They are a model, not people.** They forgive and give up in their own way. Use the numbers to compare, not to predict.
+- **Quitting is a guess.** Taken as it comes, the model's answer empties any game within minutes. It is scaled so that 85% would stay ten minutes with the narrator game above. That 85% is itself a judgement, so the range with 70% and 95% is printed beside it.
+- **The scale belongs to one model** (`jev-1.16.0`). With another model, "still playing" cannot be compared until the scale is measured again, and the other answers may shift too. Then run the old game and the new one both.
+- **They do not see.** They get words for what is in view. An ugly wall, a dark corner, a camera in the roof or a prompt that needs exact aim costs them nothing. The blind play-throughs find those.
+- **They walk too well.** The way to a person or a place is found for them.
+- **They hear no sound.** The dev's voice reaches them as captions.
+- **A run is not exactly repeatable.** People and mazes are, the model's answers are not.
+- **In the first run each player had a random maze.** Now each has a fixed one. Over hundreds of players this makes no difference that matters.
+
+## When the credits run out
+
+The run stops by itself, says "TypeSafe credits ran out (402)", and ends with 4. Every finished player is kept. The ones in the middle of a game are lost, at most as many as `--at-once`.
+
+Add credits and give the same command again. It goes on with the players not done yet, with the settings the run began with. The game should not have changed in between: the script warns if it has.
+
+If there will be no more credits, analyse what is there. The first 815 of 1000 were enough: the range on a share grew from about 3.1 to 3.4 points. The players come in fours, one of each type, so a run cut short is still a fair mix.
