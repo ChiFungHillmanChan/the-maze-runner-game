@@ -99,7 +99,8 @@ const newDay = (): Day => ({
 export function setPiecesBeat(run: PieceRun): Beat {
   let day = -1, now = 0, prevCell = -1, d = newDay();
 
-  const site = (c: StoryCtx, id: PieceId): PieceSite => pieceSites(c.world).find((s) => s.id === id)!;
+  /** The piece's place, or undefined in a maze with no room for it: then it does nothing. */
+  const site = (c: StoryCtx, id: PieceId): PieceSite | undefined => pieceSites(c.world).find((s) => s.id === id);
   const padOf = (c: StoryCtx, id: PieceId): Pad | null => (c.dev ? piecePads(c.world, c.dev).find((p) => p.id === `piece.${id}`) ?? null : null);
   const onPad = (c: StoryCtx, p: Pad | null): boolean => {
     const up = c.story.climb.up;
@@ -107,8 +108,8 @@ export function setPiecesBeat(run: PieceRun): Beat {
   };
   const fixed = (c: StoryCtx, id: PieceId): boolean => c.dev !== undefined && pieceFixed(c.dev, id);
   const shown = (c: StoryCtx): boolean => c.tp.day >= 2;
-  const passage = (s: PieceSite): void => {
-    if (s.passage !== undefined && !run.open.includes(s.passage)) run.open.push(s.passage);
+  const passage = (s: PieceSite | undefined): void => {
+    if (s?.passage !== undefined && !run.open.includes(s.passage)) run.open.push(s.passage);
   };
 
   const reveal = (out: StoryCue[], id: PieceId): void => {
@@ -138,6 +139,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
 
   function doors(c: StoryCtx, out: StoryCue[]): void {
     const s = site(c, 'doors'), cell = c.player.cell;
+    if (!s) return;
     if (d.sealAt >= 0 && now >= d.sealAt) {
       d.sealAt = -1;
       if (!run.closed.includes(s.edges[1]!)) run.closed.push(s.edges[1]!);
@@ -173,7 +175,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
   }
 
   function button(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
-    const s = site(c, 'button'), r = dist(c.player.x, c.player.z, s.x, s.z), gone = fixed(c, 'button');
+    const s = site(c, 'button');
+    if (!s) return;
+    const r = dist(c.player.x, c.player.z, s.x, s.z), gone = fixed(c, 'button');
     if (r <= APPROACH) {
       run.active = 'button';
       if (!d.started.has('button')) {
@@ -206,7 +210,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     c.dev ? c.dev.log.filter((e) => e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press' && e.p === c.dev!.pass && e.day === c.tp.day).length : 0;
 
   function corridor(c: StoryCtx, out: StoryCue[]): void {
-    const s = site(c, 'corridor'), ring = s.ring ?? [];
+    const s = site(c, 'corridor'), ring = s?.ring ?? [];
     if (d.done.has('corridor') || ring.length === 0) return;
     const i = ring.indexOf(c.player.cell);
     if (!d.started.has('corridor')) {
@@ -252,7 +256,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     if (p === null) {
       // Fixed: nothing in the sky, which the dev says once a day to anyone looking up from under it.
       const s = site(c, 'floatWall');
-      if (!d.started.has('floatWall') && fixed(c, 'floatWall') && s.pad && dist(c.player.x, c.player.z, s.pad.x, s.pad.z) <= APPROACH && !c.story.climb.up) {
+      if (!d.started.has('floatWall') && fixed(c, 'floatWall') && s?.pad && dist(c.player.x, c.player.z, s.pad.x, s.pad.z) <= APPROACH && !c.story.climb.up) {
         d.started.add('floatWall');
         say(c, out, 'floatWall', 'fixed');
       }
@@ -302,7 +306,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
 
   function promptMark(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
     if (d.done.has('promptMark')) return;
-    const s = site(c, 'promptMark'), r = dist(c.player.x, c.player.z, s.x, s.z), q = d.prompt;
+    const s = site(c, 'promptMark'), q = d.prompt;
+    if (!s) return;
+    const r = dist(c.player.x, c.player.z, s.x, s.z);
     const ask = (i: number): void => {
       q.i = i;
       q.at = now;
@@ -376,7 +382,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
       if (!c.dev || !pieceOpen(c.tp, c.dev, c.story.climbKept)) return [];
       const out: StoryUse[] = [];
       const b = site(c, 'button');
-      if (dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt: S20_UI.pressVerb, verb: S20_UI.press });
+      if (b && dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt: S20_UI.pressVerb, verb: S20_UI.press });
       const w = padOf(c, 'floatWall');
       const feet = { x: c.player.x, z: c.player.z, reach: PAD_REACH, priority: PAD_USE_PRIORITY };
       if (w && onPad(c, w)) out.push({ use: 'pieceNote', ...feet, prompt: S20_UI.readVerb, verb: S20_UI.read });

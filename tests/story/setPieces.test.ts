@@ -13,7 +13,7 @@ import { createWorld, type World } from '../../src/core/world';
 import { RAISE } from '../../src/story/climbRoute';
 import { day1Dev, newDev, type DevSave, type PatchNote } from '../../src/story/devlog';
 import { PIECE_IDS, PIECE_ZONE, type PieceId } from '../../src/story/pieceIds';
-import { fixedEdits, pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../../src/story/setPieces';
+import { fixedEdits, isRingEdge, pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../../src/story/setPieces';
 import { isShortcut } from '../../src/story/shortcuts';
 import { mementoSpots } from '../../src/story/mementos';
 import { WHITE_RING } from '../../src/story/tops';
@@ -135,6 +135,25 @@ describe('set pieces: where they stand (story/setPieces)', () => {
     }
     expect(pieceSites(createWorld(3))).toEqual(pieceSites(worldOf(3)));
     expect(pieceSites(worldOf(3))).not.toEqual(pieceSites(worldOf(4)));
+  }, 60_000);
+
+  test('a maze with no room for a piece goes without it: the other five stand, and no reader throws', () => {
+    // Zone C of these has no ring for the corridor. It threw, and the clock, the HUD and the sound stopped from day 2.
+    for (const seed of [89, 177, 187]) {
+      const w = createWorld(seed), sites = pieceSites(w);
+      expect(sites.map((s) => s.id), `seed ${seed}`).toEqual(PIECE_IDS.filter((id) => id !== 'corridor'));
+      for (const s of sites) expect(s.zone).toBe(PIECE_ZONE[s.id]);
+      expect(fixedEdits(w, newDev())).toEqual({ open: [...site(w, 'doors').edges], closed: [] });
+      expect(piecePads(w, newDev()).map((p) => p.id)).toEqual(['piece.floatWall', 'piece.desk']);
+      for (let e = 0; e < EDGE_COUNT; e++) if (isRingEdge(w, e)) throw new Error(`seed ${seed}: edge ${e} of no ring`);
+    }
+    // No fixed wall to stand a piece against; then no cell to stand one in either (every one a vault's): none at all.
+    const bare: World = { ...worldOf(4), fixed: new Uint8Array(EDGE_COUNT) };
+    expect(pieceSites(bare).map((s) => s.id)).toEqual(['corridor', 'floatWall', 'desk']);
+    expect(fixedEdits(bare, newDev())).toEqual({ open: [], closed: [] });
+    const full: World = { ...bare, vaults: Array.from({ length: CELL_COUNT }, (_, cell) => ({ ...bare.vaults[0]!, cell, door: -1 })) };
+    expect(pieceSites(full)).toEqual([]);
+    expect(piecePads(full, newDev())).toEqual([]);
   }, 60_000);
 
   test('never the Yard, the sealed zone or a vault; reached from the Yard by day, locks and all', () => {

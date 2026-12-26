@@ -12,7 +12,7 @@ import type { Layout } from '../core/layout';
 export const GATE_TURN = 2.5;
 /** The times the gate is shut and opened again by hand that day 2's line asks for. */
 export const GATE_PAIRS = 5;
-/** How near (m) the wheel you can turn it. */
+/** How near (m) the wheel you can turn it, and the guide says `here` (game/guideCoach): the two are one distance. */
 export const WHEEL_REACH = 1.8;
 /** Where the wheel stands: by the gate's east post, this far in from the gate, in the Yard. */
 const WHEEL_ALONG = CONFIG.CELL / 2 - 0.6;

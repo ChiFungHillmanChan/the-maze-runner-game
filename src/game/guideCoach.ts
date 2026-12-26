@@ -19,10 +19,11 @@ import { ladderStep } from '../story/ladder';
 import { axedDue, strikeReady } from '../story/lastNights';
 import { CHAIN_AT, type LiftRun } from '../story/lift';
 import { pickedChoice } from '../story/nightSix';
-import { wheelSpot } from '../story/northGate';
+import { WHEEL_REACH, wheelSpot } from '../story/northGate';
 import { gateLines } from '../story/sites';
 import type { StorySave } from '../story/state';
 import { sunsetRun } from '../story/sunset';
+import type { ZoneProgress } from '../story/survey';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
 import { GATES_UNTIL } from '../story/beats/loop';
 import type { TodoCard } from '../story/todos';
@@ -50,7 +51,7 @@ export interface CoachFrame {
   replay: boolean;
   touch: boolean;
   below: boolean;
-  zoneCount?: number;
+  zone?: Pick<ZoneProgress, 'total' | 'of'>;
 }
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.z - q.z);
 const at = (p: Pt, label: string) => ({ x: p.x, z: p.z, label });
@@ -85,7 +86,7 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
       const friends = people.map(id => personTarget({ poses }, id, targetSlot())).filter(p => !!p);
       return { ...g, target: friends.sort((a, b) => dist(a, player) - dist(b, player))[0] ?? null, how: use };
     }
-    case 'todo.2.a': return { ...g, target: at(wheelSpot(world), 'Turn the gate wheel'), how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
+    case 'todo.2.a': return { ...g, target: { ...at(wheelSpot(world), 'Turn the gate wheel'), reach: WHEEL_REACH }, how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
     case 'todo.3.a':
       if (tp.phase === 'night' && tp.t >= GATES_UNTIL) return { ...g, lead: line.progress === '2 / 3' ? 'Break sight. Climb back before dawn.' : 'Plan a way back over the wall. The gates stay shut until dawn.' };
       if (line.progress === '2 / 3') return { ...g, target: homeTarget(worldToCell(player.x, player.z)) };
@@ -113,13 +114,12 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   if (stack) return `Logs here · ${stack.n} / 50`;
   const sunset = todayEvents(dev, day).find(e => e.kind === 'sunset' && e.place === 'top');
   if (sunset?.subject) return `Sunset · ${sunsetRun(dev, day, sunset.subject)} / 7`;
-  if (cell >= 0 && !isYard(cell) && i.zoneCount !== undefined) return [tr(SECTORS[sectorOfCell(cell)].name), i.zoneCount + ' / 4'].join(' · ');
+  if (cell >= 0 && !isYard(cell) && i.zone) return [tr(SECTORS[sectorOfCell(cell)].name), i.zone.total + ' / ' + i.zone.of].join(' · ');
   if (dist(i.player, north) <= 10 && ladderStep(dev) < 4) return 'Who drew those chalk marks by the north gate?';
   if (phase === 'dusk') return 'Face west. Stay still for 30 seconds.';
   if (day === 2 || day === 4 || day === 6) return 'Vaults open at midnight. Check the map.';
   if (day === 3) return 'Why do the Husks speak?';
   if (day >= 5 && !dev.log.some(e => e.kind === 'cutdown')) return 'The woodpile holds a clue to the chain.';
-  if (day === 1 && story.lift.chain !== 'none') return 'Why is the lift chained shut?';
   return undefined;
 }
 
@@ -158,7 +158,7 @@ export class GuideCoach {
     if (lesson === 'journal') guide = once('Open the journal and check the map.', null, touch ? 'Journal' : 'J');
     if (lesson === 'lift') guide = once('Inspect the lift in the centre.', lift);
     if (lesson === 'gate') guide = once('Look beyond the north gate.', north);
-    if (lesson) guide = { ...guide, title: 'First steps', lead: 'Be in your room when the bell rings at 18:00.' };
+    if (lesson) guide = { ...guide, title: 'First steps' };
     if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);
     if (day === 7 && choice === 'coop') guide = once('Use the desk in your room after 21:00.', at(ROOM_WAKE, 'Your room'), phase === 'night' ? use : null);
@@ -166,17 +166,21 @@ export class GuideCoach {
     if (day === 6 && choice === 'white' && phase === 'night') guide = once('Walk out', at(worldSpots(i.world).todo.at, 'Exit'));
     if (phase === 'dusk' && strikeReady(people.story.flags, rosterOf(people), day)) guide = once('Stand by the fire at 21:00 for 3 seconds.', fire);
     const tip = touch ? 'Journal · Endings' : 'H · Hints';
-    const note = mystery(i, tp, cell);
+    // Day 1 says one thing, what to do now: no riddle but a clue the player pinned, no tip, no lead. Only the still
+    // screen's own warning, before the test has begun, comes with it.
+    const first = day === 1;
+    const note = first ? i.clue ?? undefined : mystery(i, tp, cell);
     if (guide.source === 'none' && (note || day === 7)) guide = once(day === 7 ? 'Stay above ground until dawn.' : 'Free time');
     if (guide.source === 'none') return guide;
     let lead = guide.lead;
     if (i.idle >= 30) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';
+    else if (first) lead = undefined;
     else if (rosterOf(people).waiting) lead = 'Roster full. Choose Wait to keep everyone.';
     else if (risk && !choice && !lead) lead = `Talk to ${npcDef(risk).name} before dusk.`;
     else if (phase === 'day' && !h.knows && axedDue(dev, day, 100)) lead = 'Do a task today or risk being shelved.';
     else if (!lead && day === 6 && h.knows && !choice) lead = 'Visit the board at 21:00.';
     else if (!lead && h.stage === 's') lead = 'Can you read this? Leave a message.';
     else if (!lead && i.learned.length && day <= 6) lead = `Names · ${i.learned.length} / 10`;
-    return { ...guide, lead, mystery: note, tip };
+    return { ...guide, lead, mystery: note, tip: first ? undefined : tip };
   }
 }

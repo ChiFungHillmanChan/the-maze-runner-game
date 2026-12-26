@@ -933,7 +933,7 @@ export class Game {
             poses: this.peopleSystem.poses, hud: this.ui.storyView.hud, lift: this.lift.run, learned: this.husks.learned,
             pages: this.run.pages, journal: this.ui.journal.isOpen, pin: this.ui.journal.mapPin, clue: pinnedClue(),
             idle: this.testStart.begun ? 0 : NO_RESPONSE_AFTER - this.testStart.left, replay: repeat && replay.quick, touch, below,
-            zoneCount: cell >= 0 ? this.ui.journal.chart?.zones[sectorOfCell(cell)]?.total : undefined,
+            zone: cell >= 0 ? this.ui.journal.chart?.zones[sectorOfCell(cell)] : undefined,
           }, checklist);
         },
         underground: () => ({ dev: this.betaLog.dev, lift: this.lift.run, extra: this.story.husks.extra }),
@@ -1134,6 +1134,7 @@ export class Game {
         seed: this.seed, world: this.world, scene: this.view.scene, people: this.people, player: this.player, crowd: this.peopleSystem,
         timePoint: () => this.clock.timePoint(),
         doorShown: (prop, broken) => this.base.houses.setBroken(prop, broken),
+        doorOpen: (prop) => this.base.houses.doorOpen(prop),
         brand: { count: () => this.story.items.swings, spend: () => void (this.story.items.swings = Math.max(0, this.story.items.swings - 1)) },
         remembers: (id) => (id === 'bram' || id === 'cass') && remembers(this.people.story.flags, id),
         audio: this.audio, notify, journalOpen,

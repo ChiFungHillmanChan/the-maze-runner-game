@@ -283,6 +283,12 @@ test('whereText: one of eight arrows from where the player faces, metres to the 
   expect(whereText(t(0, -3.9), me, 0)).toBe('woodpile · here');
   expect(whereText(t(0, -20), me, 0, 118)).toBe('↑ woodpile · 120 m');
   expect(whereText(t(0, -20), me, 0, 2)).toBe('woodpile · here');
+  // A place with a reach of its own is `here` only inside it, as the crow flies; whole metres from there out to 4 m.
+  const wheel = (z: number) => ({ ...t(0, z), reach: 1.8 });
+  expect(whereText(wheel(-1.8), me, 0, 3)).toBe('woodpile · here');
+  expect(whereText(wheel(-1.9), me, 0)).toBe('↑ woodpile · 2 m');
+  expect(whereText(wheel(-3.9), me, 0)).toBe('↑ woodpile · 4 m');
+  expect(whereText(wheel(-20), me, 0)).toBe('↑ woodpile · 20 m');
 });
 
 test('the trail: the walk graph in the Yard; through the maze, the cells A* finds over the walls, joined to the Yard by the gate', () => {

@@ -11,9 +11,14 @@ import { newStory } from '../../src/story/state';
 import { CHAIN_AT, newLiftRun } from '../../src/story/lift';
 import { todoCard } from '../../src/story/todos';
 import { wheelSpot } from '../../src/story/northGate';
-import { guideFor, NO_CARD, trailLeads, type Guide } from '../../src/game/guide';
+import { guideFor, NO_CARD, trailLeads, whereText, type Guide } from '../../src/game/guide';
 import { GuideCoach, type CoachFrame } from '../../src/game/guideCoach';
 import type { TimePoint } from '../../src/core/clock';
+import { newRun } from '../../src/core/rules';
+import { findInteraction, storyAnchors } from '../../src/game/interact';
+import { newPlayer } from '../../src/game/player';
+import type { StoryCtx } from '../../src/story/beat';
+import { northGateBeat } from '../../src/story/beats/loop';
 
 const world = createWorld(875);
 function start() {
@@ -52,7 +57,47 @@ test('the first route advances from live actions and hands off to the timed chec
   expect(gate.label).toMatch(/north gate/i);
   i.player = gate;
   expect(show(1).source).toBe('todo');
-  expect(show(1).tip).toContain('H');
+});
+test('day 1 says one thing, what to do now: no riddle, no tip, no lead, wherever they stand; day 2 has them all', () => {
+  const { i, show } = start();
+  i.zone = { total: 0, of: 4 };
+  i.learned = ['fen'];
+  const gate = { x: wheelSpot(world).x, z: wheelSpot(world).z }, maze = cellCenter(world.vaults[0].cell);
+  const bare = (g: Guide): void => {
+    expect(g.steps.filter((s) => s.state === 'now')).toHaveLength(1);
+    expect([g.lead, g.tip, g.mystery]).toEqual([undefined, undefined, undefined]);
+  };
+  // Every first step, then the checklist: in the room, by the gate, out in the maze, and at dusk.
+  for (const read of [false, true]) {
+    if (read) for (const f of ['met.rook', 'board.read']) setFlag(i.people, f, 1);
+    for (const p of [ROOM_WAKE, { x: -10, z: 0 }, CHAIN_AT, gate, maze]) {
+      i.player = p;
+      bare(show(1));
+      bare(show(1, 'dusk'));
+    }
+  }
+  const day2 = show(2);
+  expect(day2.lead).toBeDefined();
+  expect(day2.tip).toContain('H');
+  expect(day2.mystery).toContain('0 / 4');
+  // What the player pinned themselves stays, on day 1 too.
+  i.clue = 'Find the last empty bed.';
+  expect(show(1).mystery).toBe(i.clue);
+});
+test("at the gate wheel the card's `here` and the wheel's Use begin at the same step", () => {
+  const { i, show } = start();
+  const wheel = wheelSpot(world), tp: TimePoint = { day: 2, phase: 'day', t: 5 };
+  const anchors = storyAnchors(northGateBeat().uses!({ world, tp } as unknown as StoryCtx));
+  let here = 0;
+  // In from the Yard, straight at it and from either side.
+  for (const side of [-0.7, 0, 0.7]) for (let d = 5; d > 0.4; d -= 0.1) {
+    const p = { ...newPlayer(0), x: wheel.x + Math.sin(side) * d, z: wheel.z + Math.cos(side) * d, yaw: -side };
+    i.player = p;
+    const says = whereText(show(2).target!, p, p.yaw).endsWith('· here');
+    expect(findInteraction(p, world, newRun(), tp, anchors) !== null, `${d.toFixed(1)} m`).toBe(says);
+    if (says) here++;
+  }
+  expect(here).toBeGreaterThan(30);
 });
 test('the wheel, carried keepsake and outer vault each have a real destination', () => {
   const { i, show } = start();

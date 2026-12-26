@@ -58,6 +58,8 @@ interface RigOpts {
   inBase?: NpcId[];
   /** Beta 15d: P10's strength on house doors (BreakHost.strikesScale). */
   houseScale?: number;
+  /** The houses whose door stands open now (BreakHost.doorOpen). */
+  ajar?: Set<string>;
 }
 
 /** A BreakSystem on seed SEED from `tp`, played as Game plays it: anchors, the use target, use, step and draw. */
@@ -100,6 +102,7 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     roots: o.roots,
     ...(o.axe ? { axe: () => o.axe! } : {}),
     ...(o.inBase ? { inBase: (id: NpcId) => o.inBase!.includes(id) } : {}),
+    ...(o.ajar ? { doorOpen: (prop: string) => o.ajar!.has(prop) } : {}),
     ...(o.houseScale ? { strikesScale: (kind: string) => (kind === 'house' ? o.houseScale! : 1) } : {}),
   };
   const sys = new BreakSystem(host);
@@ -222,6 +225,28 @@ describe("P10's patch (beta 15d): doors made stronger", () => {
     expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('intact');
     r.strikes(1);
     expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('broken');
+  });
+});
+
+describe('an open door (the first-time players, 2026-12-26: every open door said "Break")', () => {
+  test('is never offered to break, burn or strike; shut again, it is', () => {
+    const ajar = new Set(['hut3']), r = rig(at(5, 'day', 150), { ajar, swings: 1 });
+    r.stand(HUT3.spot.x, HUT3.spot.z, HUT3.spot.yaw);
+    expect(r.target()).toBeNull();
+    r.player.crouched = true; // the firebrand's burn
+    expect(r.target()).toBeNull();
+    r.player.crouched = false;
+    ajar.clear();
+    const shut = r.target()!;
+    expect(shut).toMatchObject({ kind: 'break', id: 'door.hut3', act: 'strike' });
+    // It opened between the prompt and the press: the press does nothing.
+    ajar.add('hut3');
+    for (let i = 0; i < 40; i++) r.sys.use(shut, r.frame());
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('intact');
+    expect(r.sounds.tool).toEqual([]);
+    // The pen's gate has no leaf to stand open.
+    r.stand(GATE.spot.x, GATE.spot.z, GATE.spot.yaw);
+    expect(r.target()).toMatchObject({ kind: 'break', id: 'pen.gate' });
   });
 });
 

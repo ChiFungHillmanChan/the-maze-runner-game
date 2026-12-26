@@ -21,6 +21,8 @@ export interface ZoneProgress {
   investigated: boolean;
   secret: boolean;
   total: number;
+  /** What `total` counts up to: 4, or 2 in a zone the maze has no room for a set piece in (its anomaly and secret). */
+  of: number;
 }
 
 /** Read the same evidence that survives a dawn. A map reveal and a team chart never earn personal discoveries. */
@@ -50,6 +52,6 @@ export function zoneProgress(world: World, own: MapMemory, people: PeopleSave, d
     const landmarks = world.landmarks.filter((l) => l.zone === z && own.seen[l.cell] >= 0).length;
     const memory = hasFlag(people, `survey.memory.${z}`);
     const secret = solved.has(id), investigated = visits.has(id) || secret;
-    return { landmarks, memory, investigated, secret, total: [landmarks > 0, memory, investigated, secret].filter(Boolean).length };
+    return { landmarks, memory, investigated, secret, total: [landmarks > 0, memory, investigated, secret].filter(Boolean).length, of: 4 };
   });
 }

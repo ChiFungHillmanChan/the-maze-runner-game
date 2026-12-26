@@ -203,7 +203,7 @@ export function sketchMap(
       g.fillText(s.letter, ox + p.x * cell, oy + p.y * cell);
       if (chart && !small) {
         g.save();
-        label(g, chart.zones[s.id]!.total + '/4', ox + p.x * cell, oy + p.y * cell + ZONE_LETTER_PX / 2, 13, BASE_LABEL);
+        label(g, chart.zones[s.id]!.total + '/' + chart.zones[s.id]!.of, ox + p.x * cell, oy + p.y * cell + ZONE_LETTER_PX / 2, 13, BASE_LABEL);
         g.restore();
       }
     }
