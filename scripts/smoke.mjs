@@ -710,7 +710,7 @@ const bookOf = (...ids) => q(Object.fromEntries(ids.map((id) => [id, { firstDay:
 /** A clean start: the notice seen, and slot 3, its marks and the endings book as given (null: none). */
 const fresh = (endings = null, more = {}) => ({ [KEYS.notice]: '1', [KEYS.endings]: endings, [KEYS.slot]: null, [KEYS.marks]: null, ...KEPT_CLEAR, ...more });
 // On a first run, leaving the room brings up the Rook lesson before the daily checklist.
-const firstSteps = (card) => /NOW\s*\/\s*First steps\s*\/\s*Talk to Rook/i.test(card) && card.includes('18:00');
+const firstSteps = (card) => /NOW\s*\/\s*First steps\s*\/\s*Talk to Rook/i.test(card) && !card.includes('18:00');
 /** The run as the steps read it, or null while there is none (a reload). */
 const STATE = `(() => { const g = window.game; if (!g) return null; const tp = g.clock.timePoint(), u = g.ui.use; return {
   day: tp.day, phase: tp.phase, t: tp.t, scene: g.cutscene.playingId, pause: g.control.pause.reason, lock: __smoke.locked, black: g.ui.blackout.active,
@@ -1197,7 +1197,7 @@ function steps(S, G) {
       await walks('W walks you out of your room');
       G.check((await S.eval('game.clock.t')) > t0, 'and with it the clock runs');
       const card = await G.card();
-      G.check(firstSteps(card), `the first steps card names Rook and the return time: ${card}`);
+      G.check(firstSteps(card), `the first steps card names Rook and nothing else: ${card}`);
       G.check((await S.text()).includes('Pages 2 / 6'), 'pages 1 and 2 are in your pocket (Pages 2 / 6)');
       const yaw = (await G.state()).yaw;
       await G.turn(0.4);
@@ -1640,7 +1640,7 @@ function steps(S, G) {
       const day1 = await hudDay();
       G.check(day1 !== day0, `a walk of ${((Date.now() - t0) / 1000).toFixed(0)} s, and the clock runs ("${day0}" to "${day1}")`);
       const card = await G.card();
-      G.check(firstSteps(card), `the HUD shows the first steps card with Rook and the return time: ${card}`);
+      G.check(firstSteps(card), `the HUD shows the first steps card with Rook and nothing else: ${card}`);
       await G.both('built-hud');
       await play('before the journal');
       await S.key('Tab');

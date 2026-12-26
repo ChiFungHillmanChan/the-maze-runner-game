@@ -52,7 +52,32 @@ test('the first route advances from live actions and hands off to the timed chec
   expect(gate.label).toMatch(/north gate/i);
   i.player = gate;
   expect(show(1).source).toBe('todo');
-  expect(show(1).tip).toContain('H');
+});
+test('day 1 says one thing, what to do now: no riddle, no tip, no lead, wherever they stand; day 2 has them all', () => {
+  const { i, show } = start();
+  i.zone = { total: 0, of: 4 };
+  i.learned = ['fen'];
+  const gate = { x: wheelSpot(world).x, z: wheelSpot(world).z }, maze = cellCenter(world.vaults[0].cell);
+  const bare = (g: Guide): void => {
+    expect(g.steps.filter((s) => s.state === 'now')).toHaveLength(1);
+    expect([g.lead, g.tip, g.mystery]).toEqual([undefined, undefined, undefined]);
+  };
+  // Every first step, then the checklist: in the room, by the gate, out in the maze, and at dusk.
+  for (const read of [false, true]) {
+    if (read) for (const f of ['met.rook', 'board.read']) setFlag(i.people, f, 1);
+    for (const p of [ROOM_WAKE, { x: -10, z: 0 }, CHAIN_AT, gate, maze]) {
+      i.player = p;
+      bare(show(1));
+      bare(show(1, 'dusk'));
+    }
+  }
+  const day2 = show(2);
+  expect(day2.lead).toBeDefined();
+  expect(day2.tip).toContain('H');
+  expect(day2.mystery).toContain('0 / 4');
+  // What the player pinned themselves stays, on day 1 too.
+  i.clue = 'Find the last empty bed.';
+  expect(show(1).mystery).toBe(i.clue);
 });
 test('the wheel, carried keepsake and outer vault each have a real destination', () => {
   const { i, show } = start();
