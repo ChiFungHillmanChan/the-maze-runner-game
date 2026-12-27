@@ -149,6 +149,11 @@
   text-shadow: var(--hud-text-shadow);
 }
 
+/* While the ring is open its hint says how a name is picked: under the names, not among them. */
+.call-ring-names:not([hidden]) ~ .call-ring-hint {
+  top: calc(50% + var(--ring-r) * 1.35 + 12px);
+}
+
 /* The mouth button (touch): over Lantern, a gap above it and level with Crouch, held to open the ring; the thumb on it
    slides toward a name. Clear of the bottom stack in the middle and of the mini map above. */
 .call-ring-mouth {

@@ -13,7 +13,7 @@ import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, spokenHusk
 import { calledBack, catchOutcome, noteCatch, p6Speed, riseBehind, rollIn } from '../story/huskRun';
 import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
-import { CALLED_REPLY, CALL_NONE, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
+import { CALLED_REPLY, CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
 import type { StorySave } from '../story/state';
 import { CallRing } from '../ui/callRing';
 import { HuskPlates, type PlatePose, type PlateText } from '../ui/huskPlates';
@@ -25,6 +25,9 @@ import type { RunSystem, StepFrame } from './system';
 // The run's Husks as the beta has them (beta stage 06; spec §7.3, §7.6, §8.5, §17.8): the people cut this run rolled
 // in as NPC_11+, the names learned (the run's flags and the names book), their plates and old lines, calling a name,
 // the catches toward Stand-In, and the base raid. Game builds it after the dev log; later stages reach it as Game.husks.
+
+/** Under the open ring, until a name is picked: how one is (a number pressed did nothing, and nothing said so). */
+export const pickHint = (picked: number | null, touch: boolean): string | null => (picked !== null ? null : touch ? CALL_PICK_TOUCH : CALL_PICK);
 
 /** Seconds a wrong name's pink flash stays on the plate. */
 export const FLASH_TIME = 0.9;
@@ -366,7 +369,7 @@ export class HuskSystem implements RunSystem {
       names: this.ringOwners.map(huskName), pick: this.pick(), plate: this.textOf(this.ringFor).plate,
     });
     const none = this.noneUntil > this.now;
-    ring.hint(hidden || this.ringFor !== null ? null : none ? CALL_NONE : this.near ? (touch ? CALL_PROMPT_TOUCH : CALL_PROMPT) : null);
+    ring.hint(hidden ? null : this.ringFor !== null ? pickHint(this.pick(), touch) : none ? CALL_NONE : this.near ? (touch ? CALL_PROMPT_TOUCH : CALL_PROMPT) : null);
     ring.showMouth(!hidden && touch && (this.near || this.ringFor !== null));
   }
 

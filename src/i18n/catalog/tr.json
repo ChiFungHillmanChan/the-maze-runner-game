@@ -2964,6 +2964,8 @@
  "Took you long enough.": "Epey oyalandın.",
  "Hold Q to call a name": "Bir isim seslenmek için Q'yu basılı tut",
  "Hold the mouth to call a name": "Bir isim seslenmek için ağız simgesini basılı tut",
+ "Move the mouse to a name, then let go of Q": "Fareyi bir isme götür, sonra Q'yu bırak",
+ "Slide to a name, then let go": "Bir isme kaydır, sonra bırak",
  "You don't know any names yet.": "Henüz hiç isim bilmiyorsun.",
  "Look closer": "Yakından bak",
  "A name, remembered: {name}": "Hatırlanan bir isim: {name}",

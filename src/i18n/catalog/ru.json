@@ -2964,6 +2964,8 @@
  "Took you long enough.": "Долго же ты.",
  "Hold Q to call a name": "Удерживай Q, чтобы назвать имя",
  "Hold the mouth to call a name": "Удерживай «рот», чтобы назвать имя",
+ "Move the mouse to a name, then let go of Q": "Наведи мышь на имя и отпусти Q",
+ "Slide to a name, then let go": "Проведи пальцем к имени и отпусти",
  "You don't know any names yet.": "Ты ещё не знаешь ни одного имени.",
  "Look closer": "Присмотреться",
  "A name, remembered: {name}": "Имя вспомнено: {name}",

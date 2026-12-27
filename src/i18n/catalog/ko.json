@@ -2964,6 +2964,8 @@
  "Took you long enough.": "오래도 걸렸네.",
  "Hold Q to call a name": "Q 길게 눌러 이름 부르기",
  "Hold the mouth to call a name": "입 아이콘을 길게 눌러 이름 부르기",
+ "Move the mouse to a name, then let go of Q": "마우스를 이름 쪽으로 움직인 뒤 Q에서 손 떼기",
+ "Slide to a name, then let go": "이름까지 민 뒤 손 떼기",
  "You don't know any names yet.": "아직 아는 이름이 없다.",
  "Look closer": "가까이서 보기",
  "A name, remembered: {name}": "기억난 이름: {name}",

@@ -2964,6 +2964,8 @@
  "Took you long enough.": "ずいぶん遅かったね。",
  "Hold Q to call a name": "Q 長押しで名前を呼ぶ",
  "Hold the mouth to call a name": "口のアイコン長押しで名前を呼ぶ",
+ "Move the mouse to a name, then let go of Q": "マウスを名前の方へ動かして Q を離す",
+ "Slide to a name, then let go": "名前まで指をすべらせて離す",
  "You don't know any names yet.": "まだ誰の名前も知らない。",
  "Look closer": "よく見る",
  "A name, remembered: {name}": "名前を思い出した: {name}",

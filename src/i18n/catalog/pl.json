@@ -2964,6 +2964,8 @@
  "Took you long enough.": "Trochę ci to zajęło.",
  "Hold Q to call a name": "Przytrzymaj Q, żeby zawołać imię",
  "Hold the mouth to call a name": "Przytrzymaj ikonę ust, żeby zawołać imię",
+ "Move the mouse to a name, then let go of Q": "Przesuń mysz na imię i puść Q",
+ "Slide to a name, then let go": "Przesuń palec na imię i puść",
  "You don't know any names yet.": "Nie znasz jeszcze żadnych imion.",
  "Look closer": "Przyjrzyj się",
  "A name, remembered: {name}": "Przypomniane imię: {name}",

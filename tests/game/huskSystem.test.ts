@@ -9,7 +9,7 @@ import type { KV } from '../../src/core/save';
 import { isYard, ringDist } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
-import { HuskSystem, type HuskParts } from '../../src/game/huskSystem';
+import { HuskSystem, type HuskParts, pickHint } from '../../src/game/huskSystem';
 import type { InputFrame } from '../../src/game/input';
 import { NightFlow, SMASH_TIME, WRONG_SPEED } from '../../src/game/nightFlow';
 import { newPlayer, type PlayerState } from '../../src/game/player';
@@ -156,6 +156,12 @@ describe('calling a name (§7.6, §17.8)', () => {
     expect(r.flow.husks[0].mode).toBe('called');
     expect(r.sys.following()).toEqual([0]);
     expect(r.logEvent).toHaveBeenCalledWith('callright', 'ivo');
+  });
+
+  test('the open ring says how a name is picked, until one is', () => {
+    expect(pickHint(null, false)).toBe('Move the mouse to a name, then let go of Q');
+    expect(pickHint(null, true)).toBe('Slide to a name, then let go');
+    expect(pickHint(0, false)).toBeNull();
   });
 
   test("beta stage 07: the bedside in `_cut/` (no night's Husk near): the ring opens on the sleeper, and the call goes to the lift's hook", () => {

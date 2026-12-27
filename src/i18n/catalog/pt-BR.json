@@ -2964,6 +2964,8 @@
  "Took you long enough.": "Demorou, hein.",
  "Hold Q to call a name": "Segure Q pra chamar um nome",
  "Hold the mouth to call a name": "Segure a boca pra chamar um nome",
+ "Move the mouse to a name, then let go of Q": "Mova o mouse até um nome e solte Q",
+ "Slide to a name, then let go": "Deslize até um nome e solte",
  "You don't know any names yet.": "Você ainda não conhece nenhum nome.",
  "Look closer": "Olhar mais de perto",
  "A name, remembered: {name}": "Um nome, lembrado: {name}",

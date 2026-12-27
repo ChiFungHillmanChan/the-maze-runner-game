@@ -2964,6 +2964,8 @@
  "Took you long enough.": "ช้าจังนะ",
  "Hold Q to call a name": "กด Q ค้างเพื่อเรียกชื่อ",
  "Hold the mouth to call a name": "กดปากค้างไว้เพื่อเรียกชื่อ",
+ "Move the mouse to a name, then let go of Q": "เลื่อนเมาส์ไปที่ชื่อ แล้วปล่อย Q",
+ "Slide to a name, then let go": "เลื่อนนิ้วไปที่ชื่อ แล้วปล่อย",
  "You don't know any names yet.": "คุณยังไม่รู้จักชื่อใครเลย",
  "Look closer": "มองใกล้ ๆ",
  "A name, remembered: {name}": "ชื่อที่จำได้: {name}",

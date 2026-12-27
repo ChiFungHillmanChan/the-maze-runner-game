@@ -6,7 +6,7 @@ import {
   LINE_COOLDOWN, LINE_RANGE, LINE_SHOW, POOL_MEMORY, cutLine, lineNow, newHuskLines, oldLine, pickPool,
 } from '../../src/story/huskLines';
 import {
-  CALL_NONE, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, REMY_POOL, S10, WHISPER, huskScript,
+  CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, REMY_POOL, S10, WHISPER, huskScript,
 } from '../../src/story/script/s10';
 
 const MD = readFileSync('docs/superpowers/specs/2026-12-01-beta-build-script.md', 'utf8');
@@ -47,6 +47,8 @@ describe('S10, exactly as the script has it', () => {
     expect(MD).toContain(`| call.prompt | \`${CALL_PROMPT}\` |`);
     expect(MD).toContain(`| call.none | "${CALL_NONE}" |`);
     expect(MD).toContain(`| call.prompt.touch | \`${CALL_PROMPT_TOUCH}\` (added by husks) |`);
+    expect(MD).toContain(`| call.pick | \`${CALL_PICK}\``);
+    expect(MD).toContain(`| call.pick.touch | \`${CALL_PICK_TOUCH}\``);
     expect(MD).toContain(`| name.learned | \`${NAME_LEARNED}\` (added by husks) |`);
   });
 });

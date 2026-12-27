@@ -2964,6 +2964,8 @@
  "Took you long enough.": "你也太慢了吧。",
  "Hold Q to call a name": "按住 Q 呼唤名字",
  "Hold the mouth to call a name": "按住嘴巴图标呼唤名字",
+ "Move the mouse to a name, then let go of Q": "把鼠标移向一个名字，再放开 Q",
+ "Slide to a name, then let go": "滑到一个名字上，再放开",
  "You don't know any names yet.": "你还不知道任何名字。",
  "Look closer": "凑近看看",
  "A name, remembered: {name}": "想起了一个名字：{name}",
