@@ -5179,8 +5179,8 @@
  "Climb the wall by Kit's marks.": "沿著 Kit 的記號爬上牆。",
  "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.": "機器人跑回了家，開發者這才想起要呼吸。{next}這是追逐測試。是我寫的。我知道結局。{p} 可還是……",
  "You keep the names you learned.": "你記得的名字不會丟。",
- "Look up at the next mark, then press E.": "抬頭看準上面的下一個記號，再按 E。",
- "Look up at the next mark, then tap Reach.": "抬頭看準上面的下一個記號，再點「伸手」。",
+ "Look up or down, then press E.": "抬頭或者低頭看準，再按 E。",
+ "Look up or down, then tap the button.": "抬頭或者低頭看準，再點按鈕。",
  "Look down over the edge to climb down.": "走到邊上往下看，就能爬下去。",
  "Nothing here has a name to delete.": "這裡沒有東西有名字可以刪除。"
 }

@@ -144,7 +144,7 @@ const climbed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass &&
 const CLIMB_STEP = "Climb the wall by Kit's marks.";
 
 /** What the hands do on a face, the key with it: three of four blind players hung there trying keys (round 5). */
-const HANG = 'Look up at the next mark, then press E.', HANG_TOUCH = 'Look up at the next mark, then tap Reach.';
+const HANG = 'Look up or down, then press E.', HANG_TOUCH = 'Look up or down, then tap the button.';
 /** The way down is offered only to someone looking over the edge, and `Sit` was all the top ever said. */
 const TOP = 'Look down over the edge to climb down.';
 

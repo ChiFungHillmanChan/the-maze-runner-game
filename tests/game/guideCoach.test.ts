@@ -228,9 +228,9 @@ test('on a wall the card says what the hands do, and up on its top how to get do
   for (const day of [1, 2]) {
     i.wall = 'face';
     i.touch = false;
-    expect(show(day)).toMatchObject({ lead: 'Look up at the next mark, then press E.', target: null, how: null });
+    expect(show(day)).toMatchObject({ lead: 'Look up or down, then press E.', target: null, how: null });
     i.touch = true;
-    expect(show(day).lead).toBe('Look up at the next mark, then tap Reach.');
+    expect(show(day).lead).toBe('Look up or down, then tap the button.');
     i.wall = 'top';
     expect(show(day).lead).toBe('Look down over the edge to climb down.');
     i.wall = null;

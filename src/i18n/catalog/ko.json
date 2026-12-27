@@ -5179,8 +5179,8 @@
  "Climb the wall by Kit's marks.": "Kit의 표시를 따라 벽을 올라가자.",
  "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.": "봇은 집으로 달려왔고, 개발자는 숨 쉬는 걸 기억해 냈다.{next}추격 테스트일 뿐이야. 내가 썼고, 어떻게 끝나는지도 알아.{p} 그래도.",
  "You keep the names you learned.": "알아낸 이름은 그대로 남습니다.",
- "Look up at the next mark, then press E.": "위쪽 다음 표시를 올려다보고 E를 누르세요.",
- "Look up at the next mark, then tap Reach.": "위쪽 다음 표시를 올려다보고 뻗기를 누르세요.",
+ "Look up or down, then press E.": "위나 아래를 보고 E를 누르세요.",
+ "Look up or down, then tap the button.": "위나 아래를 보고 버튼을 누르세요.",
  "Look down over the edge to climb down.": "가장자리 너머로 아래를 내려다보면 내려갈 수 있습니다.",
  "Nothing here has a name to delete.": "여기엔 삭제할 이름이 있는 것이 없습니다."
 }

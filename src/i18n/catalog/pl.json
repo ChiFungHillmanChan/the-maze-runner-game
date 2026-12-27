@@ -5179,8 +5179,8 @@
  "Climb the wall by Kit's marks.": "Wejdź na mur po znakach Kit.",
  "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.": "Bot przybiegł do domu, a twórca przypomina sobie, że trzeba oddychać.{next}To test pościgu. To mój test. Wiem, jak się kończy.{p} A jednak.",
  "You keep the names you learned.": "Poznane imiona zostają z tobą.",
- "Look up at the next mark, then press E.": "Spójrz w górę na następny znak, potem naciśnij E.",
- "Look up at the next mark, then tap Reach.": "Spójrz w górę na następny znak, potem dotknij Sięgnij.",
+ "Look up or down, then press E.": "Spójrz w górę lub w dół, potem naciśnij E.",
+ "Look up or down, then tap the button.": "Spójrz w górę lub w dół, potem dotknij przycisku.",
  "Look down over the edge to climb down.": "Spójrz w dół za krawędź, żeby zejść.",
  "Nothing here has a name to delete.": "Nic tu nie ma imienia do usunięcia."
 }
