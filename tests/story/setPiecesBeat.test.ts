@@ -314,12 +314,26 @@ describe('every piece', () => {
 
 test('B opens its wall on press three. D unlocks a nearby shortcut on landing. Both stand through the day.', () => {
   const r = rig(), b = site('button');
+  /** From the button's cell to the one behind its wall. */
+  const over = (g: ReturnType<typeof rig>): void => {
+    for (const cell of [b.cell, edgeCells(b.passage!).find((c) => c !== b.cell)!]) {
+      const p = cellCenter(cell);
+      g.at(p.x, p.z);
+      g.wait(0.2);
+    }
+  };
   r.at(...toward(b, 1));
   for (let i = 0; i < 3; i++) {
     r.wait(0.3, [use('pieceButton')]);
     expect(r.beat.props!(r.ctx(0)).filter((p) => p.key?.startsWith('survey.button'))).toHaveLength(i + 1);
     expect(r.run.open).toEqual(i === 2 ? [b.passage] : []);
   }
+  // Through the hole, to whoever knocked back: the dev owns up to it.
+  over(r);
+  expect(r.said.at(-1)).toBe('piece.button.through.0');
+  const shut = rig();
+  over(shut); // along the wall tops, say: it never opened
+  expect(shut.said).not.toContain('piece.button.through.0');
   const s = site('floatWall');
   r.at(s.x, s.z);
   r.st.up = { y: s.pad!.y };

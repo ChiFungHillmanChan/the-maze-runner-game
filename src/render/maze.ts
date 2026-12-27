@@ -779,9 +779,10 @@ export function ivyFacesOf(world: World, fixedEdges: readonly number[], boundary
     out.push(yardFace(f, faceDraw(seed, f.cell, f.side, FACE_SALT.yardHang) < 0.7, (room) => (2 * faceDraw(seed, f.cell, f.side, FACE_SALT.yardSlide) - 1) * room));
   }
   // Beta 15c (spec §3): ivy grows on the finished stone only. The missing ring's flat colours and the white model are
-  // untextured, foliage and all. Dropped after the draws (the stream's and the Yard's), so every stone face keeps the ivy
-  // it had.
-  return out.filter((f) => faceLook(world, f.cell, f.side) === 'stone');
+  // untextured, foliage and all. None grows over a note's face either (world.notes). Both dropped after the draws (the
+  // stream's and the Yard's), so every other stone face keeps the ivy it had.
+  const noted = new Set(world.notes.map((f) => `${f.cell}${f.side}`));
+  return out.filter((f) => faceLook(world, f.cell, f.side) === 'stone' && !noted.has(`${f.cell}${f.side}`));
 }
 
 /** The look of the wall on `cell`'s side `side` (render/ringLooks): the outer wall's is the white model's. */

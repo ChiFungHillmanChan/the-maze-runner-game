@@ -163,9 +163,16 @@ Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to
 | Held on the wall for good when the 21:00 build raised it (1, the messer's quit) | The hold is found again on the raised wall, and the reach works |
 | The button "says not to press it", and had no words (1) | It has its sign |
 
+**And for the maze by day** (branch `feat/maze-by-day`, design in `docs/superpowers/specs/2026-12-27-maze-by-day-design.md`)
+
+- Forty notes hang on the walls where you walk straight at them, the dev's comments and Kit's chalk: one within 60 m of every gate, and about every minute of wandering after that. Each is met once in a game.
+- The dev has something to say of a dead end, the same corner a third time, a landmark, a note, a hide with nobody about, and a face held against a wall; and notices sooner that you stand still out there.
+- Behind the button's wall there is a word for whoever hoped for more.
+
 **What to look at first in round 6**
 
-- The maze by day, with nothing asked for: is it still a minute of the same stone in silence?
+- The maze by day, with nothing asked for: is it still a minute of the same stone in silence? Are the notes read, and are they still funny at the tenth?
+- Does the dev now talk too much on foot? The walk's own remarks leave 25 s after any other.
 - The first Husk: does the player see it before it runs?
 - The marks: does anybody still take them for something else?
 - Heard from one or two, and still open: the camera goes into walls and bodies; name tags float beside the wrong head; the campfire task is gone after six seconds; Dace says "ask me at dusk" and has no such question then; `Ashen Reach 2/4`, zones, locks, vaults and the names in the patch notes are never explained; H opens riddles about endings; "It's at the wall again" can be said while you stand at the board.

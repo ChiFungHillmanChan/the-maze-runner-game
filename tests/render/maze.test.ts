@@ -927,7 +927,9 @@ describe('the far ivy (M10)', () => {
 
   test("every stone face outside the Yard wears today's ivy, draw for draw (M10, beta 15c)", () => {
     const got = new Map(faces.map((f) => [key(f), f]));
-    const outside = stone.filter((f) => !isYard(f.cell)); // the beta's stone faces (15c)
+    const noted = new Set(w.notes.map((n) => `${n.cell}${n.side}`)); // S22: a note's wall is bare, and no other face's draw moved for it
+    const outside = stone.filter((f) => !isYard(f.cell) && !noted.has(key(f))); // the beta's stone faces (15c)
+    expect(faces.filter((f) => noted.has(key(f)))).toEqual([]);
     for (const t of outside) {
       const f = got.get(key(t))!;
       expect(f, key(t)).toBeDefined();

@@ -119,6 +119,7 @@ import { defaultNameOf } from '../story/patches';
 import { benchHandler, sunsetThirdToday } from '../story/sunset';
 import { CLIMB_UI } from '../story/script/s18';
 import { ClimbLooks } from './climbLooks';
+import { MazeWalk } from './mazeWalk';
 import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { DevVoice, type SpeechPort } from './devVoice';
@@ -1129,6 +1130,14 @@ export class Game {
       this.systems.push(new ClimbLooks({
         scene: this.view.scene, world: this.world, seed: this.seed, maze: this.maze, player: this.player, story: this.story,
         dev: () => this.betaLog.dev, rules: () => this.storySystem.rules(), book: () => opts.hooks.book(), filming: () => this.cutscene.filming(),
+      }));
+      // On foot in the maze (S22): the notes on its walls, and what the walk comes to that the dev may remark on.
+      this.systems.push(new MazeWalk({
+        scene: this.view.scene, world: this.world, player: this.player, walls: () => this.night.walls, dev: () => this.betaLog.dev, heard: this.heard,
+        log: (kind, subject, place) => this.betaLog.logEvent(kind, subject, place), notice: (trigger, subject) => narrator.notice(trigger, subject),
+        hidden: () => this.night.hiddenIn >= 0, husks: () => this.night.husks,
+        away: () => this.taken() || this.story.climb.up != null || !!this.storySystem.rules().perch || this.truck?.seated === true
+          || this.duties.runner.run !== null || isBelow(this.player.x, this.player.z) || this.airborne,
       }));
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the

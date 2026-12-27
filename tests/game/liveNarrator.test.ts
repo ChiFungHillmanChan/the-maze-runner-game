@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { tpAt } from '../../src/core/hours';
-import { DRY_AFTER, DOUBT_AFTER, LiveNarrator, STILL_AFTER, type NarratorLog } from '../../src/game/liveNarrator';
+import { DRY_AFTER, DOUBT_AFTER, LiveNarrator, STILL_AFTER, STILL_IN_MAZE, WALK_QUIET, type NarratorLog } from '../../src/game/liveNarrator';
 import type { StepFrame } from '../../src/game/system';
 import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../../src/story/devlog';
 import { GAP, LISTEN_SECONDS, REACT_GAP } from '../../src/story/liveLines';
@@ -496,5 +496,67 @@ describe('the live narrator', () => {
     };
     for (const t of ['07:00', '10:00', '13:00', '16:00', '19:00', '20:00']) at(t);
     expect(r.dev.log.filter((e) => e.kind === 'ignored').map((e) => e.subject)).toEqual(['todo.2.a']);
+  });
+});
+
+describe('on foot in the maze (S22)', () => {
+  /** `seconds` of walking on. */
+  const walk = (r: ReturnType<typeof rig>, seconds: number): void => {
+    for (let t = 0; t < seconds; t++) {
+      r.player.x += 4;
+      r.run(1);
+    }
+  };
+  test('a dead end is remarked on, and the next only after a quiet while; a joke of the player\'s is answered', () => {
+    const r = rig();
+    r.st.camp = false;
+    r.step(r.st.tp);
+    walk(r, WALK_QUIET);
+    r.n.notice('deadend');
+    r.run(0.2);
+    expect(r.said.map((l) => l.id)).toEqual([expect.stringMatching(/^live\.deadend\.1\./)]);
+    walk(r, REACT_GAP + 1);
+    r.n.notice('landmark');
+    r.run(0.2);
+    expect(r.said).toHaveLength(1);
+    r.n.notice('hide');
+    r.run(0.2);
+    expect(r.said[1]?.id).toMatch(/^live\.hide\.1\./);
+    walk(r, WALK_QUIET);
+    r.n.notice('landmark');
+    r.run(0.2);
+    expect(r.said[2]?.id).toMatch(/^live\.landmark\.1\./);
+  });
+
+  test("Kit's first note is not the dev's; the next is one of the comments", () => {
+    const r = rig();
+    r.step(r.st.tp);
+    walk(r, WALK_QUIET);
+    r.n.notice('note', 'kit');
+    r.run(0.2);
+    expect(r.said.map((l) => l.id)).toEqual(['live.kit.chalk']);
+    walk(r, WALK_QUIET);
+    r.n.notice('note', 'kit');
+    r.run(0.2);
+    expect(r.said[1]?.id).toMatch(/^live\.note\.1\./);
+  });
+
+  test('standing still out there is noticed sooner, and nothing is while a set piece is in play', () => {
+    const r = rig();
+    r.st.camp = false;
+    r.step(r.st.tp);
+    r.run(STILL_IN_MAZE - 1);
+    expect(r.said).toEqual([]);
+    r.run(2);
+    expect(r.said.map((l) => l.id)).toEqual([expect.stringMatching(/^live\.still\.1\./)]);
+    expect(STILL_IN_MAZE).toBeLessThan(STILL_AFTER);
+    const p = rig();
+    p.st.piece = true;
+    p.step(p.st.tp);
+    p.run(WALK_QUIET);
+    p.n.notice('nose');
+    p.st.piece = false;
+    p.run(1);
+    expect(p.said).toEqual([]);
   });
 });

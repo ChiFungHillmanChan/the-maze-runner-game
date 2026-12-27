@@ -152,9 +152,10 @@ export function mazeLayout(world: World, ivy: readonly IvyFace[]): MazeLayout {
     rgb[cellIdx(0, i)] |= WALL_BITS.W;
     rgb[cellIdx(N - 1, i)] |= WALL_BITS.E;
   }
-  // A face holding a page, a hide spot or the exit stays bare; so does every side of a landmark's cell.
+  // A face holding a page, a hide spot, a note or the exit stays bare; so does every side of a landmark's cell.
   for (const f of world.pages) if (f.cell >= 0 && f.cell < N * N) rgb[f.cell] |= bit(f.side) << BARE_SHIFT;
   for (const f of world.hideSpots) rgb[f.cell] |= bit(f.side) << BARE_SHIFT;
+  for (const f of world.notes) rgb[f.cell] |= bit(f.side) << BARE_SHIFT;
   rgb[world.exit.cell] |= bit(world.exit.side) << BARE_SHIFT;
   for (const m of world.landmarks) rgb[m.cell] |= ALL_BARE;
   // Lock faces are bare (SR-6b): a lock may stand on any border passage on any night, so every passage's two facing sides are,
