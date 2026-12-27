@@ -1,14 +1,14 @@
 import { BASE_PROPS, BEDROLL_ANCHOR, SHELTER } from '../../core/baseLayout';
 import { piecePads, pieceSites } from '../setPieces';
 import { CONFIG } from '../../config';
-import { worldToCell } from '../../core/grid';
+import { DIRS, SIDE_UNIT, edgeOfSide, worldToCell } from '../../core/grid';
 import { shiftPoseAt } from '../../core/timeline';
 import { burntFlag } from '../../people/breakables';
 import { isAlive } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import {
-  FOOT, aimAt, climbDown, columnRoute, fumble, kitRoute, kitWatch, reachUp, routeFoot, startAtRim, startClimb, stepClimb, topOf,
+  FOOT, ROUTE, aimAt, climbDown, columnRoute, fumble, kitRoute, kitWatch, reachUp, regrip, routeFoot, startAtRim, startClimb, stepClimb, topOf,
   type Climb, type Route,
 } from '../climbRoute';
 import { SITE_REACH } from '../deepSites';
@@ -24,7 +24,7 @@ import { SUNSET, WEST, benchGiven, benchSpot, newWatch, spotOf, sunsetRun, watch
 import { stageLine } from '../devLines';
 import { stageNow } from '../messages';
 import { DUSK_REACTIONS } from '../script/s4';
-import { faceAhead, faceOff, landingTop, overGap, sideOff, topAt, topsNear, zoneName, type Pad, type Top, type TopWorld } from '../tops';
+import { faceAhead, faceOff, landingTop, overGap, sideOff, topAt, topsNear, wallTopY, zoneName, type Pad, type Top, type TopWorld } from '../tops';
 
 // The climb (beta stage 05, spec §9): every way up a wall and what is up there. Kit's chalk route by the north gate from
 // day 1, by the climb ladder's step (story/ladder: raised, spikes, the air wall, the chalk wiped); a column of holds
@@ -311,7 +311,36 @@ export function climbBeat(): Beat {
     if (run >= SUNSET.days && c.tp.day >= SUNSET.days) out.push({ kind: 'ending', id: 'sunset' });
   };
 
+  /** Whether the wall climbed is still there: a stretch can fail at 03:00, and a shift wall slide off. */
+  const standing = (c: StoryCtx, cl: Climb, s: Site): boolean => {
+    if (!c.walls || s.kind === 'stack') return true;
+    const cell = worldToCell(cl.route.foot.x, cl.route.foot.z);
+    const side = DIRS.find((d) => SIDE_UNIT[d][0] === -s.nx && SIDE_UNIT[d][1] === -s.nz);
+    const edge = cell < 0 || side === undefined ? -1 : edgeOfSide(cell, side);
+    return edge < 0 || c.walls[edge] === 1;
+  };
+
+  /** The route up the face as it stands now: the ladder's first fix raises the finished walls, with whoever is on one. */
+  const routeNow = (cl: Climb, s: Site, step: number): Route => {
+    if (s.kind === 'kit') return kitRoute(isRaised(step));
+    const rim = wallTopY(false, isRaised(step));
+    // Neither a stack's, a white wall's nor a shift wall's: the fix leaves those as they are (story/tops shiftTop).
+    if (!s.finished || s.subject[0] === 's' || cl.route.rim === rim) return cl.route;
+    return columnRoute(cl.route.id, cl.route.base, s.nx, s.nz, 0, rim);
+  };
+
   const stepFace = (c: StoryCtx, cl: Climb, s: Site, inputs: readonly StoryInput[], out: StoryCue[], step: number): void => {
+    if (cl.at !== FOOT && !standing(c, cl, s)) {
+      const { x, z, yaw } = cl.route.foot;
+      toGround(c);
+      out.push({ kind: 'cut', atOnce: true }, { kind: 'place', spot: { x, z, yaw }, level: true });
+      return;
+    }
+    const route = routeNow(cl, s, step);
+    if (route !== cl.route) {
+      regrip(cl, route);
+      s.route = route;
+    }
     const top = topOf(cl.route);
     if (cl.at === FOOT && cl.left === 0) {
       // Down at the foot: a way down the far side of a finished wall from the way up is a crossing (P1).
@@ -334,7 +363,10 @@ export function climbBeat(): Beat {
     // At the rim: the ladder's fixes hold a finished wall's (never a root wall's, a white one's or a stack's).
     const rule = s.finished && (s.kind === 'kit' || s.kind === 'wall') ? rimRule(step, c.story.climb.gloves, c.tp) : 'over';
     if (rule === 'spikes') return fall(c, out, cl.perch.y, cl.route.foot, s.kind === 'kit');
-    if (rule === 'over') over(c, out, s, step);
+    if (rule !== 'over' || over(c, out, s, step)) return;
+    // No top to climb out onto: you hold on as at any mark, and not for good.
+    cl.grip = Math.max(0, cl.grip - c.dt / ROUTE.grip);
+    if (cl.grip === 0) fall(c, out, cl.perch.y, cl.route.foot, s.kind === 'kit');
   };
 
   /**

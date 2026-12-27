@@ -302,6 +302,19 @@ export function startAtRim(route: Route): Climb {
   return { at: top, from: { ...p }, left: 0, span: 0, move: null, grip: 1, perch: { ...p }, route };
 }
 
+/**
+ * The wall changed height under a climber: the same climb on `route`, held by its highest mark no higher than where you
+ * hang, the move there a reach long, the grip full again. On the ground only the route changes.
+ */
+export function regrip(c: Climb, route: Route): void {
+  c.route = route;
+  if (c.at === FOOT) return;
+  let at = 0;
+  while (at + 1 < topOf(route) && perchOf(at + 1, route).y <= c.perch.y) at++;
+  moveTo(c, at, 'down');
+  c.grip = 1;
+}
+
 /** The reach for the next mark up. False, and nothing done, in a move, on the ground or at the rim. */
 export function reachUp(c: Climb): boolean {
   if (c.left > 0 || c.at < 0 || c.at >= topOf(c.route)) return false;
