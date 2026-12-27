@@ -340,11 +340,12 @@ const onFace = (w: number, h: number, out: number, color: number, x: number, y: 
 function holdParts(s: { w: number; h: number; out: number; chalk: number }, lit: boolean, x: number, y: number, face: number, hand: number): Part[] {
   const color = lit ? CHALK_LIT : CHALK, out = [onFace(s.w, s.h, s.out, lit ? HOLD_STONE_LIT : HOLD_STONE, x, y, face)];
   const a = s.w - 1.6 * s.chalk, long = (b: number): number => Math.hypot(a, b), tilt = (b: number): number => Math.atan2(b, a);
-  const up = s.h - 1.6 * s.chalk, deep = s.out - 1.2 * s.chalk;
+  // Thinner on the underside, which is not deep: two broad strokes ran together there into an hourglass.
+  const up = s.h - 1.6 * s.chalk, thin = Math.min(s.chalk, s.out / 5), deep = s.out - 1.6 * thin;
   for (const way of [1, -1]) {
     out.push(
       part(new THREE.PlaneGeometry(long(up), s.chalk), color, [x, y, face + s.out + 0.004], [0, 0, way * tilt(up) + hand]),
-      part(new THREE.PlaneGeometry(long(deep), s.chalk), color, [x, y - s.h / 2 - 0.004, face + s.out / 2], [Math.PI / 2, 0, way * tilt(deep)]),
+      part(new THREE.PlaneGeometry(long(deep), thin), color, [x, y - s.h / 2 - 0.004, face + s.out / 2], [Math.PI / 2, 0, way * tilt(deep)]),
     );
   }
   return out;
