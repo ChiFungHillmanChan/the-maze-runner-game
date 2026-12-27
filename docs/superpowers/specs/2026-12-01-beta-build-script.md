@@ -388,7 +388,7 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 | sol.leaves | Sol | Asked about trees | "Out past the third ring the trees have no leaves. Like nobody finished them." |
 | dace.build | Dace | Dusk | "Tonight it's {zone}. I can hear it already." |
 | dace.tape | Dace | Asked about the tape | "Found it in the maze. Someone whispering. Take it, it scares me." |
-| dace.tape_ask | Talk option | Dace, while Wren's name is not learned (asks about the tape) | "The tape?" (added by review-story) |
+| dace.tape_ask | Talk option | Dace, while Wren's name is not learned (asks about the tape) | "What's on that tape?" (added by review-story, reworded 2026-12-27: players had not heard of a tape) |
 | mara.lena_ask | Talk option | Mara, trust ≥ 70, until asked (asks about the box) | "The box's password starts with your name?" (added by gaps-loop) |
 | pell.todo_ask | Talk option | Pell, until asked (asks about the exit) | "Where's the exit?" (added by gaps-loop) |
 | hollis.camp_ask | Talk option | Hollis, until asked (asks about the old camp) | "Anything out there older than the base?" (added by gaps-loop) |

@@ -6,7 +6,7 @@ import type { HuskMode } from '../../src/core/husk';
 import { tpAt } from '../../src/core/hours';
 import { DOOR_R } from '../../src/core/sealed';
 import { createWorld } from '../../src/core/world';
-import { GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
+import { CHASE_NOW, GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
 import type { NpcId } from '../../src/people/cast';
 import { newRoster, type RosterSave } from '../../src/people/roster';
 import type { StepFrame } from '../../src/game/system';
@@ -136,6 +136,7 @@ describe('day 2: out at night, seen by a Husk, back', () => {
     expect(r.todos()).toEqual(['todo.3.a']);
     const calm = rig();
     calm.step(n(1), out.x, out.z);
+    expect(calm.w.checklist(n(1))?.lines.find((l) => l.id === 'todo.3.a')).toMatchObject({ progress: '1 / 3', hint: CHASE_NOW }); // what to do, not only until when
     calm.step(n(2), 0, 4);
     expect(calm.todos()).toEqual([]);
     expect(calm.w.checklist({ day: 2, phase: 'dusk', t: 5 })?.lines.find((l) => l.id === 'todo.3.a')?.hint).toBe(GATES_OPEN);

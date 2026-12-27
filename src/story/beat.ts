@@ -202,6 +202,8 @@ export type StoryCue =
   | { kind: 'repel'; x: number; z: number; yaw: number; reach: number; seconds: number }
   | { kind: 'lure'; x: number; z: number; radius: number; nearest: boolean }
   | { kind: 'watch'; at: Pt | null }
+  /** A Husk comes to meet the player out in the maze (NightFlow.meet). */
+  | { kind: 'meet' }
   /** A breakable set alight (stage 8's BreakSystem.ignite(id, false)): a root wall, by the story's own use. */
   | { kind: 'ignite'; id: string }
   /** The night's Husks cleared and these stood still (NightFlow.standAll); an empty list sinks every stood one. */

@@ -6,7 +6,7 @@ import { isYard } from '../../src/core/sectors';
 import { stationSpot } from '../../src/people/duties';
 import { segmentClear } from '../../src/people/walkGraph';
 import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
-import {
+import { PASS_TIME,
   ARROWS, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask,
 } from '../../src/game/guide';
 import { guidePath, pathLength } from '../../src/game/guidePath';
@@ -120,14 +120,14 @@ test("a task's card: its duty's title, the steps done, now and to come, the coun
 
 test('a carry points at where the load is picked up until it is in hand, then at where it goes', () => {
   const empty = guideFor(input({ duties: duties({ task: task('wood.fell', 1, 0, false) }) }));
-  expect(empty.target).toEqual({ ...spot('fellTree'), label: 'tree' });
+  expect(empty.target).toEqual({ ...spot('fellTree'), label: 'tree', reach: CONFIG.DUTIES.reach });
   const full = guideFor(input({ duties: duties({ task: task('wood.fell', 1, 0, true) }) }));
-  expect(full.target).toEqual({ ...spot('woodpile'), label: 'woodpile' });
+  expect(full.target).toEqual({ ...spot('woodpile'), label: 'woodpile', reach: CONFIG.DUTIES.reach });
   // The day's repair is named as the duties name it; a bed is the field.
   const planks = guideFor(input({ duties: duties({ task: task('build.repair', 2, 0, true) }) }));
   expect(planks.target?.label).toBe('pen gate');
   const water = guideFor(input({ duties: duties({ task: task('farm.water', 0, 0, true) }) }));
-  expect(water.target).toEqual({ ...spot('bed'), label: 'field' });
+  expect(water.target).toEqual({ ...spot('bed'), label: 'field', reach: CONFIG.DUTIES.reach });
 });
 
 test("how: the key on a desktop, the Use button's verb on touch, `Put down` for a load in hand", () => {
@@ -149,7 +149,7 @@ test('the duty: the board until it is read, then the nearest work; done or with 
   const tree = stationSpot('fellTree', DAY.day, 1, 0);
   const start = { x: tree.x, z: tree.z, station: 'fellTree' as const, prompt: 'Fell the tree' };
   const work = guideFor(input({ duties: duties({ known: true, start }) }));
-  expect([work.title, work.steps[0].text, work.how, work.target]).toEqual(['Woodcutting with Bram', 'Start work: Fell the tree', 'E', { ...tree, label: 'tree' }]);
+  expect([work.title, work.steps[0].text, work.how, work.target]).toEqual(['Woodcutting with Bram', 'Start work: Fell the tree', 'E', { ...tree, label: 'tree', reach: CONFIG.DUTIES.reach }]);
   expect(guideFor(input({ touch: true, duties: duties({ known: true, start }) })).how).toBe('Work');
   const flags = doneThrough('arrival');
   expect(guideFor(input({ flags, duties: duties({ known: true }) })).title).toBe('Earn your place'); // nothing to start
@@ -283,6 +283,11 @@ test('whereText: one of eight arrows from where the player faces, metres to the 
   expect(whereText(t(0, -3.9), me, 0)).toBe('woodpile · here');
   expect(whereText(t(0, -20), me, 0, 118)).toBe('↑ woodpile · 120 m');
   expect(whereText(t(0, -20), me, 0, 2)).toBe('woodpile · here');
+  // Here, but not in front of you: a use answers only to someone facing it, so the arrow says to turn.
+  expect(whereText(t(0, 2), me, 0)).toBe('↓ woodpile · here');
+  expect(whereText(t(2, 0), me, 0)).toBe('→ woodpile · here');
+  expect(whereText(t(1, -2), me, 0)).toBe('woodpile · here');
+  expect(whereText(t(0, 0.3), me, 0)).toBe('woodpile · here');
   // A place with a reach of its own is `here` only inside it, as the crow flies; whole metres from there out to 4 m.
   const wheel = (z: number) => ({ ...t(0, z), reach: 1.8 });
   expect(whereText(wheel(-1.8), me, 0, 3)).toBe('woodpile · here');
@@ -460,7 +465,34 @@ describe('a beta run (15b): the missions graph is gone, and the night is for sta
     expect([source(card('0 / 3')), source(card('1 / 3')), source(card('2 / 3')), source(card('3 / 3', true))]).toEqual(['duty', 'todo', 'todo', 'duty']);
   });
 
-  test('after reading the board the dev test precedes a duty that has not started', () => {
+  test("day 2's gate, once shut and opened by hand, shows its count whether or not the board was read", () => {
+    const card = (progress: string): GuideInput['beta'] => ({ todo: 'Gate', checklist: { day: 2, lines: [
+      { id: 'todo.2.a', text: 'Gate', done: false, ticked: false, progress }, { id: 'todo.3.a', text: TODO, done: false, ticked: false },
+    ] } });
+    const g = (b: GuideInput['beta']) => guideFor(input({ tp: { day: 2, phase: 'day', t: 60 }, duties: duties(), beta: b }));
+    expect(g(card('0 / 5')).source).toBe('duty');
+    expect(g(card('1 / 5')).steps[0]).toEqual({ text: 'Gate', state: 'now', count: '1 / 5' });
+  });
+
+  test("with only an evening's test left, the day has something to do: the duty and where, else the bedroll; the test waits under it", () => {
+    // Blind play, 2026-12-27: the card named a night's task at 08:40, and two of three players stood about until dark.
+    const g = (over: Partial<GuideInput>, id = 'todo.3.a') => guideFor(input({ tp: { day: 2, phase: 'day', t: 200 }, beta: { todo: TODO, checklist: { day: 2, lines: [
+      { id: 'todo.2.a', text: 'Gate', done: true, ticked: false }, { id, text: TODO, done: false, ticked: false },
+    ] } } as GuideInput['beta'], ...over }));
+    const duty = g({ duties: duties({ known: true, start: { ...BOARD, station: 'bed1', prompt: 'Dig' } }) });
+    expect(duty).toMatchObject({ source: 'duty', lead: PASS_TIME, target: { x: BOARD.x, z: BOARD.z } });
+    expect(duty.steps).toEqual([{ text: 'Start work: Dig', state: 'now' }, { text: TODO, state: 'todo' }]);
+    for (const id of ['todo.3.a', 'todo.2.b']) {
+      const free = g({ duties: duties({ known: true, done: true }) }, id);
+      expect(free.steps, id).toEqual([{ text: PASS_TIME, state: 'now' }, { text: TODO, state: 'todo' }]);
+      expect(free.target?.label).toBe('Your room');
+    }
+    // From dusk on the test leads again, and a test the day itself can hold always does.
+    expect(g({ duties: duties({ known: true, done: true }), tp: { day: 2, phase: 'dusk', t: 5 } }).source).toBe('todo');
+    expect(g({ duties: duties({ known: true, done: true }) }, 'todo.4.a').source).toBe('todo');
+  });
+
+  test('after reading the board a test the day can hold precedes a duty that has not started', () => {
     const d = duties({ known: true, start: { ...BOARD, station: 'bed1', prompt: 'Dig' } });
     expect(beta(TODO, { tp: day3, duties: d }).source).toBe('todo');
     d.task = task('farm.till', 0);

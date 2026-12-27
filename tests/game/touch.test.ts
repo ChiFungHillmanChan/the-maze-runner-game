@@ -688,6 +688,7 @@ test('the runner test and the Chart House board have their words', () => {
 
 test("touch mode's words: the journal footer, the page's close hint and the pause heading", () => {
   expect(journalFoot(false, false)).toBe('Tab  close  ·  Q  next tab  ·  the walls keep moving while you read');
+  expect(journalFoot(false, false, true), 'day 1: the clock waits for a reader').toBe('Tab  close  ·  Q  next tab');
   expect(journalFoot(true, false)).toBe('Drawing: time stands still  ·  M or Done  back to the maze');
   expect(journalFoot(false, true)).toBe('Journal button  close  ·  tap a tab to turn');
   expect(journalFoot(true, true)).toBe('Drawing: time stands still  ·  Done  back to the maze');

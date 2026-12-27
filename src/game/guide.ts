@@ -143,8 +143,8 @@ export interface GuideInput {
   /**
    * A beta run's day (beta stage 15b), or absent (or null) for the old story's: `todo` is today's first TODO line not
    * done (story/todos nextTodo), or null with every line done. The old missions graph is gone in the beta (spec §1), so
-   * no mission is the card or its title; the card's free time is the TODO (fromTodo), and the night is never sleep
-   * (§6 rewards staying up 21:00–06:00, P7 punishes sleeping): with the TODO done, the night has no card.
+   * no mission is the card or its title; the card's free time is the TODO (fromTodo). With the TODO done, the night has
+   * no card here, and game/guideCoach names both choices: bed, or staying up (§6 rewards it).
    */
   beta?: { todo: string | null; checklist?: TodoCard | null } | null;
 }
@@ -168,6 +168,8 @@ const DAWN_STEP = 'The gates are opening: the day starts soon';
 const FIRE_STEP = 'Sit by the campfire with the others';
 const MEAL_NOW = 'Eat at the cookhouse: E at the serving table';
 const REST_STEP = 'Explore the base, or rest';
+/** A test that waits for the evening, and nothing else to do: the bedroll by day runs the clock fast (game/daySleep). */
+export const PASS_TIME = 'Lie down in your room to pass the time.';
 
 /**
  * Each task step as the card says it, beside its own prompt (people/tasks): `{at}` is where the step is done and
@@ -215,6 +217,8 @@ export function howText(s: TaskStep, carrying: boolean, touch: boolean): string 
 export const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'] as const;
 /** Nearer than this (m) the where line says `here`. */
 export const HERE = 4;
+/** Nearer than this (m) you stand on it, and no way is the way to it. */
+const ON_IT = 0.5;
 /** Distances are told to the nearest this many metres. */
 const ROUND = 5;
 
@@ -240,12 +244,16 @@ export function whereMetres(target: Pick<GuideTarget, 'label' | 'reach'>, m: num
 
 /**
  * The where line: `↙ woodpile · 50 m`, the arrow from where the player faces and the distance along `pathLength` when
- * given (the trail's way), else as the crow flies; `woodpile · here` under HERE, or in the target's own reach.
+ * given (the trail's way), else as the crow flies; `woodpile · here` under HERE, or in the target's own reach. A use
+ * answers only to someone facing it, so with the place behind or to a side the arrow stays: `↓ woodpile · here`.
  */
 export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number): string {
   const crow = Math.hypot(target.x - player.x, target.z - player.z), m = whereMetres(target, pathLength ?? crow, crow);
   const label = tr(target.label);
-  return m === null ? `${label} · here` : `${ARROWS[arrowIndex(target, player, yaw)]} ${label} · ${m} m`;
+  const k = arrowIndex(target, player, yaw);
+  if (m !== null) return `${ARROWS[k]} ${label} · ${m} m`;
+  const here = `${label} · here`;
+  return crow > ON_IT && k > 1 && k < 7 ? ARROWS[k] + ' ' + here : here;
 }
 
 const plain = (t: StoryTarget | null | undefined): GuideTarget | null => (t ? { x: t.x, z: t.z, label: t.label } : null);
@@ -293,7 +301,7 @@ function fromTask(i: GuideInput): Guide | null {
   });
   // A carry is picked up at `from` and goes to `at`: the place it goes once it is in hand.
   const at = s.gesture === 'carry' && !task.carrying ? s.from! : s.at;
-  const target = { ...task.spot(at), label: bare(placeOf(at, task.repair)) };
+  const target = { ...task.spot(at), label: bare(placeOf(at, task.repair)), reach: CONFIG.DUTIES.reach };
   return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task', mission: null };
 }
 
@@ -322,7 +330,7 @@ function fromDuty(i: GuideInput): Guide | null {
   if (!start) return null; // nothing of it can be worked now: the rest of the day is the missions'
   return {
     title: d.label ?? DUTY_TITLE, label: 'Today', steps: one(`Start work: ${start.prompt}`), how: i.touch ? 'Work' : 'E',
-    target: { x: start.x, z: start.z, label: bare(PLACE[start.station]) }, source: 'duty', mission: null,
+    target: { x: start.x, z: start.z, label: bare(PLACE[start.station]), reach: CONFIG.DUTIES.reach }, source: 'duty', mission: null,
   };
 }
 
@@ -456,10 +464,33 @@ export function undergroundGuide(view: UndergroundView, tp: TimePoint, flags: Gu
   return card;
 }
 
-/** Day 1 with some of its three hellos said and some not: that list comes before the day's duty (design 2026-12-26). */
-function greeting(i: GuideInput): boolean {
-  const line = i.beta?.checklist?.lines.find((l) => l.id === 'todo.1.a');
-  return line !== undefined && !line.done && !line.expired && !line.progress?.startsWith('0');
+/**
+ * A test that counts has begun and is not done, day 1's three hellos or day 2's gate: its list comes before the day's
+ * duty, whether or not the board was read (design 2026-12-26), so its count is seen.
+ */
+function begun(i: GuideInput): boolean {
+  const line = i.beta?.checklist?.lines.find((l) => l.id === 'todo.1.a' || l.id === 'todo.2.a');
+  return line !== undefined && !line.done && !line.expired && line.progress !== undefined && !line.progress.startsWith('0');
+}
+
+/** The tests that can only be done from the evening on: by day the card has something else to do first. */
+const EVENING_TESTS: readonly string[] = ['todo.2.b', 'todo.3.a'];
+
+/**
+ * By day, with only an evening's test left on the list: the day's duty with its place, else the bedroll, and the test
+ * under it. Without this the card named a thing nobody could do for up to nine minutes. Null at any other time.
+ */
+function untilEvening(i: GuideInput, todo: Guide): Guide | null {
+  const now = todo.steps.findIndex((s) => s.state === 'now');
+  const line = i.beta?.checklist?.lines.filter((l) => !l.expired)[now];
+  if (i.tp.phase !== 'day' || i.duties?.task || !line || !EVENING_TESTS.includes(line.id)) return null;
+  const later = todo.steps.slice(now).map((s): GuideStep => ({ ...s, state: 'todo' }));
+  const duty = i.duties?.known ? fromDuty(i) : null;
+  if (duty) return { ...duty, steps: [...duty.steps, ...later], lead: PASS_TIME };
+  return {
+    title: FREE_TITLE, label: 'Today', steps: [...one(PASS_TIME), ...later], how: null,
+    target: { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' }, source: 'free', mission: null,
+  };
 }
 
 /**
@@ -474,7 +505,7 @@ export function guideFor(i: GuideInput): Guide {
   if (urgent) return urgent;
   const todo = fromTodo(i);
   if (i.held) return fromMission(i) ?? (i.tp.day === CHASE_NIGHT || i.tp.day === DOOR_DAY ? todo : null) ?? NO_CARD;
-  const work = fromTask(i) ?? (i.duties?.known || greeting(i) ? todo : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
+  const work = fromTask(i) ?? (i.duties?.known || begun(i) ? todo && (untilEvening(i, todo) ?? todo) : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
   if (work) return work;
   // A beta night with the TODO done: no card, never the old bedroll line.
   return i.beta && i.tp.phase === 'night' ? NO_CARD : freeTime(i);

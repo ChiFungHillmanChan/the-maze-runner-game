@@ -1,9 +1,10 @@
 import type { Beat, PropView, StoryUse } from '../beat';
 import { CONFIG } from '../../config';
-import { edgeCenter } from '../../core/grid';
+import { edgeCenter, worldToCell } from '../../core/grid';
 import { tpAt } from '../../core/hours';
+import { isYard } from '../../core/sectors';
 import { PHASE_START, absOf, buildTime, ctOf } from '../devlog';
-import { GATE_PAIRS, WHEEL_REACH, newNorthGate, stepGate, turnWheel, wheelSpot } from '../northGate';
+import { GATE_PAIRS, WHEEL_REACH, newNorthGate, settled, stepGate, turnWheel, wheelSpot } from '../northGate';
 import { LOOP_UI } from '../script/s18loop';
 import { mementosBeat } from './mementos';
 import { CENTRE_NIGHT, CHASE_NIGHT, doneOn } from '../todos';
@@ -17,6 +18,36 @@ export const STIR_R = 6;
 /** The longest step that still counts as crossing 21:00, in game seconds: a jump is not a crossing. */
 const CROSS_MAX = 5;
 const CENTRE = Object.freeze({ x: 0, z: 0 });
+
+/** Seconds out of the Yard on the chase's night before a Husk comes to meet you, and between one coming and the next. */
+export const MEET_AFTER = 2;
+export const MEET_EVERY = 20;
+
+/**
+ * The chase's night brings the Husk (TODO "get seen by a Husk"): while its gates are open and you are out in the maze, one
+ * comes to meet you, again every MEET_EVERY s until one has given chase. Blind play, 2026-12-27: two of two players who
+ * went out walked the maze until dawn and met nobody.
+ */
+export function chaseMeetBeat(): Beat {
+  let wait = MEET_AFTER, seen = false;
+  return {
+    id: 'chaseMeet',
+    step(c, _inputs, out) {
+      if (c.tp.day !== CHASE_NIGHT || c.tp.phase !== 'night') {
+        wait = MEET_AFTER;
+        seen = false;
+        return;
+      }
+      seen ||= c.husks.some((h) => h.mode === 'chase');
+      const cell = worldToCell(c.player.x, c.player.z);
+      if (seen || c.tp.t < CONFIG.NIGHTS.riseAt + CONFIG.HUSK.emerge || c.tp.t >= GATES_UNTIL || cell < 0 || isYard(cell)) return;
+      wait -= c.dt;
+      if (wait > 0) return;
+      wait = MEET_EVERY;
+      out.push({ kind: 'meet' });
+    },
+  };
+}
 
 /** The centre test's 21:00, crossed in a step while you stand in the base centre: the `stir` sound under it, once. */
 export function stirBeat(): Beat {
@@ -36,6 +67,8 @@ export function stirBeat(): Beat {
 export const GATES_UNTIL = ctOf(tpAt(CHASE_NIGHT, '01:00')) - PHASE_START.night;
 /** What the screen says of them. */
 export const GATES_OPEN = 'The gates stay open until 01:00 tonight.';
+/** The chase, as the card says it while its gates are open: what to do, and until when. */
+export const CHASE_NOW = 'Go out, let a Husk see you, run back. The gates shut at 01:00.';
 /** Metres from every gate at which it may shut behind the player: it shuts at once, so never where they would see it. */
 export const GATE_CLEAR = 14;
 
@@ -66,7 +99,7 @@ export function chaseGatesBeat(): Beat {
 }
 
 /**
- * The wheel beside the north gate (TODO 2a): offered by day, each Use sends the gate the other way; the hand's pose goes
+ * The wheel beside the north gate (TODO 2a): offered by day while the gate stands still, each Use sends it the other way; the hand's pose goes
  * on the world for the walls, the render and the collision; the fifth time shut and opened again on day 2 logs the
  * line done (once that day).
  */
@@ -75,13 +108,13 @@ export function northGateBeat(): Beat {
   return {
     id: 'northGate',
     uses(c): readonly StoryUse[] {
-      if (c.tp.phase !== 'day') return [];
+      if (c.tp.phase !== 'day' || !settled(gate)) return [];
       const s = wheelSpot(c.world);
       return [{ use: 'gateWheel', x: s.x, z: s.z, reach: WHEEL_REACH, priority: 0, ...LOOP_UI.wheel }];
     },
     step(c, inputs, out) {
       const byDay = c.tp.phase === 'day';
-      if (byDay && inputs.some((i) => i.kind === 'use' && i.use === 'gateWheel')) turnWheel(gate);
+      if (byDay && inputs.some((i) => i.kind === 'use' && i.use === 'gateWheel') && settled(gate)) turnWheel(gate);
       const pair = stepGate(gate, c.dt, c.tp.day, byDay);
       c.world.base.northHand = gate.hand;
       if (pair && gate.pairs === GATE_PAIRS && c.tp.day === 2 && (c.dev === undefined || !doneOn(c.dev, 'todo.2.a', 2))) {
@@ -100,5 +133,5 @@ export function northGateBeat(): Beat {
 
 /** The loop's beats, in their order in makeBeats: the mementos are beats/mementos'. */
 export function makeLoopBeats(): Beat[] {
-  return [stirBeat(), chaseGatesBeat(), northGateBeat(), mementosBeat()];
+  return [stirBeat(), chaseGatesBeat(), chaseMeetBeat(), northGateBeat(), mementosBeat()];
 }

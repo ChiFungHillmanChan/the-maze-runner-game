@@ -100,18 +100,18 @@ describe('"Don\'t move tonight." and the unnamed', () => {
     const flags: Record<string, number> = {};
     const d = newDev();
     expect(nameOption('tamsin', flags, d)).toBeNull(); // never below: you have not heard her
-    expect(nameOption('dace', flags, d)).toEqual({ text: 'The tape?', source: 'wren.tape', answer: S9['dace.tape'] });
+    expect(nameOption('dace', flags, d)).toEqual({ text: "What's on that tape?", source: 'wren.tape', answer: S9['dace.tape'] });
     appendEntry(d, entryAt(d, { day: 2, phase: 'day', t: 50 }, 'cutdown'));
     expect(nameOption('tamsin', flags, d)).toEqual({ text: 'No ice. Less sweet.', source: 'fen.tamsin', answer: S9['tamsin.fen'] });
     flags[learnedFlag('fen')] = 2;
     flags[learnedFlag('wren')] = 2;
     expect([nameOption('tamsin', flags, d), nameOption('dace', flags, d), nameOption('rook', {}, d)]).toEqual([null, null, null]);
     // On the opening after the strike option, while there is room; its pick shows the answer and one reply to end it.
-    const v = decorateOpening(VIEW, null, true, 'The tape?');
-    expect(v.replies.map((r) => r.text)).toEqual(['a', 'b', "Don't move tonight.", 'The tape?']);
+    const v = decorateOpening(VIEW, null, true, "What's on that tape?");
+    expect(v.replies.map((r) => r.text)).toEqual(['a', 'b', "Don't move tonight.", "What's on that tape?"]);
     expect([isNamePick(v, 3), isNamePick(v, 2), isStrikePick(v, 3)]).toEqual([true, false, false]);
     const full = { ...VIEW, replies: [0, 1, 2].map((index) => ({ text: String(index), index })) };
-    expect(decorateOpening(full, null, true, 'The tape?').replies.map((r) => r.text)).toEqual(['0', '1', '2', "Don't move tonight."]);
+    expect(decorateOpening(full, null, true, "What's on that tape?").replies.map((r) => r.text)).toEqual(['0', '1', '2', "Don't move tonight."]);
     const a = nameView('dace', S9['dace.tape']);
     expect(a.lines).toEqual([S9['dace.tape']]);
     expect(isEndPick(a, 0)).toBe(true);

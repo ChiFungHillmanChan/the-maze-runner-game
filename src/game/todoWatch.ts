@@ -11,7 +11,7 @@ import { rosterPeople, type RosterSave } from '../people/roster';
 import type { StoryHud } from '../story/beat';
 import { mss } from '../ui/clockText';
 import { PHASE_START, absOf, buildTime, ctOf, interactionsByPerson, type DevSave, type LogKind } from '../story/devlog';
-import { GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
+import { CHASE_NOW, GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
 import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT, CHASE_NIGHT, DOOR_DAY, HELLOS, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
 import type { RunSystem, StepFrame } from './system';
 
@@ -116,7 +116,7 @@ export class TodoWatch implements RunSystem {
       } else if (l.id === 'todo.3.a' && tp.phase === 'night') {
         const open = tp.t < GATES_UNTIL;
         if (this.chase.seen) l.hint = open ? 'Get back inside' : 'Get back inside before dawn. Look for a climb or a gap.';
-        else if (open) l.hint = GATES_OPEN;
+        else if (open) l.hint = CHASE_NOW;
         l.progress = `${this.chase.seen ? 2 : this.chase.out ? 1 : 0} / 3`;
       } else if (l.id === 'todo.7.a' && tp.phase !== 'night') {
         l.hint = 'Be at the sealed door from 20:00. It is about five minutes on foot.';

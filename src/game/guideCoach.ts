@@ -92,7 +92,8 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
     case 'todo.3.a':
       if (tp.phase === 'night' && tp.t >= GATES_UNTIL) return { ...g, lead: line.progress === '2 / 3' ? 'Break sight. Climb back before dawn.' : 'Plan a way back over the wall. The gates stay shut until dawn.' };
       if (line.progress === '2 / 3') return { ...g, target: homeTarget(worldToCell(player.x, player.z)) };
-      return { ...g, target: isYard(worldToCell(player.x, player.z)) ? north : null };
+      if (isYard(worldToCell(player.x, player.z))) return { ...g, target: north };
+      return { ...g, target: null, lead: 'A Husk sees a lantern from far away.' };
     case 'todo.4.a': {
       const t = i.hud?.mementoTarget;
       return t ? { ...g, target: at(t, t.returning ? 'Put the memento back' : 'Take the memento'), how: use,
@@ -157,7 +158,7 @@ export class GuideCoach {
     const use = touch ? 'Use' : 'E';
     let guide = daily(g, i, tp, card, risk);
     const rook = lesson === 'rook' || lesson === 'leave' ? personTarget({ poses }, 'rook', targetSlot()) : null;
-    if (lesson === 'leave') guide = once('Get up.', rook ?? board, touch ? null : 'W A S D');
+    if (lesson === 'leave') guide = once('Step outside.', rook ?? board, touch ? null : 'W A S D');
     else if (rook) guide = once('Talk to Rook', rook, use);
     if (lesson === 'board') guide = once('Read the duty board', board, use);
     if (lesson === 'journal') guide = once('Open the journal and check the map.', null, touch ? 'Journal' : 'J');
@@ -178,7 +179,9 @@ export class GuideCoach {
     // screen's own warning, before the test has begun, comes with it.
     const first = day === 1;
     const note = first ? i.clue ?? undefined : mystery(i, tp, cell);
-    if (guide.source === 'none' && (note || day === 7)) guide = once(day === 7 ? 'Stay above ground until dawn.' : 'Free time');
+    if (guide.source === 'none' && day === 7) guide = once('Stay above ground until dawn.');
+    else if (guide.source === 'none' && phase === 'night') guide = once('Sleep in your room, or stay up.', at(ROOM_WAKE, 'Your room'));
+    else if (guide.source === 'none' && note) guide = once('Free time');
     if (guide.source === 'none') return guide;
     let lead = guide.lead;
     if (i.idle >= 30) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';

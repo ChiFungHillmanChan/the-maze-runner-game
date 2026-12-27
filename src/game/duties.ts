@@ -273,6 +273,8 @@ export class DutySystem implements RunSystem {
   /** When the running task began, on `now`, and the bed (1..4) it began at. */
   private startedAt = 0;
   private bed = 1;
+  /** Seconds the player has been too far from the running task's work; DUTIES.wait of them drop it. */
+  private awayFor = 0;
   /** The time at the last step: the duty line's. */
   private last: TimePoint | null = null;
   /** The day whose duty `duty` is (0 before the first step). */
@@ -363,6 +365,7 @@ export class DutySystem implements RunSystem {
       return true;
     }
     this.startedAt = now;
+    this.awayFor = 0;
     this.bed = bed ?? 1;
     this.flash = null;
     if (def.duty === this.dutyOn(day)) this.knownOn = day;
@@ -383,11 +386,16 @@ export class DutySystem implements RunSystem {
       this.drop();
       return;
     }
+    // Too far from it, the task waits a while and says so once: a run back for a load not in hand is not giving up.
     if (this.away(run, f)) {
-      this.drop();
-      this.host.notify('You walked away from the work.');
-      return;
-    }
+      if (this.awayFor === 0) this.host.notify('The work is waiting. Go back to it.');
+      this.awayFor += f.dt;
+      if (this.awayFor >= D.wait) {
+        this.drop();
+        this.host.notify('You walked away from the work.');
+        return;
+      }
+    } else this.awayFor = 0;
     const patient = this.runner.forNpc;
     if (patient !== null && lyingHurt(this.host.crowd.sim.poses) !== patient) {
       this.drop();

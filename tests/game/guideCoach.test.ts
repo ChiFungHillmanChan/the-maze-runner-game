@@ -140,6 +140,14 @@ test('an ending pin and a below-ground follower both stay legible without coveri
   i.hud = { meter: { label: 'Stirring', value: .3 }, items: null, objective: null };
   expect(show(4, 'day', card)).toBe(card);
 });
+test('a free night names both choices, bed or staying up, with the way to your room; the last nights keep their own card', () => {
+  // Blind play, 2026-12-26 and 27: an empty card after 21:00 was where three of eight players gave up or stood lost.
+  const { show } = start();
+  expect(show(1, 'night', NO_CARD)).toMatchObject({ steps: [{ text: 'Sleep in your room, or stay up.', state: 'now' }], target: { label: 'Your room' } });
+  expect(show(3, 'night', NO_CARD).steps[0].text).toBe('Sleep in your room, or stay up.');
+  expect(show(7, 'night', NO_CARD).steps[0].text).toBe('Stay above ground until dawn.');
+});
+
 test('on night seven the sealed zone remains the live objective out in the maze', () => {
   const { i, show } = start();
   i.player = cellCenter(world.vaults[0].cell);

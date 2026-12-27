@@ -3,13 +3,13 @@ import { edgeCenter } from '../core/grid';
 import type { Layout } from '../core/layout';
 
 // TODO 2a by hand (beta 15d, spec §5.1 day 2: "Open and close the north gate 5 times."): a wheel beside the north gate,
-// in the Yard, turned by day. Each Use sends the gate the other way; it takes GATE_TURN s to swing all the way. Shut all
-// the way and then open all the way again is one of the five. The hand's pose goes on the world (BaseMaze.northHand),
+// in the Yard, turned by day. Each Use sends the gate the other way; it takes GATE_TURN s to swing all the way, and the
+// wheel answers again only then (settled), so every turn counts. Shut and then open again is one of the five. The hand's pose goes on the world (BaseMaze.northHand),
 // which the timeline's gatePoseOf, the walls, the render and the collision read. By night the clock has the gates: the
 // wheel is not offered and the hand lets go. Pure.
 
 /** Seconds the wheel takes to swing the gate all the way, shut or open. */
-export const GATE_TURN = 2.5;
+export const GATE_TURN = 1.6;
 /** The times the gate is shut and opened again by hand that day 2's line asks for. */
 export const GATE_PAIRS = 5;
 /** How near (m) the wheel you can turn it, and the guide says `here` (game/guideCoach): the two are one distance. */
@@ -38,6 +38,9 @@ export function wheelSpot(layout: Pick<Layout, 'base'>): { x: number; z: number;
   const c = edgeCenter(layout.base.gateEdges.N);
   return { x: c.x + WHEEL_ALONG, z: c.z + WHEEL_IN, yaw: 0 };
 }
+
+/** Whether the gate stands still, all the way open or shut: the wheel takes no turn while it swings. */
+export const settled = (g: NorthGate): boolean => g.hand === g.target;
 
 /** A Use on the wheel: the gate swings the other way (back, if it was swinging). */
 export function turnWheel(g: NorthGate): void {

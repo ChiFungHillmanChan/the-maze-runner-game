@@ -204,6 +204,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'watch':
       p.night.watch(cue.at);
       return;
+    case 'meet':
+      p.night.meet(p.player);
+      return;
     case 'ignite':
       p.ignite?.(cue.id);
       return;

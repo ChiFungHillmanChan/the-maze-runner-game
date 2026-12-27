@@ -1936,7 +1936,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     expect(g.source).toBe('task');
     expect(g.title).toBe('Woodcutting');
     expect(g.steps.map((s) => [s.state, s.count ?? null])).toEqual([['done', null], ['now', '1 / 2'], ['todo', null]]);
-    expect(g.target).toEqual({ ...stationSpot('woodpile', tp.day, BENCH_SEED, 0), label: 'woodpile' });
+    expect(g.target).toEqual({ ...stationSpot('woodpile', tp.day, BENCH_SEED, 0), label: 'woodpile', reach: CONFIG.DUTIES.reach });
   });
 
   test("guide-day's eye: by the next tree to fell in the NW forest, in the Yard, looking down the trail's walk-graph way to the woodpile, roughly toward it, at the ground", () => {

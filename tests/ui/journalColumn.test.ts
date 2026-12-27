@@ -260,5 +260,5 @@ test('in the compact layout the open journal fills the view, so a toast and the 
   expect(enclosingBlock(css, depth, at)).toBe(COMPACT);
   expect(css.slice(at, css.indexOf('}', at))).toMatch(/visibility: hidden;/);
   // Only there: at full size the journal leaves the toast its strip above the book and the slip its corner.
-  expect(css.split('.game-ui:has(> .journal:not([hidden]))').length).toBe(2);
+  expect(css.split('.game-ui:has(> .journal:not([hidden])) > :is(.toast').length).toBe(2);
 });

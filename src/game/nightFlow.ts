@@ -1,7 +1,7 @@
 import type { Object3D } from 'three';
 import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
-import { SIDE_UNIT, anchorOf, cellCenter, worldToCell, type Dir, type Walls } from '../core/grid';
+import { SIDE_UNIT, anchorOf, cellCenter, edgeCells, worldToCell, type Dir, type Walls } from '../core/grid';
 import { hideMeter, newAir, stepAir, type AirEvent, type HideMeter } from '../core/hiding';
 import {
   callHusk, isActiveNear, lungeHusk, lureHusk, newHusk, offLimits, openGates, raidHusk, reachHusk, repelHusk, shutGates, stepHusk, strikeHusk, wakeHusk,
@@ -14,8 +14,10 @@ import type { RunWalls } from '../core/shiftWalls';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import type { HuskStand, HuskView } from '../story/beat';
-import { ALL_HUSKS, MAX_HUSKS, huskHomes, huskLook, type HuskLook } from '../people/husks';
+import { ALL_HUSKS, MAX_HUSKS, OWN_HUSK, huskHomes, huskLook, type HuskLook } from '../people/husks';
 import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
+import { segmentClear } from '../core/los';
+import { bfsDistances } from '../core/pathfind';
 import { resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -33,6 +35,8 @@ export const HUSK_POOL = MAX_HUSKS + 2;
  * patrolling Husk within `reach` m (activeRadius cells) is drawn to the player's cell.
  */
 export const HUNT = { every: 15, reach: CONFIG.HUSKS.activeRadius * CONFIG.CELL } as const;
+/** How far off, in cells of walk, a Husk starts that comes to meet the player (NightFlow.meet). */
+export const MEET = { near: 9, far: 14 } as const;
 /** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
 const HIDE_YAW = 0.7;
 const HIDE_PITCH = 0.4;
@@ -294,6 +298,51 @@ export class NightFlow {
     });
     if (nearest) near.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z) || a.id - b.id);
     for (const h of nearest ? near.slice(0, 1) : near) lureHusk(h, x, z);
+  }
+
+  /**
+   * A Husk comes to meet a player out in the maze (story/beats/loop, the chase's night): the nearest one patrolling
+   * rises MEET cells of walk away, out of sight and as far from the gates as there is room for, so the way home stays
+   * open, and walks to where the player is. One already that near is only drawn. Never NPC_10, whose touch is an ending.
+   * The night's burrows are 224 to 836 m of walk from the north gate (20 seeds), and its gates stay open 80 s. False
+   * when nobody can come: in the Yard, hidden, or no Husk or no place for one.
+   */
+  meet(p: Readonly<{ x: number; z: number }>): boolean {
+    const cell = worldToCell(p.x, p.z);
+    if (cell < 0 || isYard(cell) || this.hiddenIn >= 0) return false;
+    const { walls } = this.env, at = cellCenter(cell), from = bfsDistances(walls, [cell]);
+    const steps = (h: Husk): number => from[worldToCell(h.x, h.z)];
+    const by = this.husks.findIndex((h, i) => this.awake(i) && h.mode !== 'called' && steps(h) >= 0 && steps(h) <= MEET.far);
+    if (by >= 0) {
+      if (!LURE_DEAF.has(this.husks[by].mode)) lureHusk(this.husks[by], at.x, at.z);
+      return true;
+    }
+    let who = -1, near = Infinity;
+    this.husks.forEach((h, i) => {
+      const d = Math.hypot(h.x - p.x, h.z - p.z);
+      if (h.id === OWN_HUSK || h.mode !== 'patrol' || d >= near) return;
+      // One in range is never taken as it rises, or where it would be seen to vanish. (Frozen, it is out of sight.)
+      if (!this.frozen[i] && (this.rising[i] > 0 || segmentClear(walls, p.x, p.z, h.x, h.z))) return;
+      who = i;
+      near = d;
+    });
+    const home = bfsDistances(walls, this.gateEdges.flatMap((e) => edgeCells(e))); // from the gates, open or shut
+    let spot = -1;
+    for (let c = 0; c < from.length; c++) {
+      if (from[c] < MEET.near || from[c] > MEET.far || (spot >= 0 && home[c] <= home[spot]) || this.env.avoid?.(c, walls)) continue;
+      const o = cellCenter(c);
+      if (!segmentClear(walls, p.x, p.z, o.x, o.z)) spot = c;
+    }
+    if (who < 0 || spot < 0) return false;
+    const h = this.husks[who], o = cellCenter(spot);
+    if (this.frozen[who]) this.wake(who);
+    h.x = o.x;
+    h.z = o.z;
+    lureHusk(h, at.x, at.z);
+    this.meshes[who].emerge(h);
+    this.rising[who] = CONFIG.HUSK.emerge;
+    this.risen.push({ x: h.x, z: h.z });
+    return true;
   }
 
   /**

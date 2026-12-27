@@ -4,8 +4,8 @@ import { CENTRE_R } from '../../src/game/todoWatch';
 import { createWorld } from '../../src/core/world';
 import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { CONFIG } from '../../src/config';
-import { edgeCenter } from '../../src/core/grid';
-import { GATES_UNTIL, GATE_CLEAR, STIR_R, chaseGatesBeat, northGateBeat, stirBeat } from '../../src/story/beats/loop';
+import { cellCenter, edgeCenter } from '../../src/core/grid';
+import { GATES_UNTIL, GATE_CLEAR, MEET_AFTER, MEET_EVERY, STIR_R, chaseGatesBeat, chaseMeetBeat, northGateBeat, stirBeat } from '../../src/story/beats/loop';
 import { PHASE_START, appendEntry, entryAt, newDev } from '../../src/story/devlog';
 import { CHASE_NIGHT } from '../../src/story/todos';
 import { GATE_PAIRS, GATE_TURN, WHEEL_REACH, wheelSpot } from '../../src/story/northGate';
@@ -119,6 +119,21 @@ describe('the north gate by hand (TODO 2a)', () => {
     delete W.base.northHand;
   });
 
+  test('pressed again and again without waiting, every turn still counts: the wheel answers only once the gate stands still', () => {
+    // Blind play, 2026-12-27: thirteen turns, some in mid-swing, and the game had counted four.
+    const b = northGateBeat(), dev = newDev(), cues: StoryCue[] = [];
+    let turns = 0;
+    for (let t = 10; t < 60 && cues.length === 0; t += 0.25) {
+      const c = ctx(day2(t), dev, 0.25), offered = b.uses!(c).length > 0;
+      if (offered) turns++;
+      cues.push(...run(b, c, [TURN]));
+      if (offered) expect(b.uses!(c), 'swinging').toEqual([]);
+    }
+    expect(cues).toEqual([{ kind: 'log', log: 'todo', subject: 'todo.2.a' }]);
+    expect(turns).toBe(GATE_PAIRS * 2);
+    delete W.base.northHand;
+  });
+
   test('not on another day; by night the hand lets go', () => {
     const b = northGateBeat();
     const cues: StoryCue[] = [];
@@ -133,5 +148,30 @@ describe('the north gate by hand (TODO 2a)', () => {
     run(b, ctx({ day: 3, phase: 'night', t: 1 }, newDev(), GATE_TURN));
     expect(W.base.northHand).toBe(0);
     delete W.base.northHand;
+  });
+});
+
+describe("the chase's Husk comes to meet you (day 2's night)", () => {
+  const W = createWorld(4), OUTSIDE = cellCenter(0);
+  const met = (over: { day?: number; t?: number; at?: { x: number; z: number }; chased?: boolean }, secs: number): number => {
+    const b = chaseMeetBeat(), out: StoryCue[] = [];
+    for (let s = 0; s < secs; s += 0.5) {
+      const tp: TimePoint = { day: over.day ?? 2, phase: 'night', t: (over.t ?? 20) + s };
+      b.step({ world: W, tp, dt: 0.5, player: over.at ?? OUTSIDE, husks: over.chased ? [{ id: 0, x: 0, z: 0, mode: 'chase' }] : [] } as unknown as StoryCtx, [], out);
+    }
+    return out.filter((c) => c.kind === 'meet').length;
+  };
+
+  test('once you have been out a moment, and again until one gives chase', () => {
+    expect(met({}, MEET_AFTER)).toBe(1);
+    expect(met({}, MEET_AFTER + MEET_EVERY)).toBe(2);
+    expect(met({ chased: true }, 30)).toBe(0);
+  });
+
+  test('not in the Yard, before the Husks are up, once the gates have shut, or on another night', () => {
+    expect(met({ at: { x: 0, z: 0 } }, 30)).toBe(0);
+    expect(met({ t: 0 }, 10)).toBe(0);
+    expect(met({ t: GATES_UNTIL }, 30)).toBe(0);
+    expect(met({ day: 3 }, 30)).toBe(0);
   });
 });

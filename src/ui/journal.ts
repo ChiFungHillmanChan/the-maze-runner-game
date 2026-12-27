@@ -154,9 +154,13 @@ export function fitDown(fits: (size: number) => boolean, max: number, floor: num
 /** The player's own marks: blue ink (tokens.css --c-pen), apart from the map's graphite and red pencil. */
 const INK = PAPER_INKS.pen;
 
-/** The journal's footer: its keys while reading or drawing, or in touch mode its buttons (no M, no Tab, no Q). */
-export function journalFoot(drawing: boolean, touch: boolean): string {
+/**
+ * The journal's footer: its keys while reading or drawing, or in touch mode its buttons (no M, no Tab, no Q). `waits`: the
+ * clock stands still for a reader (day 1, Game's clock hold), so no word of the walls moving on.
+ */
+export function journalFoot(drawing: boolean, touch: boolean, waits = false): string {
   if (drawing) return `Drawing: time stands still  ·  ${touch ? 'Done' : 'M or Done'}  back to the maze`;
+  if (!touch && waits) return 'Tab  close  ·  Q  next tab';
   return touch ? 'Journal button  close  ·  tap a tab to turn' : 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
 }
 
@@ -222,6 +226,8 @@ export class Journal {
   tab: JournalTab = 'map';
   /** In draw mode: the map takes the pen and the run is paused. */
   drawing = false;
+  /** The clock stands still for a reader: day 1 (journalFoot). */
+  private waits = false;
   /** A stroke was finished or rubbed out, or the marks were undone or cleared. */
   onMarksChanged: (strokes: Stroke[]) => void = () => {};
   /** Draw mode ended from the journal itself. The journal closes on Done and M, and stays open on Esc. */
@@ -617,6 +623,10 @@ export class Journal {
   ): void {
     this.args = { world, memory, own, run, player, stateIndex, people, tp, story, locks: this.boardMarks, chart: this.chart };
     this.sketchStale = true;
+    if (this.waits !== (tp.day === 1)) {
+      this.waits = tp.day === 1;
+      this.foot.textContent = journalFoot(this.drawing, this.touch, this.waits);
+    }
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
     if (this.pageSeven) held++; // beta 15b: page 7, once printed, counts, out of seven
@@ -747,7 +757,7 @@ export class Journal {
     b.clear.textContent = armed ? 'Clear all?' : 'Clear';
     b.clear.classList.toggle('armed', armed);
     for (const t of TABS) this.tabButtons[t].disabled = this.drawing && t !== 'map';
-    this.foot.textContent = journalFoot(this.drawing, this.touch);
+    this.foot.textContent = journalFoot(this.drawing, this.touch, this.waits);
   }
 
   /** The map canvas's size in CSS px: it is square. */

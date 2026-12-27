@@ -454,8 +454,19 @@ describe('DutySystem (game/duties)', () => {
     r.stand('bed4', D.leave - 1, 0);
     r.frame();
     expect(r.sys.runner.run).not.toBeNull(); // within DUTIES.leave of its station: still at it
-    r.stand('bed4', D.leave + 1, 0);
+    // Further off the work waits, and says so once; back in time, it goes on, with the whole wait again.
+    const leave = (secs: number): void => {
+      r.stand('bed4', D.leave + 1, 0);
+      for (let s = 0; s < secs; s += DT) r.frame({}, null);
+    };
+    leave(D.wait - 1);
+    expect(r.sys.runner.run).not.toBeNull();
+    expect(r.toasts.filter((t) => t === 'The work is waiting. Go back to it.')).toHaveLength(1);
+    r.stand('bed4', D.leave - 1, 0);
     r.frame();
+    leave(D.wait - 1);
+    expect(r.sys.runner.run).not.toBeNull();
+    leave(2);
     expect(r.sys.runner.run).toBeNull();
     expect(r.toasts.at(-1)).toBe('You walked away from the work.');
     // A jump of the clock (sleep, a debug key: no clock event) drops it too, silently.
@@ -894,9 +905,9 @@ describe('your own work, as your body shows it in third person (STEP_WORK, worki
     for (let i = 1; i < frames(D.beat); i++) r.frame();
     r.frame({ interact: true });
     expect(r.sys.working).toBe('pound');
-    // Walked away: dropped, and the work with it.
+    // Walked away for good: dropped, and the work with it.
     r.player.x += D.leave + 5;
-    r.frame();
+    for (let s = 0; s < D.wait + 1; s += DT) r.frame({}, null);
     expect(r.sys.runner.run).toBeNull();
     expect(r.sys.working).toBeNull();
   });

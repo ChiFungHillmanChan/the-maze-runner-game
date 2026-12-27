@@ -232,7 +232,7 @@ describe("the cast in talks (task 6)", () => {
   test("Dace's tape: asked, his answer, and Wren's name learned (§8.5 wren.tape; beta 15a)", () => {
     const { cast, learned } = stand({ day: 2, phase: 'day', t: 30 });
     const v = cast.talk.opening('dace', { ...VIEW, npc: 'dace' });
-    const at = v.replies.findIndex((r) => r.text === 'The tape?');
+    const at = v.replies.findIndex((r) => r.text === "What's on that tape?");
     expect(at).toBe(2);
     const answer = cast.talk.pick('dace', v, at)!;
     expect(answer.lines).toEqual(['Found it in the maze. Someone whispering. Take it, it scares me.']);
