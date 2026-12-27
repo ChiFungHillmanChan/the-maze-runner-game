@@ -13,7 +13,8 @@ test('a remembered name cannot cover the journal’s timed mission or contact co
   // Nor the page that tells it (blind play, 2026-12-27: "A name, remembered: Remy" over Remy's own page).
   const selector = '.game-ui:has(> .journal:not([hidden]) :is(.journal-missions, .journal-pages):not([hidden])) > .toast';
   expect(rule(selector, '@media (min-height: 501px) and (max-height: 849px)').visibility).toBe('hidden');
-  const at = rule(selector, '@media (min-height: 850px)');
+  // With room under the book, the map tab too: the toast lay over the map's north (2026-12-27).
+  const at = rule(selector.replace('.journal-pages)', '.journal-pages, .journal-map-pane)'), '@media (min-height: 850px)');
   expect([at.top, at.bottom, at.transform]).toEqual(['auto', 'calc(8px + var(--safe-bottom))', 'translateX(-50%)']);
 });
 

@@ -1515,6 +1515,11 @@ export class Game {
       this.control.requestLock();
       input.interact = input.pause = false;
     }
+    // Esc shuts the journal while it has the mouse (RunControl.reading), which takes the lock back: nothing is paused.
+    if (!paused && this.control.reading && this.ui.journal.isOpen && input.pause) {
+      this.ui.journal.close();
+      input.pause = false;
+    }
     // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses. Not in a
     // scene, where Esc held is the skip.
     if (pauseKeyLetsGo(this.control.touch, paused) && input.pause) this.control.disengage('pause');

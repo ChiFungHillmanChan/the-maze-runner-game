@@ -91,6 +91,8 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
  */
 export class Input {
   locked = false;
+  /** The mouse is free for the open journal while the run plays on (RunControl): Tab is still the game's. */
+  reading = false;
   /**
    * A cutscene is playing (Game sets it each frame): the mouse looks nowhere, and Space, held to skip, is kept from
    * pressing whatever button has the focus, and is no jump.
@@ -195,7 +197,7 @@ export class Input {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     // Unlocked (or disengaged in touch mode), a menu is up and Tab moves its focus.
-    if (e.code === 'Tab' && (this.locked || this.touch?.engaged)) e.preventDefault();
+    if (e.code === 'Tab' && (this.locked || this.reading || this.touch?.engaged)) e.preventDefault();
     if (e.code === 'Space') this.onSpace(e);
     if (isEdgeKey(e.code) && (e.code !== 'KeyH' || !(typesText(e.target) || e.altKey || e.metaKey || e.ctrlKey)) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
     this.held.add(e.code);

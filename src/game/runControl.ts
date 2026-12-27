@@ -54,6 +54,8 @@ export class RunControl {
   private upright = false;
   /** The live panel (the final run's) was open at the last checkPause: its close takes the mouse back. */
   private livePanelWasOpen = false;
+  /** The lock was given up for the open journal (stepBook): the cursor is the reader's. */
+  private bookMouse = false;
 
   constructor(private readonly h: ControlHost, private readonly canvas: HTMLCanvasElement, touch: boolean) {
     this.doc = canvas.ownerDocument;
@@ -100,7 +102,8 @@ export class RunControl {
     this.touchMode = on;
     this.h.ui.setTouch(on);
     if (on) {
-      if (this.h.input.locked) this.handBackLock();
+      if (this.h.input.locked || this.bookMouse) this.handBackLock();
+      this.bookMouse = false;
       return;
     }
     this.disengage('pause');
@@ -171,6 +174,30 @@ export class RunControl {
     return this.redraw.due(now, held) && (held || (this.h.drawGate?.(now) ?? true));
   }
 
+  /** The open journal has the mouse now (stepBook): Esc is a key like any other, and shuts the book. */
+  get reading(): boolean {
+    return this.bookMouse;
+  }
+
+  /**
+   * The open journal has the mouse on a desktop. Under the lock there is no cursor: its tabs and buttons took no click,
+   * and the view turned behind the page (every blind player of 2026-12-27 tried them). The run plays on, walking too,
+   * so the lock given up is no lost one; a window that loses the focus still pauses. Shut in play, the lock is asked for
+   * back. Drawing keeps the mouse, as ever (openPen), and the pen's own end takes it back. Returns whether it is held so.
+   */
+  private stepBook(): boolean {
+    const { ui, input } = this.h, up = !this.touch && ui.journal.isOpen;
+    if (up && !ui.journal.drawing && input.locked) {
+      this.bookMouse = true;
+      this.doc.exitPointerLock();
+    } else if (this.bookMouse && !up) {
+      this.bookMouse = false;
+      if (this.pause.reason === null && !this.h.holding() && !this.h.filming()) this.requestLock();
+    }
+    input.reading = this.bookMouse;
+    return this.bookMouse && !ui.journal.drawing && this.doc.hasFocus?.() !== false;
+  }
+
   /**
    * Works out the pause reason, tells the session when it changes, suspends or resumes the sound to match, and puts the
    * touch controls up or away (in a scene, only Skip).
@@ -186,9 +213,10 @@ export class RunControl {
     const panelHeld = livePanel && this.doc.hasFocus?.() !== false;
     if (this.livePanelWasOpen && !exitPanelOpen && (this.pause.reason === null || this.pause.reason === 'menu')) this.requestLock();
     this.livePanelWasOpen = livePanel;
+    const bookHeld = this.stepBook();
     const changed = this.pause.update({
       // The escape needs no input, so the door sinks on to the end screen with the pointer free.
-      locked: runLocked(input.locked || pad.engaged || panelHeld, this.touch, ui.touchSource.engaged, this.h.escaping()),
+      locked: runLocked(input.locked || pad.engaged || panelHeld || bookHeld, this.touch, ui.touchSource.engaged, this.h.escaping()),
       tabHidden: this.doc.hidden,
       menuOpen: (exitPanelOpen && (!livePanel || ui.exitPanel.winning)) || this.h.hooks.menuOpen() || ui.journal.drawing, // drawing stops time
       talking: this.h.holding(),
@@ -220,9 +248,9 @@ export class RunControl {
     if (this.doc.pointerLockElement === this.canvas) this.doc.exitPointerLock();
   }
 
-  /** The cursor is the pen while drawing, and a talk's panel takes the clicks that count: a click beside either locks nothing. */
+  /** The cursor is the pen while drawing, the open book's while reading, and a talk's panel takes the clicks that count: a click beside any locks nothing. */
   private readonly onCanvasClick = (): void => {
-    if (canvasClickLocks(this.h.ui.journal.drawing, this.h.holding())) this.requestLock();
+    if (canvasClickLocks(this.h.ui.journal.drawing || this.bookMouse, this.h.holding())) this.requestLock();
   };
   private readonly onFocusChange = (): void => {
     if (this.doc.hidden) this.disengage('hidden'); // fingers on the glass when the tab went are not on it now
