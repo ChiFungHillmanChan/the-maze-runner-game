@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { tr } from '../core/i18n';
+import { tr, trf } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import { cellCenter, worldToCell } from '../core/grid';
 import { isYard, SECTORS, sectorOfCell } from '../core/sectors';
@@ -125,7 +125,7 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   if (stack) return `Logs here · ${stack.n} / 50`;
   const sunset = todayEvents(dev, day).find(e => e.kind === 'sunset' && e.place === 'top');
   if (sunset?.subject) return `Sunset · ${sunsetRun(dev, day, sunset.subject)} / 7`;
-  if (cell >= 0 && !isYard(cell) && i.zone) return [tr(SECTORS[sectorOfCell(cell)].name), i.zone.total + ' / ' + i.zone.of].join(' · ');
+  if (cell >= 0 && !isYard(cell) && i.zone) return trf('{zone} · {n} of {of} found', { zone: tr(SECTORS[sectorOfCell(cell)].name), n: i.zone.total, of: i.zone.of });
   if (dist(i.player, north) <= 10 && ladderStep(dev) < 4 && !dev.log.some(e => e.kind === 'wall' && e.subject === 'kit')) return 'Who drew those chalk marks by the north gate?';
   if (phase === 'dusk') return 'Face west. Stay still for 30 seconds.';
   if (day === 2 || day === 4 || day === 6) return 'Vaults open at midnight. Check the map.';
@@ -218,7 +218,7 @@ export class GuideCoach {
     if (day === 7 && choice === 'all') guide = once('Keep everyone safe until dawn.', board);
     if (day === 6 && choice === 'white' && phase === 'night') guide = once('Walk out', at(worldSpots(i.world).todo.at, 'Exit'));
     if (phase === 'dusk' && strikeReady(people.story.flags, rosterOf(people), day)) guide = once('Stand by the fire at 21:00 for 3 seconds.', fire);
-    const tip = touch ? 'Journal · Endings' : 'H · Hints';
+    const tip = touch ? 'Journal · Endings' : 'H · Endings';
     // Day 1 says one thing, what to do now: no riddle but a clue the player pinned, no tip, no lead. Only the still
     // screen's own warning, before the test has begun, comes with it.
     const first = day === 1;

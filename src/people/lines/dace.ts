@@ -63,11 +63,12 @@ export const DACE: Script = {
         { text: "I wasn't going to.", next: 'end', last: "Good. Then we'll get on." },
       ],
     },
-    // What he listens to (the node keeps its old id): the walls, which he names at dusk (S9 dace.build).
+    // What he listens to (the node keeps its old id): the walls, which he names at dusk (S9 dace.build). Said by day and at
+    // dusk alike: "Ask me at dusk" was said at dusk, just after he had named them (blind round 5).
     trees: {
-      lines: ['The walls. They make a sound before they move. Ask me at dusk.'],
+      lines: ['The walls. They make a sound before they move. At dusk I can tell you which.'],
       replies: [
-        { text: 'I will.', next: 'end' },
+        { text: 'Understood.', next: 'end' },
         { text: 'Fair enough.', next: 'end' },
       ],
     },

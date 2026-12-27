@@ -386,6 +386,11 @@ describe('free time says what there is to do now', () => {
     const dusk = free({ untalked: 2 }, { day: LATE, phase: 'dusk', t: 10 });
     expect(dusk.steps.map((s) => s.text)).toEqual(['Join the others at the campfire', "Talk to someone you haven't today (2 left)"]);
     expect(dusk.target).toEqual({ x: 12, z: 12, label: 'Campfire' }); // where it is, not only that there is one
+    // Standing there you have joined them: the card asks for nothing you have done (blind round 5).
+    const there = (untalked: number) => guideFor(input({ tp: { day: LATE, phase: 'dusk', t: 10 }, player: { x: 13, z: 14 }, flags: done, duties: duties({ duty: null, free: { meal: null, hurt: null, untalked } }) }));
+    expect(there(2).steps).toEqual([{ text: 'Join the others at the campfire', state: 'done' }, { text: "Talk to someone you haven't today (2 left)", state: 'now' }]);
+    expect(there(0).steps).toEqual([{ text: 'Join the others at the campfire', state: 'done' }, { text: 'Explore the base, or rest', state: 'now' }]);
+    expect(there(2).target).toBeNull();
   });
 
   test('across the base the distance is the crow\'s, which never jumps; close to, or in the maze, the way\'s', () => {

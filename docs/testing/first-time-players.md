@@ -169,13 +169,25 @@ Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to
 - The dev has something to say of a dead end, the same corner a third time, a landmark, a note, a hide with nobody about, and a face held against a wall; and notices sooner that you stand still out there.
 - Behind the button's wall there is a word for whoever hoped for more.
 
+**And the smaller things one or two of them met** (branch `fix/round-5-small-snags`)
+
+| Found | Done |
+|---|---|
+| "Join the others at the campfire" was up for six seconds | It was up for the whole evening, asleep: "Lie down to pass the time" ran on to 21:00. A sleep begun by day now ends at 18:00. The step is ticked once you are at the fire |
+| Names beside the wrong head round the fire | A sitter's head is 0.4 m behind their feet and the name stood over the feet. It stands over the head as drawn |
+| The view on the ground after the journal is shut (4 players, rounds 3 to 5) | The mouse that reads a page no longer turns the view behind it, but for whoever walks with the journal up |
+| Dace says "Ask me at dusk", at dusk too, with no such question then | "At dusk I can tell you which": true at both, and he does |
+| `Ashen Reach 2/4`: two of what, and where? | The map writes each zone's name under its letter, the side panel names the four things in the map's own words, and the card says "2 of 4 found" |
+| `H · Hints` opens riddles about endings | It says `H · Endings` |
+| "It's at the wall again", said to someone at the board | At the first stage only, it needs a wall in the hour before lunch |
+
 **What to look at first in round 6**
 
 - The maze by day, with nothing asked for: is it still a minute of the same stone in silence? Are the notes read, and are they still funny at the tenth?
 - Does the dev now talk too much on foot? The walk's own remarks leave 25 s after any other.
 - The first Husk: does the player see it before it runs?
 - The marks: does anybody still take them for something else?
-- Heard from one or two, and still open: the camera goes into walls and bodies; name tags float beside the wrong head; the campfire task is gone after six seconds; Dace says "ask me at dusk" and has no such question then; `Ashen Reach 2/4`, zones, locks, vaults and the names in the patch notes are never explained; H opens riddles about endings; "It's at the wall again" can be said while you stand at the board.
+- Heard from one or two, and still open: the camera beside a chimney or a cupboard fills half the view with it; people walk through the player (they are not solid, on purpose), so somebody can stand in your body at a shared work place; there is no way to sit down at the fire; locks and vaults are explained only by the map's key.
 
 **Two traps in the seat itself.** They cost round 5 two false reports, so look for them first when a key "does nothing":
 

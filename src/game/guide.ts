@@ -174,6 +174,8 @@ const FIRE_STEP = 'Join the others at the campfire';
 const FIRE = BASE_PROPS.find((p) => p.id === 'campfire')!;
 /** The fire itself: the people stand and sit round it, within `here`. */
 const FIRE_AT = { x: FIRE.x, z: FIRE.z, label: 'Campfire' };
+/** Within this of it (m) you have joined them: the ring they sit in, and a step behind. */
+const BY_FIRE = 5;
 const MEAL_NOW = 'Eat at the cookhouse: E at the serving table';
 const REST_STEP = 'Explore the base, or rest';
 /** A test that waits for the evening, and nothing else to do: the bedroll by day runs the clock fast (game/daySleep). */
@@ -442,15 +444,18 @@ function freeTime(i: GuideInput): Guide {
   const steps: GuideStep[] = [];
   let target: GuideTarget | null = null;
   const add = (text: string, at?: Pt & { label: string }): void => {
-    steps.push({ text, state: steps.length === 0 ? 'now' : 'todo' });
+    steps.push({ text, state: steps.some((s) => s.state === 'now') ? 'todo' : 'now' });
     if (at && target === null) target = { x: at.x, z: at.z, label: at.label };
   };
   if (f.meal && f.meal.in <= 0) add(MEAL_NOW, { ...f.meal, label: 'serving table' });
   if (f.hurt) add(`Bandage ${f.hurt.name} at the healer's`, { ...f.hurt, label: "healer's worktable" });
-  if (phase === 'dusk') add(FIRE_STEP, FIRE_AT);
+  if (phase === 'dusk') {
+    if (Math.hypot(i.player.x - FIRE.x, i.player.z - FIRE.z) <= BY_FIRE) steps.push({ text: FIRE_STEP, state: 'done' });
+    else add(FIRE_STEP, FIRE_AT);
+  }
   if (f.untalked > 0) add(`Talk to someone you haven't today (${f.untalked} left)`);
   if (f.meal && f.meal.in > 0 && f.meal.in <= MEAL_SOON) add(`Supper at the cookhouse in ${Math.max(1, Math.round(f.meal.in / 60))} min`);
-  if (steps.length === 0) add(REST_STEP);
+  if (!steps.some((s) => s.state === 'now')) add(REST_STEP);
   return { ...base, steps, target };
 }
 

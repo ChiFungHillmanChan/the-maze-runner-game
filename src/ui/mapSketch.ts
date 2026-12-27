@@ -10,7 +10,7 @@ import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { MapStage } from '../people/runnerTypes';
 import type { GlowView } from './glowMarks';
-import type { SurveyChart } from './mapSurvey';
+import { zoneCount, type SurveyChart } from './mapSurvey';
 import { PAPER_INKS } from './glyphs';
 import { PAD, mapScale, viewCells, type MapView } from './pen';
 
@@ -203,7 +203,7 @@ export function sketchMap(
       g.fillText(s.letter, ox + p.x * cell, oy + p.y * cell);
       if (chart && !small) {
         g.save();
-        label(g, chart.zones[s.id]!.total + '/' + chart.zones[s.id]!.of, ox + p.x * cell, oy + p.y * cell + ZONE_LETTER_PX / 2, 13, BASE_LABEL);
+        label(g, zoneCount(s, chart.zones[s.id]!), ox + p.x * cell, oy + p.y * cell + ZONE_LETTER_PX / 2, 13, BASE_LABEL);
         g.restore();
       }
     }

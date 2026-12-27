@@ -87,6 +87,20 @@ describe('lying down by day', () => {
     expect(r.sys.sleeping).toBe(false);
   });
 
+  // "Lie down for a while" ran a follower's clock from noon past the whole evening: the fire's step was up for six seconds
+  // of the night, and Dace's "Ask me at dusk" could not be kept (blind round 5).
+  test('asleep from the day, the 18:00 bell gets you up; lying down again at dusk sleeps on to 21:00', () => {
+    const r = rig();
+    r.lie(day(500));
+    r.sys.step(r.frame(day(599.9)));
+    expect(r.sys.sleeping).toBe(true);
+    r.sys.step(r.frame({ day: 2, phase: 'dusk', t: 0.1 }));
+    expect([r.sys.sleeping, r.scale(), r.veil.on]).toEqual([false, 1, false]);
+    r.lie({ day: 2, phase: 'dusk', t: 1 });
+    r.sys.step(r.frame({ day: 2, phase: 'dusk', t: 30 }));
+    expect(r.sys.sleeping).toBe(true);
+  });
+
   test('each whole game second asleep is logged as sleep in the base', () => {
     const r = rig();
     r.lie(day(100));
