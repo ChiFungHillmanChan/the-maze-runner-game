@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "{at}: korkuluğu desteklemek için {E} basılı tut",
  "the field": "tarla",
  "Hold E": "E basılı tut",
- "E to the beat": "Ritme uyarak E",
  "{label} · here": "{label} · burada",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "Şimdi",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "Adı bu değil. Sana doğru koşuyor!",
  "The gates are shut. The chase test was not done.": "Kapılar kapandı. Kovalamaca testi yapılmadı.",
  "The bell. The work can wait until tomorrow.": "Çan çaldı. İş yarına kalabilir.",
- "Or lie down in your room to pass the time.": "Ya da zaman geçsin diye odanda uzan."
+ "Or lie down in your room to pass the time.": "Ya da zaman geçsin diye odanda uzan.",
+ "F lights your lantern. A Husk sees it from far away.": "F fenerini yakar. Bir Kabuk onu çok uzaktan görür.",
+ "Sol looks along the rows, and nods.": "Sol sıralar boyunca bakıp başını sallıyor.",
+ "Sol weighs the basket in both hands, and nods.": "Sol sepeti iki eliyle tartıp başını sallıyor.",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin: Bu herkesi doyurur. Otur da biraz ye.",
+ "Mara: That is plenty. Thank you.": "Mara: Bu kadarı yeter de artar. Teşekkürler.",
+ "Mara: Gentle hands. Thank you.": "Mara: Elin hafifmiş. Teşekkürler.",
+ "Hollis: Every nail straight. You've done this before.": "Hollis: Çivilerin hepsi dümdüz. Bunu daha önce yapmışsın."
 }

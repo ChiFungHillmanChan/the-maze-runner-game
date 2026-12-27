@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "按住{E} 在{at}扶稳横杆",
  "the field": "田地",
  "Hold E": "按住 E",
- "E to the beat": "跟着节拍按 E",
  "{label} · here": "{label} · 就在这里",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "现在",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "那不是它的名字。它正冲向你！",
  "The gates are shut. The chase test was not done.": "闸门关了。追逐测试没有完成。",
  "The bell. The work can wait until tomorrow.": "钟响了。工作可以留到明天。",
- "Or lie down in your room to pass the time.": "或者在你的房间躺下，让时间过得快些。"
+ "Or lie down in your room to pass the time.": "或者在你的房间躺下，让时间过得快些。",
+ "F lights your lantern. A Husk sees it from far away.": "按 F 点亮提灯。空壳很远就看得见它。",
+ "Sol looks along the rows, and nods.": "Sol沿着田垄看了一遍，点了点头。",
+ "Sol weighs the basket in both hands, and nods.": "Sol双手掂了掂篮子，点了点头。",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin：这够大家吃了。坐下，吃一点吧。",
+ "Mara: That is plenty. Thank you.": "Mara：这么多足够了。谢谢你。",
+ "Mara: Gentle hands. Thank you.": "Mara：手很轻。谢谢你。",
+ "Hollis: Every nail straight. You've done this before.": "Hollis：每颗钉子都钉得笔直。你以前做过这个。"
 }

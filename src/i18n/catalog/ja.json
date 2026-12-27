@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "{E}長押しで{at}の横木を固定する",
  "the field": "畑",
  "Hold E": "E 長押し",
- "E to the beat": "拍子に合わせて E",
  "{label} · here": "{label} · ここ",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "いま",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "それはその名前じゃない。こっちへ走ってくる！",
  "The gates are shut. The chase test was not done.": "門は閉まった。追跡テストはできなかった。",
  "The bell. The work can wait until tomorrow.": "鐘が鳴った。仕事は明日でいい。",
- "Or lie down in your room to pass the time.": "または、自分の部屋で横になって時間をつぶす。"
+ "Or lie down in your room to pass the time.": "または、自分の部屋で横になって時間をつぶす。",
+ "F lights your lantern. A Husk sees it from far away.": "F でランタンに火をつける。ハスクは遠くからでも灯に気づく。",
+ "Sol looks along the rows, and nods.": "Solは畝を見渡して、うなずく。",
+ "Sol weighs the basket in both hands, and nods.": "Solは両手でかごの重さを確かめ、うなずく。",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin: これでみんな食べられる。座って、少し食べていきな。",
+ "Mara: That is plenty. Thank you.": "Mara: これだけあれば十分。ありがとう。",
+ "Mara: Gentle hands. Thank you.": "Mara: やさしい手つきね。ありがとう。",
+ "Hollis: Every nail straight. You've done this before.": "Hollis: 釘が一本も曲がっていない。前にもやったことがあるな。"
 }

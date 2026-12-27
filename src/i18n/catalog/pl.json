@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "Przytrzymaj{E} i podtrzymaj żerdź: {at}",
  "the field": "pole",
  "Hold E": "Przytrzymaj E",
- "E to the beat": "E w rytm",
  "{label} · here": "{label} · tutaj",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "Teraz",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "To nie jej imię. Biegnie na ciebie!",
  "The gates are shut. The chase test was not done.": "Bramy są zamknięte. Test pościgu się nie odbył.",
  "The bell. The work can wait until tomorrow.": "Dzwon. Praca może poczekać do jutra.",
- "Or lie down in your room to pass the time.": "Albo połóż się w swoim pokoju, żeby czas szybciej minął."
+ "Or lie down in your room to pass the time.": "Albo połóż się w swoim pokoju, żeby czas szybciej minął.",
+ "F lights your lantern. A Husk sees it from far away.": "F zapala twoją latarnię. Skorupa widzi ją z daleka.",
+ "Sol looks along the rows, and nods.": "Sol patrzy wzdłuż rzędów i kiwa głową.",
+ "Sol weighs the basket in both hands, and nods.": "Sol waży kosz w obu rękach i kiwa głową.",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin: Tym się wszyscy najedzą. Siadaj i zjedz trochę.",
+ "Mara: That is plenty. Thank you.": "Mara: To aż nadto. Dziękuję.",
+ "Mara: Gentle hands. Thank you.": "Mara: Delikatne ręce. Dziękuję.",
+ "Hollis: Every nail straight. You've done this before.": "Hollis: Każdy gwóźdź prosto. Nie robisz tego pierwszy raz."
 }

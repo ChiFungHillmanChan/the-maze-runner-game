@@ -92,9 +92,11 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
     case 'todo.2.a': return { ...g, target: { ...at(wheelSpot(world), 'Turn the gate wheel'), reach: WHEEL_REACH }, how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
     case 'todo.3.a':
       if (tp.phase === 'night' && tp.t >= GATES_UNTIL) return { ...g, lead: line.progress === '2 / 3' ? 'Break sight. Climb back before dawn.' : 'Plan a way back over the wall. The gates stay shut until dawn.' };
-      if (line.progress === '2 / 3') return { ...g, target: homeTarget(worldToCell(player.x, player.z)), lead: i.touch ? 'Push the stick all the way to run.' : 'Hold Shift to run.' };
+      // The way home from it has the footprints, as every way home does (`home`): the arrow alone pointed into a wall, and
+      // the ten metres it said were a run round three corners (blind play, 2026-12-27).
+      if (line.progress === '2 / 3') return { ...g, source: 'home', target: homeTarget(worldToCell(player.x, player.z)), lead: i.touch ? 'Push the stick all the way to run.' : 'Hold Shift to run.' };
       if (isYard(worldToCell(player.x, player.z))) return { ...g, target: north };
-      return { ...g, target: null, lead: 'A Husk sees a lantern from far away.' };
+      return { ...g, target: null, lead: i.touch ? 'A Husk sees a lantern from far away.' : 'F lights your lantern. A Husk sees it from far away.' };
     case 'todo.4.a': {
       const t = i.hud?.mementoTarget;
       return t ? { ...g, target: at(t, t.returning ? 'Put the memento back' : 'Take the memento'), how: use,

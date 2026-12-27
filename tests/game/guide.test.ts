@@ -114,14 +114,14 @@ test("every task's every step names its place, and a carry both its ends", () =>
 });
 
 test("a task's card: its duty's title, the steps done, now and to come, the count, the key and the beat", () => {
-  const g = guideFor(input({ duties: duties({ task: task('wood.fell', 1, 1) }) }));
+  const g = guideFor(input({ duties: duties({ task: task('wood.fell', 1, 0) }) }));
   expect([g.title, g.label, g.source]).toEqual(['Woodcutting with Bram', 'Today', 'task']);
   expect(g.steps.map((s) => s.state)).toEqual(['done', 'now', 'todo']);
-  expect(g.steps[1]).toEqual({ text: 'Carry the logs from the tree to the woodpile', state: 'now', count: '1 / 2' });
+  expect(g.steps[1]).toEqual({ text: 'Carry the logs from the tree to the woodpile', state: 'now', count: '0 / 1' });
   expect(g.how).toBe('E');
   const split = guideFor(input({ duties: duties({ task: task('wood.fell', 2, 7) }) }));
-  expect(split.steps[2]).toEqual({ text: 'Split the logs to the beat at the woodpile', state: 'now', count: '7 / 20', beat: true });
-  expect(split.how).toBe('E to the beat');
+  expect(split.steps[2]).toEqual({ text: 'Split the logs to the beat at the woodpile', state: 'now', count: '7 / 10', beat: true });
+  expect(split.how).toBe('Hold E'); // held, it strikes every beat
   expect([split.target?.label, split.target?.x, split.target?.z]).toEqual(['woodpile', spot('woodpile').x, spot('woodpile').z]);
   expect(guideFor(input({ duties: duties({ task: task('wood.fell', 0) }) })).how).toBe('Hold E');
 });
@@ -141,7 +141,7 @@ test('a carry points at where the load is picked up until it is in hand, then at
 test("how: the key on a desktop, the Use button's verb on touch, `Put down` for a load in hand", () => {
   const [chop, logs, split] = TASKS['wood.fell'].steps;
   expect([howText(chop, false, false), howText(logs, false, false), howText(logs, true, false), howText(split, false, false)])
-    .toEqual(['Hold E', 'E', 'E', 'E to the beat']);
+    .toEqual(['Hold E', 'E', 'E', 'Hold E']);
   expect([howText(chop, false, true), howText(logs, false, true), howText(logs, true, true), howText(split, false, true)])
     .toEqual(['Chop', 'Take logs', 'Put down', 'Split']);
   expect(howText(TASKS['farm.plant'].steps[1], false, false)).toBe('Hold E'); // taps too: held, they count by themselves

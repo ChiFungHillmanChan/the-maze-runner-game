@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "Удерживай{E}, чтобы укрепить жердь: {at}",
  "the field": "поле",
  "Hold E": "Удерживай E",
- "E to the beat": "E в такт",
  "{label} · here": "{label} · здесь",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "Сейчас",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "Это не её имя. Она бежит на тебя!",
  "The gates are shut. The chase test was not done.": "Ворота закрыты. Тест погони не сделан.",
  "The bell. The work can wait until tomorrow.": "Колокол. Работа подождёт до завтра.",
- "Or lie down in your room to pass the time.": "Или приляг в своей комнате, чтобы время прошло быстрее."
+ "Or lie down in your room to pass the time.": "Или приляг в своей комнате, чтобы время прошло быстрее.",
+ "F lights your lantern. A Husk sees it from far away.": "F зажигает твой фонарь. Оболочка видит его издалека.",
+ "Sol looks along the rows, and nods.": "Sol окидывает взглядом грядки и кивает.",
+ "Sol weighs the basket in both hands, and nods.": "Sol взвешивает корзину в обеих руках и кивает.",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin: Этого хватит на всех. Садись, поешь.",
+ "Mara: That is plenty. Thank you.": "Mara: Этого вполне хватит. Спасибо.",
+ "Mara: Gentle hands. Thank you.": "Mara: Бережные руки. Спасибо.",
+ "Hollis: Every nail straight. You've done this before.": "Hollis: Все гвозди ровные. Тебе такое не впервой."
 }

@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "Maintiens{E} pour caler la barre : {at}",
  "the field": "le champ",
  "Hold E": "Maintiens E",
- "E to the beat": "E en rythme",
  "{label} · here": "{label} · ici",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "Maintenant",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "Ce n'est pas son nom. Elle fonce sur toi !",
  "The gates are shut. The chase test was not done.": "Les portails sont fermés. Le test de poursuite n'a pas été fait.",
  "The bell. The work can wait until tomorrow.": "La cloche. Le travail peut attendre demain.",
- "Or lie down in your room to pass the time.": "Ou allonge-toi dans ta chambre pour passer le temps."
+ "Or lie down in your room to pass the time.": "Ou allonge-toi dans ta chambre pour passer le temps.",
+ "F lights your lantern. A Husk sees it from far away.": "F allume ta lanterne. Une Carcasse la voit de très loin.",
+ "Sol looks along the rows, and nods.": "Sol parcourt les rangs du regard et hoche la tête.",
+ "Sol weighs the basket in both hands, and nods.": "Sol soupèse le panier à deux mains et hoche la tête.",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin : Voilà de quoi nourrir tout le monde. Assieds-toi et mange un peu.",
+ "Mara: That is plenty. Thank you.": "Mara : C'est largement assez. Merci.",
+ "Mara: Gentle hands. Thank you.": "Mara : Des gestes doux. Merci.",
+ "Hollis: Every nail straight. You've done this before.": "Hollis : Pas un clou de travers. Tu as déjà fait ça."
 }

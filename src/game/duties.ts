@@ -86,6 +86,19 @@ const DONE: Readonly<Record<TaskId, (n: Named) => string>> = {
   'herd.feed': () => 'The goats are fed.', 'herd.mend': () => 'The pen fence is mended.',
 };
 
+/**
+ * What the one a duty is with makes of the work, the first time in a game each is done (`Nobody thanks me`: two of two
+ * blind players, 2026-12-27). Sol does not speak before the rescue, so what they do is told.
+ */
+export const THANKS: Partial<Readonly<Record<TaskId, string>>> = {
+  'farm.till': 'Sol looks along the rows, and nods.', 'farm.plant': 'Sol looks along the rows, and nods.', 'farm.water': 'Sol looks along the rows, and nods.',
+  'farm.harvest': 'Sol weighs the basket in both hands, and nods.', 'cook.meal': 'Tamsin: That will feed them. Sit down and have some.',
+  'heal.herbs': 'Mara: That is plenty. Thank you.', 'heal.bandage': 'Mara: Gentle hands. Thank you.',
+  'build.repair': "Hollis: Every nail straight. You've done this before.",
+};
+/** Seconds after the work's own toast before they say it, and how near (m) they are to be heard. */
+const THANKS_AFTER = 4, THANKS_NEAR = 9;
+
 /** The beds' stations, field1..field4. */
 const BEDS = ['bed1', 'bed2', 'bed3', 'bed4'] as const satisfies readonly StationId[];
 
@@ -183,6 +196,8 @@ export interface DutyHost {
   calledOff?(): boolean;
   /** A toast on the next HUD update. */
   notify(text: string): void;
+  /** What was heard in this game (story/heard): a thanks is said once. Missing in rigs: nothing was. */
+  heard?: { has(line: string): boolean; add(line: string): void };
   /** The duty board read: the mission board opens (spec 9.8), with `today`, what the duty board says today, as its Today line. */
   openBoard(today: string): void;
   readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
@@ -298,6 +313,8 @@ export class DutySystem implements RunSystem {
   private last: TimePoint | null = null;
   /** The running task was left behind at the last step: too far off, called off it or not (away). */
   private left = false;
+  /** A word on work done that waits to be said (THANKS): who by, on which day, and from when. */
+  private thanks: { npc: NpcId; text: string; day: number; from: number } | null = null;
   /** The day whose duty `duty` is (0 before the first step). */
   private day = 0;
   private duty: DutyId | null = null;
@@ -401,6 +418,7 @@ export class DutySystem implements RunSystem {
     this.now += f.dt;
     this.last = { ...f.tp };
     this.dutyOn(f.tp.day);
+    this.thank(f);
     const run = this.runner.run;
     if (!run) return;
     if (f.jumped) {
@@ -740,7 +758,24 @@ export class DutySystem implements RunSystem {
     // One toast: the work done, then any live special it unlocked (Tamsin's gossip, Ewan's sharp tools).
     this.host.notify([DONE[run.def.id]({ patient, repair: this.repairOn(day) }), ...specialNews(this.runner.trust)].join(' '));
     if (run.def.duty === this.duty && day === this.day) this.doneOn = this.knownOn = day;
+    const npc = DUTY_WITH[run.def.duty], text = THANKS[run.def.id];
+    if (npc !== null && text !== undefined && !this.host.heard?.has(text)) this.thanks = { npc, text, day, from: this.now + THANKS_AFTER };
     this.restUntil = this.now + REST;
+  }
+
+  /** Their word on the work done, once they are near: beside you a moment after it, else when you next pass them that day. */
+  private thank(f: StepFrame): void {
+    const t = this.thanks;
+    if (t === null) return;
+    if (t.day !== f.tp.day || f.tp.phase === 'night') {
+      this.thanks = null;
+      return;
+    }
+    if (this.now < t.from || this.host.journalOpen()) return;
+    if (!this.host.crowd.sim.poses.some((p) => p.id === t.npc && p.onStage && Math.hypot(p.x - f.player.x, p.z - f.player.z) <= THANKS_NEAR)) return;
+    this.thanks = null;
+    this.host.heard?.add(t.text);
+    this.host.notify(t.text);
   }
 
   /** Drops the running task, consuming nothing. */

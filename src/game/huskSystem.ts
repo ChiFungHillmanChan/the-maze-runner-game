@@ -13,6 +13,7 @@ import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, spokenHusk
 import { calledBack, catchOutcome, noteCatch, p6Speed, riseBehind, rollIn } from '../story/huskRun';
 import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
+import { chaseAsked } from '../story/todos';
 import { CALLED_REPLY, CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_HUSK, CALL_PROMPT_HUSK_TOUCH, CALL_PROMPT_TOUCH, CALL_RIGHT, CALL_WRONG, NAME_LEARNED, huskScript } from '../story/script/s10';
 import type { StorySave } from '../story/state';
 import { CallRing } from '../ui/callRing';
@@ -46,8 +47,8 @@ export interface HuskParts {
   notify(text: string): void;
   /** The dev's log (game/betaLog): calls and catches go in with the Husk's owner as subject. */
   log: { logEvent(kind: LogKind, subject?: string, place?: string, n?: number): void };
-  /** The dev's memory (BetaLog.dev): P6's fixes make each night's Husks faster. */
-  dev(): Pick<DevSave, 'notes'>;
+  /** The dev's memory (BetaLog.dev): P6's fixes make each night's Husks faster, and the day's tests done. */
+  dev(): DevSave;
   /** The run UI's root (GameUi.root, `.game-ui`): the plates and the ring build into it. */
   uiRoot: HTMLElement;
   /** Touch mode: the mouth button, and the finger steers the ring. */
@@ -379,7 +380,7 @@ export class HuskSystem implements RunSystem {
       names: this.ringOwners.map(huskName), pick: this.pick(), plate: this.textOf(this.ringFor).plate,
     });
     const none = this.noneUntil > this.now;
-    ring.hint(hidden ? null : this.ringFor !== null ? pickHint(this.pick(), touch) : none ? CALL_NONE : this.near ? callHint(this.nearHusk, touch) : null);
+    ring.hint(hidden ? null : this.ringFor !== null ? pickHint(this.pick(), touch) : none ? CALL_NONE : this.near && !(this.nearHusk && chaseAsked(this.p.dev(), this.p.timePoint())) ? callHint(this.nearHusk, touch) : null);
     ring.showMouth(!hidden && touch && (this.near || this.ringFor !== null));
   }
 

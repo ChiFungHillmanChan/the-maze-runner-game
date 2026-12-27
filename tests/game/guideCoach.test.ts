@@ -126,6 +126,23 @@ test('the wheel, carried keepsake and outer vault each have a real destination',
   expect(show(5).target?.label).toBe('Outer vault');
   expect(show(6).target?.label).toContain('board');
 });
+test("the chase: out in the maze the card says how the lantern is lit; once seen, the footprints lead home round the corners", () => {
+  const { i, show } = start();
+  i.player = cellCenter(world.vaults[0].cell);
+  const chase = (progress: string): Guide => {
+    const checklist = todoCard(i.dev, 2, 0, 0), l = checklist.lines.find((x) => x.id === 'todo.3.a')!;
+    for (const x of checklist.lines) x.done = x.id !== 'todo.3.a';
+    l.progress = progress;
+    const tp: TimePoint = { day: 2, phase: 'night', t: 200 };
+    return new GuideCoach().run(guideFor({ tp, story: null, held: false, duties: null, player: i.player, runLine: null,
+      touch: i.touch, flags: i.people.story.flags, pin: null, beta: { checklist, todo: l.text } }), tp, i, checklist);
+  };
+  expect(chase('1 / 3')).toMatchObject({ target: null, lead: 'F lights your lantern. A Husk sees it from far away.' });
+  const home = chase('2 / 3');
+  expect(home.target?.label).toContain('gate');
+  expect(trailLeads(home, true)).toBe(true);
+  expect(home.lead).toBe('Hold Shift to run.');
+});
 test('map pins yield to work and the dusk warning, and can guide back into the yard', () => {
   const { i, show } = start();
   i.player = cellCenter(world.vaults[0].cell);

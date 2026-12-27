@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "{E} 길게 눌러 {at}의 난간 받치기",
  "the field": "밭",
  "Hold E": "E 길게 누르기",
- "E to the beat": "박자에 맞춰 E",
  "{label} · here": "{label} · 바로 여기",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "지금",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "그 이름이 아니다. 너에게 달려온다!",
  "The gates are shut. The chase test was not done.": "문이 닫혔다. 추격 테스트는 하지 못했다.",
  "The bell. The work can wait until tomorrow.": "종이 울렸다. 일은 내일 해도 된다.",
- "Or lie down in your room to pass the time.": "아니면 내 방에 누워서 시간을 보내기."
+ "Or lie down in your room to pass the time.": "아니면 내 방에 누워서 시간을 보내기.",
+ "F lights your lantern. A Husk sees it from far away.": "F로 랜턴을 켠다. 껍데기는 멀리서도 그 불빛을 본다.",
+ "Sol looks along the rows, and nods.": "Sol이 이랑을 죽 둘러보고 고개를 끄덕인다.",
+ "Sol weighs the basket in both hands, and nods.": "Sol이 두 손으로 바구니 무게를 가늠해 보고 고개를 끄덕인다.",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin: 이거면 다들 먹겠네. 앉아서 좀 먹어.",
+ "Mara: That is plenty. Thank you.": "Mara: 이만하면 충분해. 고마워.",
+ "Mara: Gentle hands. Thank you.": "Mara: 손길이 부드럽네. 고마워.",
+ "Hollis: Every nail straight. You've done this before.": "Hollis: 못이 하나같이 반듯하군. 해 본 솜씨야."
 }

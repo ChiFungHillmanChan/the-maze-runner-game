@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "กดค้าง{E} ค้ำราวรั้วที่{at}",
  "the field": "ไร่",
  "Hold E": "กด E ค้าง",
- "E to the beat": "กด E ตามจังหวะ",
  "{label} · here": "{label} · ตรงนี้",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "ตอนนี้",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "นั่นไม่ใช่ชื่อของมัน มันกำลังวิ่งเข้าหาคุณ!",
  "The gates are shut. The chase test was not done.": "ประตูปิดแล้ว การทดสอบไล่ล่ายังไม่ได้ทำ",
  "The bell. The work can wait until tomorrow.": "ระฆังดังแล้ว งานรอถึงพรุ่งนี้ได้",
- "Or lie down in your room to pass the time.": "หรือเอนตัวในห้องของคุณเพื่อให้เวลาผ่านไป"
+ "Or lie down in your room to pass the time.": "หรือเอนตัวในห้องของคุณเพื่อให้เวลาผ่านไป",
+ "F lights your lantern. A Husk sees it from far away.": "กด F เพื่อจุดตะเกียง ร่างกลวงมองเห็นมันได้จากระยะไกล",
+ "Sol looks along the rows, and nods.": "Sol มองไล่ไปตามแนวแปลง แล้วพยักหน้า",
+ "Sol weighs the basket in both hands, and nods.": "Sol ใช้สองมือลองน้ำหนักตะกร้า แล้วพยักหน้า",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin: แค่นี้ก็พอเลี้ยงทุกคนแล้ว นั่งลงกินสักหน่อยสิ",
+ "Mara: That is plenty. Thank you.": "Mara: แค่นี้ก็เหลือเฟือแล้ว ขอบใจนะ",
+ "Mara: Gentle hands. Thank you.": "Mara: มือเบาดีนะ ขอบใจ",
+ "Hollis: Every nail straight. You've done this before.": "Hollis: ตะปูตรงทุกตัว เธอเคยทำแบบนี้มาก่อนแน่"
 }

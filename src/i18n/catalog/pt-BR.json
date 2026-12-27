@@ -198,7 +198,6 @@
  "Hold{E} to brace the rail at {at}": "Segure{E} pra firmar a grade em {at}",
  "the field": "o campo",
  "Hold E": "Segure E",
- "E to the beat": "E no ritmo",
  "{label} · here": "{label} · aqui",
  "{0} {label} · {m} m": "{0} {label} · {m} m",
  "Now": "Agora",
@@ -5145,5 +5144,12 @@
  "That is not its name. It is running at you!": "Esse não é o nome dela. Ela está correndo na sua direção!",
  "The gates are shut. The chase test was not done.": "Os portões fecharam. O teste de perseguição não foi feito.",
  "The bell. The work can wait until tomorrow.": "O sino. O trabalho pode esperar até amanhã.",
- "Or lie down in your room to pass the time.": "Ou deite-se no seu quarto para passar o tempo."
+ "Or lie down in your room to pass the time.": "Ou deite-se no seu quarto para passar o tempo.",
+ "F lights your lantern. A Husk sees it from far away.": "F acende sua lanterna. Uma Casca a vê de longe.",
+ "Sol looks along the rows, and nods.": "Sol corre os olhos pelas fileiras e acena com a cabeça.",
+ "Sol weighs the basket in both hands, and nods.": "Sol sente o peso do cesto nas duas mãos e acena com a cabeça.",
+ "Tamsin: That will feed them. Sit down and have some.": "Tamsin: Isso vai alimentar todo mundo. Senta e come um pouco.",
+ "Mara: That is plenty. Thank you.": "Mara: É mais que suficiente. Obrigada.",
+ "Mara: Gentle hands. Thank you.": "Mara: Mãos gentis. Obrigada.",
+ "Hollis: Every nail straight. You've done this before.": "Hollis: Nenhum prego torto. Você já fez isso antes."
 }

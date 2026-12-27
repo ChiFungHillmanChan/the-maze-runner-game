@@ -62,7 +62,7 @@ export interface Guide {
   /** An explicit map destination also permits a trail back into the Yard. */
   mapPin?: boolean;
   steps: GuideStep[];
-  /** The now step's key (`E`, `Hold E`, `E to the beat`; on touch the Use button's verb), or null. */
+  /** The now step's key (`E`, `Hold E`; on touch the Use button's verb), or null. */
   how: string | null;
   target: GuideTarget | null;
   source: GuideSource;
@@ -218,7 +218,7 @@ export function stepText(def: TaskDef, index: number, repair: string, touch = fa
 /** How the step is worked: a press (`E`), a hold (taps too: people/tasks TAPS_HELD), a press on the beat; on touch the Use button's verb, `Put down` for a load in hand. */
 export function howText(s: TaskStep, carrying: boolean, touch: boolean): string {
   if (touch) return s.gesture === 'carry' && carrying ? 'Put down' : s.verb;
-  return s.gesture === 'hold' || s.gesture === 'tap' ? 'Hold E' : s.gesture === 'rhythm' ? 'E to the beat' : 'E';
+  return s.gesture === 'carry' ? 'E' : 'Hold E';
 }
 
 /** The eight arrows of the where line, clockwise from straight ahead. */

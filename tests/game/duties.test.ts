@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { clockJumped, type TimePoint } from '../../src/core/clock';
-import { DutySystem, STEP_TOOLS, STEP_WORK, WORK_BEATS, WORK_TAIL, type DutyHost } from '../../src/game/duties';
+import { DutySystem, STEP_TOOLS, STEP_WORK, THANKS, WORK_BEATS, WORK_TAIL, type DutyHost } from '../../src/game/duties';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
@@ -614,10 +614,45 @@ describe('the other five duties in the base (Task 11)', () => {
       expect(r.sys.runner.run!.def.id).toBe('heal.bandage');
       return r.sys.runner.run!.target;
     };
-    expect(TASKS['heal.bandage'].steps[0].count).toBe(100);
-    expect(first([])).toBe(100);
-    expect(first(['m.memjuno'])).toBe(75);
-    expect(first(['m.memjuno', 'special.ewan'])).toBe(56);
+    expect(TASKS['heal.bandage'].steps[0].count).toBe(32);
+    expect(first([])).toBe(32);
+    expect(first(['m.memjuno'])).toBe(24);
+    expect(first(['m.memjuno', 'special.ewan'])).toBe(18);
+  });
+
+  test('the one the work is with has a word for it: once a game, a moment after, beside you or when you next pass them', () => {
+    const word = THANKS['build.repair']!, at = stationSpot('workbench', 2, 1, 0);
+    const hollis = (x: number, z: number): NpcPose => ({ ...lying('hollis'), x, z, activity: 'work' });
+    const mend = (r: ReturnType<typeof rig>) => {
+      r.stand('workbench');
+      r.frame({ interact: true }, 'duty', 'workbench');
+      r.work();
+      expect(r.sys.runner.run).toBeNull();
+    };
+    const wait = (r: ReturnType<typeof rig>, s: number) => { for (let i = 0; i < s / DT; i++) r.frame({}, null); };
+    const heard = new Set<string>(), r = rig(2, [hollis(at.x + 60, at.z)]);
+    r.host.heard = heard;
+    mend(r);
+    wait(r, 6);
+    expect(r.toasts).not.toContain(word); // out of earshot: it waits
+    Object.assign(r.crowd.sim.poses[0], { x: r.player.x + 3, z: r.player.z });
+    wait(r, 1);
+    expect(r.toasts.filter((t) => t === word)).toHaveLength(1);
+    expect(heard.has(word)).toBe(true);
+    // The next day's repair, in the same game: not a word of it again.
+    r.setDay(3);
+    r.frame({}, null);
+    mend(r);
+    wait(r, 6);
+    expect(r.toasts.filter((t) => t === word)).toHaveLength(1);
+    // Never over the work's own toast.
+    const now = rig(2, [hollis(at.x, at.z)]);
+    mend(now);
+    Object.assign(now.crowd.sim.poses[0], { x: now.player.x + 1, z: now.player.z });
+    wait(now, 2);
+    expect(now.toasts).not.toContain(word);
+    wait(now, 3);
+    expect(now.toasts).toContain(word);
   });
 
   test('felling a tree: logs in, one more felled (base life draws its stump), and the next tree offered', () => {

@@ -156,3 +156,10 @@ export function nextTodo(d: DevSave, today: number, idles = 0): string | null {
   const id = todosOn(d, today, idles).find((t) => !doneOn(d, t, today));
   return id === undefined ? null : todoText(id);
 }
+
+/**
+ * The chase night with its test not done: the card says be seen and run, so nothing else asks the player to stay near a
+ * Husk (the hint to call its name: `two orders at once`, blind play, 2026-12-27).
+ */
+export const chaseAsked = (d: DevSave, tp: { readonly day: number; readonly phase: string }): boolean =>
+  tp.day === CHASE_NIGHT && tp.phase === 'night' && !doneOn(d, 'todo.3.a', tp.day);
