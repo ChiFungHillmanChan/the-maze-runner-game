@@ -143,7 +143,7 @@ describe('the Button', () => {
     const s = site('button'), r = rig();
     r.at(...toward(s, 1));
     r.wait(0.5);
-    expect(r.beat.uses!(r.ctx(0))).toEqual([expect.objectContaining({ use: 'pieceButton' })]);
+    expect(r.beat.uses!(r.ctx(0))).toEqual([expect.objectContaining({ use: 'pieceButton', prompt: 'Press the button' })]);
     for (let i = 0; i < 3; i++) r.wait(0.5, [use('pieceButton')]);
     expect(r.logs).toEqual(['button press', 'button press', 'button press']);
     expect(r.said.filter((id) => /press\d/.test(id)).map((id) => id.split('.')[2])).toEqual(['press1', 'press2', 'press3']);
@@ -162,6 +162,7 @@ describe('the Button', () => {
     const r = rig(dev, 3);
     expect(r.beat.props!(r.ctx(0)).find((p) => p.id === 'button')?.state).toBe('removed');
     r.at(...toward(s, 1));
+    expect(r.beat.uses!(r.ctx(0)), 'no button to press: its note').toEqual([expect.objectContaining({ prompt: 'Read the note' })]);
     r.wait(0.5, [use('pieceButton')]);
     expect(r.said.at(-1)).toMatch(/^piece\.button\.removed\./);
     expect(r.logs).toEqual([]);

@@ -228,6 +228,8 @@ export class LivePicker {
     let tier = Math.min(3, count + 1) as 1 | 2 | 3;
     const rollCall = day === 1 && saidOnDay(c.dev, 'prompt.ask.1a.', day) && !doneOn(c.dev, 'todo.1.a', day);
     if (trigger === 'jump' && w.inCamp && c.stage !== 'k' && fresh('live.jump.listen')) return reply(c, 'live.jump.listen');
+    // Once two jumps have been the bot's hello, a jump is no joke of the dev's ("Bots love jumping").
+    if (trigger === 'jump' && (heard('signal.twice') || heard('signal.many'))) return null;
     if (trigger === 'maze' && rollCall && fresh('live.maze.rollCall')) return reply(c, 'live.maze.rollCall');
     if (trigger === 'walkback' && rollCall && heard('live.maze.rollCall') && fresh('live.walkback.rollCall')) return reply(c, 'live.walkback.rollCall');
     if (trigger === 'talk' && subject) {

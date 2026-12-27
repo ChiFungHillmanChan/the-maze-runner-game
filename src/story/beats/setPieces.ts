@@ -187,6 +187,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     }
     if (inputs.some((i) => i.kind === 'use' && i.use === 'pieceButton')) {
       if (gone) {
+        out.push({ kind: 'toast', text: S20_NOTES.removedBot });
         if (!d.done.has('button')) say(c, out, 'button', 'removed');
         d.done.add('button');
       } else {
@@ -382,7 +383,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
       const out: StoryUse[] = [];
       if (!isOpen(c, 'button')) return out; // the first out: the others are open only when it is
       const b = site(c, 'button');
-      if (b && dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt: S20_UI.pressVerb, verb: S20_UI.press });
+      if (b && dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) {
+        const [prompt, verb] = fixed(c, 'button') ? [S20_UI.readVerb, S20_UI.read] : [S20_UI.pressVerb, S20_UI.press]; // once taken out, only its note is left
+        out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt, verb });
+      }
       const w = padOf(c, 'floatWall');
       const feet = { x: c.player.x, z: c.player.z, reach: PAD_REACH, priority: PAD_USE_PRIORITY };
       if (w && onPad(c, w)) out.push({ use: 'pieceNote', ...feet, prompt: S20_UI.readVerb, verb: S20_UI.read });

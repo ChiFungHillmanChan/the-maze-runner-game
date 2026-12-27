@@ -131,6 +131,23 @@ describe('two jumps for hello', () => {
     expect(r.said[1]?.id).toBe('nightlife.notAsleep.window');
   });
 
+  test("once two jumps were the bot's hello, the dev makes no joke of a jump again", () => {
+    const jokes = (answer: string): number => {
+      const r = rig();
+      r.log.logEvent('said', 'live.jump.listen', 'b');
+      r.log.logEvent('said', answer, 'b');
+      for (let i = 0; i < 12; i++) {
+        r.run(REACT_GAP + 1);
+        r.log.logEvent('jump');
+        r.run(1);
+      }
+      return r.said.filter((l) => /^live\.jump\.\d/.test(l.id)).length;
+    };
+    expect(jokes('signal.twice')).toBe(0);
+    expect(jokes('signal.many')).toBe(0);
+    expect(jokes('signal.none')).toBeGreaterThan(0);
+  });
+
   test('the window, the reply, the memory on waking and the sunset each require their own setup', () => {
     const r = rig();
     r.log.logEvent('said', 'signal.twice', 'b');
