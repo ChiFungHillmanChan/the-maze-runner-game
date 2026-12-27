@@ -86,6 +86,14 @@ const repeatsByDay = (p, counts = () => true) => {
   return days;
 };
 
+const spoken = (words) => !/^Patch/.test(words);
+/** What the dev said word for word twice in this player's game (the patch slips, which a day taken back prints again, are not said). */
+export function saidTwice(p) {
+  const seen = new Set(), twice = new Set();
+  for (const [, , , words] of p.rep.said) if (spoken(words)) (seen.has(words) ? twice : seen).add(words);
+  return [...twice];
+}
+
 /** The measures of a run's `players` (the lines of results.jsonl), as a list in the order they are read. */
 export function measure(players) {
   const out = [], add = (key, label, unit, m, note = '') => out.push({ key, label, unit, ...m, ...(note && { note }) });
@@ -121,7 +129,7 @@ export function measure(players) {
   }
   const whole = (list) => ratio(list.map((d) => Object.values(d).reduce(([a, b], [x, y]) => [a + x, b + y], [0, 0])));
   add('repeats', 'Dev lines heard before, all days', '%', whole(days));
-  add('repeatsSpoken', 'The same, without the patch slips', '%', whole(talk.map((p) => repeatsByDay(p, (words) => !/^Patch/.test(words)))));
+  add('repeatsSpoken', 'The same, without the patch slips', '%', whole(talk.map((p) => repeatsByDay(p, spoken))));
   return out;
 }
 

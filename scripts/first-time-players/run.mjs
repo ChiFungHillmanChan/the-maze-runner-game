@@ -14,11 +14,12 @@
 // Save slot 3 only, on a throwaway Chrome profile.
 //
 // Ends with 0 when all is done, 1 when a player failed (in the smoke: also on any error in the game, or when its clock
-// stopped), 2 for a wrong command, 4 when the API will not go on (no credits left, or no good key).
+// stopped, or the dev said a line twice), 2 for a wrong command, 4 when the API will not go on (no credits left, or no good key).
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
+import { saidTwice } from './analyse.mjs';
 import { launch, NOT_OURS, openGame, ROOT, RUNS, serve, sleep } from './browser.mjs';
 import { jev, MODEL, Stopped, usage } from './jev.mjs';
 import { mazeSeed, persona } from './persona.mjs';
@@ -100,6 +101,7 @@ if (last && last.game !== session.game) console.log(`Careful: the earlier player
 if (done.size) console.log(`${done.size} players are done already, ${waiting.length} to go.`);
 
 const began = Date.now(), tries = {}, troubles = [], failed = [];
+let repeats = 0;
 let ended = null, away = false;
 const keep = () => {
   Object.assign(session, { minutes: +((Date.now() - began) / 60000).toFixed(1), calls: usage.calls, tokens: usage.tokens });
@@ -121,6 +123,8 @@ async function onePlayer(chrome, url, i) {
     result.problems = problemsOf(result, page.errors);
     appendFileSync(resultsFile, JSON.stringify(result) + '\n');
     session.players++;
+    const twice = opt.smoke ? saidTwice(result) : [];
+    if (twice.length) { repeats += twice.length; console.log(`player ${i} (${P.type}, maze ${result.rep.seed}) heard the dev say again: ${twice.join(' | ')}`); }
     if (result.problems.length) { troubles.push(i); console.log(`player ${i} (${P.type}, maze ${result.rep.seed}): ${result.problems.join('; ')}`); }
     else if (opt.smoke) console.log(`player ${i} (${P.type}): ${(result.rep.play / 60).toFixed(1)} min, ${result.decisions} decisions, day ${result.rep.day}, met ${result.rep.met.length}, walked ${result.rep.stats.dist} m`);
   } catch (e) {
@@ -158,8 +162,8 @@ try {
     status = 4;
   } else if (opt.smoke) {
     const bad = failed.length + troubles.length;
-    console.log(`\nSmoke ${bad ? 'FAILED' : 'passed'}: ${opt.players - bad} of ${opt.players} players got through ${opt.minutes} minutes with no crash and a running clock. Written to ${where}`);
-    status = bad ? 1 : 0;
+    console.log(`\nSmoke ${bad || repeats ? 'FAILED' : 'passed'}: ${opt.players - bad} of ${opt.players} players got through ${opt.minutes} minutes with no crash and a running clock; the dev said ${repeats || 'no'} line${repeats === 1 ? '' : 's'} twice in one game. Written to ${where}`);
+    status = bad || repeats ? 1 : 0;
   } else {
     console.log(`\nDone: ${done.size + session.players} of ${opt.players} players${failed.length ? `, ${failed.length} failed (${failed.join(', ')})` : ''}${troubles.length ? `, ${troubles.length} met an error in the game (${troubles.join(', ')})` : ''}. Next: node scripts/first-time-players/analyse.mjs ${opt.name}`);
     status = failed.length ? 1 : 0;

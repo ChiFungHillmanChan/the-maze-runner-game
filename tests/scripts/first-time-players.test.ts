@@ -8,7 +8,7 @@ import * as analysis from '../../scripts/first-time-players/analyse.mjs';
 import * as people from '../../scripts/first-time-players/persona.mjs';
 
 interface Measure { key: string; value: number | null; low: number | null; high: number | null; n: number; note?: string }
-const { measure, BASELINE } = analysis as { measure: (players: unknown[]) => Measure[]; BASELINE: string };
+const { measure, saidTwice, BASELINE } = analysis as { measure: (players: unknown[]) => Measure[]; saidTwice: (player: unknown) => string[]; BASELINE: string };
 const { persona, mazeSeed } = people as { persona: (i: number) => Record<string, unknown>; mazeSeed: (i: number) => number };
 
 type Said = [at: number, seconds: number, day: number, words: string];
@@ -28,6 +28,13 @@ describe('the first-time players', () => {
     expect(persona(1)).toMatchObject({ i: 1, type: 'messer', exp: 'phone', eng: 'second', patience: 'medium', wpm: 129, words: 24, scroll: false, who: 'Woman', w: 1920, h: 950 });
     expect([0, 1, 2, 3, 4].map((i) => persona(i).type)).toEqual(['follower', 'messer', 'analyser', 'lost', 'follower']);
     expect(new Set(Array.from({ length: 1000 }, (_, i) => mazeSeed(i))).size).toBe(1000);
+  });
+});
+
+describe('the smoke', () => {
+  it('names each line the dev said twice in one game, and no patch slip', () => {
+    const p = player({ said: [[1, 2, 1, 'Hello.'], [2, 2, 1, 'Patch 0.1.1 / No changes.'], [9, 2, 1, 'Hello.'], [12, 2, 3, 'Hello.'], [20, 2, 1, 'Back to work.'], [30, 2, 1, 'Patch 0.1.1 / No changes.']] });
+    expect(saidTwice(p)).toEqual(['Hello.']);
   });
 });
 

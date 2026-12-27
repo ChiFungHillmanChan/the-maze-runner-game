@@ -34,7 +34,7 @@ Run `npm ci` once. Google Chrome must be installed (`--chrome <path>` if it is n
 node scripts/first-time-players/run.mjs --smoke
 ```
 
-8 players, 5 minutes of play each, no key and no cost. A fixed rule for each type of player takes the place of Jev. It took about 20 seconds on an Apple silicon Mac. It ends with 1 if a player crashes, the game throws an error, or its clock stops. It says nothing about understanding or mood.
+8 players, 5 minutes of play each, no key and no cost. A fixed rule for each type of player takes the place of Jev. It took about 20 seconds on an Apple silicon Mac. It ends with 1 if a player crashes, the game throws an error, its clock stops, or the dev says the same line twice in one game. It says nothing about understanding or mood.
 
 Always do this first. To look deeper, still free:
 
@@ -42,7 +42,7 @@ Always do this first. To look deeper, still free:
 node scripts/first-time-players/run.mjs --smoke --players 40 --minutes 90
 ```
 
-Six players for 90 minutes took one minute. If a player fails, the line names their maze: `--seed <number>` puts everybody in it.
+This is the check for repeated lines: 90 minutes can cover the week. With the same 40 players, the game before the continuing story said 2,748 of 6,826 lines again (40%), and the game after it 0 of 5,275 (2026-12-26). Six players for 90 minutes took one minute. If a player fails, the line names their maze: `--seed <number>` puts everybody in it.
 
 ### Small: 40 players
 
