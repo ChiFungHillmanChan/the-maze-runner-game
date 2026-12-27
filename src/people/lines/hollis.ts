@@ -30,7 +30,7 @@ export const HOLLIS: Script = {
   nodes: {
     intro: {
       lines: [
-        'Mind the bench. Everything on it is broken, and all of it is mine to mend.',
+        'If you find my bench, mind it. Everything on it is broken, and all of it is mine to mend.',
         "Hollis. I've been here longer than anyone. Longer than I can count, if I'm honest.",
         "If it creaks, leaks or won't shut, bring it to me.",
       ],
@@ -38,7 +38,7 @@ export const HOLLIS: Script = {
     },
     lateIntro: {
       lines: [
-        "There you are. I wondered when you'd find your way to the bench. Mind it. Everything on it is broken.",
+        "There you are. I wondered when you'd come and say hello. If you find my bench, mind it. Everything on it is broken.",
         "Hollis. I've been here longer than anyone. Longer than I can count, if I'm honest.",
         "If it creaks, leaks or won't shut, bring it to me.",
       ],

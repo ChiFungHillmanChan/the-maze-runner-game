@@ -939,6 +939,7 @@ export class Game {
             poses: this.peopleSystem.poses, hud: this.ui.storyView.hud, lift: this.lift.run, learned: this.husks.learned,
             pages: this.run.pages, journal: this.ui.journal.isOpen, pin: this.ui.journal.mapPin, clue: pinnedClue(),
             idle: this.testStart.begun ? 0 : NO_RESPONSE_AFTER - this.testStart.left, replay: repeat && replay.quick, touch, below,
+            wall: this.storySystem.rules().perch ? 'face' : this.story.climb.up ? 'top' : null,
             zone: cell >= 0 ? this.ui.journal.chart?.zones[sectorOfCell(cell)] : undefined,
           }, checklist);
         },
@@ -1060,6 +1061,7 @@ export class Game {
         sleepers: () => sleepersInSight(this.player.x, this.player.z, this.story.husks.extra, this.people.story.flags, this.clock.timePoint()), // beta 15e
         log: (kind, subject) => this.betaLog.logEvent(kind, subject), rosterChanged: () => this.cast.refresh(),
         sound: (at) => this.audio.story('shot', at), reachEnding: (id) => this.reachEnding(id), uiRoot: this.ui.root, touch: () => this.control.touch,
+        notify: (text) => this.ui.notify(text),
         blocked: () => this.cutscene.filming() || this.systems.some((s) => s.holding?.() ?? false) || this.ui.journal.isOpen || this.ui.board.isOpen
           || this.ui.missionBoard.isOpen || this.husks.ringOpen || this.keypad.isOpen || this.storySystem.rules().armed,
       });
@@ -1076,7 +1078,8 @@ export class Game {
         seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player, busy: () => this.taken(),
         todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
         nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
-        working: () => this.duties.runner.run !== null,
+        // On a wall or its top nobody is standing about: `Standing still again` came to someone hanging by their hands.
+        working: () => this.duties.runner.run !== null || !!this.storySystem.rules().perch || !!this.storySystem.rules().top,
         pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
         inCamp: () => !this.story.climb.up && isYard(worldToCell(this.player.x, this.player.z)),
       });
@@ -2112,6 +2115,7 @@ export class Game {
       caption = this.lift.run.wrongCall
         ? tr('That name woke the sleeper. Only call a name you know.')
         : tr('A sleeper woke up. When the meter rises, stop and turn off your lantern.');
+      caption += ' ' + tr('You keep the names you learned.'); // a day lost with no word of what was not (blind play, round 5)
     }
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), caption);
   }

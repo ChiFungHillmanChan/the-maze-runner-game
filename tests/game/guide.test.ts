@@ -9,7 +9,7 @@ import { stationSpot } from '../../src/people/duties';
 import { segmentClear } from '../../src/people/walkGraph';
 import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
 import {
-  ARROWS, OR_PASS_TIME, PASS_TIME, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask, HERE, whereAlong,
+  ARROWS, OR_PASS_TIME, PASS_TIME, guideFor, howText, placeOf, stepText, trailLeads, wayIn, whereText, type Guide, type DutyGuideView, type GuideInput, type GuideTask, HERE, whereAlong,
 } from '../../src/game/guide';
 import { guidePath, pathLength, pointAhead } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
@@ -272,6 +272,22 @@ test("trailLeads: in the Yard to every target; out in the maze only to the story
     expect(trailLeads(g, true), `${source} in the maze`).toBe(inMaze);
     expect(trailLeads(g, false), `${source} in the Yard`).toBe(true);
   }
+});
+
+test('wayIn: by day, out in the maze, the way to anything in the Yard is the nearest gate, with footprints to it', () => {
+  // The arrow went to the herb bed through the stone, 130 m, and whoever followed it gave up (blind play, round 5).
+  const maze = worldToCell(MAZE.x, MAZE.z), yard = worldToCell(BOARD.x, BOARD.z);
+  const g = guideFor(input({ player: MAZE, duties: duties() }));
+  const out = wayIn(g, maze, 'day');
+  expect(out).toMatchObject({ steps: g.steps, title: g.title, source: g.source, how: null, target: homeTarget(maze) });
+  expect(trailLeads(out, true)).toBe(true);
+  // In the Yard, by night (the gates are shut) and to a place out there, nothing changes.
+  expect(wayIn(g, yard, 'day')).toBe(g);
+  expect(wayIn(g, maze, 'night')).toBe(g);
+  const ivo = guideFor(input({ player: MAZE, story: story('Find Ivo.', { x: MAZE.x + 8, z: MAZE.z, label: 'Ivo', mission: 'rescue' as const }) }));
+  expect(wayIn(ivo, maze, 'day')).toBe(ivo);
+  const pin: Guide = { ...g, mapPin: true };
+  expect(wayIn(pin, maze, 'day')).toBe(pin); // the player's own pin keeps its place and its trail
 });
 
 test('whereText: one of eight arrows from where the player faces, metres to the nearest 5, `here` under 4 m', () => {

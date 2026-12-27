@@ -306,12 +306,16 @@ function sapParts(): Part[] {
 /** The chalk: the pale of the course's start line (render/runnerProps). */
 const CHALK = 0xe4ddc8;
 const SHELF_STONE = 0x6e685e;
+/** A hold's stone, a little paler than a shelf's: chalk on it from many hands. */
+const HOLD_STONE = 0x8d8678;
 /**
- * A hold: a block jutting `out` from what it is on, crossed out in chalk by hand: two strokes `len` long and `w` broad, each
- * tilted `tilt` the other way. (A pale square behind it was taken for a box in the wall: two blind players, 2026-12-27.)
+ * A hold: a stone jutting `out` from what it is on, crossed out in chalk by hand: two strokes `len` long and `w` broad, each
+ * tilted `tilt` the other way, flat on the wall. (A pale square behind it was taken for a box in the wall by two blind
+ * players on 2026-12-27; chalk-white all through, with strokes as deep as planks, it was a bird, a propeller and a toy
+ * aeroplane to all four of round 5.)
  */
 const HOLD = { w: 0.24, h: 0.09, out: 0.14 } as const;
-const CROSS = { len: 0.58, w: 0.065, out: 0.012, tilt: 0.66 } as const;
+const CROSS = { len: 0.58, w: 0.065, out: 0.004, tilt: 0.66 } as const;
 /** No two crosses alike: how much more, or less, a mark's strokes tilt. */
 const HAND = [0, 0.05, -0.06, 0.03, -0.03] as const;
 /**
@@ -320,9 +324,9 @@ const HAND = [0, 0.05, -0.06, 0.03, -0.03] as const;
  */
 const CHALK_LIT = 0xfffdf2;
 const HOLD_LIT = { w: 0.52, h: 0.14, out: 0.2 } as const;
-const CROSS_LIT = { len: 1.12, w: 0.13, out: 0.015, tilt: 0.6 } as const;
-const CROSS_RIM = { len: 0.58, w: 0.065, out: 0.012, tilt: Math.asin((CAP_H - 0.16) / 0.58) } as const;
-const CROSS_LIT_RIM = { len: 1.2, w: 0.12, out: 0.015, tilt: Math.asin((CAP_H - 0.18) / 1.2) } as const;
+const CROSS_LIT = { len: 1.12, w: 0.13, out: 0.004, tilt: 0.6 } as const;
+const CROSS_RIM = { len: 0.58, w: 0.065, out: 0.004, tilt: Math.asin((CAP_H - 0.16) / 0.58) } as const;
+const CROSS_LIT_RIM = { len: 1.2, w: 0.12, out: 0.004, tilt: Math.asin((CAP_H - 0.18) / 1.2) } as const;
 /** A ledge: a stone shelf on the route's line, its top where you stand to rest. */
 const SHELF = { w: 0.7, h: 0.14, out: 0.5 } as const;
 /** Every part is let this far into the stone, so no face of it lies in the wall's plane (it would shimmer). */
@@ -359,7 +363,7 @@ function routeParts(lit: number, raised = false): Part[] {
     const strokes = i === lit ? (rim ? CROSS_LIT_RIM : CROSS_LIT) : rim ? CROSS_RIM : CROSS, hold = i === lit ? HOLD_LIT : HOLD;
     parts.push(
       ...cross(strokes, CHALK, x, y, face, rim ? 0 : HAND[i % HAND.length]!),
-      onFace(hold.w, hold.h, hold.out, i === lit ? CHALK_LIT : CHALK, x, y, face),
+      onFace(hold.w, hold.h, hold.out, i === lit ? CHALK_LIT : HOLD_STONE, x, y, face),
     );
     if (!m.ledge) return;
     const top = perchOf(i, route).y;

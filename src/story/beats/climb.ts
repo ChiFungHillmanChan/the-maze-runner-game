@@ -225,6 +225,7 @@ export function climbBeat(): Beat {
   const startKit = (c: StoryCtx, out: StoryCue[], step: number): void => {
     const r = kitRoute(isRaised(step));
     onFace(c, startClimb(c.player, r), { kind: 'kit', route: r, finished: true, white: false, subject: 'north', cell: worldToCell(r.base.x, r.base.z), down: false, nx: 0, nz: 1, upN: null, logged: false });
+    c.story.climb.kit = step; // whoever is on her route needs no `Try my route`: said once they had climbed it by night (blind play, round 5)
     out.push(say(c, 'kit', KIT_START), log({ log: 'wall', subject: 'kit' }));
   };
 

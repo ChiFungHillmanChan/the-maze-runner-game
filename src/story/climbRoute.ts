@@ -41,8 +41,8 @@ export const ROUTE = Object.freeze({
    * on a phone has time for; a climber who stops to look about the yard anywhere but on a ledge does not.
    */
   grip: 20,
-  /** A ledge fills an empty grip in this long. */
-  rest: 3,
+  /** A ledge fills an empty grip in this long: two breaths on it are a rest (three seconds were missed, and it read as a trap: blind play, round 5). */
+  rest: 1,
   /** A mark is looked at when the look is within this of it: 17 degrees. */
   aim: 0.3,
   /**

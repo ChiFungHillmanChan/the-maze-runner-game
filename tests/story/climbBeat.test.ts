@@ -156,6 +156,14 @@ describe("Kit's route by the ladder (spec §9.3)", () => {
     expect(offered(foot.x + 3, foot.z, 0)).toBe(false);
   });
 
+  test("nobody who has been up her route is asked to try it: climbed by night, when she says nothing, it is behind them by day", () => {
+    const r = rig({ day: 2, phase: 'night', t: 60 });
+    expect(r.step().cues).toEqual([]);
+    r.use('climbWall');
+    const day = rig({ day: 3, story: r.story }); // the next morning, back at the foot
+    expect(day.step().cues).toEqual([]);
+  });
+
   test("Kit's line for a step is said once a run, across a reload: the step she announced rides on the story's climb block (beta 15a)", () => {
     const r = rig();
     expect(r.step().cues).toEqual([says(S9_CLIMB['kit.chalk1'])]);

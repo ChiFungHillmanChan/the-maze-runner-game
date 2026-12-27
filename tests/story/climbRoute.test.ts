@@ -252,13 +252,21 @@ describe('the climb', () => {
     }
     expect(d.at).toBe(ROUTE.ledges[0]);
     expect(d.grip).toBeGreaterThan(0.15);
-    expect(d.grip).toBeLessThan(0.6);
+    expect(d.grip).toBeLessThan(0.7);
     const low = d.grip;
-    stepClimb(d, 1);
-    expect(d.grip).toBeCloseTo(low + 1 / ROUTE.rest); // resting
+    stepClimb(d, 0.2);
+    expect(d.grip).toBeCloseTo(low + 0.2 / ROUTE.rest); // resting
     stepClimb(d, ROUTE.rest);
     expect(d.grip).toBe(1);
-    expect([ROUTE.grip, ROUTE.rest]).toEqual([20, 3]);
+    expect([ROUTE.grip, ROUTE.rest]).toEqual([20, 1]);
+    // Kit says to shake your arms out as you gain the ledge: whoever goes on in half a second, with a sixth of their grip,
+    // and rests at the next mark instead, still hangs there after six (blind play, round 5: they fell, doing as told).
+    const e = standingAt(ROUTE.ledges[0]);
+    e.grip = 0.17;
+    stepClimb(e, 0.6);
+    reachUp(e);
+    arrive(e);
+    expect(stepClimb(e, 6)).toBeNull();
     expect(ROUTE.grip / 4).toBeGreaterThanOrEqual(5); // five seconds a reach between two rests: time for a thumb on a phone
   });
 

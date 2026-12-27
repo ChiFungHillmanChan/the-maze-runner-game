@@ -15,7 +15,9 @@ import { routeFoot } from '../../src/story/climbRoute';
 import { SITE_REACH } from '../../src/story/deepSites';
 import { wheelSpot } from '../../src/story/northGate';
 import { guideFor, NO_CARD, OR_PASS_TIME, PASS_TIME, trailLeads, whereText, type Guide } from '../../src/game/guide';
+import { CONFIG } from '../../src/config';
 import { GuideCoach, type CoachFrame } from '../../src/game/guideCoach';
+import { inRoom } from '../../src/game/todoWatch';
 import type { TimePoint } from '../../src/core/clock';
 import { newRun } from '../../src/core/rules';
 import { findInteraction, storyAnchors } from '../../src/game/interact';
@@ -212,4 +214,50 @@ test("a later day with only the evening's test left: the button nobody pressed c
   expect(show(2, 'day', waiting()).steps[0].text).toBe("Climb the wall by Kit's marks.");
   i.player = player;
   expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
+  // Behind the wall, out in the maze, the same few metres are stone: the card went from the wall to the herbs and back six
+  // times, with an arrow into it (blind play, round 5). On the wall's own top it is still the step.
+  i.player = { x: routeFoot().x, z: routeFoot().z - 6 };
+  expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
+  i.wall = 'top';
+  expect(show(2, 'day', waiting()).steps[0]).toMatchObject({ text: "Climb the wall by Kit's marks.", state: 'done' });
+});
+
+test('on a wall the card says what the hands do, and up on its top how to get down; no arrow leads off it', () => {
+  const { i, show } = start();
+  i.player = { x: routeFoot().x, z: routeFoot().z };
+  for (const day of [1, 2]) {
+    i.wall = 'face';
+    i.touch = false;
+    expect(show(day)).toMatchObject({ lead: 'Look up at the next mark, then press E.', target: null, how: null });
+    i.touch = true;
+    expect(show(day).lead).toBe('Look up at the next mark, then tap Reach.');
+    i.wall = 'top';
+    expect(show(day).lead).toBe('Look down over the edge to climb down.');
+    i.wall = null;
+    expect(show(day).lead).not.toBe('Look down over the edge to climb down.');
+  }
+});
+
+test("at the bell's hour `here` is inside your room, where the bell counts it, and not beside it", () => {
+  const { i } = start();
+  const tp: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY - 20 }, checklist = todoCard(i.dev, 1, 0, 0);
+  const g = guideFor({ tp, story: null, held: false, duties: null, player: i.player, runLine: null, touch: false, flags: {}, pin: null, beta: { checklist, todo: checklist.lines[0].text } });
+  expect(g.target?.label).toBe('Your room');
+  let inside = 0, beside = 0;
+  for (let x = ROOM_WAKE.x - 6; x <= ROOM_WAKE.x + 6; x += 0.25) for (let z = ROOM_WAKE.z - 6; z <= ROOM_WAKE.z + 6; z += 0.25) {
+    const here = whereText(g.target!, { x, z }, 0).endsWith('· here');
+    if (here) expect(inRoom(x, z), `${x}, ${z}`).toBe(true);
+    if (here) inside++;
+    else if (!inRoom(x, z)) beside++;
+  }
+  expect([inside > 50, beside > 50]).toEqual([true, true]);
+});
+
+test("nobody asks who drew the marks of someone who has climbed by them", () => {
+  const { i, show } = start();
+  const { x, z } = wheelSpot(world);
+  i.player = { x, z };
+  expect(show(2).mystery).toBe('Who drew those chalk marks by the north gate?');
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'night', t: 60 }, 'wall', 'kit'));
+  expect(show(2).mystery).not.toBe('Who drew those chalk marks by the north gate?');
 });

@@ -37,7 +37,9 @@ const LEAVE = 12;
 export const SEAL_AFTER = 3;
 /** A Husk this near (m) holds every piece. */
 const HUSK_NEAR = 10;
-const BUTTON_REACH = 1.5, THANKS_R = 4, THANKS_AFTER = 20;
+/** How near (m) the button is pressed, and the card calls it `here`. */
+export const BUTTON_REACH = 1.5;
+const THANKS_R = 4, THANKS_AFTER = 20;
 const PAD_REACH = 2.5, PAD_LEVEL = 0.15;
 /** A pad's Use outranks the wall top's own (Sit, Stand, Climb down: the climb's ON_WALL), at your feet as theirs are. */
 const PAD_USE_PRIORITY = ON_WALL.priority + 1;

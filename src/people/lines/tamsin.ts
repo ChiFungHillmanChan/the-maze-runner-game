@@ -54,7 +54,7 @@ export const TAMSIN: Script = {
   nodes: {
     intro: {
       lines: [
-        "Don't touch the pot. Who are you? Oh. You're the new one. Of course you are, you've got the look.",
+        "If you've been at my pot, I'll know. Who are you? Oh. You're the new one. Of course you are, you've got the look.",
         "I'm Tamsin. I cook. Everyone eats what I make, and everyone talks while they eat, so I hear everything.",
         'Everything. Remember that.',
       ],
@@ -62,7 +62,7 @@ export const TAMSIN: Script = {
     },
     lateIntro: {
       lines: [
-        "Don't touch the pot. Who are you? Oh. You. You've eaten my cooking for days and never once said hello.",
+        "If you've been at my pot, I'll know. Who are you? Oh. You. You've eaten my cooking for days and never once said hello.",
         "I'm Tamsin. I cook. Everyone eats what I make, and everyone talks while they eat, so I hear everything.",
         'Everything. Remember that.',
       ],

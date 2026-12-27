@@ -90,7 +90,7 @@ describe('the deep props', () => {
       burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 1200, sap: 300, route: 600, stack: 600, bench: 120,
       axe: 200, fireCase: 200, chain: 600, bed: 600, sign: 100, terminal: 480, console: 480, follower: 1200, sitter: 200, wheel: 240,
       wallNote: 24, // beta 15e
-      button: 120, floatWall: 120, desk: 400, screen: 60, mark: 24, // S20
+      button: 260, floatWall: 120, desk: 400, screen: 60, mark: 24, // S20
     });
   });
 
