@@ -5252,5 +5252,14 @@
  "Look up or down, then press E.": "위나 아래를 보고 E를 누르세요.",
  "Look up or down, then tap the button.": "위나 아래를 보고 버튼을 누르세요.",
  "Look down over the edge to climb down.": "가장자리 너머로 아래를 내려다보면 내려갈 수 있습니다.",
- "Nothing here has a name to delete.": "여기엔 삭제할 이름이 있는 것이 없습니다."
+ "Nothing here has a name to delete.": "여기엔 삭제할 이름이 있는 것이 없습니다.",
+ "{plate} had a name. Something of theirs is still in the maze.": "{plate}에게는 이름이 있었다. 그 사람의 물건이 아직 미로에 남아 있다.",
+ "{plate} is {name}. Tonight, call him by his name.": "{plate}의 이름은 {name}. 오늘 밤, 그의 이름을 부르자.",
+ "{plate} is {name}. Tonight, call her by her name.": "{plate}의 이름은 {name}. 오늘 밤, 그녀의 이름을 부르자.",
+ "Take {name} to the lift.": "승강기까지 {name} 데려가기",
+ "{name} is back. The others are still out there.": "{name}, 돌아왔다. 다른 사람들은 아직 저 밖에 있다.",
+ "Follow the chalk from the north gate.": "북문에서 시작되는 분필 표시를 따라가자.",
+ "Follow the chalk from the east gate.": "동문에서 시작되는 분필 표시를 따라가자.",
+ "Follow the chalk from the south gate.": "남문에서 시작되는 분필 표시를 따라가자.",
+ "Follow the chalk from the west gate.": "서문에서 시작되는 분필 표시를 따라가자."
 }

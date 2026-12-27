@@ -5252,5 +5252,14 @@
  "Look up or down, then press E.": "Regarde en haut ou en bas, puis appuie sur E.",
  "Look up or down, then tap the button.": "Regarde en haut ou en bas, puis touche le bouton.",
  "Look down over the edge to climb down.": "Regarde en bas par-dessus le bord pour redescendre.",
- "Nothing here has a name to delete.": "Rien ici n'a de nom à supprimer."
+ "Nothing here has a name to delete.": "Rien ici n'a de nom à supprimer.",
+ "{plate} had a name. Something of theirs is still in the maze.": "{plate} avait un nom. Quelque chose qui lui appartenait est encore dans le labyrinthe.",
+ "{plate} is {name}. Tonight, call him by his name.": "{plate}, c'est {name}. Cette nuit, appelle-le par son nom.",
+ "{plate} is {name}. Tonight, call her by her name.": "{plate}, c'est {name}. Cette nuit, appelle-la par son nom.",
+ "Take {name} to the lift.": "Emmène {name} au monte-charge.",
+ "{name} is back. The others are still out there.": "{name} est de retour. Les autres sont toujours dehors.",
+ "Follow the chalk from the north gate.": "Suis la craie depuis le portail nord.",
+ "Follow the chalk from the east gate.": "Suis la craie depuis le portail est.",
+ "Follow the chalk from the south gate.": "Suis la craie depuis le portail sud.",
+ "Follow the chalk from the west gate.": "Suis la craie depuis le portail ouest."
 }

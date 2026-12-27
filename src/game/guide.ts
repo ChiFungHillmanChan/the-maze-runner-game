@@ -214,9 +214,8 @@ const STEP_TEXT: Readonly<Record<TaskId, readonly string[]>> = {
 /** A step's place in words (`the woodpile`): the bed is the field, the repair the day's. */
 export const placeOf = (at: StepAt, repair: string): string => (at === 'bed' ? 'the field' : at === 'repair' ? repair : PLACE[at]);
 
-/** A place as the where line names it: without its `the`. */
 /** A place without its article, in the language on (a translation has none to drop). */
-const bare = (place: string): string => tr(place).replace(/^the /, '');
+export const bare = (place: string): string => tr(place).replace(/^the /, '');
 
 /** Step `index` of task `def` as the card says it, with its places; `repair` names the day's repair. */
 export function stepText(def: TaskDef, index: number, repair: string, touch = false): string {
@@ -563,7 +562,7 @@ export function guideFor(i: GuideInput): Guide {
   const urgent = fromStory(i) ?? fromHome(i);
   if (urgent) return urgent;
   const todo = fromTodo(i);
-  if (i.held) return fromMission(i) ?? (i.tp.day === CHASE_NIGHT || i.tp.day === DOOR_DAY ? todo : null) ?? NO_CARD;
+  if (i.held) return fromMission(i) ?? (i.tp.day === CHASE_NIGHT || i.tp.day === DOOR_DAY || i.story?.lost ? todo : null) ?? NO_CARD;
   if (bellSoon(i)) return todo ?? NO_CARD;
   const work = fromTask(i) ?? (i.duties?.known || begun(i) ? todo && (untilEvening(i, todo) ?? todo) : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
   if (work) return work;

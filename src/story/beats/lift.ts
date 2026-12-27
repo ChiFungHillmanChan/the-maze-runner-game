@@ -5,12 +5,12 @@ import { ownerOf, rescuedFlag, type HuskOwner } from '../../people/husks';
 import { isAlive } from '../../people/lives';
 import { REMY, freeSlot, onRoster, rosterOf } from '../../people/roster';
 import { MAX_STORE, applyTrust, hasFlag, setFlag } from '../../people/state';
-import type { Beat, PropView, Pt, StoryCtx, StoryCue, StoryHud, StoryInput, StoryUse } from '../beat';
+import type { Beat, PlaceStep, PropView, Pt, StoryCtx, StoryCue, StoryHud, StoryInput, StoryUse } from '../beat';
 import { BOTTOM } from '../cutBeds';
 import { isBelow } from '../burrow';
 import {
   LIFT, LIFT_OUT, LIFT_SPOT, CHAIN_AT, LOGS_A_TREE, axeCuts, buttonHere, doorOpen, glassWhole, heldAxe, inCarBottom, inCarTop, send,
-  spawn, stepMotion, tripsDue, type Arrival, type LiftAt, type LiftRun,
+  spawn, stepMotion, tripsDue, type Arrival, type LiftAt, type LiftRun, type LiftSave,
 } from '../lift';
 import { HUD_AXE, LIFT_TOAST, LIFT_UI, type LiftPromptId } from '../script/s18lift';
 import { S9 } from '../script/s9';
@@ -39,6 +39,20 @@ const TREE_REACH = 1.8;
 const PRIORITY = 2;
 
 const NONE: readonly never[] = Object.freeze([]);
+
+/** What still keeps the lift's door shut, as things to do in their order (§8.2): none with it open. For the card. */
+export function doorSteps(lift: LiftSave, dev: StoryCtx['dev'], tp: StoryCtx['tp']): readonly PlaceStep[] {
+  if (doorOpen(lift, dev, tp)) return NONE;
+  const step = (id: LiftPromptId, at: Pt, label: string, reach = REACH): PlaceStep => ({ text: LIFT_UI[id].prompt, target: { x: at.x, z: at.z, label, reach } });
+  const axe = heldAxe(lift), out: PlaceStep[] = [];
+  if (axe === null) out.push(step('axe', AXE_SPOT, 'the woodpile'));
+  if (lift.chain === 'thick' && axe !== 'cass') { // only the fire axe cuts that one
+    if (glassWhole(lift, dev, tp)) out.push(step('glass', CASE_SPOT, LIFT_UI.glass.prompt));
+    out.push(step('fireaxe', CASE_SPOT, LIFT_UI.fireaxe.prompt));
+  }
+  out.push(step('chain', CHAIN_AT, 'Lift', LIFT.chainReach));
+  return out;
+}
 
 const use = (id: LiftPromptId, kind: StoryUse['use'], at: Pt, reach: number): StoryUse => ({
   use: kind, x: at.x, z: at.z, reach, priority: PRIORITY, prompt: LIFT_UI[id].prompt, verb: LIFT_UI[id].verb,

@@ -5252,5 +5252,14 @@
  "Look up or down, then press E.": "Посмотри вверх или вниз и нажми E.",
  "Look up or down, then tap the button.": "Посмотри вверх или вниз и коснись кнопки.",
  "Look down over the edge to climb down.": "Посмотри вниз за край, чтобы спуститься.",
- "Nothing here has a name to delete.": "Здесь ни у чего нет имени, которое можно удалить."
+ "Nothing here has a name to delete.": "Здесь ни у чего нет имени, которое можно удалить.",
+ "{plate} had a name. Something of theirs is still in the maze.": "У {plate} было имя. Что-то из вещей этого человека всё ещё в лабиринте.",
+ "{plate} is {name}. Tonight, call him by his name.": "{plate} — это {name}. Сегодня ночью позови его по имени.",
+ "{plate} is {name}. Tonight, call her by her name.": "{plate} — это {name}. Сегодня ночью позови её по имени.",
+ "Take {name} to the lift.": "Отведи {name} к подъёмнику.",
+ "{name} is back. The others are still out there.": "{name} снова здесь. Остальные всё ещё там, снаружи.",
+ "Follow the chalk from the north gate.": "Иди по меловым меткам от северных ворот.",
+ "Follow the chalk from the east gate.": "Иди по меловым меткам от восточных ворот.",
+ "Follow the chalk from the south gate.": "Иди по меловым меткам от южных ворот.",
+ "Follow the chalk from the west gate.": "Иди по меловым меткам от западных ворот."
 }

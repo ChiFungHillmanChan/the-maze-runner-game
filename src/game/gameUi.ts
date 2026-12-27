@@ -43,6 +43,7 @@ import { isBelow } from '../story/burrow';
 import { buttonHere, lidShut } from '../story/lift';
 import { LIFT_TOAST } from '../story/script/s18lift';
 import { NO_CARD, apart, arrowIndex, guideFor, trailLeads, undergroundGuide, wayIn, whereAlong, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
+import { withLost } from './lostCard';
 import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength, pointAhead } from './guidePath';
 import type { InputFrame } from './input';
@@ -661,11 +662,11 @@ export class GameUi {
     k.pin = pin;
     k.held = held;
     const checklist = this.beta?.checklist?.(tp) ?? null;
-    const g = guideFor({
+    const g = withLost(guideFor({
       tp, player, story, held, duties: this.r.duties?.guideView(tp, player) ?? null,
       runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
       beta: this.beta ? { todo: this.beta.todo(tp.day), checklist } : null,
-    });
+    }), story?.lost, tp, player);
     return (this.guide = wayIn(this.beta?.coach?.(g, tp, this.touch, false, checklist) ?? g, worldToCell(player.x, player.z), tp.phase));
   }
 

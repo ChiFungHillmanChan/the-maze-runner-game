@@ -1,4 +1,4 @@
-import type { Beat, PropView, StoryUse } from '../beat';
+import type { Beat, PropView, StoryCtx, StoryUse } from '../beat';
 import { CONFIG } from '../../config';
 import { edgeCenter, worldToCell } from '../../core/grid';
 import { tpAt } from '../../core/hours';
@@ -7,6 +7,7 @@ import { PHASE_START, absOf, buildTime, ctOf } from '../devlog';
 import { GATE_PAIRS, WHEEL_REACH, newNorthGate, settled, stepGate, turnWheel, wheelSpot } from '../northGate';
 import { LOOP_UI } from '../script/s18loop';
 import { mementosBeat } from './mementos';
+import { firstLost } from '../lostName';
 import { CENTRE_NIGHT, CHASE_NIGHT, doneOn } from '../todos';
 
 // The daily loop's beats (beta 15d): the ten things waking under the base centre on the centre test's night (§5.1: you
@@ -44,7 +45,7 @@ export function chaseMeetBeat(): Beat {
       wait -= c.dt;
       if (wait > 0) return;
       wait = MEET_EVERY;
-      out.push({ kind: 'meet' });
+      out.push({ kind: 'meet', id: firstLost(c.world).husk }); // the one whose name is looked for from tomorrow
     },
   };
 }
@@ -78,6 +79,11 @@ export const CHASE_HOME = 'You made it back. The chase test is done.';
 export const CHASE_OVER = 'The gates are shut. The chase test was not done.';
 /** Metres from every gate at which it may shut behind the player: it shuts at once, so never where they would see it. */
 export const GATE_CLEAR = 14;
+/** The player is that near one. */
+export const byGate = (c: Pick<StoryCtx, 'world' | 'player'>): boolean => Object.values(c.world.base.gateEdges).some((e) => {
+  const g = edgeCenter(e);
+  return Math.hypot(c.player.x - g.x, c.player.z - g.z) < GATE_CLEAR;
+});
 
 /**
  * The gates on the chase's night (story/todos CHASE_NIGHT): held open from the moment they would shut, until the player
@@ -95,11 +101,7 @@ export function chaseGatesBeat(): Beat {
         return;
       }
       const due = phase === 'dusk' || (t < GATES_UNTIL && !(c.dev && doneOn(c.dev, 'todo.3.a', day)));
-      const near = Object.values(c.world.base.gateEdges).some((e) => {
-        const g = edgeCenter(e);
-        return Math.hypot(c.player.x - g.x, c.player.z - g.z) < GATE_CLEAR;
-      });
-      held = due || (held && near);
+      held = due || (held && byGate(c));
     },
     rules: () => (held ? { gatesHeld: true } : {}),
   };

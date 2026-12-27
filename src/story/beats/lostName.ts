@@ -1,0 +1,95 @@
+import type { Beat, LostHud, StoryCtx } from '../beat';
+import { CONFIG } from '../../config';
+import { worldToCell } from '../../core/grid';
+import { isYard } from '../../core/sectors';
+import { plateOf, rescuedFlag } from '../../people/husks';
+import { hasFlag, setFlag } from '../../people/state';
+import { huskName } from '../huskNames';
+import { byChalk, callText, chalkOn, chalkRoute, firstLost, lostStage, lostText, stillOpen, LOST_DAYS, type Chalk, type LostStage } from '../lostName';
+import { LOST, LOST_FOLLOW } from '../script/s23lost';
+import { gateTarget } from '../targets';
+import { gateLines } from '../sites';
+import { GATES_UNTIL, MEET_AFTER, MEET_EVERY, byGate } from './loop';
+import { doorSteps } from './lift';
+
+// The first name (story/lostName; S23): Kit's chalk by day while the name is not known; the nights it can be called, the
+// gates held open and that Husk come to meet you, as on the chase's; the way home with them; and, the morning after, a
+// word that they are back. The card's part of it goes out on the HUD (LostHud) and is drawn by game/lostCard.
+
+/** On the run once the morning's word was said. */
+const TOLD = 'lost.back';
+/** Seconds into a day before that word: after the waking. */
+export const BACK_AFTER = 6;
+
+export function lostNameBeat(): Beat {
+  let wait = MEET_AFTER, held = false, stage: LostStage | null = null;
+  /** The day their Husk stepped into the lift, until the car brings them up (story/beats/lift): nothing to do but wait. */
+  let taken = 0;
+  let chalk: Chalk | null = null, chalkDay = 0;
+  let hud: LostHud | null = null;
+
+  /** The chalk as it lies today: drawn each morning, and again only when a wall now stands across it. */
+  function draw(c: StoryCtx): Chalk | null {
+    const { phase, day } = c.tp;
+    if (stage !== 'seek' || (phase !== 'day' && phase !== 'dusk')) return null;
+    if (chalk && chalkDay === day && stillOpen(chalk.cells, c.walls)) return chalk;
+    const first = firstLost(c.world), cells = chalkRoute(c.world, c.walls, first);
+    if (cells.length === 0 && chalk && chalkDay === day) return chalk; // shut in for now: what is drawn stays drawn
+    chalkDay = day;
+    return cells.length > 0 ? chalkOn(cells, c.walls, first) : null;
+  }
+
+  function gates(c: StoryCtx): boolean {
+    const { phase, t, day } = c.tp;
+    if (stage === null || stage === 'seek' || day > LOST_DAYS.to || (phase !== 'night' && !(phase === 'dusk' && t >= CONFIG.DUSK - CONFIG.GATE_CLOSE))) return false;
+    // With them behind you the way in stays open, whatever the hour.
+    const due = stage === 'home' ? !c.player.inBase : phase === 'dusk' || t < GATES_UNTIL;
+    return due || (held && byGate(c));
+  }
+
+  function say(c: StoryCtx): LostHud | null {
+    if (stage === null) return null;
+    const first = firstLost(c.world), name = huskName(first.owner), plate = plateOf(first.husk);
+    switch (stage) {
+      case 'seek': {
+        const g = gateTarget(gateLines().find((l) => l.gate === first.gate)!);
+        const at = worldToCell(c.player.x, c.player.z);
+        return { stage, title: plate, text: lostText(first, LOST.seek), follow: LOST_FOLLOW[first.gate], gate: { x: g.x, z: g.z, label: g.label },
+          onChalk: chalk !== null && at >= 0 && byChalk(chalk.cells, at), chalk };
+      }
+      case 'call':
+        return { stage, title: plate, text: callText(first) };
+      case 'home':
+        return { stage, title: name, text: lostText(first, LOST.home), door: doorSteps(c.story.lift, c.dev, c.tp) };
+    }
+  }
+
+  return {
+    id: 'lostName',
+    step(c, _inputs, out) {
+      const first = firstLost(c.world), { phase, t, day } = c.tp;
+      const follows = c.husks.some((h) => h.id === first.husk && h.mode === 'called');
+      if (follows) taken = 0;
+      else if (stage === 'home') taken = day;
+      // Loaded from a save made with them following: they rise beside you at the next night (game/huskSystem bringBack).
+      const away = taken === day || (c.story.husks.called ?? []).includes(first.owner);
+      stage = away && !follows ? null : lostStage(c.world, c.people, day, follows);
+      chalk = draw(c);
+      held = gates(c);
+      hud = say(c);
+
+      const cell = worldToCell(c.player.x, c.player.z), inMaze = cell >= 0 && !isYard(cell);
+      if (stage !== 'call' || phase !== 'night') wait = MEET_AFTER;
+      else if (inMaze && t >= CONFIG.NIGHTS.riseAt + CONFIG.HUSK.emerge && t < GATES_UNTIL && (wait -= c.dt) <= 0) {
+        wait = MEET_EVERY;
+        out.push({ kind: 'meet', id: first.husk });
+      }
+      if (phase === 'day' && t >= BACK_AFTER && hasFlag(c.people, rescuedFlag(first.owner)) && !hasFlag(c.people, TOLD)) {
+        setFlag(c.people, TOLD, day);
+        out.push({ kind: 'toast', text: lostText(first, LOST.back) });
+      }
+    },
+    rules: () => (held ? { gatesHeld: true } : {}),
+    hud: () => (hud ? { lost: hud } : {}),
+  };
+}

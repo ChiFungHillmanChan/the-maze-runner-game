@@ -20,6 +20,7 @@ import type { Pad } from './tops';
 import type { HeardView } from './heard';
 import type { NameSource } from './huskNames';
 import type { LiftEvent } from './lift';
+import type { Chalk } from './lostName';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
 // is a pure step over its context; the game turns its cues into scenes, sounds and talks.
@@ -204,8 +205,8 @@ export type StoryCue =
   | { kind: 'repel'; x: number; z: number; yaw: number; reach: number; seconds: number }
   | { kind: 'lure'; x: number; z: number; radius: number; nearest: boolean }
   | { kind: 'watch'; at: Pt | null }
-  /** A Husk comes to meet the player out in the maze (NightFlow.meet). */
-  | { kind: 'meet' }
+  /** A Husk comes to meet the player out in the maze (NightFlow.meet): Husk `id`, while it is out tonight. */
+  | { kind: 'meet'; id?: number }
   /** A breakable set alight (stage 8's BreakSystem.ignite(id, false)): a root wall, by the story's own use. */
   | { kind: 'ignite'; id: string }
   /** The night's Husks cleared and these stood still (NightFlow.standAll); an empty list sinks every stood one. */
@@ -301,11 +302,30 @@ export interface StoryTarget {
   step?: string;
 }
 
+/** One thing to do at a place, as the card says it. */
+export interface PlaceStep {
+  readonly text: string;
+  readonly target: { readonly x: number; readonly z: number; readonly label: string; readonly reach?: number };
+}
+
+/** The first name as the card and the chalk read it (story/beats/lostName). */
+export type LostHud =
+  | {
+    readonly stage: 'seek'; readonly title: string; readonly text: string;
+    /** What to do for it, the gate the chalk starts from, and whether the player stands by the chalk now. */
+    readonly follow: string; readonly gate: PlaceStep['target']; readonly onChalk: boolean; readonly chalk: Chalk | null;
+  }
+  | { readonly stage: 'call'; readonly title: string; readonly text: string }
+  /** `door`: what still keeps the lift's door shut, in the order it is done. */
+  | { readonly stage: 'home'; readonly title: string; readonly text: string; readonly door: readonly PlaceStep[] };
+
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */
 export interface StoryHud {
   /** The wheel and mementos own their counts. Other tests are watched by the cast. */
   mementoTarget?: Pt & { returning: boolean };
   testCount?: { id: 'todo.2.a' | 'todo.4.a'; current: number; total: number };
+  /** The first name (story/lostName), while there is something to do for it: the card's part (game/lostCard) and the chalk (game/chalkTrail). */
+  lost?: LostHud;
   objective: string | null;
   meter: { label: string; value: number } | null;
   items: string | null;

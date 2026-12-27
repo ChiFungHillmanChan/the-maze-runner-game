@@ -1249,6 +1249,44 @@ test('meet: a Husk rises a short walk off, out of sight, past the player from ho
   }
 });
 
+const inWorld = (seed: number) => {
+  const world = createWorld(seed);
+  return { world, flow: new NightFlow(world, new THREE.Scene(), new THREE.Group(), SHUT, CONFIG.HUSKS.lights) };
+};
+
+test('meet with an id: that Husk and no other, wherever it was; the hunt sends nobody else until it has seen the player', () => {
+  for (const id of [0, 2, 6]) {
+    const { flow, world } = inWorld(3);
+    flow.sync(night(3));
+    const walls = wallsAt(world, night(3), SHUT);
+    const home = bfsDistances(walls, Object.values(world.base.gateEdges).flatMap((e) => edgeCells(e)));
+    const out = home.findIndex((d, c) => d === 4 && !isYard(c)), at = cellCenter(out);
+    const p = newPlayer(out), boxes = liveBoxSource(world, night(3), SHUT_POSE);
+    for (let s = 0; s < CONFIG.HUSK.emerge + 1; s += 0.1) flow.step(0.1, false, p, boxes);
+    expect(flow.meet(at, id)).toBe(true);
+    const come = flow.husks.filter((h) => h.mode === 'investigate');
+    expect(come.map((h) => h.id)).toEqual([id]);
+    const lure = vi.spyOn(flow, 'lure');
+    flow.god = true;
+    for (let s = 0; s < HUNT.every + 1 && come[0].hold <= 0 && come[0].mode !== 'chase'; s += 0.1) flow.step(0.1, false, p, boxes);
+    expect(lure).not.toHaveBeenCalled();
+    Object.assign(come[0], { x: at.x, z: at.z });
+    flow.lanternOn = true;
+    for (let s = 0; s < 2 * HUNT.every; s += 0.1) flow.step(0.1, false, p, boxes);
+    expect(lure).toHaveBeenCalled(); // met: the night goes on as it does
+  }
+});
+
+test('meet with the id of one not out tonight: the nearest, as with none', () => {
+  const { flow, world } = inWorld(3);
+  flow.sync(night(3));
+  flow.remove(0);
+  const walls = wallsAt(world, night(3), SHUT), home = bfsDistances(walls, Object.values(world.base.gateEdges).flatMap((e) => edgeCells(e)));
+  const out = home.findIndex((d, c) => d === 4 && !isYard(c)), p = newPlayer(out), boxes = liveBoxSource(world, night(3), SHUT_POSE);
+  for (let s = 0; s < CONFIG.HUSK.emerge + 1; s += 0.1) flow.step(0.1, false, p, boxes);
+  expect(flow.meet(cellCenter(out), 0)).toBe(true);
+});
+
 test('once a meeting is called, the first Husk to see the player stands FIRST_STARE s; after it, the usual hold', () => {
   const { flow } = make();
   const tp = night(2);

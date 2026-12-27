@@ -5252,5 +5252,14 @@
  "Look up or down, then press E.": "上か下を見て、E を押そう。",
  "Look up or down, then tap the button.": "上か下を見て、ボタンをタップしよう。",
  "Look down over the edge to climb down.": "縁から下をのぞき込むと、降りられる。",
- "Nothing here has a name to delete.": "ここには、削除できる名前のあるものがない。"
+ "Nothing here has a name to delete.": "ここには、削除できる名前のあるものがない。",
+ "{plate} had a name. Something of theirs is still in the maze.": "{plate}には名前があった。その人の物が、まだ迷路のどこかにある。",
+ "{plate} is {name}. Tonight, call him by his name.": "{plate}は{name}だ。今夜、彼を名前で呼ぼう。",
+ "{plate} is {name}. Tonight, call her by her name.": "{plate}は{name}だ。今夜、彼女を名前で呼ぼう。",
+ "Take {name} to the lift.": "{name}をリフトへ連れていこう。",
+ "{name} is back. The others are still out there.": "{name}が帰ってきた。ほかのみんなは、まだ外にいる。",
+ "Follow the chalk from the north gate.": "北門からチョークの印をたどろう。",
+ "Follow the chalk from the east gate.": "東門からチョークの印をたどろう。",
+ "Follow the chalk from the south gate.": "南門からチョークの印をたどろう。",
+ "Follow the chalk from the west gate.": "西門からチョークの印をたどろう。"
 }

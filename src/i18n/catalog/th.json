@@ -5252,5 +5252,14 @@
  "Look up or down, then press E.": "เงยหน้าหรือก้มมอง แล้วกด E",
  "Look up or down, then tap the button.": "เงยหน้าหรือก้มมอง แล้วแตะปุ่ม",
  "Look down over the edge to climb down.": "ชะโงกมองลงไปที่ขอบเพื่อปีนลง",
- "Nothing here has a name to delete.": "ตรงนี้ไม่มีอะไรที่มีชื่อให้ลบ"
+ "Nothing here has a name to delete.": "ตรงนี้ไม่มีอะไรที่มีชื่อให้ลบ",
+ "{plate} had a name. Something of theirs is still in the maze.": "{plate} เคยมีชื่อ ของของคนคนนั้นยังอยู่ในเขาวงกต",
+ "{plate} is {name}. Tonight, call him by his name.": "{plate} คือ {name} คืนนี้ เรียกเขาด้วยชื่อของเขา",
+ "{plate} is {name}. Tonight, call her by her name.": "{plate} คือ {name} คืนนี้ เรียกเธอด้วยชื่อของเธอ",
+ "Take {name} to the lift.": "พา {name} ไปที่ลิฟต์",
+ "{name} is back. The others are still out there.": "{name} กลับมาแล้ว คนอื่นๆ ยังอยู่ข้างนอกนั่น",
+ "Follow the chalk from the north gate.": "ตามรอยชอล์กไปจากประตูเหนือ",
+ "Follow the chalk from the east gate.": "ตามรอยชอล์กไปจากประตูตะวันออก",
+ "Follow the chalk from the south gate.": "ตามรอยชอล์กไปจากประตูใต้",
+ "Follow the chalk from the west gate.": "ตามรอยชอล์กไปจากประตูตะวันตก"
 }

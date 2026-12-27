@@ -25,7 +25,10 @@ import type { InputFrame } from '../../src/game/input';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from '../../src/game/people';
 import { LOOK_RATE, MAX_PITCH } from '../../src/game/player';
 import { RunnerSystem } from '../../src/game/runner';
-import { CHASE_TIPS, DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { CHASE_TIPS, DEATH_CAPTION, NAMES_KEPT, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { createWorld } from '../../src/core/world';
+import { learnedFlag } from '../../src/story/huskNames';
+import { firstLost } from '../../src/story/lostName';
 import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
@@ -4002,13 +4005,33 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     caught(again);
     evening(again, CHASE_TIPS[1]); // a tip is given once
     again.game.stop();
-    // Night 3 is no chase: the morning's save, and the plain caption.
+    // Night 3 is no chase: the morning's save, and the plain caption; with the first name known, that evening again.
     const later = caughtRig();
     later.catchBy(later.husk.id);
     later.r.tick();
     expect(later.b.caption).toBe(DEATH_CAPTION);
     later.b.finish();
     expect(later.r.deaths.at(-1)!.resume).toBeUndefined();
+  });
+
+  test('a catch on a night the first name can be called goes back to that evening too, and says the names are kept', () => {
+    const r = rig({ save: { ...startSave(5), cycle: 2 } }), g = r.game;
+    r.tick(0);
+    setFlag(g.people, learnedFlag(firstLost(createWorld(5)).owner), 3);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: CONFIG.DAY - 0.05 });
+    for (let i = 0; i < 40 && g.clock.timePoint().phase === 'day'; i++) r.tick();
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    vi.spyOn(g.night, 'step').mockReturnValueOnce('caught');
+    r.tick();
+    expect(r.ui.blackout.caption).toBe(NAMES_KEPT);
+    r.ui.blackout.finish();
+    expect(r.deaths.at(-1)).toMatchObject({ cycle: 3, resume: 'dusk' });
+    g.stop();
+    const again = rig({ save: rollbackSave(r.deaths.at(-1)!, r.lives.at(-1)!, null), kv: r.kv, reload: { marks: [], saveWarned: false, deathRefused: false, ending: null } });
+    expect(again.game.clock.timePoint()).toEqual({ day: 3, phase: 'dusk', t: 0 });
+    expect(again.ui.blackout.caption).toBe(NAMES_KEPT);
+    again.game.stop();
   });
 
   test("a catch by no Husk (the truck's gate trap): no scene, the rollback's fade", () => {
