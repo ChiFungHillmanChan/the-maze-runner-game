@@ -13,7 +13,7 @@ import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, spokenHusk
 import { calledBack, catchOutcome, noteCatch, p6Speed, riseBehind, rollIn } from '../story/huskRun';
 import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
-import { CALLED_REPLY, CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
+import { CALLED_REPLY, CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_HUSK, CALL_PROMPT_HUSK_TOUCH, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
 import type { StorySave } from '../story/state';
 import { CallRing } from '../ui/callRing';
 import { HuskPlates, type PlatePose, type PlateText } from '../ui/huskPlates';
@@ -56,6 +56,10 @@ export interface HuskParts {
   smash(piece: string): boolean;
 }
 
+/** The hint while a name can be called: to a Husk in earshot, or at a bed. */
+const callHint = (husk: boolean, touch: boolean): string =>
+  husk ? (touch ? CALL_PROMPT_HUSK_TOUCH : CALL_PROMPT_HUSK) : touch ? CALL_PROMPT_TOUCH : CALL_PROMPT;
+
 export class HuskSystem implements RunSystem {
   /** The plates and the ring on screen: none on a root with no document (a test's stand-in for the run UI). */
   readonly plates: HuskPlates | null;
@@ -85,6 +89,8 @@ export class HuskSystem implements RunSystem {
   private noneUntil = -Infinity;
   /** A Husk is near enough to hear a call (the prompt and the mouth button show). */
   private near = false;
+  /** What is near is a Husk, not a bed. */
+  private nearHusk = false;
   /**
    * The plates and the ring were put away at the last draw (a scene, a pause or talk, the journal open): Q held then is
    * not a call. The journal's own Q turns its tabs while play goes on under it.
@@ -283,7 +289,8 @@ export class HuskSystem implements RunSystem {
       if (!h || h.mode === 'called' || Math.hypot(h.x - pl.x, h.z - pl.z) > CALL_LOST) this.close();
     } else if (!held && this.ringFor !== null) this.release();
     this.wasHeld = held;
-    this.near = callTarget(views, pl.x, pl.z) !== null || bed !== null;
+    this.nearHusk = callTarget(views, pl.x, pl.z) !== null;
+    this.near = this.nearHusk || bed !== null;
   }
 
   private open(views: ReturnType<NightFlow['views']>, pl: PlayerState, bed: { husk: number } | null = null): void {
@@ -369,7 +376,7 @@ export class HuskSystem implements RunSystem {
       names: this.ringOwners.map(huskName), pick: this.pick(), plate: this.textOf(this.ringFor).plate,
     });
     const none = this.noneUntil > this.now;
-    ring.hint(hidden ? null : this.ringFor !== null ? pickHint(this.pick(), touch) : none ? CALL_NONE : this.near ? (touch ? CALL_PROMPT_TOUCH : CALL_PROMPT) : null);
+    ring.hint(hidden ? null : this.ringFor !== null ? pickHint(this.pick(), touch) : none ? CALL_NONE : this.near ? callHint(this.nearHusk, touch) : null);
     ring.showMouth(!hidden && touch && (this.near || this.ringFor !== null));
   }
 

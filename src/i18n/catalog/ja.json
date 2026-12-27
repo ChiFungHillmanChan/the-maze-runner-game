@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "たいまつを振る",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fenによれば、やつらは夜明け前にみんな家に帰る。一体の後ろについて、視界に入らないように。",
  "A Husk going home": "家に帰るハスク",
- "The gates stay open until 01:00 tonight.": "今夜、門は 01:00 まで開いている。",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "外に出て、ハスクに見つかって、走って戻る。門は 01:00 に閉まる。",
  "A Husk sees a lantern from far away.": "ハスクは遠くからでもランタンの灯に気づく。",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "夜明けに道探したちが、門のそばでひどい怪我をしたIvoを見つけた。Junoが診療所で預かっている。",
@@ -5123,5 +5122,17 @@
  "Climb at the X. Walk and jump to the slab.": "Xの所で登り、歩きながら足場に跳び移る。",
  "Obey or jump when told to stand still.": "動くなと言われたら、従うか跳ぶ。",
  "Vault {number}": "第{number}保管庫",
- "Campfire": "焚き火"
+ "Campfire": "焚き火",
+ "Hold Shift to run.": "Shift 長押しで走る。",
+ "Push the stick all the way to run.": "スティックをいっぱいに倒して走る。",
+ "Caught. A Husk screams before it runs. That is your head start.": "捕まった。ハスクは走り出す前に叫ぶ。その間に逃げよう。",
+ "It saw you. Run back inside.": "見つかった。走って拠点に戻る。",
+ "A Husk saw you. Run back to the gate!": "ハスクに見つかった。門まで走れ！",
+ "You made it back. The chase test is done.": "戻ってこられた。追跡テストは完了。",
+ "A Husk is near. Hold Q to call it by its name": "ハスクが近くにいる。Q 長押しで名前を呼ぶ",
+ "A Husk is near. Hold the mouth to call it by its name": "ハスクが近くにいる。口のアイコン長押しで名前を呼ぶ",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "捕まった。夕暮れまで戻しておく。{p}一日まるごとやり直させる気はない。",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "またか。夕暮れに戻す。{p}あいつらは走る前に叫ぶ。私が与えた唯一の礼儀だ。",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "また夕暮れ。{p}遅くすることはできる。できるんだ。{p}いや。続けて。",
+ "When night falls, go out the north gate. It stays open until 01:00.": "夜になったら北門から外へ出る。01:00 まで開いている。"
 }

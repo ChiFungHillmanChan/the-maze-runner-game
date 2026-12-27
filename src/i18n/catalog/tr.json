@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "Meşaleyi savur",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen hepsinin şafaktan önce eve gittiğini söyledi. Birinin arkasında kal, görüş alanının dışında.",
  "A Husk going home": "Eve giden bir Kabuk",
- "The gates stay open until 01:00 tonight.": "Kapılar bu gece 01:00'e kadar açık.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "Dışarı çık, bir Kabuğa görün, koşarak geri dön. Kapılar 01:00'de kapanır.",
  "A Husk sees a lantern from far away.": "Bir Kabuk feneri çok uzaktan görür.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "Şafakta yol bulucular Ivo'yu kapısında, ağır yaralı buldu. Juno onu şifacının yerine aldı.",
@@ -5123,5 +5122,17 @@
  "TODO: art.{p} I should add a date. Maybe a year.": "TODO: çizim.{p} Bir tarih eklesem iyi olur. Hiç değilse bir yıl.",
  "Same wall. Same TODO.": "Aynı duvar. Aynı TODO.",
  "Same jump.{p} Last time it meant yes.{p2} That one meant no.": "Aynı zıplayış.{p} Geçen sefer evet demekti.{p2} Bu sefer hayır.",
- "Wait. Five presses.{p} That was hello, wasn't it?": "Dur. Beş basış.{p} Merhaba dedin, değil mi?"
+ "Wait. Five presses.{p} That was hello, wasn't it?": "Dur. Beş basış.{p} Merhaba dedin, değil mi?",
+ "Hold Shift to run.": "Koşmak için Shift'i basılı tut.",
+ "Push the stick all the way to run.": "Koşmak için çubuğu sonuna kadar it.",
+ "Caught. A Husk screams before it runs. That is your head start.": "Yakalandın. Bir Kabuk koşmadan önce çığlık atar. Kaçmak için o an senin.",
+ "It saw you. Run back inside.": "Seni gördü. Koşarak içeri dön.",
+ "A Husk saw you. Run back to the gate!": "Bir Kabuk seni gördü. Kapıya koş!",
+ "You made it back. The chase test is done.": "Geri dönmeyi başardın. Kovalamaca testi bitti.",
+ "A Husk is near. Hold Q to call it by its name": "Yakında bir Kabuk var. Ona ismiyle seslenmek için Q'yu basılı tut",
+ "A Husk is near. Hold the mouth to call it by its name": "Yakında bir Kabuk var. Ona ismiyle seslenmek için ağız simgesini basılı tut",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Yakalandı. Onu alacakaranlığa geri alıyorum.{p} Bütün günü bir daha yaşatmayacağım.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "Yine. Alacakaranlığa dönüş.{p} Koşmadan önce çığlık atarlar. Onlara verdiğim tek nezaket bu.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Yine alacakaranlık.{p} Onları yavaşlatabilirim. Yapabilirim.{p} Hayır. Devam et.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "Gece çökünce kuzey kapısından çık. 01:00'e kadar açık kalır."
 }

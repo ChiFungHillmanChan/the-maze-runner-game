@@ -20,7 +20,8 @@
 //   caught         caught, once; nothing else after (the run fades out on it)
 //   sinking        sink, once; nothing else (render/husk.ts gives the figure back to the pool once buried: SINK_BURIED)
 //   rising         rise, hard, at RISE_RATE as it starts, so its 2.3 s fit the sim's emerge; nothing else while it rises
-//   a hold starts  spot, which chains spot (0.85 s) -> drop (0.35 s) -> chase by itself: the sim's 1.2 s hold
+//   a hold starts  spot, which chains spot (0.85 s) -> drop (0.35 s) -> chase by itself: the sim's 1.2 s hold. A longer
+//                  hold (nightFlow's FIRST_STARE) rears that much slower, so it drops as the hold ends
 //   holding        nothing: the chain runs on
 //   a new mode     the mode's state (STATE_FOR), unless the figure is in it already; a hold cut short goes straight there
 //   otherwise      nothing while a one-shot runs (it chains on by itself); a loop that is not the mode's (where a chain
@@ -30,6 +31,7 @@
 import { CONFIG } from '../../../config';
 import type { HuskMode } from '../../../core/husk';
 import { STATES, type MotionState } from './motion';
+import { DROP_GAME, SPOT_GAME } from './motionDriver';
 
 /** What a frame tells motionFor about one figure's Husk (see the head of this file for where each comes from). */
 export interface MotionCue {
@@ -133,7 +135,10 @@ export function motionFor(cue: MotionCue, memo: MotionMemo, current: MotionState
   } else if (cue.rising) {
     if (!memo.rising) { play = 'rise'; rate = RISE_RATE; }
   } else if (cue.hold > 0 && cue.mode === 'chase') {
-    if (!memo.holding) play = 'spot';
+    if (!memo.holding) {
+      play = 'spot';
+      if (cue.hold > CONFIG.HUSK.spotHold) rate = SPOT_GAME / (cue.hold - DROP_GAME);
+    }
   } else {
     const want = STATE_FOR[cue.mode];
     if (want !== current && (cue.mode !== memo.mode || letGo || (!oneShot(current) && !oneShot(want)))) {

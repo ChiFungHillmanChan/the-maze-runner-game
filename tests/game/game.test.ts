@@ -25,7 +25,7 @@ import type { InputFrame } from '../../src/game/input';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from '../../src/game/people';
 import { LOOK_RATE, MAX_PITCH } from '../../src/game/player';
 import { RunnerSystem } from '../../src/game/runner';
-import { DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { CHASE_TIP, DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
 import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
@@ -3939,6 +3939,52 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     expect(g.run.caught).toBe(caught + 1);
     expect(r.deaths).toEqual([g.lastSave]);
     expect(r.deathEndings).toEqual([null]);
+  });
+
+  test("a catch on the chase's night goes back to that evening, with the day's work done, again and again; the next night's to its morning", () => {
+    const evening = (r: ReturnType<typeof rig>): void => {
+      const g = r.game;
+      expect([r.ui.blackout.active, r.ui.blackout.caption]).toEqual([true, CHASE_TIP]);
+      r.ui.blackout.finish();
+      const back = r.deaths.at(-1)!;
+      expect(back).toMatchObject({ cycle: 2, resume: 'dusk', pos: { ...ROOM_WAKE } });
+      expect(back.people.story.flags['test.chore']).toBe(1); // what the day did
+      expect(back.people.story.flags['test.night']).toBeUndefined(); // and nothing of the night
+      expect(g.lastSave.cycle === 1 || g.lastSave.resume === 'dusk').toBe(true); // the morning's save, or the evening it began from
+    };
+    const caught = (r: ReturnType<typeof rig>): void => {
+      vi.spyOn(r.game.night, 'step').mockReturnValueOnce('caught');
+      r.tick();
+    };
+    const r = rig({ save: { ...startSave(5), cycle: 1 } }), g = r.game;
+    r.tick(0);
+    setFlag(g.people, 'test.chore', 1);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: CONFIG.DAY - 0.05 });
+    for (let i = 0; i < 40 && g.clock.timePoint().phase === 'day'; i++) r.tick();
+    expect(g.clock.timePoint()).toMatchObject({ day: 2, phase: 'dusk' });
+    setFlag(g.people, 'test.night', 1);
+    g.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    caught(r);
+    evening(r);
+    g.stop();
+    // The run it starts wakes at that dusk under the tip, and a second catch goes to the same evening.
+    const again = rig({ save: r.deaths.at(-1)!, kv: r.kv, reload: { marks: [], saveWarned: false, deathRefused: false, ending: null } });
+    expect(again.game.clock.timePoint()).toEqual({ day: 2, phase: 'dusk', t: 0 });
+    expect(again.ui.blackout.caption).toBe(CHASE_TIP);
+    again.ui.blackout.finish();
+    again.game.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
+    again.tick();
+    caught(again);
+    evening(again);
+    again.game.stop();
+    // Night 3 is no chase: the morning's save, and the plain caption.
+    const later = caughtRig();
+    later.catchBy(later.husk.id);
+    later.r.tick();
+    expect(later.b.caption).toBe(DEATH_CAPTION);
+    later.b.finish();
+    expect(later.r.deaths.at(-1)!.resume).toBeUndefined();
   });
 
   test("a catch by no Husk (the truck's gate trap): no scene, the rollback's fade", () => {

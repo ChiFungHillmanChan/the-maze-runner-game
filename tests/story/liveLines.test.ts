@@ -261,6 +261,7 @@ describe('promptStep', () => {
 describe('the night', () => {
   test('when the queue finally clears after one, skip the stale nine o’clock dinner', () => {
     expect(nightWant(tpAt(1, '01:05'), newDev())).toEqual({ kind: 'night', id: 'stillUp' });
+    expect(nightWant(tpAt(1, '05:00'), newDev())).toBeNull(); // "One in the morning" is not said at five, where a rollback wakes
   });
   test('rest after 21:00, then not asleep at 22:30, still up at 01:00, up at dawn', () => {
     const dev = newDev();

@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "Взмахнуть факелом",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen говорила, что все они уходят домой до рассвета. Держись позади одной, вне её поля зрения.",
  "A Husk going home": "Оболочка идёт домой",
- "The gates stay open until 01:00 tonight.": "Сегодня ночью ворота открыты до 01:00.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "Выйди, попадись на глаза Оболочке, беги назад. Ворота закроются в 01:00.",
  "A Husk sees a lantern from far away.": "Оболочка видит фонарь издалека.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "На рассвете следопыты нашли Ivo у его ворот, тяжело раненного. Juno забрала его в лечебницу.",
@@ -5123,5 +5122,17 @@
  "TODO: art.{p} I should add a date. Maybe a year.": "TODO: арт.{p} Пора поставить дату. Хотя бы год.",
  "Same wall. Same TODO.": "Та же стена. То же TODO.",
  "Same jump.{p} Last time it meant yes.{p2} That one meant no.": "Тот же прыжок.{p} В прошлый раз он означал «да».{p2} А этот — «нет».",
- "Wait. Five presses.{p} That was hello, wasn't it?": "Погоди. Пять нажатий.{p} Это ведь было «привет»?"
+ "Wait. Five presses.{p} That was hello, wasn't it?": "Погоди. Пять нажатий.{p} Это ведь было «привет»?",
+ "Hold Shift to run.": "Удерживай Shift, чтобы бежать.",
+ "Push the stick all the way to run.": "Отклони стик до упора, чтобы бежать.",
+ "Caught. A Husk screams before it runs. That is your head start.": "Поймали. Оболочка кричит, прежде чем побежать. Это твоя фора.",
+ "It saw you. Run back inside.": "Тебя заметили. Беги обратно внутрь.",
+ "A Husk saw you. Run back to the gate!": "Оболочка тебя видит. Беги к воротам!",
+ "You made it back. The chase test is done.": "Получилось вернуться. Тест с погоней пройден.",
+ "A Husk is near. Hold Q to call it by its name": "Рядом Оболочка. Удерживай Q, чтобы назвать её имя",
+ "A Husk is near. Hold the mouth to call it by its name": "Рядом Оболочка. Удерживай «рот», чтобы назвать её имя",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Поймали. Верну его к сумеркам.{p} Не заставлять же его проживать весь день заново.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "Опять. Назад к сумеркам.{p} Они кричат, прежде чем бежать. Больше вежливости им не досталось.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Снова сумерки.{p} Их можно сделать медленнее. Можно.{p} Нет. Вперёд.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "Когда наступит ночь, выйди через северные ворота. Они открыты до 01:00."
 }

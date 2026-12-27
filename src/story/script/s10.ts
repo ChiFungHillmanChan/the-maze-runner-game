@@ -57,6 +57,9 @@ export function huskScript(owner: HuskOwner): HuskScript | null {
 export const CALL_PROMPT = 'Hold Q to call a name';
 /** S18 call.prompt.touch (added by husks): the same, on a touch screen's mouth button. */
 export const CALL_PROMPT_TOUCH = 'Hold the mouth to call a name';
+/** The same with a Husk in earshot, not a bed (added after the blind play of 2026-12-27: "Name? Call who, and why?"). */
+export const CALL_PROMPT_HUSK = 'A Husk is near. Hold Q to call it by its name';
+export const CALL_PROMPT_HUSK_TOUCH = 'A Husk is near. Hold the mouth to call it by its name';
 /** S18 call.pick (added after the blind play of 2026-12-27, where a player pressed 1): under the open ring until a name is picked. */
 export const CALL_PICK = 'Move the mouse to a name, then let go of Q';
 /** S18 call.pick.touch: the same, on a touch screen. */

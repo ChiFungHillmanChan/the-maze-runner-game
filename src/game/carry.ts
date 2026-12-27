@@ -5,11 +5,13 @@ import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import { copyStory } from '../story/state';
 import { keepCut } from '../story/huskRun';
+import { ROOM_WAKE } from '../core/baseLayout';
 import { startSave } from './runFlow';
 
 // What an ending hands on to the run that comes after it (beta spec §12 "After", §7.2; beta stage 01): the save the
 // session (main.ts) starts the next run from. Three kinds:
 //  - Rollback: this morning's dawn save, the 'ordinary' reload a catch makes, with what the dev remembers carried in.
+//    On the chase's night a catch goes back to that evening instead (eveningSave).
 //  - Back to day 1: the same seed on day 1 at 12:00, with what the dev remembers carried in (DAY1_CARRY).
 //  - Reinstall: a new seed and a new test, with nothing of the run (REINSTALL_START may start it otherwise).
 // Each sets the next waking's opener (S6.1): the ending its first line answers. What survives every kind (the endings
@@ -49,6 +51,15 @@ function carried(to: StorySave, from: SaveData, people: SaveData['people']): Sto
   for (const k of DAY1_CARRY) Object.assign(out, { [k]: src[k] });
   out.husks = keepCut(out.husks, people);
   return out;
+}
+
+/**
+ * The evening of the chase (story/todos CHASE_NIGHT), as `live`, the run as it stands at that dusk: what a catch that
+ * night goes back to in place of the morning's save, so the first chase a player loses costs them the walk out and not
+ * the day's work again. You are in your room, at the dusk's first second.
+ */
+export function eveningSave(live: SaveData): SaveData {
+  return { ...live, pos: { ...ROOM_WAKE }, resume: 'dusk' };
 }
 
 /**

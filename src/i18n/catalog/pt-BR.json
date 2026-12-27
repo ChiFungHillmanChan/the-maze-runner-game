@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "Golpear com a tocha",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "A Fen disse que todas voltam pra casa antes do amanhecer. Fique atrás de uma, fora da vista dela.",
  "A Husk going home": "Uma Casca voltando pra casa",
- "The gates stay open until 01:00 tonight.": "Os portões ficam abertos até a 01:00 esta noite.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "Saia, deixe uma Casca te ver, volte correndo. Os portões fecham à 01:00.",
  "A Husk sees a lantern from far away.": "Uma Casca vê uma lanterna de longe.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "Ao amanhecer, os guias acharam o Ivo no portão dele, muito machucado. A Juno está com ele na enfermaria.",
@@ -5123,5 +5122,17 @@
  "Climb at the X. Walk and jump to the slab.": "Suba no X. Ande e pule para a laje.",
  "Obey or jump when told to stand still.": "Ao ouvir a ordem de ficar parado, obedeça ou pule.",
  "Vault {number}": "Cofre {number}",
- "Campfire": "Fogueira"
+ "Campfire": "Fogueira",
+ "Hold Shift to run.": "Segure Shift pra correr.",
+ "Push the stick all the way to run.": "Empurre o analógico até o fim pra correr.",
+ "Caught. A Husk screams before it runs. That is your head start.": "Te pegaram. Uma Casca grita antes de correr. Essa é a sua vantagem.",
+ "It saw you. Run back inside.": "Ela te viu. Corra de volta pra dentro.",
+ "A Husk saw you. Run back to the gate!": "Uma Casca te viu. Corra pro portão!",
+ "You made it back. The chase test is done.": "Você conseguiu voltar. O teste de perseguição está feito.",
+ "A Husk is near. Hold Q to call it by its name": "Tem uma Casca por perto. Segure Q pra chamar pelo nome dela",
+ "A Husk is near. Hold the mouth to call it by its name": "Tem uma Casca por perto. Segure a boca pra chamar pelo nome dela",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Pegaram ele. Vou voltar pro anoitecer.{p} Não vou fazer ele viver o dia inteiro de novo.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "De novo. Volta pro anoitecer.{p} Elas gritam antes de correr. É a única gentileza que dei a elas.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Anoitecer de novo.{p} Eu podia deixar elas mais lentas. Podia.{p} Não. Vai.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "Quando a noite cair, saia pelo portão norte. Ele fica aberto até a 01:00."
 }

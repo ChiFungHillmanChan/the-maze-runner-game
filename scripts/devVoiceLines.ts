@@ -12,7 +12,7 @@ import { S2 } from '../src/story/script/s2';
 import { LUNCH_CLOSERS, LUNCH_OPENERS, LUNCH_REACTIONS } from '../src/story/script/s3';
 import { BUILD_CALLS, DUSK_OPENERS, DUSK_REACTIONS, EDIT_REMARKS, NIGHT_LINES } from '../src/story/script/s4';
 import { COOP_CAP, S5 } from '../src/story/script/s5';
-import { CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from '../src/story/script/s6';
+import { CAUGHT_DUSK, CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from '../src/story/script/s6';
 import { AFTER_CHOICE, AFTER_COOP_FIRST, LAST_NIGHT, LAST_NIGHT_KNOWS, NIGHT_TALK, NIGHT_TALK_DONE } from '../src/story/script/s7night';
 import { REPLIES } from '../src/story/script/s8';
 import { META_LINES } from '../src/story/script/s16';
@@ -36,7 +36,7 @@ export function devTemplates(): string[] {
     ...strings(S2), ...strings(LUNCH_OPENERS), ...strings(LUNCH_CLOSERS), ...strings(LUNCH_REACTIONS),
     ...strings(DUSK_OPENERS), ...strings(DUSK_REACTIONS), ...strings(EDIT_REMARKS), ...strings(BUILD_CALLS), ...strings(NIGHT_LINES),
     ...Object.values(S5).flatMap((e) => e.lines.map((l) => l.text)), COOP_CAP,
-    ...strings(NEXT_LINE), ...strings(REPEAT_LINES), ...strings(CAUGHT_LINES), CAUGHT_TWICE,
+    ...strings(NEXT_LINE), ...strings(REPEAT_LINES), ...strings(CAUGHT_LINES), ...CAUGHT_DUSK, CAUGHT_TWICE,
     ...strings(AFTER_CHOICE), AFTER_COOP_FIRST, ...strings(LAST_NIGHT), LAST_NIGHT_KNOWS,
     ...NIGHT_TALK.flatMap((t) => [t.dev, ...t.answers]), NIGHT_TALK_DONE,
     ...strings(REPLIES), ...strings(META_LINES), TOOL_UI.wrong,

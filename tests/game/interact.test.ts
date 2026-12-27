@@ -260,6 +260,19 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(p, only({}), newRun(), day, [anchor(off(p, 1.2), { reach: 1 })])).toBeNull();
   });
 
+  test("the running task's station answers all round it, giving way to what is in view but a thing to break", () => {
+    const p = atPage(), WORK = { kind: 'task', prompt: 'Chop', verb: 'Chop' } as const;
+    const work = (deg: number, d = 1.8) => anchor(off(p, d, deg), { target: WORK, priority: 2, reach: 2.2, around: true });
+    const gate = anchor(off(p, 1), { target: { kind: 'break', id: 'gate', act: 'strike', prompt: '', verb: '' }, priority: -1 });
+    for (const deg of [70, 120, 180, -90]) {
+      expect(findInteraction(p, only({}), newRun(), day, [work(deg)]), `${deg}`).toEqual(WORK);
+      for (const list of [[work(deg), gate], [gate, work(deg)]]) expect(findInteraction(p, only({}), newRun(), day, list), `${deg}`).toEqual(WORK);
+      expect(findInteraction(p, world, newRun(), day, [work(deg)]), `${deg}`).toEqual(PAGE); // the page they look at comes first
+    }
+    expect(findInteraction(p, world, newRun(), day, [work(-10)])).toEqual(WORK); // in view it owns the press, as before
+    expect(findInteraction(p, only({}), newRun(), day, [work(180, 2.4)])).toBeNull(); // never past its reach
+  });
+
   test('a higher-priority anchor wins over a nearer one', () => {
     const p = atPage();
     const task = anchor(off(p, 1.5, -10), { target: { kind: 'bedroll' }, priority: 2, reach: 2 });

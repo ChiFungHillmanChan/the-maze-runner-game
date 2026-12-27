@@ -105,6 +105,7 @@ export class LiveNarrator implements RunSystem {
 
   step(f: StepFrame): void {
     const tp = f.tp, abs = absOf(tp.day, ctOf(tp));
+    if (this.settledFrom === null && tp.phase === 'dawn') this.slept = tp.day; // a Continue or a rollback wakes at the dawn: no night stayed up
     this.settledFrom ??= abs + SETTLE;
     const log = this.host.log, stage = log.stage();
     // A queued line isn't logged until typing starts. Rebuild these requests from the latest log each step so

@@ -96,7 +96,7 @@ export interface SaveData {
   story?: StorySave;
   /** The body the player picked at the start of the game. Absent in a save from before it, which the game reads as the man; no version bump. */
   body?: PlayerBody;
-  /** 'dusk' for the final run's save, which resumes at the dusk of day `cycle` (a save at cycle 0 has no such dusk, so it reads without it); absent resumes at the dawn of `cycle`. */
+  /** 'dusk' for the chase's evening (game/carry eveningSave) and an old final run's save, which resume at the dusk of day `cycle` (a save at cycle 0 has no such dusk, so it reads without it); absent resumes at the dawn of `cycle`. */
   resume?: 'dusk';
   /**
    * The dev's memory (story/devlog): the log, Humanity's base, the patch notes and tonight's set. Absent in a save from

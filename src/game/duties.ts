@@ -136,13 +136,19 @@ const bedOf = (id: StationId): number | null => {
 
 type Pt = { x: number; z: number };
 
-/** Metres from `p` to the segment a..b. */
-function toWay(p: Pt, way: readonly Pt[] | null): number {
-  let nearest = Infinity;
-  if (way) for (let i = 1; i < way.length; i++) nearest = Math.min(nearest, toSegment(p, way[i - 1], way[i]));
-  return nearest;
+/**
+ * Whether `p` is on some way between the ends of `way`, no more than `spare` m longer than it: the footprints lead from
+ * where the player stands, so they pass a house or the pen on either side of it.
+ */
+function onWay(p: Pt, way: readonly Pt[] | null, spare: number): boolean {
+  if (!way || way.length === 0) return false;
+  let len = 0;
+  for (let i = 1; i < way.length; i++) len += Math.hypot(way[i].x - way[i - 1].x, way[i].z - way[i - 1].z);
+  const a = way[0], b = way[way.length - 1];
+  return Math.hypot(p.x - a.x, p.z - a.z) + Math.hypot(p.x - b.x, p.z - b.z) <= len + spare;
 }
 
+/** Metres from `p` to the segment a..b. */
 function toSegment(p: Pt, a: Pt, b: Pt): number {
   const dx = b.x - a.x, dz = b.z - a.z, len = dx * dx + dz * dz;
   const k = len === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / len));
@@ -284,6 +290,8 @@ export class DutySystem implements RunSystem {
   private bed = 1;
   /** Seconds the player has been too far from the running task's work; DUTIES.wait of them drop it. */
   private awayFor = 0;
+  /** The nearest the player has come to it since: coming nearer still, the wait holds. */
+  private awayAt = Infinity;
   /** The running task's carries' ways through the base (away), found once for the run, the day and the trees down. */
   private readonly carryWays: { run: TaskRun | null; day: number; felled: number; ways: (readonly Pt[] | null)[] } = { run: null, day: 0, felled: 0, ways: [] };
   /** The time at the last step: the duty line's. */
@@ -331,7 +339,7 @@ export class DutySystem implements RunSystem {
     // A station is used only from its own room, or both outside (walled, part 6b: the hearth, the pantry, the chopping
     // table, the healer's worktable and the workbench are inside).
     if (run) {
-      out.push({ ...this.spot(this.stationNow(run), tp), reach: D.reach, priority: 2, target: this.taskTarget(run), walled: true });
+      out.push({ ...this.spot(this.stationNow(run), tp), reach: D.reach, priority: 2, target: this.taskTarget(run), walled: true, around: true });
       return out; // and no other station: a stray press never swaps the task
     }
     if (this.now < this.restUntil) return out;
@@ -400,8 +408,14 @@ export class DutySystem implements RunSystem {
     // Too far from it, the task waits a while and says so once: a run back for a load not in hand is not giving up.
     // Not while the card itself calls you off it (day 1's bell): then it neither warns nor drops.
     if (this.away(run, f) && !(this.host.calledOff?.() ?? false)) {
-      if (this.awayFor === 0) this.host.notify('The work is waiting. Go back to it.');
-      this.awayFor += f.dt;
+      if (this.awayFor === 0) {
+        this.host.notify('The work is waiting. Go back to it.');
+        this.awayAt = Infinity;
+      }
+      // On the way back to it, however far, the wait holds.
+      const s = this.spot(this.stationNow(run), f.tp), d = Math.hypot(s.x - f.player.x, s.z - f.player.z), nearer = d < this.awayAt;
+      this.awayAt = Math.min(this.awayAt, d);
+      this.awayFor += nearer && this.awayFor > 0 ? 0 : f.dt;
       if (this.awayFor >= D.wait) {
         this.drop();
         this.host.notify('You walked away from the work.');
@@ -689,7 +703,7 @@ export class DutySystem implements RunSystem {
       const ways = run.def.steps.flatMap((s) => (s.from === undefined ? [] : [wayBetween(spot(s.from), spot(s.at)), wayBetween(start, spot(s.from))]));
       Object.assign(k, { run, day: f.tp.day, felled, ways });
     }
-    return !k.ways.some((way) => toWay(p, way) <= D.leave);
+    return !k.ways.some((way) => onWay(p, way, 2 * D.leave));
   }
 
   /**

@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "Blandir la tea",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen dijo que todos vuelven a casa antes del amanecer. Sigue a uno sin que te vea.",
  "A Husk going home": "Un Cascarón volviendo a casa",
- "The gates stay open until 01:00 tonight.": "Esta noche los portones siguen abiertos hasta la 01:00.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "Sal, deja que te vea un Cascarón y vuelve corriendo. Los portones cierran a la 01:00.",
  "A Husk sees a lantern from far away.": "Un Cascarón ve un farol desde muy lejos.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "Al amanecer, los guías encontraron a Ivo en su portón, malherido. Juno lo tiene en la enfermería.",
@@ -5123,5 +5122,17 @@
  "Climb at the X. Walk and jump to the slab.": "Trepa en la X. Camina y salta a la losa.",
  "Obey or jump when told to stand still.": "Cuando te ordenen no moverte, obedece o salta.",
  "Vault {number}": "Cámara {number}",
- "Campfire": "Hoguera"
+ "Campfire": "Hoguera",
+ "Hold Shift to run.": "Mantén Shift para correr.",
+ "Push the stick all the way to run.": "Empuja el stick hasta el fondo para correr.",
+ "Caught. A Husk screams before it runs. That is your head start.": "Te atraparon. Un Cascarón grita antes de correr. Esa es tu ventaja.",
+ "It saw you. Run back inside.": "Te ha visto. Vuelve adentro corriendo.",
+ "A Husk saw you. Run back to the gate!": "Te ha visto un Cascarón. ¡Corre al portón!",
+ "You made it back. The chase test is done.": "Lo lograste. La prueba de persecución está hecha.",
+ "A Husk is near. Hold Q to call it by its name": "Hay un Cascarón cerca. Mantén Q para llamarlo por su nombre",
+ "A Husk is near. Hold the mouth to call it by its name": "Hay un Cascarón cerca. Mantén pulsada la boca para llamarlo por su nombre",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Lo atraparon. Lo devuelvo al atardecer.{p} No voy a hacerle vivir otra vez todo el día.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "Otra vez. De vuelta al atardecer.{p} Gritan antes de correr. Es lo único educado que les di.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Otra vez el atardecer.{p} Podría hacerlos más lentos. Podría.{p} No. Sigue.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "Cuando caiga la noche, sal por el portón norte. Sigue abierto hasta la 01:00."
 }

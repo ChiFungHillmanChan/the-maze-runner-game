@@ -18,6 +18,8 @@ import { FIX_LINES } from './script/s19live';
 
 /** When each night line may come, on the night of its day (clock times). */
 export const NIGHT_AT = { rest: '21:00', notAsleep: '22:30', stillUp: '01:00', dawnUp: '05:30' } as const;
+/** Until when `stillUp` may come: its lines name the small hours, and a catch wakes the player at 05:00. */
+const SMALL_HOURS = '03:00';
 /** The most fix lines one build says. */
 export const FIX_MAX = 3;
 
@@ -29,7 +31,7 @@ export function nightWant(tp: TimePoint, dev: DevSave): Want | null {
   if (now < at(day, NIGHT_AT.rest)) return null;
   const said = (id: string): boolean => saidOnDay(dev, `nightlife.${id}.`, day);
   if (now >= at(day, NIGHT_AT.dawnUp)) return said('dawnUp') ? null : { kind: 'night', id: 'dawnUp' };
-  if (now >= at(day, NIGHT_AT.stillUp)) return said('stillUp') ? null : { kind: 'night', id: 'stillUp' };
+  if (now >= at(day, NIGHT_AT.stillUp)) return said('stillUp') || now >= at(day, SMALL_HOURS) ? null : { kind: 'night', id: 'stillUp' };
   if (now >= at(day, NIGHT_AT.notAsleep)) return said('notAsleep') ? null : { kind: 'night', id: 'notAsleep' };
   return said('rest') ? null : { kind: 'night', id: 'rest' };
 }

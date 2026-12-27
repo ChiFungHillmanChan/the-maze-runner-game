@@ -63,5 +63,15 @@ export const CAUGHT_LINES: Readonly<Record<'b' | 'o' | 's' | 'k', readonly strin
   k: ["You're OK. It's morning. It's morning again."],
 };
 
+/**
+ * S6.3 on the chase's night, where a catch goes back to that evening and not to the morning (game/carry eveningSave), in
+ * this order, at any stage. (Blind play, 2026-12-27: two of two were caught and had the whole day to do again.)
+ */
+export const CAUGHT_DUSK: readonly string[] = [
+  "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.",
+  "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.",
+  'Dusk again.{p} I could make them slower. I could.{p} No. Go on.',
+];
+
 /** S6.3: the same Husk a second time, at any stage. (A third time is Stand-In.) */
 export const CAUGHT_TWICE = '{husk}. Twice now.';

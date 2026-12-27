@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "เหวี่ยงคบไฟ",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen บอกว่าพวกมันกลับบ้านกันหมดก่อนรุ่งสาง ตามหลังไปตัวหนึ่ง อย่าให้มันเห็น",
  "A Husk going home": "ร่างกลวงที่กำลังกลับบ้าน",
- "The gates stay open until 01:00 tonight.": "คืนนี้ประตูเปิดถึง 01:00",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "ออกไป ให้ร่างกลวงเห็น แล้ววิ่งกลับมา ประตูปิดตอน 01:00",
  "A Husk sees a lantern from far away.": "ร่างกลวงมองเห็นตะเกียงได้จากระยะไกล",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "ตอนรุ่งสาง นักนำทางเจอ Ivo ที่ประตูของเขา บาดเจ็บหนัก Juno พาเขาไปดูแลที่ของหมอ",
@@ -5123,5 +5122,17 @@
  "TODO: art.{p} I should add a date. Maybe a year.": "TODO: อาร์ต{p} น่าจะใส่วันที่ไว้สักหน่อย เอาแค่ปีก็ได้มั้ง",
  "Same wall. Same TODO.": "กำแพงเดิม TODO เดิม",
  "Same jump.{p} Last time it meant yes.{p2} That one meant no.": "กระโดดแบบเดิม{p} คราวก่อนแปลว่าใช่{p2} คราวนี้แปลว่าไม่",
- "Wait. Five presses.{p} That was hello, wasn't it?": "เดี๋ยวนะ กดห้าที{p} นั่นคือคำว่าสวัสดีใช่ไหม"
+ "Wait. Five presses.{p} That was hello, wasn't it?": "เดี๋ยวนะ กดห้าที{p} นั่นคือคำว่าสวัสดีใช่ไหม",
+ "Hold Shift to run.": "กด Shift ค้างเพื่อวิ่ง",
+ "Push the stick all the way to run.": "ดันสติ๊กให้สุดเพื่อวิ่ง",
+ "Caught. A Husk screams before it runs. That is your head start.": "โดนจับ ร่างกลวงจะกรีดร้องก่อนวิ่ง นั่นคือเวลาให้คุณหนี",
+ "It saw you. Run back inside.": "มันเห็นคุณแล้ว วิ่งกลับเข้าค่าย",
+ "A Husk saw you. Run back to the gate!": "ร่างกลวงเห็นคุณแล้ว วิ่งกลับไปที่ประตู!",
+ "You made it back. The chase test is done.": "คุณกลับมาได้แล้ว ทดสอบการไล่ล่าเสร็จสิ้น",
+ "A Husk is near. Hold Q to call it by its name": "มีร่างกลวงอยู่ใกล้ๆ กด Q ค้างเพื่อเรียกชื่อมัน",
+ "A Husk is near. Hold the mouth to call it by its name": "มีร่างกลวงอยู่ใกล้ๆ กดปากค้างไว้เพื่อเรียกชื่อมัน",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "โดนจับ ย้อนมันกลับไปตอนพลบค่ำ{p} ไม่ให้มันต้องใช้ทั้งวันซ้ำอีกหรอก",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "อีกแล้ว กลับไปพลบค่ำ{p} พวกมันกรีดร้องก่อนวิ่ง นั่นคือมารยาทเดียวที่ใส่ไว้ให้",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "พลบค่ำอีกแล้ว{p} จะทำให้พวกมันช้าลงก็ได้ ทำได้{p} ไม่ ไปต่อ",
+ "When night falls, go out the north gate. It stays open until 01:00.": "เมื่อฟ้ามืด ออกไปทางประตูเหนือ ประตูเปิดถึง 01:00"
 }

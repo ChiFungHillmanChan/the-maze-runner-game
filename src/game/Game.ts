@@ -128,7 +128,7 @@ import { fixedEdits } from '../story/setPieces';
 
 /** S20: no set-piece edits (day 1). */
 const NO_PIECE_EDITS = Object.freeze({ open: [] as readonly number[], closed: [] as readonly number[] });
-import { dayTodos, extraTodos } from '../story/todos';
+import { CHASE_NIGHT, dayTodos, extraTodos } from '../story/todos';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
@@ -147,11 +147,12 @@ import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
 import { LOOK_RATE, MAX_PITCH, eyeHeight, followRules, lookOnly, newPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
 import { Locomotion } from './locomotion';
+import { eveningSave } from './carry';
 import { pad } from './gamepad';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, holdClock, reloadCaption, runFlow, startSave, startStored,
+  CHASE_TIP, DEATH_CAPTION, SaveWarning, TIP_HOLD, continueSpot, continueTime, dawnSave, holdClock, reloadCaption, runFlow, startSave, startStored,
   trappedAt, type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan, spotScreams } from './scream';
@@ -645,6 +646,8 @@ export class Game {
   private eye: number = CONFIG.PLAYER.eye;
   /** See lastSave. */
   private latest: SaveData;
+  /** The chase's evening, taken as its dusk began (game/carry eveningSave): what a catch goes back to until that night's dawn. */
+  private evening: SaveData | null = null;
   /** The ending's slope beyond the door has shown (BEYOND_SHOWN): it, and the morning light, stay to the run's end. */
   private beyondShown = false;
   /** The run's one toast for a save storage refused (M5). */
@@ -681,6 +684,7 @@ export class Game {
     this.testStart = new TestStart(opts.testStart !== true);
     this.heard = opts.heard ?? new Heard();
     this.latest = save;
+    if (save.resume === 'dusk' && save.cycle === CHASE_NIGHT) this.evening = save; // caught again: the same evening
     this.seed = save.seed;
     this.body = save.body ?? opts.body ?? 'man';
     this.audio = opts.audio;
@@ -886,7 +890,7 @@ export class Game {
         audio: this.audio, speech: opts.speech ?? null, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
         quiet: () => !this.taken() && this.pieceRun.active === null && !this.night.husks.some((h) => h.mode === 'chase'),
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
-      }, { caught: opts.reload != null && opts.reload.ending == null });
+      }, { caught: opts.reload != null && opts.reload.ending == null, dusk: this.evening !== null });
       this.systems.push(this.voice);
       this.endFx = new EndingFxSystem({ // beta stage 11: the endings' effects, drawn after the scene's frame and the story's props
         view: this.ui.root.ownerDocument ? new EndingFxView(this.ui.root) : null, audio: this.audio, sceneTime: () => this.cutscene.sceneTime(),
@@ -1042,7 +1046,7 @@ export class Game {
         people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
         testCount: () => this.ui.storyView.hud?.testCount,
         log: this.betaLog, heard: this.heard, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
-        faceless: (ids) => this.peopleSystem.setFaceless(ids),
+        faceless: (ids) => this.peopleSystem.setFaceless(ids), notify: (text) => this.ui.notify(text),
         nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
         say: (id, text) => this.voice.sayCue(id, text), // beta 15a: S8.2's replies, spoken
         learn: (source) => void this.husks.learn(source), // beta 15a: Tamsin's and Dace's names (§8.5)
@@ -1171,7 +1175,8 @@ export class Game {
         progress: routeProgress({ tp: this.clock.timePoint(), dev: this.betaLog.dev, story: this.story, flags: this.people.story.flags,
           roster: this.cast.roster, pages: this.run.pages, begun: this.testStart.begun }),
       });
-      if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
+      const dusk = this.evening !== null && opts.reload?.ending === null; // the chase's evening, after a catch: its tip, time to read it
+      if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload, dusk), dusk ? { then: { after: TIP_HOLD, work: () => {} } } : {});
       else if (opts.opening && !replay.quick && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} }, waitWhile: () => this.voice.typingOpening })) {
         this.voice.opening(); // typed over the black, which waits for the line's last character
       }
@@ -1247,6 +1252,11 @@ export class Game {
    */
   get lastSave(): SaveData {
     return { ...this.latest, dev: this.betaLog.save() };
+  }
+
+  /** What a rollback goes back to: the last save, or for a catch on the chase's night that evening. */
+  private get backTo(): SaveData {
+    return this.reached === null && this.evening ? this.evening : this.lastSave;
   }
 
   /** Whether this run has said storage refused a save (M5); a death's reload carries it (DeathReload.saveWarned). */
@@ -1975,6 +1985,7 @@ export class Game {
       if (e.type === 'vaultClosed') this.flow({ kind: 'vaultClosed', vaultCell: this.world.vaults[e.vault].cell, god: this.night.god });
     }
     for (const s of this.systems) s.onClock?.(e, tp);
+    if (e.type === 'phase' && e.phase === 'dusk' && tp.day === CHASE_NIGHT) this.evening = eveningSave(this.liveSave());
   }
 
   /**
@@ -1997,7 +2008,7 @@ export class Game {
         this.run.caught++;
         return this.night.clear();
       case 'reload':
-        return this.opts.hooks.onDeath(this.lastSave, this.ui.journal.marks.map((s) => [...s]), this.reached, this.liveSave());
+        return this.opts.hooks.onDeath(this.backTo, this.ui.journal.marks.map((s) => [...s]), this.reached, this.liveSave());
       case 'day1':
       case 'reinstall': {
         const marks = this.ui.journal.marks.map((s) => [...s]);
@@ -2021,6 +2032,7 @@ export class Game {
         const data = dawnSave(this.seed, a.cycle, this.run, ROOM_WAKE, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
         data.dev = this.betaLog.save(); // the dev's memory, its night's builds done (BetaLog.onDawn, above)
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
+        this.evening = null;
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
       }
@@ -2089,7 +2101,7 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
-    let caption: string = DEATH_CAPTION;
+    let caption: string = this.evening ? CHASE_TIP : DEATH_CAPTION;
     if (isBelow(this.player.x, this.player.z)) {
       caption = this.lift.run.wrongCall
         ? tr('That name woke the sleeper. Only call a name you know.')

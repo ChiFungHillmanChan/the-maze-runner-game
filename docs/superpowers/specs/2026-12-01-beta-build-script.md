@@ -607,6 +607,8 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | call.prompt | `Hold Q to call a name` |
 | call.none | "You don't know any names yet." |
 | call.prompt.touch | `Hold the mouth to call a name` (added by husks) |
+| call.prompt.husk | `A Husk is near. Hold Q to call it by its name` (a Husk in earshot, not a bed; added 2026-12-27) |
+| call.prompt.husk.touch | `A Husk is near. Hold the mouth to call it by its name` (added 2026-12-27) |
 | call.pick | `Move the mouse to a name, then let go of Q` (under the open ring, added 2026-12-27) |
 | call.pick.touch | `Slide to a name, then let go` (added 2026-12-27) |
 | name.learned | `A name, remembered: {name}` (added by husks) |

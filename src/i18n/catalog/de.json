@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "Die Fackel schwingen",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen sagt, sie gehen alle vor dem Morgengrauen nach Hause. Bleib hinter einer, außer Sicht.",
  "A Husk going home": "Eine Hülle auf dem Heimweg",
- "The gates stay open until 01:00 tonight.": "Die Tore bleiben heute Nacht bis 01:00 offen.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "Geh raus, lass dich von einer Hülle sehen, renn zurück. Die Tore schließen um 01:00.",
  "A Husk sees a lantern from far away.": "Eine Hülle sieht eine Laterne von Weitem.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "Bei Morgengrauen fanden die Wegfinder Ivo an seinem Tor, schwer verletzt. Juno hat ihn in der Krankenstube.",
@@ -5123,5 +5122,17 @@
  "Climb at the X. Walk and jump to the slab.": "Klettere beim X hoch. Geh und spring auf die Platte.",
  "Obey or jump when told to stand still.": "Wenn du stillstehen sollst, gehorche oder spring.",
  "Vault {number}": "Tresor {number}",
- "Campfire": "Lagerfeuer"
+ "Campfire": "Lagerfeuer",
+ "Hold Shift to run.": "Halte Shift, um zu rennen.",
+ "Push the stick all the way to run.": "Schieb den Stick ganz durch, um zu rennen.",
+ "Caught. A Husk screams before it runs. That is your head start.": "Erwischt. Eine Hülle schreit, bevor sie rennt. Das ist dein Vorsprung.",
+ "It saw you. Run back inside.": "Sie hat dich gesehen. Renn zurück nach drinnen.",
+ "A Husk saw you. Run back to the gate!": "Eine Hülle hat dich gesehen. Renn zurück zum Tor!",
+ "You made it back. The chase test is done.": "Du hast es zurück geschafft. Der Verfolgungstest ist erledigt.",
+ "A Husk is near. Hold Q to call it by its name": "Eine Hülle ist nah. Halte Q, um sie beim Namen zu rufen",
+ "A Husk is near. Hold the mouth to call it by its name": "Eine Hülle ist nah. Halte den Mund, um sie beim Namen zu rufen",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Erwischt. Ich setze es auf die Dämmerung zurück.{p} Es muss nicht den ganzen Tag noch mal erleben.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "Schon wieder. Zurück zur Dämmerung.{p} Sie schreien, bevor sie rennen. Das einzig Höfliche, das ich ihnen gab.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Wieder Dämmerung.{p} Ich könnte sie langsamer machen. Könnte ich.{p} Nein. Weiter.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "Geh bei Einbruch der Nacht durch das Nordtor raus. Es bleibt bis 01:00 offen."
 }

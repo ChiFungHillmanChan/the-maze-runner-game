@@ -11,7 +11,7 @@ import { ENDING_IDS, type BookId, type EndingId } from './ids';
 import { S2, type S2Id } from './script/s2';
 import { LUNCH_CLOSERS, LUNCH_OPENERS, LUNCH_REACTIONS, type StageLines, type StagePools } from './script/s3';
 import { BUILD_CALLS, DUSK_OPENERS, DUSK_REACTIONS, EDIT_REMARKS, NIGHT_LINES } from './script/s4';
-import { CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from './script/s6';
+import { CAUGHT_DUSK, CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from './script/s6';
 import { META_LINES } from './script/s16';
 import { COOP_CAP, S5 } from './script/s5';
 import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, NIGHT_TALK_DONE, lastNightLine } from './script/s7night';
@@ -56,7 +56,7 @@ export function stageLine(lines: StageLines, stage: HumanityStage): string | nul
 /** The pools by slot: what `<slot>.<i>` reads (a stage's pool, or one pool for every stage). */
 const POOLS: Readonly<Record<string, StagePools | readonly string[]>> = {
   'lunch.open': LUNCH_OPENERS, 'lunch.close': LUNCH_CLOSERS, 'dusk.open': DUSK_OPENERS, 'dusk.build': BUILD_CALLS, 'dusk.edit': EDIT_REMARKS,
-  caught: CAUGHT_LINES,
+  caught: CAUGHT_LINES, 'caught.dusk': CAUGHT_DUSK,
 };
 
 const poolOf = (slot: string, stage: HumanityStage): readonly string[] => {
@@ -205,16 +205,21 @@ export function nightLine(c: VoiceCtx, at: 2 | 3 | 'dawn'): DevLine | null {
 /**
  * The waking after a catch (S6.3), or null with no catch in this pass's log, or nothing left to say of one: `{husk}` is
  * the last catch's subject (the Husk's owner). The same Husk a second time this pass: `{husk}. Twice now.` (a third is
- * Stand-In, not a waking). A catch by something with no name (the truck's trap) says a line with no {husk} in it.
+ * Stand-In, not a waking). A catch by something with no name (the truck's trap) says a line with no {husk} in it. One
+ * that went back to `dusk`, not to the morning, says so first (CAUGHT_DUSK, in order).
  */
-export function caughtLine(c: VoiceCtx): DevLine | null {
+export function caughtLine(c: VoiceCtx, dusk = false): DevLine | null {
   const catches = c.dev.log.filter((e) => e.p === c.dev.pass && e.kind === 'caught');
   const last = catches[catches.length - 1];
   if (!last) return null;
+  if (dusk) {
+    const i = CAUGHT_DUSK.findIndex((t) => !c.heard.has(t));
+    if (i >= 0) return line(c, `caught.dusk.${i}`, CAUGHT_DUSK[i]!, null);
+  }
   const who = last.subject, named = who !== undefined && who !== 'other';
   const fills: Fills = named ? { husk: c.nameOf(who) } : {};
   if (named && catches.filter((e) => e.subject === who).length >= 2 && !c.heard.has(CAUGHT_TWICE)) return line(c, 'caught.twice', CAUGHT_TWICE, null, fills);
-  const pool = CAUGHT_LINES[c.stage];
+  const pool = dusk ? [] : CAUGHT_LINES[c.stage]; // they all name the morning
   const ok = pool.flatMap((t, i) => (named || !t.includes('{husk}') ? [i] : []));
   if (ok.length === 0) return c.heard.has(CAUGHT_LINES.b[0]!) ? null : line(c, 'caught.plain', CAUGHT_LINES.b[0]!, null);
   const i = pickPool('caught', pool, c.seed, c.heard, ok);

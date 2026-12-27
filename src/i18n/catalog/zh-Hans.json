@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "挥动火把",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen说，它们天亮前都会回家。跟在一只后面，别让它看见你。",
  "A Husk going home": "回家的空壳",
- "The gates stay open until 01:00 tonight.": "今晚闸门会开到 01:00。",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "出去，让空壳看到你，再跑回来。闸门 01:00 关上。",
  "A Husk sees a lantern from far away.": "空壳很远就看得见提灯的光。",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "黎明时，探路人在Ivo负责的闸门找到了他，伤得很重。Juno把他带到医者那里了。",
@@ -5123,5 +5122,17 @@
  "Climb at the X. Walk and jump to the slab.": "从 X 处爬上去。向前走，跳到平台上。",
  "Obey or jump when told to stand still.": "听到“站着别动”时，照做或跳起来。",
  "Vault {number}": "{number} 号宝库",
- "Campfire": "营火"
+ "Campfire": "营火",
+ "Hold Shift to run.": "按住 Shift 奔跑。",
+ "Push the stick all the way to run.": "把摇杆推到底来奔跑。",
+ "Caught. A Husk screams before it runs. That is your head start.": "被抓到了。空壳起跑前会先尖叫，那就是你先逃的机会。",
+ "It saw you. Run back inside.": "它看到你了。跑回营地去。",
+ "A Husk saw you. Run back to the gate!": "空壳看到你了。快跑回闸门！",
+ "You made it back. The chase test is done.": "你跑回来了。追逐测试完成。",
+ "A Husk is near. Hold Q to call it by its name": "附近有空壳。按住 Q 呼唤它的名字",
+ "A Husk is near. Hold the mouth to call it by its name": "附近有空壳。按住嘴巴图标呼唤它的名字",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "被抓到了。我把它放回黄昏。{p}总不能让它把一整天再过一遍。",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "又来。回到黄昏。{p}它们起跑前会先尖叫。这是我给它们的唯一礼貌。",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "又是黄昏。{p}我可以把它们调慢。我可以。{p}不。继续吧。",
+ "When night falls, go out the north gate. It stays open until 01:00.": "入夜后从北闸门出去。它会开到 01:00。"
 }

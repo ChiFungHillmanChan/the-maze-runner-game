@@ -11,7 +11,7 @@ import { rosterPeople, type RosterSave } from '../people/roster';
 import type { StoryHud } from '../story/beat';
 import { mss } from '../ui/clockText';
 import { PHASE_START, absOf, buildTime, ctOf, interactionsByPerson, type DevSave, type LogKind } from '../story/devlog';
-import { CHASE_NOW, GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
+import { CHASE_ALARM, CHASE_HOME, CHASE_NOW, CHASE_SEEN, GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
 import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT, CHASE_NIGHT, DOOR_DAY, HELLOS, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
 import type { RunSystem, StepFrame } from './system';
 
@@ -51,6 +51,8 @@ export interface TodoHost {
   /** No Response's restarts so far (story state `idles`): the third puts "Get up." up. */
   idles(): number;
   testCount?(): StoryHud['testCount'];
+  /** A word on screen (the HUD's toast): the chase's alarm, and home from it. */
+  notify?(text: string): void;
 }
 
 /** Whether (x, z) is inside your room. */
@@ -115,7 +117,7 @@ export class TodoWatch implements RunSystem {
         l.hint = GATES_OPEN;
       } else if (l.id === 'todo.3.a' && tp.phase === 'night') {
         const open = tp.t < GATES_UNTIL;
-        if (this.chase.seen) l.hint = open ? 'Get back inside' : 'Get back inside before dawn. Look for a climb or a gap.';
+        if (this.chase.seen) l.hint = open ? CHASE_SEEN : 'Get back inside before dawn. Look for a climb or a gap.';
         else if (open) l.hint = CHASE_NOW;
         l.progress = `${this.chase.seen ? 2 : this.chase.out ? 1 : 0} / 3`;
       } else if (l.id === 'todo.7.a' && tp.phase !== 'night') {
@@ -157,8 +159,15 @@ export class TodoWatch implements RunSystem {
       const n = this.chase;
       if (!yard) n.out = true;
       if (!yard && this.stillFor >= STOP_SECS) n.stopped = true;
-      if (n.out && !yard && this.host.husks().some((h) => h.mode === 'chase')) n.seen = true;
-      if (n.seen && yard) this.routeDone('todo.3.a', n.stopped);
+      const undone = !doneOn(this.host.log.dev, 'todo.3.a', day);
+      if (!n.seen && n.out && !yard && this.host.husks().some((h) => h.mode === 'chase')) {
+        n.seen = true;
+        if (undone) this.host.notify?.(CHASE_ALARM);
+      }
+      if (n.seen && yard) {
+        if (undone) this.host.notify?.(CHASE_HOME);
+        this.routeDone('todo.3.a', n.stopped);
+      }
     } else if (day === 5) {
       this.vaultTrip(player.x, player.z, yard);
     } else if (day === 6) {

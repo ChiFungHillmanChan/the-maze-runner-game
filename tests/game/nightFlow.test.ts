@@ -16,7 +16,7 @@ import { createWorld } from '../../src/core/world';
 import { HuskMesh, SINK_SECONDS } from '../../src/render/husk';
 import { NO_RAG } from '../../src/render/husk/herd';
 import { liveBoxSource } from '../../src/game/collision';
-import { HUNT, HUSK_POOL, MEET, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
+import { FIRST_STARE, HUNT, HUSK_POOL, MEET, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
 import { HUSK_COUNT, HUSK_LOOKS, MAX_HUSKS, NO_LOOK, OWN_HUSK, huskHomes, huskIdsOut, huskLook } from '../../src/people/husks';
@@ -1247,6 +1247,27 @@ test('meet: a Husk rises a short walk off, out of sight, past the player from ho
     flow.meet(at);
     expect(flow.husks).toHaveLength(ids);
   }
+});
+
+test('once a meeting is called, the first Husk to see the player stands FIRST_STARE s; after it, the usual hold', () => {
+  const { flow } = make();
+  const tp = night(2);
+  flow.sync(tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.god = true;
+  const a = anchorOf(SPOT.cell, SPOT.side);
+  Object.assign(p, { x: a.x, z: a.z });
+  const h = huskBeside(flow, 'chase');
+  expect(flow.meet(p)).toBe(true); // one this near is only drawn
+  const spot = (): number => {
+    Object.assign(h, { mode: 'patrol', hold: 0, lastSeen: null });
+    flow.step(0.1, false, p, boxes);
+    return h.hold;
+  };
+  expect(spot()).toBe(FIRST_STARE);
+  expect(FIRST_STARE).toBeGreaterThan(2 * CONFIG.HUSK.spotHold);
+  expect(spot()).toBe(CONFIG.HUSK.spotHold);
 });
 
 test('the hunt leaves a player in the Yard, or hidden in a spot, alone', () => {

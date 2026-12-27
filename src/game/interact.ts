@@ -49,6 +49,8 @@ export const VIEW_HALF_ANGLE = Math.PI / 3;
  * with one priority, the one in view comes before the one only at hand.
  */
 export const AT_HAND = 0.9;
+/** The priority of a target that answers all `around` while it is out of view: under all that is in view but the things to break (-1). */
+const UNSEEN = -0.5;
 /** The bedroll answers from anywhere in the shelter it is looked at from, not only from beside it. */
 export const BED_REACH = 2.4;
 
@@ -82,6 +84,11 @@ export interface UseAnchor {
    * such as the climb's logs at the workshop, reached round it).
    */
   walled?: boolean;
+  /**
+   * Answers whichever way the player faces, from anywhere in its reach: the running task's own station, which the card
+   * calls `here`. Not in view it gives way to whatever is (a person, a bed), but not to a thing to break.
+   */
+  around?: boolean;
 }
 
 /**
@@ -127,7 +134,7 @@ export function findInteraction(
   for (let i = 0; i < extra.length; i++) {
     const a = extra[i];
     if (a.walled === true && roomAt(a.x, a.z) !== room && !(a.target.kind === 'talk' && throughDoorway(p, a))) continue;
-    if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
+    if (better(a.x, a.z, a.reach, a.priority, a.around)) best = a.target;
   }
   return best;
 }
@@ -149,16 +156,18 @@ const BEST = { x: 0, z: 0, fx: 0, fz: 0, priority: -Infinity, dist: Infinity, se
 
 /**
  * True, and the new best, when the anchor at (x, z) is in `reach`, in view or at hand (AT_HAND), and before the best so
- * far: of a higher priority, or as high and in view where that one is not, or as high, as seen and nearer.
+ * far: of a higher priority, or as high and in view where that one is not, or as high, as seen and nearer. One that
+ * answers all `around` counts out of view too, at UNSEEN.
  */
-function better(x: number, z: number, reach = REACH, priority = 0): boolean {
+function better(x: number, z: number, reach = REACH, rank = 0, around = false): boolean {
   const b = BEST;
-  if (priority < b.priority) return false;
+  if (rank < b.priority) return false;
   const dx = x - b.x, dz = z - b.z;
   const d = Math.hypot(dx, dz);
   if (d > reach) return false;
   const seen = d <= 1e-6 || (dx * b.fx + dz * b.fz) / d >= COS_VIEW; // standing on the anchor counts as facing it
-  if (!seen && d > AT_HAND) return false;
+  const aside = !seen && d > AT_HAND, priority = aside ? UNSEEN : rank;
+  if (aside && (!around || priority < b.priority)) return false;
   if (priority === b.priority && (seen === b.seen ? d >= b.dist : b.seen)) return false;
   b.priority = priority;
   b.seen = seen;

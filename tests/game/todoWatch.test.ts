@@ -6,7 +6,7 @@ import type { HuskMode } from '../../src/core/husk';
 import { tpAt } from '../../src/core/hours';
 import { DOOR_R } from '../../src/core/sealed';
 import { createWorld } from '../../src/core/world';
-import { CHASE_NOW, GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
+import { CHASE_ALARM, CHASE_HOME, CHASE_NOW, CHASE_SEEN, GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
 import type { NpcId } from '../../src/people/cast';
 import { newRoster, type RosterSave } from '../../src/people/roster';
 import type { StepFrame } from '../../src/game/system';
@@ -24,8 +24,10 @@ function rig() {
   const roster: RosterSave = newRoster();
   const husks: { mode: HuskMode }[] = [];
   const away = new Set<NpcId>(['tove']);
+  const words: string[] = [];
   const w = new TodoWatch({
     log: { dev, logEvent }, world: WORLD, roster: () => roster, absent: (id) => away.has(id), husks: () => husks, idles: () => 0,
+    notify: (text) => void words.push(text),
   });
   const player = { x: ROOM_WAKE.x, z: ROOM_WAKE.z };
   /** One step at `tp` with the player at (x, z), `dt` seconds after the last. */
@@ -36,7 +38,7 @@ function rig() {
     w.step({ dt, tp, jumped, input: {} as StepFrame['input'], player: player as StepFrame['player'], target: null });
   };
   const todos = (): string[] => dev.log.filter((e) => e.kind === 'todo').map((e) => e.subject!);
-  return { dev, w, step, todos, roster, husks, away, player };
+  return { dev, w, step, todos, roster, husks, away, player, words };
 }
 
 const day = (d: number, t: number): TimePoint => ({ day: d, phase: 'day', t });
@@ -129,11 +131,20 @@ describe('day 2: out at night, seen by a Husk, back', () => {
     r.husks.push({ mode: 'chase' });
     r.step(n(3), out.x, out.z);
     const line = (t: number) => r.w.checklist(n(t))?.lines.find((l) => l.id === 'todo.3.a');
-    expect(line(3)).toMatchObject({ progress: '2 / 3', hint: 'Get back inside' });
+    expect(line(3)).toMatchObject({ progress: '2 / 3', hint: CHASE_SEEN });
+    r.step(n(3.5), out.x, out.z);
+    expect(r.words).toEqual([CHASE_ALARM]); // on screen the moment it sees you, once
     expect(line(GATES_UNTIL + 1)).toMatchObject({ progress: '2 / 3', hint: expect.stringContaining('before dawn') });
     r.husks.length = 0;
     r.step(n(4), 0, 4);
+    r.step(n(5), 0, 4);
     expect(r.todos()).toEqual(['todo.3.a']);
+    expect(r.words).toEqual([CHASE_ALARM, CHASE_HOME]);
+    r.step(n(6), out.x, out.z); // out again with one after you, the test done: the night's own business
+    r.husks.push({ mode: 'chase' });
+    r.step(n(7), out.x, out.z);
+    r.step(n(8), 0, 4);
+    expect(r.words).toHaveLength(2);
     const calm = rig();
     calm.step(n(1), out.x, out.z);
     expect(calm.w.checklist(n(1))?.lines.find((l) => l.id === 'todo.3.a')).toMatchObject({ progress: '1 / 3', hint: CHASE_NOW }); // what to do, not only until when

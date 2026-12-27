@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "Zamachnij się pochodnią",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen mówi, że wszystkie wracają do domu przed świtem. Trzymaj się za jedną, poza jej wzrokiem.",
  "A Husk going home": "Skorupa wracająca do domu",
- "The gates stay open until 01:00 tonight.": "Dziś w nocy bramy są otwarte do 01:00.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "Wyjdź, daj się zobaczyć Skorupie, wróć biegiem. Bramy zamykają się o 01:00.",
  "A Husk sees a lantern from far away.": "Skorupa widzi latarnię z daleka.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "O świcie tropiciele znaleźli Ivo przy jego bramie, ciężko rannego. Juno trzyma go w izbie chorych.",
@@ -5123,5 +5122,17 @@
  "TODO: art.{p} I should add a date. Maybe a year.": "TODO: grafika.{p} Przydałaby się data. Może chociaż rok.",
  "Same wall. Same TODO.": "Ten sam mur. To samo TODO.",
  "Same jump.{p} Last time it meant yes.{p2} That one meant no.": "Ten sam skok.{p} Ostatnio znaczył „tak”.{p2} Teraz „nie”.",
- "Wait. Five presses.{p} That was hello, wasn't it?": "Chwila. Pięć naciśnięć.{p} To było „cześć”, prawda?"
+ "Wait. Five presses.{p} That was hello, wasn't it?": "Chwila. Pięć naciśnięć.{p} To było „cześć”, prawda?",
+ "Hold Shift to run.": "Przytrzymaj Shift, żeby biec.",
+ "Push the stick all the way to run.": "Wychyl gałkę do końca, żeby biec.",
+ "Caught. A Husk screams before it runs. That is your head start.": "Złapanie. Skorupa krzyczy, zanim ruszy. To twoja szansa na ucieczkę.",
+ "It saw you. Run back inside.": "Widzi cię. Wracaj biegiem do środka.",
+ "A Husk saw you. Run back to the gate!": "Skorupa cię widzi. Biegnij do bramy!",
+ "You made it back. The chase test is done.": "Udało się wrócić. Test pościgu zaliczony.",
+ "A Husk is near. Hold Q to call it by its name": "Skorupa jest blisko. Przytrzymaj Q, żeby zawołać ją po imieniu",
+ "A Husk is near. Hold the mouth to call it by its name": "Skorupa jest blisko. Przytrzymaj ikonę ust, żeby zawołać ją po imieniu",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Złapanie. Cofam go do zmierzchu.{p} Nie każę mu przeżywać całego dnia od nowa.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "Znowu. Powrót do zmierzchu.{p} Krzyczą, zanim ruszą. Tyle uprzejmości mają ode mnie.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Znowu zmierzch.{p} Da się je spowolnić. Da się.{p} Nie. Dalej.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "Gdy zapadnie noc, wyjdź północną bramą. Jest otwarta do 01:00."
 }

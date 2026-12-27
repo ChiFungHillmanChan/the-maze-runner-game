@@ -147,6 +147,19 @@ describe('the dev remembers (S6)', () => {
     expect(caughtLine(ctx(d, 'o'))!.id).toBe('caught.1');
   });
 
+  test("a catch that went back to dusk says so, in order, each once, and never of the morning", () => {
+    const d = newDev(), heard = new Set<string>(), said: string[] = [];
+    log(d, tpAt(2, '22:00'), 'caught', 'kit');
+    log(d, tpAt(2, '22:10'), 'caught', 'kit');
+    for (let l = caughtLine({ ...ctx(d), heard }, true); l; l = caughtLine({ ...ctx(d), heard }, true)) {
+      said.push(l.id);
+      expect(finalText(l.text, l.fills)).not.toMatch(/morning|dawn/);
+      if (l.id.startsWith('caught.dusk.')) expect(lineTemplate(l.id, 'b')).toBe(l.text);
+      heard.add(l.text);
+    }
+    expect(said).toEqual(['caught.dusk.0', 'caught.dusk.1', 'caught.dusk.2', 'caught.twice', 'caught.plain']);
+  });
+
   test("the next run's line (S6.1), then its repeats (S6.2)", () => {
     const d = newDev();
     expect(openerLine(ctx(d), 'sunset', 1, '004')).toMatchObject({ id: 'next.sunset', text: 'New build. I left the bench in.' });

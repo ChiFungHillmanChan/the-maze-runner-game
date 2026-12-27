@@ -91,7 +91,7 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
     case 'todo.2.a': return { ...g, target: { ...at(wheelSpot(world), 'Turn the gate wheel'), reach: WHEEL_REACH }, how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
     case 'todo.3.a':
       if (tp.phase === 'night' && tp.t >= GATES_UNTIL) return { ...g, lead: line.progress === '2 / 3' ? 'Break sight. Climb back before dawn.' : 'Plan a way back over the wall. The gates stay shut until dawn.' };
-      if (line.progress === '2 / 3') return { ...g, target: homeTarget(worldToCell(player.x, player.z)) };
+      if (line.progress === '2 / 3') return { ...g, target: homeTarget(worldToCell(player.x, player.z)), lead: i.touch ? 'Push the stick all the way to run.' : 'Hold Shift to run.' };
       if (isYard(worldToCell(player.x, player.z))) return { ...g, target: north };
       return { ...g, target: null, lead: 'A Husk sees a lantern from far away.' };
     case 'todo.4.a': {
@@ -191,7 +191,8 @@ export class GuideCoach {
     else if (guide.source === 'none' && note) guide = once('Free time');
     if (guide.source === 'none') return guide;
     let lead = guide.lead;
-    if (i.idle >= 30) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';
+    // The clock waits for the first input: said at once on a later day, where a player waits for it to run.
+    if (i.idle >= (first ? 30 : 3)) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';
     else if (first) lead = undefined;
     else if (rosterOf(people).waiting) lead = 'Roster full. Choose Wait to keep everyone.';
     else if (risk && !choice && !lead) lead = `Talk to ${npcDef(risk).name} before dusk.`;

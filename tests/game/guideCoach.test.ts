@@ -94,6 +94,13 @@ test('day 1 says one thing, what to do now: no riddle, no tip, no lead, wherever
   i.clue = 'Find the last empty bed.';
   expect(show(1).mystery).toBe(i.clue);
 });
+test('a later day whose clock waits for the player says so at once; day 1 gives them half a minute', () => {
+  const { i, show } = start();
+  i.idle = 4;
+  expect([show(1).lead, show(2, 'dawn').lead]).toEqual([undefined, 'Waiting for input…']);
+  i.idle = 31;
+  expect(show(1).lead).toBe('Waiting for input…');
+});
 test("at the gate wheel the card's `here` and the wheel's Use begin at the same step", () => {
   const { i, show } = start();
   const wheel = wheelSpot(world), tp: TimePoint = { day: 2, phase: 'day', t: 5 };

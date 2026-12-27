@@ -17,6 +17,7 @@ import { BOARD_LINES } from '../story/script/s18';
 import { homeTarget } from '../story/targets';
 import { CHASE_NIGHT, DOOR_DAY, type TodoCard } from '../story/todos';
 import { PLACE } from '../ui/taskHud';
+import { VIEW_HALF_ANGLE } from './interact';
 
 // The guide (docs/superpowers/specs/2026-11-29-guide-design.md §4): what the HUD's Today card says to do now, how and
 // where, from the first source that applies: the story's objective, the way home at dusk, the duty task running,
@@ -234,6 +235,12 @@ export function arrowIndex(target: Pt, player: Pt, yaw: number): number {
   return ((k % 8) + 8) % 8;
 }
 
+/** Whether `target` is in the view a use needs (game/interact VIEW_HALF_ANGLE). */
+const facing = (target: Pt, player: Pt, yaw: number): boolean => {
+  const dx = target.x - player.x, dz = target.z - player.z;
+  return dx * Math.sin(yaw) - dz * Math.cos(yaw) >= Math.hypot(dx, dz) * Math.cos(VIEW_HALF_ANGLE);
+};
+
 /**
  * The metres to `target` as the where line tells them, `m` along the way and `crow` as the crow flies: to the nearest
  * ROUND, or null for `here`, under HERE. A target with a reach of its own is `here` only within it, measured as its use
@@ -258,7 +265,7 @@ export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLeng
   const k = arrowIndex(target, player, yaw);
   if (m !== null) return `${ARROWS[k]} ${label} · ${m} m`;
   const here = `${label} · here`;
-  return crow > ON_IT && k > 1 && k < 7 ? ARROWS[k] + ' ' + here : here;
+  return crow > ON_IT && !facing(target, player, yaw) ? ARROWS[k] + ' ' + here : here;
 }
 
 const plain = (t: StoryTarget | null | undefined): GuideTarget | null => (t ? { x: t.x, z: t.z, label: t.label } : null);
@@ -335,7 +342,7 @@ function fromDuty(i: GuideInput): Guide | null {
     if (i.tp.phase === 'dusk' || line === null || line === RUN_DONE) return null;
     return { title: RUN_TITLE, label: 'Today', steps: one(line), how: null, target: null, source: 'run', mission: null };
   }
-  if (d.duty === null || d.done) return null;
+  if (d.duty === null || d.done || (i.beta && i.tp.phase === 'dusk')) return null; // no work is begun in the day's last minute: the fire's
   if (!d.known) {
     return {
       title: DUTY_TITLE, label: 'Today', steps: one(BOARD_STEP), how: i.touch ? 'Read' : 'E',

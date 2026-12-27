@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { HuskMode } from '../../src/core/husk';
 import { huskPose, newPose, P, STATES, type MotionState } from '../../src/render/husk/pure/motion';
+import { FIRST_STARE } from '../../src/game/nightFlow';
 import { DROP_GAME, HuskMotion, SPOT_GAME, stateLength } from '../../src/render/husk/pure/motionDriver';
 import {
   FLUSH_RATE, RISE_RATE, SINK_BURIED, STATE_FOR, motionFor, newMemo, newPlay, resetMemo, type MotionCue, type MotionMemo, type MotionPlay,
@@ -105,6 +106,15 @@ describe('the spot hold', () => {
     for (let s = 0.02; s < SPOT_GAME - 0.02; s += 0.05) expect(stateAt(steps, lead + s), `${s}`).toBe('spot');
     for (let s = SPOT_GAME + 0.02; s < CONFIG.HUSK.spotHold - 0.02; s += 0.05) expect(stateAt(steps, lead + s), `${s}`).toBe('drop');
     for (let s = CONFIG.HUSK.spotHold + 0.02; s < 2.4; s += 0.05) expect(stateAt(steps, lead + s), `${s}`).toBe('chase');
+  });
+
+  test('a longer hold (the first sight on the chase night) rears slower and drops as it ends', () => {
+    const lead = 0.5, long = FIRST_STARE;
+    const steps = run((t) => (t < lead - 1e-9 ? { mode: 'patrol' } : { mode: 'chase', hold: Math.max(0, long - (t - lead)) }), 6);
+    expect(plays(steps)).toEqual([{ t: expect.closeTo(lead, 9), state: 'spot', hard: false, rate: expect.any(Number) }]);
+    for (let s = 0.05; s < long - DROP_GAME - 0.05; s += 0.1) expect(stateAt(steps, lead + s), `${s}`).toBe('spot');
+    for (let s = long - DROP_GAME + 0.05; s < long - 0.05; s += 0.05) expect(stateAt(steps, lead + s), `${s}`).toBe('drop');
+    expect(stateAt(steps, lead + long + 0.1)).toBe('chase');
   });
 
   test('a hold cut short by a flush goes straight to what the sim says: the flush\'s run, on all fours', () => {

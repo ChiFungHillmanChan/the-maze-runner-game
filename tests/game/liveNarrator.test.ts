@@ -391,6 +391,16 @@ describe('the live narrator', () => {
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);
   });
 
+  test('a run that starts at the dawn (a Continue, a rollback) was not up all night: no line of the night is said', () => {
+    const r = rig({ day: 1, phase: 'dawn', t: 0 });
+    for (const t of ['05:00', '05:20', '05:40', '05:55']) {
+      r.step(tpAt(1, t));
+      r.player.x += 1;
+      r.run(GAP + 0.1);
+    }
+    expect(r.said.filter((s) => s.id.startsWith('nightlife.'))).toEqual([]);
+  });
+
   test('a night slept on the bedroll gets the morning-after line: the wake is at dawn, before the day (browser 2026-12-05)', () => {
     const r = rig(tpAt(1, '22:40'));
     r.step(tpAt(1, '22:40'));

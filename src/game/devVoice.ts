@@ -97,6 +97,8 @@ export interface SpeechPort {
 export interface VoiceStart {
   /** The run wakes after a catch (a death's reload with no ending): S6.3's line once the black clears. */
   caught?: boolean;
+  /** That catch went back to the evening, not to the morning (game/carry eveningSave). */
+  dusk?: boolean;
 }
 
 /** S2: open.moved when the first input came within this many seconds of the waking; open.moved_late after LATE. */
@@ -185,11 +187,13 @@ export class DevVoice implements RunSystem {
   private boardRead = false;
   private hintDue = false;
   private caughtDue: boolean;
+  private readonly caughtDusk: boolean;
   private note: PatchNote | null = null;
   private readonly chained: VoiceLog['onBuild'];
 
   constructor(private readonly host: VoiceHost, o: VoiceStart = {}) {
     this.caughtDue = o.caught === true;
+    this.caughtDusk = o.dusk === true;
     // Heard after the dev log's own listeners: a later lane's handler set before this one still runs.
     this.chained = host.log.onBuild;
     host.log.onBuild = (note, changed) => {
@@ -315,7 +319,7 @@ export class DevVoice implements RunSystem {
     }
     if (this.caughtDue) {
       this.caughtDue = false;
-      const l = caughtLine(this.ctx());
+      const l = caughtLine(this.ctx(), this.caughtDusk);
       if (l) this.enqueue(l);
     }
     if (!this.current && this.queue.length === 0 && this.quiet()) {

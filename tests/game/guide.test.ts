@@ -77,6 +77,12 @@ test('the first source that applies wins: story, home, task, duty, mission, free
   expect(guideFor({ ...noTask, duties: null, flags: doneThrough(null) }).source).toBe('free');
 });
 
+test("the beta's dusk begins no work: the evening's fire, and a chore already in hand goes on", () => {
+  const dusk = { tp: { day: 1, phase: 'dusk', t: 10 } as TimePoint, player: BOARD, beta: { todo: null } };
+  for (const known of [false, true]) expect(guideFor(input({ ...dusk, duties: duties({ known }) })).steps[0].text).toBe('Sit by the campfire with the others');
+  expect(guideFor(input({ ...dusk, duties: duties({ task: task('wood.fell', 0), known: true }) })).source).toBe('task');
+});
+
 test('free time when nothing else applies, with no key and no place', () => {
   expect(guideFor(input())).toEqual({
     title: 'Free time', label: 'Today', steps: [{ text: 'Talk to people, eat, or rest', state: 'now' }], how: null, target: null, source: 'free', mission: null,
@@ -289,6 +295,7 @@ test('whereText: one of eight arrows from where the player faces, metres to the 
   expect(whereText(t(0, 2), me, 0)).toBe('↓ woodpile · here');
   expect(whereText(t(2, 0), me, 0)).toBe('→ woodpile · here');
   expect(whereText(t(1, -2), me, 0)).toBe('woodpile · here');
+  expect(whereText(t(2 * Math.sin(1.1), -2 * Math.cos(1.1)), me, 0)).toBe('↗ woodpile · here'); // 63° off: a use needs 60
   expect(whereText(t(0, 0.3), me, 0)).toBe('woodpile · here');
   // A place with a reach of its own is `here` only inside it, as the crow flies; whole metres from there out to 4 m.
   const wheel = (z: number) => ({ ...t(0, z), reach: 1.8 });

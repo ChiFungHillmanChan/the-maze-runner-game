@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "Frapper avec la torche",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen dit qu'elles rentrent toutes chez elles avant l'aube. Reste derrière l'une d'elles, hors de sa vue.",
  "A Husk going home": "Une Carcasse qui rentre",
- "The gates stay open until 01:00 tonight.": "Les portails restent ouverts jusqu'à 01:00 cette nuit.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "Sors, fais-toi voir par une Carcasse, reviens en courant. Les portails ferment à 01:00.",
  "A Husk sees a lantern from far away.": "Une Carcasse voit une lanterne de très loin.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "À l'aube, les guides ont trouvé Ivo à son portail, gravement blessé. Juno l'a pris à l'infirmerie.",
@@ -5123,5 +5122,17 @@
  "Climb at the X. Walk and jump to the slab.": "Grimpe au X. Marche et saute sur la dalle.",
  "Obey or jump when told to stand still.": "Quand on t’ordonne de rester immobile, obéis ou saute.",
  "Vault {number}": "Coffre {number}",
- "Campfire": "Feu de camp"
+ "Campfire": "Feu de camp",
+ "Hold Shift to run.": "Maintiens Shift pour courir.",
+ "Push the stick all the way to run.": "Pousse le stick à fond pour courir.",
+ "Caught. A Husk screams before it runs. That is your head start.": "Une capture. Une Carcasse hurle avant de courir. C'est ton avance.",
+ "It saw you. Run back inside.": "Elle te voit. Cours te mettre à l'abri.",
+ "A Husk saw you. Run back to the gate!": "Une Carcasse te voit. Cours jusqu'au portail !",
+ "You made it back. The chase test is done.": "Te voilà de retour. Le test de poursuite est terminé.",
+ "A Husk is near. Hold Q to call it by its name": "Une Carcasse est proche. Maintiens Q pour l'appeler par son nom",
+ "A Husk is near. Hold the mouth to call it by its name": "Une Carcasse est proche. Maintiens la bouche pour l'appeler par son nom",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Capture. Je le remets au crépuscule.{p} Je ne vais pas lui faire revivre toute la journée.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "Encore. Retour au crépuscule.{p} Elles hurlent avant de courir. La seule politesse que je leur ai donnée.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Encore le crépuscule.{p} Je pourrais les ralentir. Je pourrais.{p} Non. Vas-y.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "À la tombée de la nuit, sors par le portail nord. Il reste ouvert jusqu'à 01:00."
 }

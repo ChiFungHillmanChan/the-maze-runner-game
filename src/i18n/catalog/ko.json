@@ -2431,7 +2431,6 @@
  "Swing the firebrand": "횃불 휘두르기",
  "Fen said they all go home before dawn. Keep behind one, out of its sight.": "Fen 말로는 다들 새벽 전에 집으로 돌아간다고 했다. 하나를 뒤따라가되, 눈에 띄지 마라.",
  "A Husk going home": "집으로 가는 껍데기",
- "The gates stay open until 01:00 tonight.": "오늘 밤 문은 01:00까지 열려 있다.",
  "Go out, let a Husk see you, run back. The gates shut at 01:00.": "밖으로 나가 껍데기에게 들킨 뒤 뛰어 돌아오기. 문은 01:00에 닫힌다.",
  "A Husk sees a lantern from far away.": "껍데기는 멀리서도 랜턴 불빛을 본다.",
  "At dawn the wayfinders found Ivo at his gate, badly hurt. Juno has him at the healer's.": "새벽에 길잡이들이 Ivo를 자기 문 앞에서 발견했다. 크게 다쳤다. Juno가 치유사네서 돌보고 있다.",
@@ -5123,5 +5122,17 @@
  "Climb at the X. Walk and jump to the slab.": "X에서 올라가 걷다가 발판으로 뛰자.",
  "Obey or jump when told to stand still.": "가만히 있으라는 지시에 따르거나 뛰자.",
  "Vault {number}": "{number}번 금고",
- "Campfire": "모닥불"
+ "Campfire": "모닥불",
+ "Hold Shift to run.": "Shift를 길게 눌러 달리기.",
+ "Push the stick all the way to run.": "스틱을 끝까지 밀어 달리기.",
+ "Caught. A Husk screams before it runs. That is your head start.": "잡혔다. 껍데기는 달리기 전에 비명을 지른다. 그때 먼저 달아나자.",
+ "It saw you. Run back inside.": "들켰다. 안으로 뛰어 돌아가기.",
+ "A Husk saw you. Run back to the gate!": "껍데기에게 들켰다. 문으로 뛰어!",
+ "You made it back. The chase test is done.": "무사히 돌아왔다. 추격 테스트 완료.",
+ "A Husk is near. Hold Q to call it by its name": "근처에 껍데기가 있다. Q 길게 눌러 이름 부르기",
+ "A Husk is near. Hold the mouth to call it by its name": "근처에 껍데기가 있다. 입 아이콘을 길게 눌러 이름 부르기",
+ "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "잡혔다. 해 질 녘으로 되돌릴게.{p} 하루를 통째로 다시 살게 하진 않을 거야.",
+ "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "또야. 해 질 녘으로.{p} 걔들은 뛰기 전에 비명을 질러. 내가 준 유일한 예의지.",
+ "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "또 해 질 녘.{p} 더 느리게 만들 수도 있어. 있지.{p} 아니. 계속해.",
+ "When night falls, go out the north gate. It stays open until 01:00.": "밤이 되면 북문으로 나가기. 01:00까지 열려 있다."
 }
