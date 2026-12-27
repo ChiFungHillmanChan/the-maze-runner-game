@@ -16,7 +16,7 @@ export const S14: readonly ScriptPage[] = [
   },
   {
     title: 'Protagonist, v0.2 — REMY',
-    text: 'Remy. City kid. Worked for a café owner who only drank iced lemon tea. Little brother Kit, always climbing things. Was nearly out once; got cut before the last scene. (Note: Remy too similar to v0.1? Start over.)',
+    text: 'Remy. City kid. Worked for a café owner who only drank iced lemon tea. Little sister Kit, always climbing things. Was nearly out once; got cut before the last scene. (Note: Remy too similar to v0.1? Start over.)',
   },
   {
     title: 'Cast list, v0.1 (draft)',

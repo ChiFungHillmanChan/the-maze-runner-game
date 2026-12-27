@@ -303,7 +303,8 @@ be reviewed alone. Lines are recorded after the owner has approved the words.
   bed as soon as the bedroll allows, one who never stands still, and one who talks all day.
 - **Test, words:** every new line fits its caption, has a voice file and has 12 translations, and none uses a banned word.
 - **Test, room:** all 991 mazes of the earlier check reach day 2 without a throw.
-- **The same simulated players again**, when credits allow, against today's numbers:
+- **The same simulated players again**, against today's numbers. Not run: on 2026-12-27 the owner decided that the 815 old
+  players are enough and no more credits are bought. The way to run it is kept in `docs/testing/first-time-players.md`.
 
 | | Today | Target |
 |---|---|---|
@@ -386,6 +387,9 @@ at the end. A run just before it caught one instruction of the Prompt Mark said 
 other wording first.
 
 ## Calls made here that the owner can overrule
+
+On 2026-12-27 the owner accepted 8 and 9 as built, and chose to change the word and not the look of Kit: page 2 and the
+credits now call Kit the "little sister".
 
 1. The owner called the plan "a very good design", so its four open questions are taken as yes: the button on day 1, three
    people instead of nine, a stopped clock while reading on day 1, and the chase on night 2 with the gates open.

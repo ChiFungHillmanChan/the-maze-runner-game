@@ -491,7 +491,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 
 ## S14 Script pages
 1. **Page 1 (pocket): "Protagonist, v0.1"** — "Grew up by the sea with an older sister, Lena, who patched everyone up. Father ran the camp. Set the box code with the team on day one: L, I, C, O. Afraid of heights. (Cut: afraid of heights. Needs to climb.)"
-2. **Page 2 (pocket): "Protagonist, v0.2 — REMY"** — "Remy. City kid. Worked for a café owner who only drank iced lemon tea. Little brother Kit, always climbing things. Was nearly out once; got cut before the last scene. (Note: Remy too similar to v0.1? Start over.)"
+2. **Page 2 (pocket): "Protagonist, v0.2 — REMY"** — "Remy. City kid. Worked for a café owner who only drank iced lemon tea. Little sister Kit, always climbing things. Was nearly out once; got cut before the last scene. (Note: Remy too similar to v0.1? Start over.)"
 3. **Page 3 (vault 1): "Cast list, v0.1 (draft)"** — twenty names, nine struck through by hand: Ivo, Cass, Oren, Juno, Bram, Ewan, Fen, Wren, Arlo. Margin: "too many. cut to ten."
 4. **Page 4 (vault 1): "The lift"** — "v0.1: the protagonist arrives in the lift. v0.2: no. Wake in your own room. The lift is for everyone else. Cut characters go to _cut/ under the lift. Don't let the test bot down there."
 5. **Page 5 (sealed zone): "Exit"** — "// TODO. Something with a big door. Everyone walks out? Too many to animate. Revisit."
@@ -507,7 +507,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | cr.protag | `Protagonist` · `{name}` or `Protagonist (unnamed)` |
 | cr.roster | `Roster` heading; rows `{person}: {relation} ({n})` |
 | cr.best | `your best friend` (most interactions, ties: earliest) |
-| cr.v02 | (20+) Rook `your headmaster` · Mara `your ex` · Pell `your old colleague` · Kit `your little brother` · Hollis `the one who fixed things` · Lio `your driving teacher` · Tamsin `your old boss` · Sol `your old boss's husband` · Dace `the one who listened` · Tove `the one who copied you` |
+| cr.v02 | (20+) Rook `your headmaster` · Mara `your ex` · Pell `your old colleague` · Kit `your little sister` · Hollis `the one who fixed things` · Lio `your driving teacher` · Tamsin `your old boss` · Sol `your old boss's husband` · Dace `the one who listened` · Tove `the one who copied you` |
 | cr.job | (1–19) Rook `read you the board` · Mara `patched you up` · Pell `drew maps with you` · Kit `showed you the wall` · Hollis `fixed things for you` · Lio `drove with you` · Tamsin `made your lunch` · Sol `grew your food` · Dace `heard the builds with you` · Tove `followed you around` |
 | cr.zero | `forgotten (0)` |
 | cr.v01 | If page 1 was read and Mara trust ≥ 70: Mara's row is `your sister (v0.1 restored)` |

@@ -148,7 +148,7 @@ Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to
 - Day 2's work: it was the lowest point of both players in round 4 (60 hammer hits; a fourth load of herbs). It now takes 20 to 85 seconds, and whoever it is with says a word about it. Is it still the lowest point?
 - The night of day 2: with footprints home, does the follower win the chase the first time?
 - The wall: the lost one called it the best thing in the game, and found it by accident. Does the card bring people to it on day 2?
-- Still open: nights other than the second are empty for someone who stays in camp; H opens riddles about endings and no help with now; the camera goes into walls and your own figure dissolves by them; bodies can overlap; a log carried through a talk covers both faces; `Ashen Reach 1/4`, `KNOWN Outer wall, Sunscar` and the box code are never explained; the page says "little brother Kit", and Kit looks like a girl.
+- Still open: nights other than the second are empty for someone who stays in camp; H opens riddles about endings and no help with now; the camera goes into walls and your own figure dissolves by them; bodies can overlap; a log carried through a talk covers both faces; `Ashen Reach 1/4`, `KNOWN Outer wall, Sunscar` and the box code are never explained. (The page said "little brother Kit" of a girl; since 2026-12-27 it says "little sister".)
 
 ## Weak spots of the method
 

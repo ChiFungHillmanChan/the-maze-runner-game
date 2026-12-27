@@ -207,7 +207,7 @@ The endings book records every ending seen. The names book records every name le
 | Rook | Camp lead, keeps the duty board | v0.1 your father; v0.2 your headmaster | Reads you the TODO each morning; warns when trust is low; at the chain: "Don't go down…" |
 | Mara | Clinic | v0.1 named Lena, your sister; v0.2 your ex | Patches you up after a chase; makes gloves from 2 cloth (§9.2); the box password comes from her old name |
 | Pell | Chart House, maps | v0.1 surveyor; v0.2 your old colleague | Updates the map every morning; walked the whole maze, never found the exit, because it's a TODO |
-| Kit | Bell tower, rings at 18:00 | v0.2 your little brother | Finds bugs: draws a new chalk route each time the wall is fixed (§9.2) |
+| Kit | Bell tower, rings at 18:00 | v0.2 your little sister | Finds bugs: draws a new chalk route each time the wall is fixed (§9.2) |
 | Hollis | Workshop, sleeps there | v0.1 your father (clashed with Rook, changed) | Fixes things; knows where the old camp is |
 | Lio | Drives the truck | v0.1 night-shift bus driver | Teaches you to drive; the truck draws Husks away |
 | Tamsin | Kitchen | v0.2 your old boss | Meal times; says "Iced lemon tea, less sweet." all the time; recognises Fen |
