@@ -221,7 +221,7 @@ export function notText(root = ROOT) {
 }
 
 /**
- * Words the heuristic cannot tell from code (a lone lower-case word a label shows by itself: 'breathing', the key
+ * Words the heuristic cannot tell from code (a lone lower-case word a label shows by itself: the key
  * tables' 'or'), listed by hand in src/i18n/extra.json.
  */
 export function extra(root = ROOT) {

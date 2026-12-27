@@ -281,6 +281,11 @@ export class CutscenePlayer implements RunSystem {
     this.live = { line: { who: speakerName(who, name), text: line }, left: readFor(line) };
   }
 
+  /** A `say` line is up, still being read. */
+  get saying(): boolean {
+    return this.live !== null && this.live.left > 0;
+  }
+
   /**
    * The story's `say` line is taken down now, read or not (a `cut` cue: nobody's words outlive the cut that ends them).
    * The next frame drawn hides its strip; a scene's own subtitle is not touched, and a line said after this stands.

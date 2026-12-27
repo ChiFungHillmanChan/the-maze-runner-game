@@ -39,9 +39,16 @@ export const HUNT = { every: 15, reach: CONFIG.HUSKS.activeRadius * CONFIG.CELL 
 export const MEET = { near: 9, far: 14 } as const;
 /**
  * Seconds the first Husk to see the player after a meeting is called (meet) stands to scream, in place of HUSK.spotHold:
- * time to read what it means and turn for home. (Blind play, 2026-12-27: two of two were caught about 2 s after it.)
+ * time to read what it means, find the way and turn for home; STARE_MORE more for every catch that night, to STARE_MAX.
+ * (Blind rounds 3 to 6: each of the nine players who met one was caught the first time.) Measured over 20 mazes and 120
+ * chases, 34 m from the gate on average, by the seconds a player takes to start running: at the old 3.5 s one in 40 is
+ * caught after 1.5 s, 45 of 120 after 4.5 s and 98 after 6 s; at 5.5 s it is 4 and 38, and at 7.5 s 4 after 6 s.
  */
-export const FIRST_STARE = 3.5;
+export const FIRST_STARE = 5.5;
+export const STARE_MORE = 2;
+export const STARE_MAX = 9.5;
+/** How long that stare is after `catches` this night. */
+export const firstStare = (catches: number): number => Math.min(STARE_MAX, FIRST_STARE + STARE_MORE * catches);
 /** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
 const HIDE_YAW = 0.7;
 const HIDE_PITCH = 0.4;
@@ -156,6 +163,8 @@ export class NightFlow {
   private risen: { x: number; z: number }[] = [];
   /** A meeting was called (meet) and nobody has seen the player since: the first to does so with FIRST_STARE. */
   private stare = false;
+  /** How many times this night has caught the player already, before the run was put back to its evening (game/carry catchesOn). */
+  catches = 0;
   /** Where the Husks stood that began a spot hold since takeSpotted() last read them: each one's scream. */
   private spotted: { x: number; z: number }[] = [];
   private readonly pool: HuskPool;
@@ -591,7 +600,7 @@ export class NightFlow {
       if (h.mode === 'raid') this.smash(h);
       if (!held && h.hold > 0) { // it saw the player: it stands to scream
         this.spotted.push({ x: h.x, z: h.z });
-        if (this.stare) h.hold = FIRST_STARE;
+        if (this.stare) h.hold = firstStare(this.catches);
         this.stare = false;
       }
       if (e === 'none' || this.god || this.up) continue;

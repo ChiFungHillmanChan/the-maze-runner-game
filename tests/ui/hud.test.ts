@@ -7,7 +7,7 @@ import { hudClock } from '../../src/story/hudClock';
 import { missionCard, pinLine } from '../../src/story/missionBoard';
 import { GRAPH, MISSIONS } from '../../src/story/missions';
 import {
-  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, pinParts, promptParts, toastMs,
+  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, WORDS_MS, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, pinParts, promptParts, toastMs,
   type HudState,
 } from '../../src/ui/hud';
 import { GunHud } from '../../src/ui/gunHud';
@@ -49,10 +49,10 @@ test('dayLabel reads "Day N": no week to count towards', () => {
   expect([1, 3, 7, 8, 60].map(dayLabel)).toEqual(['Day 1', 'Day 3', 'Day 7', 'Day 8', 'Day 60']);
 });
 
-test('hideMeterText: the air left in whole seconds while holding, "breathing" while out', () => {
-  expect(hideMeterText({ breathing: false, fill: 1, seconds: 12 })).toBe('air 12s');
-  expect(hideMeterText({ breathing: false, fill: 0.5, seconds: 6 })).toBe('air 6s');
-  expect(hideMeterText({ breathing: true, fill: 0.3, seconds: 2 })).toBe('breathing');
+test('hideMeterText: how long you can hold your breath, in whole seconds, and that you are getting it back', () => {
+  expect(hideMeterText({ breathing: false, fill: 1, seconds: 12 })).toBe('Holding your breath · 12 s');
+  expect(hideMeterText({ breathing: false, fill: 0.5, seconds: 6 })).toBe('Holding your breath · 6 s');
+  expect(hideMeterText({ breathing: true, fill: 0.3, seconds: 2 })).toBe('Catching your breath');
 });
 
 test('toastMs: a short toast keeps its 2.5 s, a long one stays to be read, and none passes the cap', () => {
@@ -64,6 +64,13 @@ test('toastMs: a short toast keeps its 2.5 s, a long one stays to be read, and n
   expect(toastMs('x'.repeat(10_000))).toBe(TOAST_MAX_MS);
   // Never shorter for a longer text.
   expect(toastMs('x'.repeat(120))).toBeGreaterThanOrEqual(toastMs('x'.repeat(60)));
+});
+
+test("toastMs: a person's words stay WORDS_MS at least: three seconds was \"almost missed\" (blind round 4)", () => {
+  expect(toastMs('Mara: You passed.', true)).toBe(WORDS_MS);
+  expect(WORDS_MS).toBeGreaterThan(TOAST_MS);
+  expect(toastMs('x'.repeat(100), true)).toBe(toastMs('x'.repeat(100)));
+  expect(toastMs('x'.repeat(10_000), true)).toBe(TOAST_MAX_MS);
 });
 
 /**

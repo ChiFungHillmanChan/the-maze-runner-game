@@ -75,14 +75,20 @@ export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolea
   return { marks, saveWarned, deathRefused: !stored, ending, ...(credits ? { credits } : {}) };
 }
 
-/** On the black after a catch on the chase's night: what gave it away, for the next try. */
-export const CHASE_TIP = 'Caught. A Husk screams before it runs. That is your head start.';
+/** On the black after a catch on the chase's night: what helps on the next try, a new one each time; after them DEATH_CAPTION. */
+export const CHASE_TIPS = [
+  'Caught. A Husk screams before it runs. That is your head start.',
+  'Caught. The next Husk will stare at you for longer. Turn and run as soon as it stops.',
+  'Caught. Stay close to the gate. One Husk seeing you is enough.',
+] as const;
+/** The tip after the night's `n`th catch. */
+export const chaseTip = (n: number): string => CHASE_TIPS[Math.max(1, n) - 1] ?? DEATH_CAPTION;
 /** Seconds more that black holds, so the tip can be read. */
 export const TIP_HOLD = 2.4;
 
-/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION, or the tip when the catch went back to `dusk`. */
-export function reloadCaption(reload: DeathReload | null | undefined, dusk = false): string {
-  return reload?.ending ? endingTitle(reload.ending.id) : dusk ? CHASE_TIP : DEATH_CAPTION;
+/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION, or the tip when the catch, the night's `dusk`th, went back to its evening. */
+export function reloadCaption(reload: DeathReload | null | undefined, dusk = 0): string {
+  return reload?.ending ? endingTitle(reload.ending.id) : dusk ? chaseTip(dusk) : DEATH_CAPTION;
 }
 
 /**
@@ -212,13 +218,17 @@ export function dawnCrossed(from: TimePoint, to: TimePoint): number | null {
 /** Metres of overlap that still count as only touching. */
 const TOUCH = 1e-6;
 
+/** Seconds of dusk left when the chase's evening is played a third time: enough to walk to the north gate. */
+export const DUSK_AGAIN = 20;
+
 /**
  * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the afternoon of day 1
  * (CONFIG.FIRST_DAY_START). A save with `resume` 'dusk' (the chase's evening: game/carry eveningSave; an old final run's)
- * resumes at the dusk of day `cycle`.
+ * resumes at the dusk of day `cycle`; with two `catches` or more on that night (game/carry catchesOn) at its last
+ * DUSK_AGAIN seconds. (Blind round 6: "the third time the same evening" was the messer's lowest point.)
  */
-export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
-  if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };
+export function continueTime(cycle: number, resume?: 'dusk', catches = 0): TimePoint {
+  if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: catches < 2 ? 0 : CONFIG.DUSK - DUSK_AGAIN };
   return cycle === 0 ? { day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START } : { day: cycle, phase: 'dawn', t: 0 };
 }
 

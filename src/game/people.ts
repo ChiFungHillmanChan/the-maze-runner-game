@@ -87,6 +87,8 @@ export interface PeopleHost {
   readonly audio: Pick<AudioEngine, 'murmur' | 'hush'> & { readonly murmurOpen?: number };
   /** A toast on the next HUD update. */
   notify(text: string): void;
+  /** ...of a person's words: it stays longer, and the dev waits for it. None: a plain toast. */
+  notifyWords?(text: string): void;
   /** Touch mode now: the replies carry no digit, and leaving a talk goes straight back to play (walkAway). */
   touch(): boolean;
   /** Frees the pointer lock, if the page holds it (desktop), so the replies can be clicked. */
@@ -516,7 +518,9 @@ export class PeopleSystem implements RunSystem {
     this.end();
     if (last !== null && !this.host.heard?.has(last)) {
       this.host.heard?.add(last);
-      this.host.notify(`${this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name}: ${last}`);
+      const words = `${this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name}: ${last}`;
+      if (this.host.notifyWords) this.host.notifyWords(words);
+      else this.host.notify(words);
     }
     this.host.requestLock();
   }

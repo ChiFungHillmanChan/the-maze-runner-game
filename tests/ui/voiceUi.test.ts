@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { PatchNote } from '../../src/story/devlog';
 import { DevCaption } from '../../src/ui/devCaption';
 import { logHtml } from '../../src/ui/logTab';
-import { PatchSlip, SLIP_OUT_SECONDS, SLIP_SECONDS } from '../../src/ui/patchSlip';
+import { PatchSlip, SLIP_MAX, SLIP_OUT_SECONDS, SLIP_SECONDS } from '../../src/ui/patchSlip';
 
 // The dev's UI parts (§17.1, §17.3) on a stand-in DOM: the caption, the opening's line, the slip, the Log tab's HTML.
 
@@ -134,6 +134,25 @@ test('the slip: the header, a line a patch with its tag apart, yours underlined;
   s.show({ ...NOTE, build: 3 });
   expect(slip.find('patch-slip-head')!.textContent).toBe('Patch 0.2.3');
   s.step(0); // a paused frame holds it down
+  expect(slip.classes.has('up')).toBe(false);
+});
+
+test('the slip stays to be read: the seconds the dev talks over it do not count, but for SLIP_MAX in all', () => {
+  const root = mount();
+  const s = new PatchSlip(root as unknown as HTMLElement);
+  const slip = root.find('patch-slip')!;
+  s.show(NOTE);
+  s.step(1 / 60);
+  s.step(6, true);
+  s.step(SLIP_SECONDS - 1);
+  expect(slip.classes.has('up')).toBe(true);
+  s.step(2);
+  expect(slip.classes.has('up')).toBe(false);
+  s.show(NOTE);
+  s.step(1 / 60, true);
+  s.step(SLIP_MAX - 1, true);
+  expect(slip.classes.has('up')).toBe(true);
+  s.step(2, true); // a dev who never stops does not keep it for good
   expect(slip.classes.has('up')).toBe(false);
 });
 

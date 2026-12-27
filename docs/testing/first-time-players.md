@@ -205,8 +205,31 @@ Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to
 
 - Night with the lantern lit, close to walls and in dead ends: is anything still white, or now too dark?
 - A reason to go deep into the maze. Notes alone are not one.
-- The evening of the first Husk for someone caught twice: is the third time still the same evening?
-- Heard from one or two, and still open: captions come and go in 1 to 3 s and two at once; the night's patch note is up for 8 s in a corner while the dev talks; a log put down beside the workbench does not count for "Fetch wood"; there is no way to sit down at the fire; the camera beside a chimney or inside a roof; what a Husk, a vault and "Face west. Stay still for 30 seconds" are; the `air` counter while hidden in ivy.
+- The first Husk: does anybody get home on the first try now? Is a stare of 5.5 s still frightening?
+- The camera that goes up the wall when your back is to it: does it help, or does it make anybody lose their way?
+- Heard from one or two, and still open: a log put down beside the workbench does not count for "Fetch wood"; there is no way to sit down at the fire; the camera beside a chimney or inside a roof; what a Husk, a vault and "Face west. Stay still for 30 seconds" are.
+
+**What was still open after round 6, and what was done** (branch `fix/round-7-open-list`)
+
+| Found | Done |
+|---|---|
+| Everybody who met a Husk was caught the first time: nine of nine, rounds 3 to 6 | Measured first (below). The first one now stands and looks at you for 5.5 s in place of 3.5 s, 2 s longer for every catch that night, to 9.5 s |
+| The same evening three times over | From the second catch on it begins 20 s before nightfall, and each catch gives a new tip, never one twice |
+| Two texts at once; short ones gone before they are read | The dev waits while somebody else's words are up. The words a person ends a talk with stay 4.5 s or more |
+| The night's patch note goes away while the dev talks | Its 8 s count only while the dev is quiet, to 24 s in all. An evening played again does not print the same note |
+| "FIXED Doors" over a door still in pieces | The build puts the door back |
+| With your back to a wall your body went and the screen was one stone of the wall across (the messer, four pictures) | Out in the maze the camera goes up that wall and looks down over your head |
+| `air 12s` in the ivy: "why would I run out of AIR behind leaves?" | "Holding your breath · 12 s", then "Catching your breath" |
+
+*How the chase was measured.* A simulated player walks out of the gate at 3.5 m/s along a random way, freezes when a Husk sees them, and runs home at 7 m/s. 20 mazes, 6 walks each, 120 chases, 34 m from the gate on average. Caught, by the seconds they froze:
+
+| Stare | 1.5 s | 4.5 s | 6 s | 7.5 s |
+|---|---|---|---|---|
+| 3.5 s (before) | 3 | 45 | 98 | |
+| 5.5 s (now, first try) | | 4 | 38 | 95 |
+| 7.5 s (after one catch) | | | 4 | 5 |
+
+It knows the way home and never takes a wrong turn, so a person does worse than this. That the Husk comes more often than it must from the side of the gate was looked for too, and is not so: it stood between player and gate in 6 or 7 of 120.
 
 **Two traps in the seat itself.** They cost round 5 two false reports, so look for them first when a key "does nothing":
 

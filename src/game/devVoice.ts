@@ -44,7 +44,8 @@ export interface CaptionView {
 /** The slip as the voice drives it (ui/patchSlip). */
 export interface SlipView {
   show(note: PatchNote): void;
-  step(realDt: number): void;
+  /** `talking`: a caption of the dev's is up. */
+  step(realDt: number, talking: boolean): void;
   dispose(): void;
 }
 
@@ -75,6 +76,8 @@ export interface VoiceHost {
   instantText(): boolean;
   /** True while the black (Blackout) or an ending's card is up: dev captions wait. */
   veiled(): boolean;
+  /** True while somebody else's words are up (a talk, a person's last word, a `say` line): the dev's next line waits. */
+  spoken?(): boolean;
   /** True when a beat of the thread may begin: no talk, scene, set piece, menu or chase. None: always. */
   quiet?(): boolean;
   /** True while the black's caption time lasts (Blackout.captioning): the opening's typed line shows. */
@@ -290,7 +293,7 @@ export class DevVoice implements RunSystem {
     }
     const note = this.note;
     this.note = null;
-    if (note && !f.jumped && now - buildTime(note.day, note.build) <= SLIP_FRESH) this.host.slip.show(note);
+    if (note && !f.jumped && now - buildTime(note.day, note.build) <= SLIP_FRESH) this.print(note);
     if (!this.moved) this.checkMoved(f.tp);
     const from = this.prev;
     this.prev = now;
@@ -311,7 +314,7 @@ export class DevVoice implements RunSystem {
 
   draw(_dt: number, realDt: number): void {
     this.real += realDt;
-    this.host.slip.step(realDt);
+    this.host.slip.step(realDt, this.current !== null);
     this.drawSystem(realDt);
     if (this.host.veiled()) {
       this.host.caption.hide();
@@ -337,6 +340,14 @@ export class DevVoice implements RunSystem {
   }
 
   // ---- inside ----
+
+  /** Puts `note`'s slip up, once a game: an evening played again after a catch prints the same note again. */
+  private print(note: PatchNote): void {
+    const key = `slip ${note.day}.${note.build} ${note.lines.map((l) => l.text).join(' | ')}`;
+    if (this.host.heard.has(key)) return;
+    this.host.heard.add(key);
+    this.host.slip.show(note);
+  }
 
   private ctx(): VoiceCtx {
     return { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: this.nameOf ?? defaultNameOf, heard: this.closed };
@@ -524,7 +535,7 @@ export class DevVoice implements RunSystem {
         return;
       }
       const next = this.queue[0];
-      if (!next) return;
+      if (!next || this.host.spoken?.()) return;
       // Let the taps land in the silence before the dev reacts. Both captions also describe the sound.
       if (!next.knocked && this.host.audio?.devKnock &&
           (next.line.id === 'nightlife.notAsleep.window' || next.line.id.startsWith('piece.button.press3.'))) {

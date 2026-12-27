@@ -25,8 +25,8 @@ interface RigOpts {
 function rig(o: RigOpts = {}) {
   const dev = newDev();
   const st = {
-    tp: o.start ?? tpAt(1, '12:00'), stage: o.stage ?? 'b', instant: false, veiled: false, captioning: false, waited: null as number | null,
-    caption: null as { text: string; glyph: Glyph; done: boolean } | null, system: null as string | null, rows: [] as readonly LogRow[],
+    tp: o.start ?? tpAt(1, '12:00'), stage: o.stage ?? 'b', instant: false, veiled: false, spoken: false, captioning: false, waited: null as number | null,
+    slipHeld: false, caption: null as { text: string; glyph: Glyph; done: boolean } | null, system: null as string | null, rows: [] as readonly LogRow[],
   };
   const shown: string[] = [];
   const clicks: KeyKind[] = [];
@@ -53,10 +53,11 @@ function rig(o: RigOpts = {}) {
       hideSystem: () => void (st.system = null),
       dispose: () => {},
     },
-    slip: { show: (n) => void slips.push(n), step: () => {}, dispose: () => {} },
+    slip: { show: (n) => void slips.push(n), step: (_dt, talking) => void (st.slipHeld = talking), dispose: () => {} },
     audio: { keyClick: (k) => void clicks.push(k) },
     instantText: () => st.instant,
     veiled: () => st.veiled,
+    spoken: () => st.spoken,
     captioning: () => st.captioning,
     test: () => 3,
     waited: () => st.waited,
@@ -379,4 +380,54 @@ test('a fresh build puts its slip up, a caught-up one does not; a listener set b
   r.host.log.onBuild!(note(1, 3), []); // a load's catch-up: an old night
   r.step({ day: 2, phase: 'night', t: 2 });
   expect(r.slips.map((n) => `${n.day}.${n.build}`)).toEqual(['2.1']);
+});
+
+describe('one voice at a time (blind rounds 4 to 6: "two texts, I lose one")', () => {
+  test("a line waits while somebody else's words are up, and is said after them", () => {
+    const r = rig();
+    r.st.spoken = true;
+    r.voice.sayCue('live.a', 'I am here.');
+    r.run(5);
+    expect([r.st.caption, r.said()]).toEqual([null, []]);
+    r.st.spoken = false;
+    r.run(0.5);
+    expect(r.said()).toEqual(['live.a']);
+  });
+
+  test('a line already begun is finished: only the next one waits', () => {
+    const r = rig();
+    r.voice.sayCue('live.a', 'I am here.');
+    r.voice.sayCue('live.b', 'Still here.');
+    r.run(0.5);
+    r.st.spoken = true;
+    r.run(1);
+    expect(r.st.caption?.text).toBe('I am here.');
+    r.run(20);
+    expect(r.said()).toEqual(['live.a']);
+  });
+});
+
+test('the slip is told while the dev talks, so that its time to be read does not run', () => {
+  const r = rig();
+  r.run(0.1);
+  expect(r.st.slipHeld).toBe(false);
+  r.voice.sayCue('live.a', 'I am here.');
+  r.run(0.5);
+  expect(r.st.slipHeld).toBe(true);
+  r.run(20);
+  expect(r.st.slipHeld).toBe(false);
+});
+
+test('the same slip is printed once in a game: an evening played again brings no second copy, a changed one is new', () => {
+  const r = rig({ start: tpAt(2, '20:59') });
+  const note = (text: string): PatchNote => ({ day: 2, build: 1, lines: [{ id: 'patch.wall', text, mine: true }] });
+  const build = (n: PatchNote): void => {
+    r.step(tpAt(2, '20:59'));
+    r.host.log.onBuild!(n, []);
+    r.step(tpAt(2, '21:00'));
+  };
+  build(note('FIXED    A.'));
+  build(note('FIXED    A.'));
+  build(note('FIXED    B.'));
+  expect(r.slips.map((n) => n.lines[0]!.text)).toEqual(['FIXED    A.', 'FIXED    B.']);
 });

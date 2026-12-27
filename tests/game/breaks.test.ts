@@ -58,6 +58,8 @@ interface RigOpts {
   inBase?: NpcId[];
   /** Beta 15d: P10's strength on house doors (BreakHost.strikesScale). */
   houseScale?: number;
+  /** The days whose night's build fixed the doors (BreakHost.doorsFixed). */
+  doorsFixed?: number[];
   /** The houses whose door stands open now (BreakHost.doorOpen). */
   ajar?: Set<string>;
 }
@@ -102,6 +104,7 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     roots: o.roots,
     ...(o.axe ? { axe: () => o.axe! } : {}),
     ...(o.inBase ? { inBase: (id: NpcId) => o.inBase!.includes(id) } : {}),
+    ...(o.doorsFixed ? { doorsFixed: (day: number) => o.doorsFixed!.includes(day) } : {}),
     ...(o.ajar ? { doorOpen: (prop: string) => o.ajar!.has(prop) } : {}),
     ...(o.houseScale ? { strikesScale: (kind: string) => (kind === 'house' ? o.houseScale! : 1) } : {}),
   };
@@ -527,6 +530,18 @@ describe('Ewan (Review Focus 3)', () => {
     back.frame();
     back.sys.onDawn(6);
     expect(back.toasts).toEqual(['Ewan mended the pen gate overnight.']);
+  });
+
+  test("the build's fix mends the doors it is about: every broken house door whole at that dawn, Ewan or no Ewan, nothing else", () => {
+    const people = broken(0), flags = people.story.flags;
+    setBroken(people, 'door.hut3', 6, 'broken');
+    setBroken(people, 'door.hut4', 6, 'burnt');
+    const r = rig(at(6, 'night', 100), { people, inBase: ['rook'], doorsFixed: [6] });
+    r.sys.onDawn(5); // no such fix that night
+    expect(lookOf(flags, 'door.hut3')).toBe('broken');
+    r.sys.onDawn(6);
+    expect([lookOf(flags, 'door.hut3'), lookOf(flags, 'door.hut4'), lookOf(flags, 'pen.gate')]).toEqual(['intact', 'intact', 'broken']);
+    expect(r.toasts).toEqual([]); // the patch note has said it
   });
 
   test('no logs: nothing staged, nothing mended', () => {

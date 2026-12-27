@@ -148,12 +148,12 @@ import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
 import { LOOK_RATE, MAX_PITCH, eyeHeight, followRules, lookOnly, newPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
 import { Locomotion } from './locomotion';
-import { eveningSave } from './carry';
+import { catchesOn, eveningSave } from './carry';
 import { pad } from './gamepad';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  CHASE_TIP, DEATH_CAPTION, SaveWarning, TIP_HOLD, continueSpot, continueTime, dawnSave, holdClock, reloadCaption, runFlow, startSave, startStored,
+  DEATH_CAPTION, SaveWarning, TIP_HOLD, chaseTip, continueSpot, continueTime, dawnSave, holdClock, reloadCaption, runFlow, startSave, startStored,
   trappedAt, type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan, spotScreams } from './scream';
@@ -163,7 +163,7 @@ import { PatchEffects } from './patchEffects';
 import { DaySleep } from './daySleep';
 import { LeadWatch } from './leadWatch';
 import { DaySleepVeil } from '../ui/daySleepVeil';
-import { doorStrength, truckTop } from '../story/patchEffects';
+import { doorStrength, doorsFixedOn, truckTop } from '../story/patchEffects';
 import { WorldSystem } from './worldSystem';
 import { WorldLooksView } from '../render/worldLooks';
 import { HuskSystem } from './huskSystem';
@@ -732,6 +732,7 @@ export class Game {
       this.night = new NightFlow(
         this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights, (day) => huskIdsOut(this.people, day, this.story.husks.extra),
       );
+      if (this.evening) this.night.catches = catchesOn(save); // the chase's evening again: the first Husk stares longer
       // The glow's green bodies (spec 7.2): in the scene beside the night's figures from the first compile, hidden until a glow.
       const glowLayer = new HuskGlowLayer(HUSK_POOL);
       this.view.scene.add(glowLayer.root);
@@ -773,7 +774,7 @@ export class Game {
       // afternoon of day 1 (CONFIG.FIRST_DAY_START) in your room (ROOM_WAKE); the final run's save (and a death in the run) at the dusk it began, at
       // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
       // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts in the room too (M6).
-      const start = continueTime(save.cycle, save.resume);
+      const start = continueTime(save.cycle, save.resume, catchesOn(save));
       this.clock = new GameClock(this.world.vaults, start);
       this.player = newPlayer(YARD_CENTRE);
       const trapped = (cell: number): boolean => trappedAt(this.world, this.run, cell);
@@ -825,7 +826,7 @@ export class Game {
         timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
         eyeY: () => (this.lastThird ? this.eye : this.view.camera.matrixWorld.elements[13]), // the eye, not the chase camera
         chaseAt: () => (this.lastThird ? this.view.camera.position : null), // R19: the people it passes through are not drawn
-        people: this.people, heard: this.heard, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
+        people: this.people, heard: this.heard, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), notifyWords: (text) => this.ui.notifyWords(text), touch: () => this.control.touch,
         freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
       });
       const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
@@ -891,6 +892,7 @@ export class Game {
       this.voice = new DevVoice({
         seed: this.seed, timePoint: () => this.clock.timePoint(), log: this.betaLog, heard: this.heard, caption: new DevCaption(this.ui.root), slip: new PatchSlip(this.ui.root),
         audio: this.audio, speech: opts.speech ?? null, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
+        spoken: () => this.peopleSystem.talkingTo !== null || this.ui.wordsUp || this.cutscene.saying,
         quiet: () => !this.taken() && this.pieceRun.active === null && !this.night.husks.some((h) => h.mode === 'chase'),
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
       }, { caught: opts.reload != null && opts.reload.ending == null, dusk: this.evening !== null });
@@ -1165,6 +1167,7 @@ export class Game {
         toolStroke: () => this.liftActions.start({ action: 'work' }),
         inBase: (id) => this.cast.inBase(id), // beta 15a: Ewan mends only in the base
         strikesScale: (kind) => (kind === 'house' ? doorStrength(this.betaLog.dev) : 1), // beta 15d: P10
+        doorsFixed: (day) => doorsFixedOn(this.betaLog.dev, day),
       });
       this.systems.push(this.breaks);
       // The Missions tab's pins go to the story block; the duty board's Close button takes the mouse back
@@ -1192,7 +1195,7 @@ export class Game {
           roster: this.cast.roster, pages: this.run.pages, begun: this.testStart.begun }),
       });
       const dusk = this.evening !== null && opts.reload?.ending === null; // the chase's evening, after a catch: its tip, time to read it
-      if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload, dusk), dusk ? { then: { after: TIP_HOLD, work: () => {} } } : {});
+      if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload, dusk ? Math.max(1, catchesOn(save!)) : 0), dusk ? { then: { after: TIP_HOLD, work: () => {} } } : {});
       else if (opts.opening && !replay.quick && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} }, waitWhile: () => this.voice.typingOpening })) {
         this.voice.opening(); // typed over the black, which waits for the line's last character
       }
@@ -2124,7 +2127,7 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
-    let caption: string = this.evening ? CHASE_TIP : DEATH_CAPTION;
+    let caption: string = this.evening ? chaseTip(this.night.catches + 1) : DEATH_CAPTION;
     if (isBelow(this.player.x, this.player.z)) {
       caption = this.lift.run.wrongCall
         ? tr('That name woke the sleeper. Only call a name you know.')
@@ -2424,7 +2427,7 @@ export class Game {
     this.you.setLiftPose(third ? held : null, action, seconds, !shot && !!this.duties.carried);
     const flight = this.flight;
     this.you.setMotionState(shot || !flight ? null : flight.t / flight.duration, shot ? Infinity : this.motion.landingAge,
-      third && chase && !this.talkFramed ? this.rig.arm : Infinity, shot ? undefined : this.motion.speed);
+      third && chase && !this.talkFramed ? this.rig.reach : Infinity, shot ? undefined : this.motion.speed);
     this.you.outline(inGrey); // beta stage 09: out in the grey your body is a faint outline, with no shadow
     if (filming) {
       const you = shot.you!;
@@ -2536,7 +2539,13 @@ export class Game {
     if (talk) return rig.talk(p, this.eye, talk.x, talk.z, boxes);
     // Inside a walk-in house (base detail part 6.7) the camera keeps under its ceiling, and the doorway's guard holds.
     // In and before your own room, open at the front, under its roof: else the first thing a New Game shows is thatch.
-    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, feetY, lift > 0 ? Infinity : this.ceilingAt(p), lift > 0 ? null : shelterRoof);
+    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, feetY, lift > 0 ? Infinity : this.ceilingAt(p), lift > 0 ? null : shelterRoof, lift === 0 && this.inOpenMaze(p));
+  }
+
+  /** Whether `p` is out in the maze, between its walls with only sky above: not the Yard, whose eaves and roofs would hold a raised camera. */
+  private inOpenMaze(p: Readonly<{ x: number; z: number }>): boolean {
+    const cell = worldToCell(p.x, p.z);
+    return cell >= 0 && !isYard(cell);
   }
 
   /** How high the ceiling is over `p` (m): the burrow's cables, a walk-in house's, or none. */

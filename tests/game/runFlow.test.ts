@@ -10,7 +10,7 @@ import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, holdClock, reloadCaption,
+  CHASE_TIPS, DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, holdClock, reloadCaption,
   runFlow, startSave, startStored, trappedAt, POCKET_PAGES,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
@@ -260,6 +260,14 @@ describe('endings in the flow (beta stage 01)', () => {
     expect(reloadCaption(deathReload(true, [], false, { id: 'crash', first: false }))).toBe('Not Responding');
     expect(reloadCaption(deathReload(true, [], false, null))).toBe(DEATH_CAPTION);
     expect(reloadCaption(null)).toBe(DEATH_CAPTION);
+  });
+
+  test('a catch on the chase night: a new tip each time, never one twice, then the plain caption', () => {
+    const none = deathReload(true, [], false, null);
+    const said = [1, 2, 3].map((n) => reloadCaption(none, n));
+    expect(said).toEqual([...CHASE_TIPS]);
+    expect(new Set(said).size).toBe(3);
+    expect(reloadCaption(none, 4)).toBe(DEATH_CAPTION);
   });
 
   test('countsCatch: only a reload with no ending counts a catch', () => {
