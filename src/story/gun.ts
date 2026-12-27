@@ -3,7 +3,7 @@ import { npcDef, type NpcId } from '../people/cast';
 import { ownerOf } from '../people/husks';
 
 // The gun at the exit (stage 6, spec 8): twenty bullets, and what a shot can hit. Pure. The aim is a ray from the eye
-// along the look; what it meets first, within range, is what the crosshair names and a shot hits.
+// along the look (or through the ring of a camera behind you: rayFrom); what it meets first, within range, is what the crosshair names and a shot hits.
 
 /** The bullets the gun holds: one for each Husk. */
 export const GUN_BULLETS = 20;
@@ -28,6 +28,13 @@ export interface Ray { x: number; y: number; z: number; dx: number; dy: number; 
 export function aimRay(x: number, z: number, yaw: number, pitch: number, eye: number = CONFIG.PLAYER.eye): Ray {
   const cp = Math.cos(pitch);
   return { x, y: eye, z, dx: Math.sin(yaw) * cp, dy: Math.sin(pitch), dz: -Math.cos(yaw) * cp };
+}
+
+/** `ray` from where it comes level with (x, z): what lies between a camera behind you and yourself is not aimed at. */
+export function rayFrom(ray: Ray, x: number, z: number): Ray {
+  const flat = ray.dx * ray.dx + ray.dz * ray.dz;
+  const t = flat < 1e-12 ? 0 : Math.max(0, ((x - ray.x) * ray.dx + (z - ray.z) * ray.dz) / flat);
+  return { ...ray, x: ray.x + t * ray.dx, y: ray.y + t * ray.dy, z: ray.z + t * ray.dz };
 }
 
 /** A target's cylinder: its radius and height. */

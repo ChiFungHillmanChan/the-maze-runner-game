@@ -11,7 +11,7 @@ import {
   applyDeletions, deleteName, deletedNames, isDeleted, nobodyLeft, spendShot, type ToolSave,
 } from '../story/deleteTool';
 import type { LogKind } from '../story/devlog';
-import { aimAt, aimRay, GUN_RANGE, type ShotTarget } from '../story/gun';
+import { aimAt, aimRay, GUN_RANGE, rayFrom, type Ray, type ShotTarget } from '../story/gun';
 import { huskName } from '../story/huskNames';
 import type { BookId } from '../story/ids';
 import { TOOL_UI } from '../story/script/s18tools';
@@ -43,6 +43,8 @@ export interface ToolHost {
   ownerOf(id: number): HuskOwner | null;
   /** Beta 15e: `_cut/`'s sleepers in sight now (story/sleeperShots sleepersInSight; none above ground). */
   sleepers?(): readonly SleeperTarget[];
+  /** The line through the middle of the picture last drawn, where the ring stands (none: your own eye's). */
+  ring?(): Ray;
   /** The people as they stand now (PeopleSystem.poses). */
   poses(): readonly { id: NpcId; x: number; z: number }[];
   /** The unnamed character's actor (CastSystem.isUnnamed): no name of their own to delete. */
@@ -100,17 +102,26 @@ export class ToolSystem implements RunSystem {
     let target: ShotTarget | null = null;
     if (this.up) {
       const p = h.player;
-      target = aimAt(aimRay(p.x, p.z, p.yaw, p.pitch), this.inSight(p), GUN_RANGE);
+      target = this.ringOn(p);
       if ((f.input.fire || taps.fire) && spendShot(tool)) {
         h.sound({ x: p.x, z: p.z });
         if (target) this.hit(target, f.tp.day);
         else h.notify(TOOL_UI.miss); // seventeen shots at fences and walls said nothing (blind play, round 5)
-        target = aimAt(aimRay(p.x, p.z, p.yaw, p.pitch), this.inSight(p), GUN_RANGE);
+        target = this.ringOn(p);
       }
     }
     this.aim = target ? this.nameOf(target) : '';
     const view: ToolView = { raised: this.up, shots: tool.shots, aim: this.aim, touch: h.touch() };
     this.hud?.show(view);
+  }
+
+  /**
+   * What the ring is on: along the line through the middle of the picture, from you on. The chase looks down from over
+   * your head, so your own eye's line passed over the head of whoever stood 5 m off in the ring (blind play, round 7).
+   */
+  private ringOn(p: PlayerState): ShotTarget | null {
+    const ring = this.host.ring?.();
+    return aimAt(ring ? rayFrom(ring, p.x, p.z) : aimRay(p.x, p.z, p.yaw, p.pitch), this.inSight(p), GUN_RANGE);
   }
 
   /** The people and Husks a shot can meet now: named, not deleted, with no wall or building between. */

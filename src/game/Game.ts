@@ -550,6 +550,8 @@ export class Game {
   private readonly lastCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
   /** A third-person talk or scene frame's camera, its fov widened for a narrow screen (widened, R26). */
   private readonly wideCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
+  /** Which way the drawn camera looks: the delete tool's ring (written in place). */
+  private readonly ringTo = new Vector3();
   /** The chase placed this frame framed a talk (placeChase): that frame is drawn widened, the plain chase never. */
   private talkFramed = false;
   /** The duty's work your body shows in this frame's chase (placeChase), or null: read only in a frame the chase drew. */
@@ -1070,6 +1072,10 @@ export class Game {
         log: (kind, subject) => this.betaLog.logEvent(kind, subject), rosterChanged: () => this.cast.refresh(),
         sound: (at) => this.audio.story('shot', at), reachEnding: (id) => this.reachEnding(id), uiRoot: this.ui.root, touch: () => this.control.touch,
         notify: (text) => this.ui.notify(text),
+        ring: () => {
+          const { position: at, quaternion } = this.view.camera, to = this.ringTo.set(0, 0, -1).applyQuaternion(quaternion);
+          return { x: at.x, y: at.y, z: at.z, dx: to.x, dy: to.y, dz: to.z };
+        },
         blocked: () => this.cutscene.filming() || this.systems.some((s) => s.holding?.() ?? false) || this.ui.journal.isOpen || this.ui.board.isOpen
           || this.ui.missionBoard.isOpen || this.husks.ringOpen || this.keypad.isOpen || this.storySystem.rules().armed,
       });

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
+import { CONFIG } from '../../src/config';
 import { EDGE_COUNT } from '../../src/core/grid';
+import { ARM, PIVOT_Y, chaseDown } from '../../src/game/chase';
 import { ToolSystem, type ToolHost } from '../../src/game/deleteTool';
 import type { InputFrame } from '../../src/game/input';
 import type { PlayerState } from '../../src/game/player';
@@ -11,6 +13,7 @@ import { rosterOf } from '../../src/people/roster';
 import { hasFlag, newPeople } from '../../src/people/state';
 import type { HuskView } from '../../src/story/beat';
 import { NOBODY_LEFT, TOOL_SHOTS, deleteName, newTool, takeTool } from '../../src/story/deleteTool';
+import { GUN_RANGE, type Ray } from '../../src/story/gun';
 import type { BookId } from '../../src/story/ids';
 import { TOOL_UI } from '../../src/story/script/s18tools';
 import { deletedNow, scrub, setDeleted } from '../../src/ui/scrub';
@@ -158,6 +161,51 @@ describe('a hit', () => {
     expect(deletedNow()).toEqual(['Tamsin']);
     sys.dispose();
     expect(deletedNow()).toEqual([]);
+  });
+});
+
+// Third person: the ring is the middle of a picture drawn from behind and over you, 13 degrees down.
+describe('the ring in third person', () => {
+  /** The player looks so that the ring, from the chase's camera behind them, is on the point `d` m ahead and `h` m up. */
+  const ringOn = (r: Rig, d: number, h: number): void => {
+    const DOWN = (CONFIG.CHASE.down * Math.PI) / 180, at = (pitch: number): Ray => {
+      const down = chaseDown(pitch), flat = ARM * Math.cos(down);
+      return { x: PLAYER.x, y: PIVOT_Y + ARM * Math.sin(down), z: PLAYER.z + flat, dx: 0, dy: 0 - Math.sin(down), dz: 0 - Math.cos(down) };
+    };
+    let lo = -1, hi = DOWN + 0.17;
+    for (let i = 0; i < 50; i++) {
+      const mid = (lo + hi) / 2, k = at(mid);
+      if (k.y + ((PLAYER.z - k.z - d) / k.dz) * k.dy < h) lo = mid;
+      else hi = mid;
+    }
+    r.host.player.pitch = lo;
+    r.host.ring = () => at(lo);
+  };
+
+  test('what the ring is on is what a shot hits, near and far, at the knee, the chest and the face', () => {
+    for (const d of [1.5, 3, 5, 8, 12, 18]) {
+      for (const h of [0.4, 1.2, 1.6]) {
+        const r = rig();
+        ringOn(r, d, h);
+        r.poses = [{ id: 'kit', x: PLAYER.x, z: PLAYER.z - d }];
+        r.step({ tool: true });
+        r.step({ fire: true });
+        expect(r.host.tool.deleted.map((k) => k.who), `${d} m off, the ring ${h} m up`).toEqual(['kit']);
+      }
+    }
+  });
+
+  test('over a head is a miss; nobody between the camera and you, nor past the range from you, is hit', () => {
+    const r = rig();
+    ringOn(r, 8, 2.4);
+    r.poses = [{ id: 'kit', x: PLAYER.x, z: PLAYER.z - 8 }];
+    r.step({ tool: true });
+    r.step({ fire: true });
+    ringOn(r, 10, 1.2);
+    r.poses = [{ id: 'mara', x: PLAYER.x, z: PLAYER.z + 1.5 }, { id: 'sol', x: PLAYER.x, z: PLAYER.z - GUN_RANGE - 1 }];
+    r.step({ fire: true });
+    expect(r.host.tool.deleted).toEqual([]);
+    expect(r.told).toEqual([TOOL_UI.miss, TOOL_UI.miss]);
   });
 });
 
