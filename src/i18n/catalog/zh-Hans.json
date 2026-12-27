@@ -5252,5 +5252,15 @@
  "Look up or down, then press E.": "抬头或者低头看准，再按 E。",
  "Look up or down, then tap the button.": "抬头或者低头看准，再点按钮。",
  "Look down over the edge to climb down.": "走到边上往下看，就能爬下去。",
- "Nothing here has a name to delete.": "这里没有东西有名字可以删除。"
+ "Nothing here has a name to delete.": "这里没有东西有名字可以删除。",
+ "{plate} had a name. Something of theirs is still in the maze.": "{plate}曾经有名字。那个人的东西还在迷宫里。",
+ "{plate} is {name}. Tonight, call him by his name.": "{plate}就是{name}。今晚，呼唤他的名字。",
+ "{plate} is {name}. Tonight, call her by her name.": "{plate}就是{name}。今晚，呼唤她的名字。",
+ "Take {name} to the lift.": "带{name}去升降梯。",
+ "{name} is in the lift. Wait for the morning.": "{name}进了升降梯。等到早上吧。",
+ "{name} is back. The others are still out there.": "{name}回来了。其他人还在外面。",
+ "Follow the chalk from the north gate.": "从北闸门开始，沿着粉笔记号走。",
+ "Follow the chalk from the east gate.": "从东闸门开始，沿着粉笔记号走。",
+ "Follow the chalk from the south gate.": "从南闸门开始，沿着粉笔记号走。",
+ "Follow the chalk from the west gate.": "从西闸门开始，沿着粉笔记号走。"
 }

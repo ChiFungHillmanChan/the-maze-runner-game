@@ -16,6 +16,7 @@ import type { BookId } from '../story/ids';
 import { CAUGHT_LINES } from '../story/script/s6';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
 import { copyStory, newStory, type StorySave } from '../story/state';
+import { CHASE_NIGHT } from '../story/todos';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 import type { CreditsView } from '../story/credits';
@@ -83,12 +84,16 @@ export const CHASE_TIPS = [
 ] as const;
 /** The tip after the night's `n`th catch. */
 export const chaseTip = (n: number): string => CHASE_TIPS[Math.max(1, n) - 1] ?? DEATH_CAPTION;
+/** On the black after a sleeper's catch, and after one on a night a name can be called. */
+export const NAMES_KEPT = 'You keep the names you learned.';
+/** The tip after the `n`th catch of night `day`: the chase's, or that the names are kept (story/lostName). */
+export const eveningTip = (day: number, n: number): string => (day === CHASE_NIGHT ? chaseTip(n) : NAMES_KEPT);
 /** Seconds more that black holds, so the tip can be read. */
 export const TIP_HOLD = 2.4;
 
-/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION, or the tip when the catch, the night's `dusk`th, went back to its evening. */
-export function reloadCaption(reload: DeathReload | null | undefined, dusk = 0): string {
-  return reload?.ending ? endingTitle(reload.ending.id) : dusk ? chaseTip(dusk) : DEATH_CAPTION;
+/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION, or the tip when the catch, the night's `dusk`th, went back to the evening of `day`. */
+export function reloadCaption(reload: DeathReload | null | undefined, dusk = 0, day: number = CHASE_NIGHT): string {
+  return reload?.ending ? endingTitle(reload.ending.id) : dusk ? eveningTip(day, dusk) : DEATH_CAPTION;
 }
 
 /**

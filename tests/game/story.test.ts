@@ -189,7 +189,7 @@ function rig(o: RigOptions = {}) {
   };
   const night = {
     hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), burnHusk: vi.fn(), remove: vi.fn(), repel: vi.fn(),
-    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(), stand: vi.fn(), lanternOn: false, send: vi.fn(), sinkAway: vi.fn(),
+    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(), stand: vi.fn(), lanternOn: false, send: vi.fn(), lead: vi.fn(), sinkAway: vi.fn(),
   };
   const cutscene = new Cutscene();
   /** The Chart House board's panel (GameUi.board): the lines it was last opened on, and how often it was opened. */

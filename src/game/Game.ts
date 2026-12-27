@@ -120,6 +120,7 @@ import { benchHandler, sunsetThirdToday } from '../story/sunset';
 import { CLIMB_UI } from '../story/script/s18';
 import { ClimbLooks } from './climbLooks';
 import { MazeWalk } from './mazeWalk';
+import { ChalkTrail } from './chalkTrail';
 import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { DevVoice, type SpeechPort } from './devVoice';
@@ -130,6 +131,7 @@ import { fixedEdits } from '../story/setPieces';
 /** S20: no set-piece edits (day 1). */
 const NO_PIECE_EDITS = Object.freeze({ open: [] as readonly number[], closed: [] as readonly number[] });
 import { CHASE_NIGHT, dayTodos, extraTodos } from '../story/todos';
+import { lostStage } from '../story/lostName';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
@@ -153,7 +155,7 @@ import { pad } from './gamepad';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  DEATH_CAPTION, SaveWarning, TIP_HOLD, chaseTip, continueSpot, continueTime, dawnSave, holdClock, reloadCaption, runFlow, startSave, startStored,
+  DEATH_CAPTION, NAMES_KEPT, SaveWarning, TIP_HOLD, continueSpot, continueTime, dawnSave, eveningTip, holdClock, reloadCaption, runFlow, startSave, startStored,
   trappedAt, type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan, spotScreams } from './scream';
@@ -649,7 +651,7 @@ export class Game {
   private eye: number = CONFIG.PLAYER.eye;
   /** See lastSave. */
   private latest: SaveData;
-  /** The chase's evening, taken as its dusk began (game/carry eveningSave): what a catch goes back to until that night's dawn. */
+  /** The evening of a night a catch goes back to (replays), taken as its dusk began (game/carry eveningSave), until that night's dawn. */
   private evening: SaveData | null = null;
   /** The ending's slope beyond the door has shown (BEYOND_SHOWN): it, and the morning light, stay to the run's end. */
   private beyondShown = false;
@@ -687,13 +689,13 @@ export class Game {
     this.testStart = new TestStart(opts.testStart !== true);
     this.heard = opts.heard ?? new Heard();
     this.latest = save;
-    if (save.resume === 'dusk' && save.cycle === CHASE_NIGHT) this.evening = save; // caught again: the same evening
     this.seed = save.seed;
     this.body = save.body ?? opts.body ?? 'man';
     this.audio = opts.audio;
     this.world = createWorld(this.seed);
     this.memory = new MapMemory(save.seen);
     this.people = livePeople(save.people);
+    if (save.resume === 'dusk' && this.replays(save.cycle)) this.evening = save; // caught again: the same evening
     this.runner = copyRunner(save.runner);
     this.story = save.story ? copyStory(save.story) : migrateStory(this.people, save.cycle, save.coreDoorOpen, this.runner);
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
@@ -1143,6 +1145,7 @@ export class Game {
         away: () => this.taken() || this.story.climb.up != null || !!this.storySystem.rules().perch || this.truck?.seated === true
           || this.duties.runner.run !== null || isBelow(this.player.x, this.player.z) || this.airborne,
       }));
+      this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView?.hud)); // S23: Kit's chalk to the first name
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
@@ -1195,7 +1198,7 @@ export class Game {
           roster: this.cast.roster, pages: this.run.pages, begun: this.testStart.begun }),
       });
       const dusk = this.evening !== null && opts.reload?.ending === null; // the chase's evening, after a catch: its tip, time to read it
-      if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload, dusk ? Math.max(1, catchesOn(save!)) : 0), dusk ? { then: { after: TIP_HOLD, work: () => {} } } : {});
+      if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload, dusk ? Math.max(1, catchesOn(save!)) : 0, this.evening?.cycle), dusk ? { then: { after: TIP_HOLD, work: () => {} } } : {});
       else if (opts.opening && !replay.quick && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} }, waitWhile: () => this.voice.typingOpening })) {
         this.voice.opening(); // typed over the black, which waits for the line's last character
       }
@@ -1273,7 +1276,12 @@ export class Game {
     return { ...this.latest, dev: this.betaLog.save() };
   }
 
-  /** What a rollback goes back to: the last save, or for a catch on the chase's night that evening. */
+  /** Whether a catch on `day`'s night goes back to that evening: the chase's, and any the first name can be called on (story/lostName). */
+  private replays(day: number): boolean {
+    return day === CHASE_NIGHT || lostStage(this.world, this.people, day, false) === 'call';
+  }
+
+  /** What a rollback goes back to: the last save, or for a catch on such a night (replays) that evening. */
   private get backTo(): SaveData {
     return this.reached === null && this.evening ? this.evening : this.lastSave;
   }
@@ -2011,7 +2019,7 @@ export class Game {
       if (e.type === 'vaultClosed') this.flow({ kind: 'vaultClosed', vaultCell: this.world.vaults[e.vault].cell, god: this.night.god });
     }
     for (const s of this.systems) s.onClock?.(e, tp);
-    if (e.type === 'phase' && e.phase === 'dusk' && tp.day === CHASE_NIGHT) this.evening = eveningSave(this.liveSave());
+    if (e.type === 'phase' && e.phase === 'dusk' && this.replays(tp.day)) this.evening = eveningSave(this.liveSave());
   }
 
   /**
@@ -2127,12 +2135,12 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
-    let caption: string = this.evening ? chaseTip(this.night.catches + 1) : DEATH_CAPTION;
+    let caption: string = this.evening ? eveningTip(this.evening.cycle, this.night.catches + 1) : DEATH_CAPTION;
     if (isBelow(this.player.x, this.player.z)) {
       caption = this.lift.run.wrongCall
         ? tr('That name woke the sleeper. Only call a name you know.')
         : tr('A sleeper woke up. When the meter rises, stop and turn off your lantern.');
-      caption += ' ' + tr('You keep the names you learned.'); // a day lost with no word of what was not (blind play, round 5)
+      caption += ' ' + tr(NAMES_KEPT); // a day lost with no word of what was not (blind play, round 5)
     }
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), caption);
   }

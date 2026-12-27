@@ -483,6 +483,7 @@ export class StoryRig {
         setBroken(this.people, cue.id, this.day, 'burnt');
         break;
       case 'removeHusk':
+      case 'sinkHusk':
         this.husks = this.husks.filter((h) => h.id !== cue.id);
         break;
       case 'place':

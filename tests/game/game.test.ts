@@ -25,7 +25,10 @@ import type { InputFrame } from '../../src/game/input';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from '../../src/game/people';
 import { LOOK_RATE, MAX_PITCH } from '../../src/game/player';
 import { RunnerSystem } from '../../src/game/runner';
-import { CHASE_TIPS, DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { CHASE_TIPS, DEATH_CAPTION, NAMES_KEPT, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { createWorld } from '../../src/core/world';
+import { learnedFlag } from '../../src/story/huskNames';
+import { firstLost } from '../../src/story/lostName';
 import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
@@ -1027,8 +1030,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d); the axe at a Husk and Remy (beta 15e); the live narrator (S19); the walk through the maze (S22)
-    expect(own).toHaveLength(29);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d); the axe at a Husk and Remy (beta 15e); the live narrator (S19); the walk through the maze (S22) and Kit's chalk in it (S23)
+    expect(own).toHaveLength(30);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -4002,13 +4005,33 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     caught(again);
     evening(again, CHASE_TIPS[1]); // a tip is given once
     again.game.stop();
-    // Night 3 is no chase: the morning's save, and the plain caption.
+    // Night 3 is no chase: the morning's save, and the plain caption; with the first name known, that evening again.
     const later = caughtRig();
     later.catchBy(later.husk.id);
     later.r.tick();
     expect(later.b.caption).toBe(DEATH_CAPTION);
     later.b.finish();
     expect(later.r.deaths.at(-1)!.resume).toBeUndefined();
+  });
+
+  test('a catch on a night the first name can be called goes back to that evening too, and says the names are kept', () => {
+    const r = rig({ save: { ...startSave(5), cycle: 2 } }), g = r.game;
+    r.tick(0);
+    setFlag(g.people, learnedFlag(firstLost(createWorld(5)).owner), 3);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: CONFIG.DAY - 0.05 });
+    for (let i = 0; i < 40 && g.clock.timePoint().phase === 'day'; i++) r.tick();
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    vi.spyOn(g.night, 'step').mockReturnValueOnce('caught');
+    r.tick();
+    expect(r.ui.blackout.caption).toBe(NAMES_KEPT);
+    r.ui.blackout.finish();
+    expect(r.deaths.at(-1)).toMatchObject({ cycle: 3, resume: 'dusk' });
+    g.stop();
+    const again = rig({ save: rollbackSave(r.deaths.at(-1)!, r.lives.at(-1)!, null), kv: r.kv, reload: { marks: [], saveWarned: false, deathRefused: false, ending: null } });
+    expect(again.game.clock.timePoint()).toEqual({ day: 3, phase: 'dusk', t: 0 });
+    expect(again.ui.blackout.caption).toBe(NAMES_KEPT);
+    again.game.stop();
   });
 
   test("a catch by no Husk (the truck's gate trap): no scene, the rollback's fade", () => {
