@@ -134,6 +134,8 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
 /** The button was pressed in this pass. */
 const pressed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
 
+/** Within this of the marks' foot (m) whoever began the climb is still at it. */
+const ON_THE_WALL = 12;
 /** The wall was tried in this pass, by Kit's route or any other way up. */
 const climbed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && (e.kind === 'wall' || e.kind === 'climb'));
 const CLIMB_STEP = "Climb the wall by Kit's marks.";
@@ -185,7 +187,7 @@ export class GuideCoach {
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: at(unpressed, 'Button'), lead: OR_PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
     }
     // Then the wall: the best thing in the game was found by whoever was lost and pressed H (blind play, 2026-12-27).
-    else if (day > 1 && kitChalked(ladderStep(dev)) && !climbed(dev) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
+    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || dist(player, routeFoot()) < ON_THE_WALL) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
         steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
@@ -200,7 +202,8 @@ export class GuideCoach {
     // Day 1 says one thing, what to do now: no riddle but a clue the player pinned, no tip, no lead. Only the still
     // screen's own warning, before the test has begun, comes with it.
     const first = day === 1;
-    const note = first ? i.clue ?? undefined : mystery(i, tp, cell);
+    // Nor beside the step to climb by Kit's marks: at the wall the riddle is who drew them.
+    const note = first || guide.steps[0]?.text === CLIMB_STEP ? i.clue ?? undefined : mystery(i, tp, cell);
     if (guide.source === 'none' && day === 7) guide = once('Stay above ground until dawn.');
     else if (guide.source === 'none' && phase === 'night') guide = once('Sleep in your room, or stay up.', at(ROOM_WAKE, 'Your room'));
     else if (guide.source === 'none' && note) guide = once('Free time');
