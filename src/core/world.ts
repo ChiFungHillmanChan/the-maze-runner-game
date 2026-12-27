@@ -1,6 +1,6 @@
 import { buildLayout, type Layout } from './layout';
 import { placePages, type PagePlacement } from './pages';
-import { makeCode, placeBurrows, placeExit, placeHideSpots, type ExitPlacement, type HideSpot } from './placements';
+import { makeCode, placeBurrows, placeExit, placeHideSpots, placeNotes, type ExitPlacement, type HideSpot, type NoteSpot } from './placements';
 
 export interface World extends Layout {
   hideSpots: HideSpot[];
@@ -8,6 +8,8 @@ export interface World extends Layout {
   burrows: number[];
   code: number[];
   pages: PagePlacement[];
+  /** The walls the maze's notes hang on (story/mazeNotes says which note). */
+  notes: NoteSpot[];
 }
 
 /** The single entry point: the maze layout plus everything the player interacts with. */
@@ -18,5 +20,6 @@ export function createWorld(seed: number): World {
   const burrows = placeBurrows(layout, exit.cell);
   const code = makeCode(seed);
   const pages = placePages(layout, exit, hideSpots);
-  return { ...layout, hideSpots, exit, burrows, code, pages };
+  const notes = placeNotes(layout, [...hideSpots, ...pages, exit], burrows);
+  return { ...layout, hideSpots, exit, burrows, code, pages, notes };
 }

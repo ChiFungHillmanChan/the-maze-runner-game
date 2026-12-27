@@ -3,13 +3,13 @@ import type { Phase } from '../core/clock';
 import type { NpcId } from '../people/cast';
 import { zoneLetter } from '../people/runnerTypes';
 import { ROSTER_START, type RosterSave } from '../people/roster';
-import type { TalkView } from '../people/talk';
+import { NOTHING_NEW, type TalkView } from '../people/talk';
 import { LUNCH_START, countKind, interactionsOn, todayEvents, type DevSave, type LogKind } from './devlog';
 import { fill } from './patches';
 import { learnedFlag, type NameSource } from './huskNames';
 import { S10 } from './script/s10';
 import { S9, plainLine } from './script/s9';
-import { devNote, nextTodo } from './todos';
+import { devNote, nextTodo, todoText } from './todos';
 
 // People's beta lines (beta spec §7.8, S9): the line a talk opens with, ahead of the person's own; Tove's copy rule;
 // the "Don't move tonight." option; the unnamed character's talk. The lines that answer a question asked or an act
@@ -89,7 +89,8 @@ export function leadLine(c: LeadCtx): string | null {
       if (unnamedCame(c.roster, c.day)) return S9['rook.unnamed'];
       if (devNote(c.dev, c.day) !== null) return S9['rook.todo_none'];
       const todo = nextTodo(c.dev, c.day, c.idles);
-      return todo === null ? null : fill(tr(S9['rook.todo']), { todo: spokenTodo(tr(todo)) }); // translated here: the TODO is reworded
+      // Day 1's list is three names, his first among them: not for him to read out.
+      return todo === null || todo === todoText('todo.1.a') ? null : fill(tr(S9['rook.todo']), { todo: spokenTodo(tr(todo)) }); // translated here: the TODO is reworded
     }
     case 'mara':
       return first && chasedSince(c.dev, c.day) ? S9['mara.patch'] : null;
@@ -165,7 +166,7 @@ export const ASK_NODE = 'cast.ask';
  * session never sees them (castPick takes them first).
  */
 export function decorateOpening(view: TalkView, lead: string | null, strike: boolean, name: string | null = null, ask: string | null = null): TalkView {
-  const lines = lead === null ? view.lines : [plainLine(lead), ...view.lines];
+  const lines = lead === null ? view.lines : [plainLine(lead), ...view.lines.filter((l) => l !== NOTHING_NEW)];
   let replies = strike && view.replies.length < 4 ? [...view.replies, { text: S9['any.strike_opt'], index: -1 }] : view.replies;
   if (name !== null && replies.length < 4) replies = [...replies, { text: name, index: NAME_INDEX }];
   if (ask !== null && replies.length < 4) replies = [...replies, { text: ask, index: ASK_INDEX }];

@@ -17,8 +17,10 @@ import type { AnchorName, BookId, MissionId, SceneId, SceneMotion, StoryPropId, 
 import type { StorySave } from './state';
 import type { DevSave, LogKind } from './devlog';
 import type { Pad } from './tops';
+import type { HeardView } from './heard';
 import type { NameSource } from './huskNames';
 import type { LiftEvent } from './lift';
+import type { Chalk } from './lostName';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
 // is a pure step over its context; the game turns its cues into scenes, sounds and talks.
@@ -70,8 +72,14 @@ export interface StoryCtx {
   husks: readonly HuskView[];
   seenBy(id: NpcId): boolean;
   talking: NpcId | null;
+  /** The figures are drawn and the dev has nothing to say: a beat may open a talk of its own. Missing in rigs: it may. */
+  mayTalk?: boolean;
+  /** A duty's work is in hand (game/duties): no beat offers another load to carry. */
+  working?: boolean;
   /** The dev's memory (game/betaLog), read only: the climb ladder and the sunset read it (beta stage 05). Missing in old rigs. */
   dev?: Readonly<DevSave>;
+  /** What was heard in this game (story/heard). Missing in old rigs: nothing was. */
+  heard?: HeardView;
   /** The browser's endings book as it stands: what a beat that waits on an ending reads. */
   book: EndingsBook;
 }
@@ -197,6 +205,8 @@ export type StoryCue =
   | { kind: 'repel'; x: number; z: number; yaw: number; reach: number; seconds: number }
   | { kind: 'lure'; x: number; z: number; radius: number; nearest: boolean }
   | { kind: 'watch'; at: Pt | null }
+  /** A Husk comes to meet the player out in the maze (NightFlow.meet): Husk `id`, while it is out tonight. */
+  | { kind: 'meet'; id?: number }
   /** A breakable set alight (stage 8's BreakSystem.ignite(id, false)): a root wall, by the story's own use. */
   | { kind: 'ignite'; id: string }
   /** The night's Husks cleared and these stood still (NightFlow.standAll); an empty list sinks every stood one. */
@@ -219,6 +229,8 @@ export type StoryCue =
   | { kind: 'caught' }
   /** Husk `id` walks to `at` (NightFlow.send): home, before dawn (stage 10). */
   | { kind: 'home'; id: number; at: Pt }
+  /** Husk `id`, following the player, walks to `at` for this step in place of them (NightFlow.lead). */
+  | { kind: 'lead'; id: number; at: Pt }
   /** Husk `id` sinks where it stands, seen (NightFlow.sinkAway). */
   | { kind: 'sinkHusk'; id: number }
   /** Open the box's keypad (stage 7): the story system's own, as the name entry is. It answers with a `keyed` input. */
@@ -292,11 +304,31 @@ export interface StoryTarget {
   step?: string;
 }
 
+/** One thing to do at a place, as the card says it. */
+export interface PlaceStep {
+  readonly text: string;
+  readonly target: { readonly x: number; readonly z: number; readonly label: string; readonly reach?: number };
+}
+
+/** The first name as the card and the chalk read it (story/beats/lostName). */
+export type LostHud =
+  | {
+    readonly stage: 'seek'; readonly title: string; readonly text: string;
+    /** What to do for it, the gate the chalk starts from, and whether the player stands by the chalk now. */
+    readonly follow: string; readonly gate: PlaceStep['target']; readonly onChalk: boolean; readonly chalk: Chalk | null;
+  }
+  /** `chalk`: still on the floor for the rest of the day it led to the name. */
+  | { readonly stage: 'call'; readonly title: string; readonly text: string; readonly chalk: Chalk | null }
+  /** `door`: what still keeps the lift's door shut, in the order it is done. */
+  | { readonly stage: 'home'; readonly title: string; readonly text: string; readonly door: readonly PlaceStep[] };
+
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */
 export interface StoryHud {
   /** The wheel and mementos own their counts. Other tests are watched by the cast. */
   mementoTarget?: Pt & { returning: boolean };
   testCount?: { id: 'todo.2.a' | 'todo.4.a'; current: number; total: number };
+  /** The first name (story/lostName), while there is something to do for it: the card's part (game/lostCard) and the chalk (game/chalkTrail). */
+  lost?: LostHud;
   objective: string | null;
   meter: { label: string; value: number } | null;
   items: string | null;

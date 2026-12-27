@@ -7,7 +7,7 @@ import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { AFTER_AXE, AXE_SECONDS, BURN_SECONDS, BreakSystem, type BreakHost } from '../../src/game/breaks';
 import type { InputFrame } from '../../src/game/input';
-import { findInteraction, type Interaction, type UseAnchor } from '../../src/game/interact';
+import { findInteraction, talkAnchors, type Interaction, type UseAnchor } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import { BASE_BREAKABLES, breakable, burntFlag, lookOf, setBroken, type Breakable } from '../../src/people/breakables';
@@ -58,6 +58,10 @@ interface RigOpts {
   inBase?: NpcId[];
   /** Beta 15d: P10's strength on house doors (BreakHost.strikesScale). */
   houseScale?: number;
+  /** The days whose night's build fixed the doors (BreakHost.doorsFixed). */
+  doorsFixed?: number[];
+  /** The houses whose door stands open now (BreakHost.doorOpen). */
+  ajar?: Set<string>;
 }
 
 /** A BreakSystem on seed SEED from `tp`, played as Game plays it: anchors, the use target, use, step and draw. */
@@ -100,6 +104,8 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     roots: o.roots,
     ...(o.axe ? { axe: () => o.axe! } : {}),
     ...(o.inBase ? { inBase: (id: NpcId) => o.inBase!.includes(id) } : {}),
+    ...(o.doorsFixed ? { doorsFixed: (day: number) => o.doorsFixed!.includes(day) } : {}),
+    ...(o.ajar ? { doorOpen: (prop: string) => o.ajar!.has(prop) } : {}),
     ...(o.houseScale ? { strikesScale: (kind: string) => (kind === 'house' ? o.houseScale! : 1) } : {}),
   };
   const sys = new BreakSystem(host);
@@ -222,6 +228,61 @@ describe("P10's patch (beta 15d): doors made stronger", () => {
     expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('intact');
     r.strikes(1);
     expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('broken');
+  });
+});
+
+describe('an open door (the first-time players, 2026-12-26: every open door said "Break")', () => {
+  const ajar3 = (o: RigOpts = {}) => {
+    const ajar = new Set(['hut3']), r = rig(at(5, 'day', 150), { ajar, ...o });
+    r.stand(HUT3.spot.x, HUT3.spot.z, HUT3.spot.yaw);
+    return { r, ajar };
+  };
+
+  test('standing, it is neither offered nor struck; shut again, it is', () => {
+    const { r, ajar } = ajar3({ swings: 1 });
+    expect(r.target()).toBeNull();
+    ajar.clear();
+    const shut = breakTarget(r);
+    expect(shut).toMatchObject({ id: 'door.hut3', act: 'strike' });
+    // It opened between the prompt and the press: the press does nothing.
+    ajar.add('hut3');
+    for (let i = 0; i < 40; i++) r.sys.use(shut, r.frame());
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('intact');
+    expect(r.sounds.tool).toEqual([]);
+    // The pen's gate has no leaf to stand open.
+    atGate(r);
+    expect(breakTarget(r).id).toBe('pen.gate');
+  });
+
+  test("crouched, it breaks as a shut one does, in the same words; standing up stops it; the brand's crouch still sets alight", () => {
+    const { r } = ajar3(), broken: string[] = [];
+    r.host.onBroken = (piece, by) => void broken.push(`${piece.id} ${by}`);
+    r.player.crouched = true;
+    expect(breakTarget(r)).toEqual({ kind: 'break', id: 'door.hut3', act: 'strike', prompt: `Break ${HUT3.name}`, verb: 'Break' });
+    r.strikes(4);
+    r.player.crouched = false;
+    expect(r.target()).toBeNull();
+    r.strikes(8);
+    expect(r.tools('chop')).toBe(4);
+    r.player.crouched = true;
+    r.strikes(8);
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('broken');
+    expect(broken).toEqual(['door.hut3 you']);
+
+    const lit = ajar3({ swings: 1 }).r;
+    expect(lit.target()).toBeNull();
+    lit.player.crouched = true;
+    expect(breakTarget(lit)).toMatchObject({ id: 'door.hut3', act: 'burn' });
+  });
+
+  test('someone at the door is offered before it, standing or crouched', () => {
+    const { r } = ajar3(), { x, z } = r.player;
+    const kit = pose('kit', x + (HUT3.at.x - x) * 0.9, z + (HUT3.at.z - z) * 0.9);
+    const offered = (): Interaction | null => findInteraction(r.player, WORLD, newRun(), r.tp(), [...r.sys.anchors(r.tp()), ...talkAnchors([kit])]);
+    expect(offered()).toEqual({ kind: 'talk', npc: 'kit' });
+    r.player.crouched = true;
+    expect(r.sys.anchors(r.tp())).toHaveLength(1);
+    expect(offered()).toEqual({ kind: 'talk', npc: 'kit' });
   });
 });
 
@@ -469,6 +530,18 @@ describe('Ewan (Review Focus 3)', () => {
     back.frame();
     back.sys.onDawn(6);
     expect(back.toasts).toEqual(['Ewan mended the pen gate overnight.']);
+  });
+
+  test("the build's fix mends the doors it is about: every broken house door whole at that dawn, Ewan or no Ewan, nothing else", () => {
+    const people = broken(0), flags = people.story.flags;
+    setBroken(people, 'door.hut3', 6, 'broken');
+    setBroken(people, 'door.hut4', 6, 'burnt');
+    const r = rig(at(6, 'night', 100), { people, inBase: ['rook'], doorsFixed: [6] });
+    r.sys.onDawn(5); // no such fix that night
+    expect(lookOf(flags, 'door.hut3')).toBe('broken');
+    r.sys.onDawn(6);
+    expect([lookOf(flags, 'door.hut3'), lookOf(flags, 'door.hut4'), lookOf(flags, 'pen.gate')]).toEqual(['intact', 'intact', 'broken']);
+    expect(r.toasts).toEqual([]); // the patch note has said it
   });
 
   test('no logs: nothing staged, nothing mended', () => {

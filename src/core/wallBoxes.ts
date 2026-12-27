@@ -17,6 +17,8 @@ export interface WallBox {
   wall?: true;
   /** A walk-in house's furniture (BaseBox.furniture): it stops a body; the camera and a look pass over it. */
   furniture?: true;
+  /** Furniture as high as a face (BaseBox.tall): a talk's camera is not put behind it. */
+  tall?: true;
 }
 
 /**

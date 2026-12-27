@@ -9,6 +9,7 @@ import { FIX_LINES } from '../../src/story/script/s19live';
 import { S20, S20_SCREEN } from '../../src/story/script/s20';
 import { CAPTION_ROWS, captionPages, wrapCaption } from '../../src/story/typer';
 import { voicePieces } from '../../src/story/voicePlan';
+import { Heard } from '../../src/story/heard';
 
 // S20, the set pieces' lines, their log and their patch rules (P22–P26).
 
@@ -37,12 +38,15 @@ describe('the S20 table', () => {
   });
 
   test('pieceLine names its pool line, and lineTemplate reads it back', () => {
-    const dev = newDev();
-    const l = pieceLine(dev, 3, 'k', 'doors', 'predict');
+    const heard = new Heard();
+    const l = pieceLine(heard, 3, 'k', 'doors', 'predict')!;
     expect(l.id).toMatch(/^piece\.doors\.predict\.\d$/);
     expect(lineTemplate(l.id, 'k')).toBe(l.text);
     expect(lineTemplate('piece.button.press3.0', 'k')).toBe(S20.button.press3!.b[0]); // k falls back to b
     expect(lineTemplate('piece.nope.x.0', 'b')).toBeNull();
+    heard.add(...S20.doors.predict!.b, ...(S20.doors.predict!.k ?? []), ...S20.promptMark.jump!.b);
+    expect(pieceLine(heard, 3, 'k', 'doors', 'predict')).toBeNull();
+    expect(pieceLine(heard, 3, 'b', 'promptMark', 'jump')).not.toBeNull(); // an instruction, asked for
   });
 });
 

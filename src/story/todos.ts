@@ -1,3 +1,4 @@
+import type { NpcId } from '../people/cast';
 import { LUNCH_START, absOf, todayEvents, type DevSave } from './devlog';
 import { humanityOf } from './humanity';
 import { NOTES } from './script/s8';
@@ -15,7 +16,7 @@ export const TODO_DAYS = 7;
 export const CENTRE_HOLD_SECONDS = 8;
 
 export type TodoDay = 1 | 2 | 3 | 4 | 5 | 6 | 7;
-/** A day's line: `todo.<day>.a` (and `.b` for a day with two), or one of the two extras. */
+/** A line of the seven days (DAY_TODOS), or one of the two extras. */
 export type TodoId = `todo.${TodoDay}.${'a' | 'b'}` | 'todo.getup' | 'todo.check';
 
 /** Idles (No Response's restarts) after which "Get up." is on the board, as P7 puts it there. */
@@ -40,11 +41,30 @@ export interface TodoCard {
 
 const isTodoDay = (day: number): day is TodoDay => Number.isInteger(day) && day >= 1 && day <= TODO_DAYS;
 
+/**
+ * Which TODOs each day has. An id keeps the number it was first written under (its words, its prompts and old saves go by
+ * it): since 2026-12-26 the Husk chase is night 2's and the centre test day 3's.
+ */
+const DAY_TODOS: Readonly<Record<TodoDay, readonly TodoId[]>> = {
+  1: ['todo.1.a', 'todo.1.b'],
+  2: ['todo.2.a', 'todo.3.a'],
+  3: ['todo.2.b'],
+  4: ['todo.4.a'],
+  5: ['todo.5.a'],
+  6: ['todo.6.a'],
+  7: ['todo.7.a'],
+};
+
 /** Day `day`'s own TODO ids, in order (none past day 7). */
-export function dayTodos(day: number): TodoId[] {
-  if (!isTodoDay(day)) return [];
-  return TODO_LINES[day].map((_, i) => `todo.${day}.${i === 0 ? 'a' : 'b'}` as TodoId);
-}
+export const dayTodos = (day: number): readonly TodoId[] => (isTodoDay(day) ? DAY_TODOS[day] : []);
+
+/** Whom day 1's list says hello to: the place, the maze, and who hears the walls move. */
+export const HELLOS: readonly NpcId[] = ['rook', 'kit', 'dace'];
+
+/** The nights the chase and the centre test are on, and the day of the last walk. */
+export const CHASE_NIGHT = 2;
+export const CENTRE_NIGHT = 3;
+export const DOOR_DAY = 7;
 
 /** What a TODO line says. */
 export function todoText(id: TodoId): string {
@@ -54,10 +74,21 @@ export function todoText(id: TodoId): string {
   return TODO_LINES[Number(day) as TodoDay][part === 'a' ? 0 : 1];
 }
 
-/** Whether `id` was done on `day` (this pass). */
+/**
+ * Whether this pass played day 2 in the old order (a save from before 2026-12-26): the centre test that night, the chase
+ * on night 3.
+ */
+const oldOrder = (d: DevSave): boolean => todayEvents(d, 2).some((e) => (e.kind === 'todo' || e.kind === 'ignored') && e.subject === 'todo.2.b');
+
+/** Whether `id` was done on `day` (this pass). In the old order's saves the centre test counts on either night, and night 2's chase, never asked for, as done. */
 export function doneOn(d: DevSave, id: TodoId, day: number): boolean {
-  return todayEvents(d, day).some((e) => e.kind === 'todo' && e.subject === id);
+  if (todayEvents(d, day).some((e) => e.kind === 'todo' && e.subject === id)) return true;
+  if (!((id === 'todo.2.b' && day === CENTRE_NIGHT) || (id === 'todo.3.a' && day === CHASE_NIGHT)) || !oldOrder(d)) return false;
+  return id === 'todo.3.a' || todayEvents(d, 2).some((e) => e.kind === 'todo' && e.subject === id);
 }
+
+/** Whether every one of `day`'s own TODOs was done that day. */
+export const dayDone = (d: DevSave, day: number): boolean => dayTodos(day).every((id) => doneOn(d, id, day));
 
 /** Whether `id` was ever done this pass, on a day before `before`. */
 function doneBefore(d: DevSave, id: TodoId, before: number): boolean {
@@ -125,3 +156,10 @@ export function nextTodo(d: DevSave, today: number, idles = 0): string | null {
   const id = todosOn(d, today, idles).find((t) => !doneOn(d, t, today));
   return id === undefined ? null : todoText(id);
 }
+
+/**
+ * The chase night with its test not done: the card says be seen and run, so nothing else asks the player to stay near a
+ * Husk (the hint to call its name: `two orders at once`, blind play, 2026-12-27).
+ */
+export const chaseAsked = (d: DevSave, tp: { readonly day: number; readonly phase: string }): boolean =>
+  tp.day === CHASE_NIGHT && tp.phase === 'night' && !doneOn(d, 'todo.3.a', tp.day);

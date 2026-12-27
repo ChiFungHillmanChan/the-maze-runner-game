@@ -63,6 +63,19 @@ export const DUSK_REACTIONS = {
   'dusk.walkback': { b: 'It turned around. Pathfinding bug?', o: 'It went back. For nothing. Like it forgot something.', s: 'You went back. Did you forget something?', k: 'Did you find what you went back for?' },
   'dusk.todo_fast': { b: 'Fast. Good bot.', o: 'Quick. Efficient. Weird today, though.', s: 'Fast. Too fast. Like you wanted it done.', k: "You don't have to do those any more." },
   'dusk.todo_none': { b: 'It did nothing on the list.', o: 'Nothing on the list. Again.', s: 'You skipped the list. On purpose?', k: 'Good. Skip them.' },
+  // What a day off the list was spent on (added 2026-12-26: "it did nothing" is only for a player who did nothing).
+  'dusk.talks': {
+    b: "Nothing on the list.{p} But it said hello to {n} people. I haven't said hello to {n} people since spring.",
+    s: "Nothing on the list.{p} But you said hello to {n} people. I haven't said hello to {n} people since spring.",
+  },
+  'dusk.longwalk': {
+    b: "It walked a long way today, and not to anywhere.{p} I do that too, when the code won't compile.",
+    s: "You walked a long way today, and not to anywhere.{p} I do that too, when the code won't compile.",
+  },
+  'dusk.jumps': {
+    b: 'The log says it jumped {n} times.{p} Nothing to jump over. It just seemed to like the landing.',
+    s: 'The log says you jumped {n} times.{p} Nothing to jump over. You just seemed to like the landing.',
+  },
   'dusk.swap_console_seen': { b: 'Why is it staring at my console?', o: 'It keeps looking at the console.', s: "That's mine.", k: "That's mine. …You can look." },
   'dusk.none': { b: 'Nothing interesting today. Good.', o: 'Quiet day for the bot.', s: 'Quiet day. You OK?', k: 'Quiet day. Those are nice too.' },
 } as const satisfies Record<string, StageLines>;

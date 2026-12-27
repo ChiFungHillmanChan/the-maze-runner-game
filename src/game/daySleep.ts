@@ -4,14 +4,15 @@ import type { StoryRules } from '../story/beat';
 import { absOf, ctOf, type LogKind } from '../story/devlog';
 import { LOOP_UI } from '../story/script/s18loop';
 import type { InputFrame } from './input';
-import { REACH, type Interaction, type UseAnchor } from './interact';
+import { BED_REACH, type Interaction, type UseAnchor } from './interact';
 import type { PlayerState } from './player';
 import type { RunSystem, StepFrame } from './system';
 
 // The bedroll by day (beta 15d, spec §4.2 P7, §6): by day and at dusk you can lie down on it. Asleep, the clock runs
 // DAY_SLEEP_SCALE times as fast (Game.timeScale, which the people and the runner keep pace with too), a veil is over the
-// world, and any key or tap gets you up (moving the look does not); 21:00 gets you up too, so a day's sleep never
-// touches the night's "Stay awake all night" (the night's bedroll is Game's own, from night second 14). Each whole game
+// world, and any key or tap gets you up (moving the look does not). So does the end of the part of the day you lay down
+// in: 18:00, or the whole evening went by unseen (the fire, and Dace's "Ask me at dusk": blind round 5), and from dusk
+// 21:00, so a day's sleep never touches the night's "Stay awake all night" (the night's bedroll is Game's own, from night second 14). Each whole game
 // second asleep is logged as `sleep` in the base, merged by part of the day, which P7 ("60%+ of the day asleep in the
 // base"), the lunch's `lunch.sleep` and the dusk's `dusk.sleep` read.
 
@@ -47,6 +48,8 @@ export class DaySleep implements RunSystem {
   private asleep = false;
   /** The time scale from before lying down, put back on waking. */
   private before = 1;
+  /** The part of the day you lay down in. */
+  private part: TimePoint['phase'] = 'day';
   /** The step you lay down in: its own press is not a waking one. */
   private justLay = false;
   /** absOf seconds at the last step asleep, and the part of a game second not yet logged. */
@@ -66,7 +69,7 @@ export class DaySleep implements RunSystem {
     const p = this.host.player;
     if (this.asleep) return [{ x: p.x, z: p.z, reach: 1, priority: UP_PRIORITY, target: UP }];
     if ((tp.phase !== 'day' && tp.phase !== 'dusk') || !this.host.rules().sleep || !inRoom(p.x, p.z)) return NONE;
-    return [{ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, reach: REACH, priority: 0, target: LIE }];
+    return [{ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, reach: BED_REACH, priority: 0, target: LIE, around: true }];
   }
 
   use(t: Interaction, f: StepFrame): boolean {
@@ -84,7 +87,7 @@ export class DaySleep implements RunSystem {
 
   step(f: StepFrame): void {
     if (!this.asleep) return;
-    if (f.jumped || (f.tp.phase !== 'day' && f.tp.phase !== 'dusk')) return this.wake(); // 21:00, or a jump (a flow, a reload)
+    if (f.jumped || f.tp.phase !== this.part) return this.wake(); // 18:00 or 21:00, or a jump (a flow, a reload)
     const now = absOf(f.tp.day, ctOf(f.tp));
     if (!Number.isNaN(this.last) && now > this.last) {
       this.carry += now - this.last;
@@ -106,6 +109,7 @@ export class DaySleep implements RunSystem {
   private lie(tp: TimePoint): void {
     this.asleep = true;
     this.justLay = true;
+    this.part = tp.phase;
     this.last = absOf(tp.day, ctOf(tp));
     this.carry = 0;
     this.before = this.host.scale.get();

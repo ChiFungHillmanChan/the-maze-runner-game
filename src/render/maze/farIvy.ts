@@ -207,6 +207,14 @@ vec4 curtainMap( vec2 uv ) {
 void main() {`;
 
 /**
+ * The roots' pulse (render/husk/glowLayer rootGlow) is the material's emissive, and a flat one: a curtain lit by it alone
+ * was one green shape with no leaf in it, which players took for a missing texture (blind play, 2026-12-27). Here it goes
+ * by the leaf's own light and shade.
+ */
+const LEAF_GLOW = `#include <emissivemap_fragment>
+totalEmissiveRadiance *= min( 1.0, 5.0 * dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) );`;
+
+/**
  * The curtain's material (`mazeivycurtain`, the mockup's M.ivyCurtain) on `s`'s sets and the run's `layout`: see the file's
  * head. Two calls give two materials of one program.
  */
@@ -215,7 +223,7 @@ export function ivyMaterial(s: Surfaces, layout: LayoutTexture): THREE.MeshStand
     map: s.set(CURTAIN_CARD).map, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.6, metalness: 0,
   });
   stonePatch(m, layout, { keep: true, curtain: CURTAIN_REPEAT }, s.set('mazenoise').map);
-  const stone = m.onBeforeCompile.bind(m), key = `${m.customProgramCacheKey()}:strips`;
+  const stone = m.onBeforeCompile.bind(m), key = `${m.customProgramCacheKey()}:strips:leafglow`;
   m.customProgramCacheKey = () => key;
   m.onBeforeCompile = (shader, renderer) => {
     stone(shader, renderer);
@@ -223,6 +231,7 @@ export function ivyMaterial(s: Surfaces, layout: LayoutTexture): THREE.MeshStand
     let fs = swap(shader.fragmentShader, '#include <common>', `#include <common>\n${FRAGMENT_PARS}`);
     fs = swap(fs, CURTAIN_TRIM, CARD_RAG);
     fs = swap(fs, 'void main() {', STRIPS);
+    fs = swap(fs, '#include <emissivemap_fragment>', LEAF_GLOW);
     shader.fragmentShader = swap(fs, 'texture2D( map, pUv )', 'curtainMap( pUv )');
   };
   return m;

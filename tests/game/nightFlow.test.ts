@@ -7,6 +7,8 @@ import {
 } from '../../src/core/grid';
 import { newAir } from '../../src/core/hiding';
 import { isActive } from '../../src/core/husk';
+import { segmentClear } from '../../src/core/los';
+import { bfsDistances } from '../../src/core/pathfind';
 import { inSealed } from '../../src/core/sealed';
 import { isYard, ringDist, SECTORS } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
@@ -14,10 +16,10 @@ import { createWorld } from '../../src/core/world';
 import { HuskMesh, SINK_SECONDS } from '../../src/render/husk';
 import { NO_RAG } from '../../src/render/husk/herd';
 import { liveBoxSource } from '../../src/game/collision';
-import { HUNT, HUSK_POOL, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
+import { FIRST_STARE, HUNT, HUSK_POOL, MEET, NightFlow, STARE_MAX, STARE_MORE, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
-import { HUSK_COUNT, HUSK_LOOKS, MAX_HUSKS, NO_LOOK, huskHomes, huskIdsOut, huskLook } from '../../src/people/husks';
+import { HUSK_COUNT, HUSK_LOOKS, MAX_HUSKS, NO_LOOK, OWN_HUSK, huskHomes, huskIdsOut, huskLook } from '../../src/people/husks';
 import type { StoryCue } from '../../src/story/beat';
 import { STAND_HUSKS, standLook } from '../../src/story/exitStand';
 import { TWENTY_FIRST, TWENTY_FIRST_LOOK } from '../../src/story/husks';
@@ -1208,6 +1210,108 @@ test('the hunt: every 15 s, out of the Yard and not hidden, the nearest patrolli
   expect(lure).toHaveBeenCalledTimes(1);
   expect(lure).toHaveBeenCalledWith(c.x, c.z, 112, true);
   expect(flow.husks.some((h) => h.mode === 'investigate' && h.lure !== null)).toBe(true); // one is on its way
+});
+
+test('meet: a Husk rises a short walk off, out of sight, past the player from home, and comes to them; NPC_10 never does', () => {
+  // Seeds' own burrows are 224 to 836 m of walk from the gate: on the chase's night two of two blind players met nobody.
+  for (const seed of [1, 7, 12, 4242]) {
+    const world = createWorld(seed);
+    const flow = new NightFlow(world, new THREE.Scene(), new THREE.Group(), SHUT, CONFIG.HUSKS.lights);
+    flow.god = true;
+    flow.sync(night(2));
+    const walls = wallsAt(world, night(2), SHUT);
+    const home = bfsDistances(walls, Object.values(world.base.gateEdges).flatMap((e) => edgeCells(e)));
+    const out = home.findIndex((d, c) => d === 4 && !isYard(c)), at = cellCenter(out);
+    const p = newPlayer(out), boxes = liveBoxSource(world, night(2), SHUT_POSE);
+    for (let s = 0; s < CONFIG.HUSK.emerge + 1; s += 0.1) flow.step(0.1, false, p, boxes);
+    expect(flow.meet({ x: 0, z: 0 }), 'in the Yard').toBe(false);
+    expect(flow.meet(at), `seed ${seed}`).toBe(true);
+    const from = bfsDistances(walls, [out]);
+    const come = flow.husks.filter((h) => h.mode === 'investigate');
+    expect(come).toHaveLength(1);
+    const c = worldToCell(come[0].x, come[0].z);
+    expect(come[0].id).not.toBe(OWN_HUSK);
+    expect(from[c]).toBeGreaterThanOrEqual(MEET.near);
+    expect(from[c]).toBeLessThanOrEqual(MEET.far);
+    expect(home[c], 'further from home than the player').toBeGreaterThan(home[out]);
+    expect(segmentClear(walls, at.x, at.z, come[0].x, come[0].z)).toBe(false);
+    expect(come[0].lure).toEqual(at);
+    // It gets to them: near enough to see a lantern within half a minute. Asked again, no second one comes.
+    let near = Infinity;
+    for (let s = 0; s < 40; s += 0.1) {
+      flow.step(0.1, false, p, boxes);
+      near = Math.min(near, Math.hypot(come[0].x - p.x, come[0].z - p.z));
+    }
+    expect(near, `seed ${seed}`).toBeLessThan(CONFIG.HUSK.sightDark);
+    const ids = flow.husks.length;
+    flow.meet(at);
+    expect(flow.husks).toHaveLength(ids);
+  }
+});
+
+const inWorld = (seed: number) => {
+  const world = createWorld(seed);
+  return { world, flow: new NightFlow(world, new THREE.Scene(), new THREE.Group(), SHUT, CONFIG.HUSKS.lights) };
+};
+
+test('meet with an id: that Husk and no other, wherever it was; the hunt sends nobody else until it has seen the player', () => {
+  for (const id of [0, 2, 6]) {
+    const { flow, world } = inWorld(3);
+    flow.sync(night(3));
+    const walls = wallsAt(world, night(3), SHUT);
+    const home = bfsDistances(walls, Object.values(world.base.gateEdges).flatMap((e) => edgeCells(e)));
+    const out = home.findIndex((d, c) => d === 4 && !isYard(c)), at = cellCenter(out);
+    const p = newPlayer(out), boxes = liveBoxSource(world, night(3), SHUT_POSE);
+    for (let s = 0; s < CONFIG.HUSK.emerge + 1; s += 0.1) flow.step(0.1, false, p, boxes);
+    expect(flow.meet(at, id)).toBe(true);
+    const come = flow.husks.filter((h) => h.mode === 'investigate');
+    expect(come.map((h) => h.id)).toEqual([id]);
+    const lure = vi.spyOn(flow, 'lure');
+    flow.god = true;
+    for (let s = 0; s < HUNT.every + 1 && come[0].hold <= 0 && come[0].mode !== 'chase'; s += 0.1) flow.step(0.1, false, p, boxes);
+    expect(lure).not.toHaveBeenCalled();
+    Object.assign(come[0], { x: at.x, z: at.z });
+    flow.lanternOn = true;
+    for (let s = 0; s < 2 * HUNT.every; s += 0.1) flow.step(0.1, false, p, boxes);
+    expect(lure).toHaveBeenCalled(); // met: the night goes on as it does
+  }
+});
+
+test('meet with the id of one not out tonight: the nearest, as with none', () => {
+  const { flow, world } = inWorld(3);
+  flow.sync(night(3));
+  flow.remove(0);
+  const walls = wallsAt(world, night(3), SHUT), home = bfsDistances(walls, Object.values(world.base.gateEdges).flatMap((e) => edgeCells(e)));
+  const out = home.findIndex((d, c) => d === 4 && !isYard(c)), p = newPlayer(out), boxes = liveBoxSource(world, night(3), SHUT_POSE);
+  for (let s = 0; s < CONFIG.HUSK.emerge + 1; s += 0.1) flow.step(0.1, false, p, boxes);
+  expect(flow.meet(cellCenter(out), 0)).toBe(true);
+});
+
+test('once a meeting is called, the first Husk to see the player stands FIRST_STARE s; after it, the usual hold', () => {
+  const { flow } = make();
+  const tp = night(2);
+  flow.sync(tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.god = true;
+  const a = anchorOf(SPOT.cell, SPOT.side);
+  Object.assign(p, { x: a.x, z: a.z });
+  const h = huskBeside(flow, 'chase');
+  expect(flow.meet(p)).toBe(true); // one this near is only drawn
+  const spot = (): number => {
+    Object.assign(h, { mode: 'patrol', hold: 0, lastSeen: null });
+    flow.step(0.1, false, p, boxes);
+    return h.hold;
+  };
+  expect(spot()).toBe(FIRST_STARE);
+  expect(FIRST_STARE).toBeGreaterThan(2 * CONFIG.HUSK.spotHold);
+  expect(spot()).toBe(CONFIG.HUSK.spotHold);
+  // Caught already tonight: longer each time, to a limit.
+  for (const [catches, secs] of [[1, FIRST_STARE + STARE_MORE], [2, STARE_MAX], [9, STARE_MAX]] as const) {
+    flow.catches = catches;
+    expect(flow.meet(p)).toBe(true);
+    expect(spot()).toBe(secs);
+  }
 });
 
 test('the hunt leaves a player in the Yard, or hidden in a spot, alone', () => {

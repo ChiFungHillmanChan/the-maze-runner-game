@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { tr } from '../core/i18n';
+import { tr, trf } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import { cellCenter, worldToCell } from '../core/grid';
 import { isYard, SECTORS, sectorOfCell } from '../core/sectors';
@@ -15,21 +15,28 @@ import type { Pt, StoryHud } from '../story/beat';
 import { cutTonight, stayedBoth } from '../story/cast';
 import { interactionsByPerson, todayEvents, type DevSave } from '../story/devlog';
 import { humanityOf } from '../story/humanity';
-import { ladderStep } from '../story/ladder';
+import { routeFoot } from '../story/climbRoute';
+import { SITE_REACH } from '../story/deepSites';
+import { kitChalked, ladderStep } from '../story/ladder';
 import { axedDue, strikeReady } from '../story/lastNights';
 import { CHAIN_AT, type LiftRun } from '../story/lift';
 import { pickedChoice } from '../story/nightSix';
-import { wheelSpot } from '../story/northGate';
+import { WHEEL_REACH, wheelSpot } from '../story/northGate';
 import { gateLines } from '../story/sites';
 import type { StorySave } from '../story/state';
 import { sunsetRun } from '../story/sunset';
+import type { ZoneProgress } from '../story/survey';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
-import type { TodoCard } from '../story/todos';
+import { doorChoice } from '../story/beats/door';
+import { GATES_UNTIL } from '../story/beats/loop';
+import { BUTTON_REACH } from '../story/beats/setPieces';
+import { pieceFixed, pieceSites } from '../story/setPieces';
+import { HELLOS, doneOn, type TodoCard } from '../story/todos';
 import { worldSpots } from '../story/worldSpots';
 import { BOARD_READ } from './cast';
 import { inRoom } from './todoWatch';
 import { nextLesson, vaultApproach } from './fieldGuide';
-import { HOME_WARN, type Guide, type GuideTarget } from './guide';
+import { HOME_WARN, OR_PASS_TIME, PASS_TIME, type Guide, type GuideStep, type GuideTarget } from './guide';
 
 export interface CoachFrame {
   world: World;
@@ -49,12 +56,14 @@ export interface CoachFrame {
   replay: boolean;
   touch: boolean;
   below: boolean;
-  zoneCount?: number;
+  /** On a wall's face, holding on, or up on its top; absent or null on the ground. */
+  wall?: 'face' | 'top' | null;
+  zone?: Pick<ZoneProgress, 'total' | 'of'>;
 }
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.z - q.z);
 const at = (p: Pt, label: string) => ({ x: p.x, z: p.z, label });
 const fire = at(BASE_PROPS.find(p => p.id === 'campfire')!, 'Campfire');
-const board = at(DUTY_BOARD_FACE, 'the duty board');
+const board: GuideTarget = { ...at(DUTY_BOARD_FACE, 'the duty board'), reach: CONFIG.DUTIES.reach }; // `here` only where E reads it
 const north = gateTarget(gateLines().find(g => g.gate === 'N')!);
 const lift = at(CHAIN_AT, 'Lift');
 const once = (text: string, target: GuideTarget | null = null, how: string | null = null): Guide =>
@@ -80,15 +89,19 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
   switch (line?.id) {
     case 'todo.1.a': {
       const seen = interactionsByPerson(dev, 1);
-      const people = rosterPeople(rosterOf(i.people)).filter(id => !seen[id] && !poses.some(p => p.id === id && p.activity === 'hurt'));
-      const friends = people.map(id => personTarget({ poses }, id, targetSlot())).filter(p => !!p);
+      const people = HELLOS.filter(id => rosterPeople(rosterOf(i.people)).includes(id) && !seen[id] && !poses.some(p => p.id === id && p.activity === 'hurt'));
+      const friends = people.map(id => personTarget({ poses }, id, targetSlot())).filter(p => !!p)
+        .map((p): GuideTarget => ({ ...p, reach: CONFIG.PEOPLE.talkReach })); // `here` only where E talks to them
       return { ...g, target: friends.sort((a, b) => dist(a, player) - dist(b, player))[0] ?? null, how: use };
     }
-    case 'todo.2.a': return { ...g, target: at(wheelSpot(world), 'Turn the gate wheel'), how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
+    case 'todo.2.a': return { ...g, target: { ...at(wheelSpot(world), 'Turn the gate wheel'), reach: WHEEL_REACH }, how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
     case 'todo.3.a':
-      if (line.progress === '2 / 3') return { ...g, lead: 'Break sight. Climb back before dawn.' };
-      if (tp.phase === 'night') return { ...g, lead: 'Plan a way back over the wall. The gates stay shut until dawn.' };
-      return { ...g, target: isYard(worldToCell(player.x, player.z)) ? north : null, lead: 'Leave before the gates shut. Listen to the Husk.' };
+      if (tp.phase === 'night' && tp.t >= GATES_UNTIL) return { ...g, lead: line.progress === '2 / 3' ? 'Break sight. Climb back before dawn.' : 'Plan a way back over the wall. The gates stay shut until dawn.' };
+      // The way home from it has the footprints, as every way home does (`home`): the arrow alone pointed into a wall, and
+      // the ten metres it said were a run round three corners (blind play, 2026-12-27).
+      if (line.progress === '2 / 3') return { ...g, source: 'home', target: homeTarget(worldToCell(player.x, player.z)), lead: i.touch ? 'Push the stick all the way to run.' : 'Hold Shift to run.' };
+      if (isYard(worldToCell(player.x, player.z))) return { ...g, target: north };
+      return { ...g, target: null, lead: i.touch ? 'A Husk sees a lantern from far away.' : 'F lights your lantern. A Husk sees it from far away.' };
     case 'todo.4.a': {
       const t = i.hud?.mementoTarget;
       return t ? { ...g, target: at(t, t.returning ? 'Put the memento back' : 'Take the memento'), how: use,
@@ -112,14 +125,35 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   if (stack) return `Logs here · ${stack.n} / 50`;
   const sunset = todayEvents(dev, day).find(e => e.kind === 'sunset' && e.place === 'top');
   if (sunset?.subject) return `Sunset · ${sunsetRun(dev, day, sunset.subject)} / 7`;
-  if (cell >= 0 && !isYard(cell) && i.zoneCount !== undefined) return [tr(SECTORS[sectorOfCell(cell)].name), i.zoneCount + ' / 4'].join(' · ');
-  if (dist(i.player, north) <= 10 && ladderStep(dev) < 4) return 'Who drew those chalk marks by the north gate?';
+  if (cell >= 0 && !isYard(cell) && i.zone) return trf('{zone} · {n} of {of} found', { zone: tr(SECTORS[sectorOfCell(cell)].name), n: i.zone.total, of: i.zone.of });
+  if (dist(i.player, north) <= 10 && ladderStep(dev) < 4 && !dev.log.some(e => e.kind === 'wall' && e.subject === 'kit')) return 'Who drew those chalk marks by the north gate?';
   if (phase === 'dusk') return 'Face west. Stay still for 30 seconds.';
   if (day === 2 || day === 4 || day === 6) return 'Vaults open at midnight. Check the map.';
   if (day === 3) return 'Why do the Husks speak?';
   if (day >= 5 && !dev.log.some(e => e.kind === 'cutdown')) return 'The woodpile holds a clue to the chain.';
-  if (day === 1 && story.lift.chain !== 'none') return 'Why is the lift chained shut?';
   return undefined;
+}
+
+/** The button was pressed in this pass. */
+const pressed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
+
+/** Within this of the marks' foot (m), in the Yard or on the wall, whoever began the climb is still at it. */
+const ON_THE_WALL = 12;
+/** The wall was tried in this pass, by Kit's route or any other way up. */
+const climbed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && (e.kind === 'wall' || e.kind === 'climb'));
+const CLIMB_STEP = "Climb the wall by Kit's marks.";
+
+/** What the hands do on a face, the key with it: three of four blind players hung there trying keys (round 5). */
+const HANG = 'Look up or down, then press E.', HANG_TOUCH = 'Look up or down, then tap the button.';
+/** The way down is offered only to someone looking over the edge, and `Sit` was all the top ever said. */
+const TOP = 'Look down over the edge to climb down.';
+
+/** `g` for someone on a wall: no arrow, no other work's lead, and the climb done once they are up. */
+function onWall(g: Guide, i: CoachFrame): Guide {
+  if (!i.wall || g.source === 'none') return g;
+  const climb = g.steps[0]?.text === CLIMB_STEP, up = i.wall === 'top';
+  const steps = climb && up ? g.steps.map((s, k): GuideStep => (k === 0 ? { ...s, state: 'done' } : s)) : g.steps;
+  return { ...g, steps, lead: up ? TOP : i.touch ? HANG_TOUCH : HANG, ...(climb || !up ? { target: null, how: null } : {}) };
 }
 
 /** One test's optional orientation. No added story flags, no lock on the player's actions. */
@@ -130,6 +164,10 @@ export class GuideCoach {
   private left = false;
 
   run(g: Guide, tp: TimePoint, i: CoachFrame, card: TodoCard | null): Guide {
+    return onWall(this.card(g, tp, i, card), i);
+  }
+
+  private card(g: Guide, tp: TimePoint, i: CoachFrame, card: TodoCard | null): Guide {
     const { player, poses, people, dev, touch } = i;
     if (i.below) {
       if (g.source === 'none' || i.hud?.meter?.label === 'Stirring') return g;
@@ -147,35 +185,61 @@ export class GuideCoach {
     const risk = phase === 'day' && day >= 3 ? cutTonight(dev, rosterOf(people), day, id => stayedBoth(people, id, day)) : null;
     const urgent = phase !== 'day' || tp.t >= CONFIG.DAY - HOME_WARN || !yard || !!i.pin;
     const lesson = nextLesson({ day, urgent, replay: i.replay, inside: !this.left, talked: hasFlag(people, 'met.rook') || !!interactionsByPerson(dev, 1).rook,
-      board: hasFlag(people, BOARD_READ), journal: this.journal, lift: this.lift, gate: this.gate });
+      listed: doneOn(dev, 'todo.1.a', 1), board: hasFlag(people, BOARD_READ), journal: this.journal, lift: this.lift, gate: this.gate });
     const use = touch ? 'Use' : 'E';
     let guide = daily(g, i, tp, card, risk);
-    const rook = lesson === 'rook' && personTarget({ poses }, 'rook', targetSlot());
-    if (lesson === 'leave') guide = once('Get up.', board, touch ? null : 'W A S D');
-    if (rook) guide = once('Talk to Rook', rook, use);
+    const rook = lesson === 'rook' || lesson === 'leave' ? personTarget({ poses }, 'rook', targetSlot()) : null;
+    if (lesson === 'leave') guide = once('Step outside.', rook ?? board, touch ? null : 'W A S D');
+    else if (rook) guide = once('Talk to Rook', rook, use);
     if (lesson === 'board') guide = once('Read the duty board', board, use);
     if (lesson === 'journal') guide = once('Open the journal and check the map.', null, touch ? 'Journal' : 'J');
     if (lesson === 'lift') guide = once('Inspect the lift in the centre.', lift);
     if (lesson === 'gate') guide = once('Look beyond the north gate.', north);
-    if (lesson) guide = { ...guide, title: 'First steps', lead: 'Be in your room when the bell rings at 18:00.' };
+    if (lesson) guide = { ...guide, title: 'First steps' };
+    const button = day === 1 && phase === 'day' && guide.source !== 'home' && doorChoice(people, day) === 'button' && !pressed(dev)
+      ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
+    if (button) guide = { ...once('Find the button.', { ...at(button, 'Button'), reach: BUTTON_REACH }, use), title: 'First steps' };
+    // A later day whose only test left waits for the evening: the button nobody pressed yet comes before a day of chores.
+    // The day's test stays under it, and the duty is still there to take up.
+    const unpressed = day > 1 && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME) && !pressed(dev) && !pieceFixed(dev, 'button') ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
+    if (unpressed) {
+      const tonight = guide.steps.filter(s => s.state === 'todo');
+      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(unpressed, 'Button'), reach: BUTTON_REACH }, lead: OR_PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
+    }
+    // Then the wall: the best thing in the game was found by whoever was lost and pressed H (blind play, 2026-12-27).
+    // Out in the maze too, where the card leads back by the gate (guide wayIn): offered in the Yard alone, the day's task
+    // changed to a door and back each time the player crossed the gate line (blind play, round 6).
+    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || ((yard || i.wall) && dist(player, routeFoot()) < ON_THE_WALL)) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
+      const tonight = guide.steps.filter(s => s.state === 'todo');
+      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
+        steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
+    }
     if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);
     if (day === 7 && choice === 'coop') guide = once('Use the desk in your room after 21:00.', at(ROOM_WAKE, 'Your room'), phase === 'night' ? use : null);
     if (day === 7 && choice === 'all') guide = once('Keep everyone safe until dawn.', board);
     if (day === 6 && choice === 'white' && phase === 'night') guide = once('Walk out', at(worldSpots(i.world).todo.at, 'Exit'));
     if (phase === 'dusk' && strikeReady(people.story.flags, rosterOf(people), day)) guide = once('Stand by the fire at 21:00 for 3 seconds.', fire);
-    const tip = touch ? 'Journal · Endings' : 'H · Hints';
-    const note = mystery(i, tp, cell);
-    if (guide.source === 'none' && (note || day === 7)) guide = once(day === 7 ? 'Stay above ground until dawn.' : 'Free time');
+    const tip = touch ? 'Journal · Endings' : 'H · Endings';
+    // Day 1 says one thing, what to do now: no riddle but a clue the player pinned, no tip, no lead. Only the still
+    // screen's own warning, before the test has begun, comes with it.
+    const first = day === 1;
+    // Nor beside the step to climb by Kit's marks: at the wall the riddle is who drew them.
+    const note = first || guide.steps[0]?.text === CLIMB_STEP ? i.clue ?? undefined : mystery(i, tp, cell);
+    if (guide.source === 'none' && day === 7) guide = once('Stay above ground until dawn.');
+    else if (guide.source === 'none' && phase === 'night') guide = once('Sleep in your room, or stay up.', at(ROOM_WAKE, 'Your room'));
+    else if (guide.source === 'none' && note) guide = once('Free time');
     if (guide.source === 'none') return guide;
     let lead = guide.lead;
-    if (i.idle >= 30) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';
+    // The clock waits for the first input: said at once on a later day, where a player waits for it to run.
+    if (i.idle >= (first ? 30 : 3)) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';
+    else if (first) lead = undefined;
     else if (rosterOf(people).waiting) lead = 'Roster full. Choose Wait to keep everyone.';
     else if (risk && !choice && !lead) lead = `Talk to ${npcDef(risk).name} before dusk.`;
     else if (phase === 'day' && !h.knows && axedDue(dev, day, 100)) lead = 'Do a task today or risk being shelved.';
     else if (!lead && day === 6 && h.knows && !choice) lead = 'Visit the board at 21:00.';
     else if (!lead && h.stage === 's') lead = 'Can you read this? Leave a message.';
     else if (!lead && i.learned.length && day <= 6) lead = `Names · ${i.learned.length} / 10`;
-    return { ...guide, lead, mystery: note, tip };
+    return { ...guide, lead, mystery: note, tip: first ? undefined : tip };
   }
 }

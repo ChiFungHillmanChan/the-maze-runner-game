@@ -30,7 +30,7 @@ export const HOLLIS: Script = {
   nodes: {
     intro: {
       lines: [
-        'Mind the bench. Everything on it is broken, and all of it is mine to mend.',
+        'If you find my bench, mind it. Everything on it is broken, and all of it is mine to mend.',
         "Hollis. I've been here longer than anyone. Longer than I can count, if I'm honest.",
         "If it creaks, leaks or won't shut, bring it to me.",
       ],
@@ -38,7 +38,7 @@ export const HOLLIS: Script = {
     },
     lateIntro: {
       lines: [
-        "There you are. I wondered when you'd find your way to the bench. Mind it. Everything on it is broken.",
+        "There you are. I wondered when you'd come and say hello. If you find my bench, mind it. Everything on it is broken.",
         "Hollis. I've been here longer than anyone. Longer than I can count, if I'm honest.",
         "If it creaks, leaks or won't shut, bring it to me.",
       ],
@@ -50,8 +50,8 @@ export const HOLLIS: Script = {
         "Rook says I was here before him. I believe him. He keeps better track of things than I do.",
       ],
       replies: [
-        { text: 'That sounds lonely.', next: 'end' },
-        { text: "At least you've got the bench.", next: 'end' },
+        { text: 'That sounds lonely.', next: 'end', last: "It's quiet. That isn't quite the same." },
+        { text: "At least you've got the bench.", next: 'end', last: "I have. It's a good bench." },
       ],
     },
     mending: {
@@ -60,8 +60,8 @@ export const HOLLIS: Script = {
         "Most of it was broken before it got here. I don't mind. Broken things don't ask where you've been.",
       ],
       replies: [
-        { text: 'Can I watch sometime?', next: 'end' },
-        { text: 'Good luck with the clock.', next: 'end' },
+        { text: 'Can I watch sometime?', next: 'end', last: 'Any time. Bring something broken.' },
+        { text: 'Good luck with the clock.', next: 'end', last: "It's right twice a day. I can't say the same." },
       ],
     },
     evening: {
@@ -136,6 +136,7 @@ export const HOLLIS: Script = {
     { text: "I wrote your name on the wall by the bench, so I'll keep it. Don't take it to heart.", when: { days: [9, Infinity] } },
     { text: 'Some mornings I wake at the bench and read my own notes to know where I am.', when: { days: [9, Infinity] } },
   ],
+  again: "Hollis. I mend things. You stepped over the loose board. Nobody does that on their first day.",
   storyTopics: [
     { step: 2, topic: 'the oldest thing on his bench' },
     { step: 3, topic: 'what the watch was for' },

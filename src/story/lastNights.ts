@@ -9,7 +9,8 @@ import { NIGHT_SIX, asksOn, cutStillHas, pickedChoice, type NightSixChoice } fro
 import { COOP_CAP } from './script/s5';
 import { SHIP_NOTES } from './script/s5b';
 import { S7 } from './script/s7';
-import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, lastNightLine } from './script/s7night';
+import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, lastNightLine, type TalkExchange } from './script/s7night';
+import type { HeardView } from './heard';
 
 // The last two nights (beta spec §11, beta stage 12), as rules: which builds are held (a held build prints nothing: "no
 // build"), where night 6's NEXT line goes, what the dev says in place of the 20:59 build call, night 7's mode after the
@@ -159,6 +160,9 @@ export function talkOpen(now: number): number {
   });
   return open;
 }
+
+/** The replies of exchange `x` still worth giving: those whose answer was not heard in this game (story/heard). */
+export const openReplies = (x: TalkExchange, heard: HeardView): number[] => [0, 1, 2].filter((i) => !heard.has(x.answers[i]!));
 
 /** The 21:00 of `day`, in absOf seconds. */
 export const nightStart = (day: number): number => buildTime(day, 1);

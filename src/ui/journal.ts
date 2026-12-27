@@ -2,11 +2,12 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { toGrid } from '../core/grid';
 import { tr } from '../core/i18n';
-import { pinAt, type MapPin, type SurveyChart, type SurveyInput } from './mapSurvey';
+import { pinAt, zoneLines, type MapPin, type SurveyChart, type SurveyInput } from './mapSurvey';
 import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
+import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { BoardView } from '../people/board';
@@ -42,6 +43,17 @@ export const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 
 export const TAB_NAMES: Record<JournalTab, string> = {
   map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People', missions: 'Missions', log: S18V['log.tab'], endings: 'Endings',
 };
+
+/** The map's key: a mark as it is drawn, what it means, and how the key draws it (03-journal.css). */
+export const MAP_KEY: readonly (readonly [mark: string, text: string, how: string])[] = [
+  ['▲', 'You', 'you'],
+  ['1', 'A vault. It opens at night.', 'dot'],
+  ['?', 'Something odd. Go and look.', 'dot'],
+  ['◇', 'A lost thing belongs here.', 'dot'],
+  ['', 'Locked now', 'bar'],
+  ['×', 'Locks tonight', 'cross'],
+  ['', 'Seen before. It may have changed.', 'old'],
+];
 
 const NO_TABS: ReadonlySet<JournalTab> = new Set();
 const NO_MAP: ReadonlySet<JournalTab> = new Set(['map', 'schedule']);
@@ -154,9 +166,13 @@ export function fitDown(fits: (size: number) => boolean, max: number, floor: num
 /** The player's own marks: blue ink (tokens.css --c-pen), apart from the map's graphite and red pencil. */
 const INK = PAPER_INKS.pen;
 
-/** The journal's footer: its keys while reading or drawing, or in touch mode its buttons (no M, no Tab, no Q). */
-export function journalFoot(drawing: boolean, touch: boolean): string {
+/**
+ * The journal's footer: its keys while reading or drawing, or in touch mode its buttons (no M, no Tab, no Q). `waits`: the
+ * clock stands still for a reader (day 1, Game's clock hold), so no word of the walls moving on.
+ */
+export function journalFoot(drawing: boolean, touch: boolean, waits = false): string {
   if (drawing) return `Drawing: time stands still  ·  ${touch ? 'Done' : 'M or Done'}  back to the maze`;
+  if (!touch && waits) return 'Tab  close  ·  Q  next tab';
   return touch ? 'Journal button  close  ·  tap a tab to turn' : 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
 }
 
@@ -222,6 +238,8 @@ export class Journal {
   tab: JournalTab = 'map';
   /** In draw mode: the map takes the pen and the run is paused. */
   drawing = false;
+  /** The clock stands still for a reader: day 1 (journalFoot). */
+  private waits = false;
   /** A stroke was finished or rubbed out, or the marks were undone or cleared. */
   onMarksChanged: (strokes: Stroke[]) => void = () => {};
   /** Draw mode ended from the journal itself. The journal closes on Done and M, and stays open on Esc. */
@@ -530,6 +548,14 @@ export class Journal {
     this.chartText.translate = false;
     this.chartPick = button(panel, 'Pin on map', () => { this.mapPick = !this.mapPick; this.draw(); });
     this.chartClear = button(panel, 'Clear pin', () => this.choose(null));
+    const key = panel.appendChild(div(doc, 'journal-key'));
+    for (const [mark, text, how] of MAP_KEY) {
+      const line = key.appendChild(div(doc, 'journal-key-line'));
+      const m = line.appendChild(div(doc, `journal-key-mark ${how}`, mark));
+      m.translate = false;
+      m.setAttribute('aria-hidden', 'true');
+      line.append(div(doc, 'journal-key-text', text));
+    }
   }
 
   private choose(point?: MapPin | null): void {
@@ -558,12 +584,8 @@ export class Journal {
     const chart = this.chart, f = chart?.focus;
     if (!chart || !f || !this.chartText) return;
     const z = chart.zones[f.zone];
-    const tick = (v: boolean): string => v ? '✓ ' : '○ ';
     const lines = [f.symbol + '  ' + f.label, f.detail];
-    if (z) {
-      lines.push(tick(z.landmarks > 0) + tr('Landmarks') + ' ' + z.landmarks + '/3',
-        tick(z.memory) + tr('Put the memento back'), tick(z.investigated) + tr('Anomaly'), tick(z.secret) + tr('Developer secret'));
-    }
+    if (z) lines.push(...zoneLines(SECTORS[f.zone]!, z));
     if (this.mapPin) lines.push('◆ ' + this.mapPin.label);
     if (!this.touch) lines.push(['← →', 'T', tr('Pin')].join('  '));
     const text = lines.filter(Boolean).join('\n');
@@ -616,6 +638,10 @@ export class Journal {
   ): void {
     this.args = { world, memory, own, run, player, stateIndex, people, tp, story, locks: this.boardMarks, chart: this.chart };
     this.sketchStale = true;
+    if (this.waits !== (tp.day === 1)) {
+      this.waits = tp.day === 1;
+      this.foot.textContent = journalFoot(this.drawing, this.touch, this.waits);
+    }
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
     if (this.pageSeven) held++; // beta 15b: page 7, once printed, counts, out of seven
@@ -746,7 +772,7 @@ export class Journal {
     b.clear.textContent = armed ? 'Clear all?' : 'Clear';
     b.clear.classList.toggle('armed', armed);
     for (const t of TABS) this.tabButtons[t].disabled = this.drawing && t !== 'map';
-    this.foot.textContent = journalFoot(this.drawing, this.touch);
+    this.foot.textContent = journalFoot(this.drawing, this.touch, this.waits);
   }
 
   /** The map canvas's size in CSS px: it is square. */
@@ -953,7 +979,7 @@ export class Journal {
    * and back (stepMark's own rule, as the wheel has it); on the Endings tab, and in touch mode where there is no mark,
    * it scrolls a step. A held key repeats. True when the key was the journal's: not on another tab, nor with Alt, Ctrl
    * or the command key held, nor pressed in another layer of the UI (a menu's slider takes its own arrows), nor with
-   * nothing to step to or scroll. The arrows are free: the game moves on W A S D.
+   * nothing to step to or scroll. The arrows are free: with the journal open they walk nobody (game/input).
    */
   private arrowKey(e: KeyboardEvent): boolean {
     const dir = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0;

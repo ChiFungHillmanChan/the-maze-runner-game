@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { Dir } from './grid';
 import { HOUSE_FORMS, isWalkIn, roomBox, wallBoxes, type LocalBox, type WalkInKind } from './houseForm';
-import { furnitureBoxes } from './houseRooms';
+import { TALL, furnitureBoxes } from './houseRooms';
 import { hashKey, mulberry32, rngFor } from './rng';
 
 // The base (spec §5.3): what stands in it and where, in world metres from its centre, where the cage hatch is. North is
@@ -37,6 +37,8 @@ export interface BaseBox {
   wall?: true;
   /** A walk-in house's furniture: it stops a body, but a camera or a look passes over it. */
   furniture?: true;
+  /** Furniture as high as a face (houseRooms TALL: a hearth, a shelf of jars): a talk's camera is not put behind it. */
+  tall?: true;
 }
 
 export interface Tree {
@@ -67,6 +69,8 @@ const SPUR_HALF = 1;
 const DOOR_STEP = 1.2;
 /** The shelter's walls are this thick. */
 export const SHELTER_WALL = 0.25;
+/** The shelter's roof: its underside's height at the back wall and at the open front (m), and how far it runs on past the front. */
+export const SHELTER_ROOF = Object.freeze({ back: 2.3, front: 2.75, eave: 0.35 });
 /** The bedroll lies this far from the shelter's back wall, and is used from `BED_REACH` m nearer its front. */
 const BED_GAP = 0.1;
 const BED_HALF_WIDTH = 0.4;
@@ -175,6 +179,20 @@ export const SPAWN = { x: 0, z: 6, yaw: 0 } as const;
 
 /** Metres in from the shelter's open front where the player wakes: far enough from its back wall for the chase camera to sit behind them. */
 const WAKE_IN = 0.7;
+
+const SHELTER_FACES = frontOf(SHELTER);
+/**
+ * How high a camera at (x, z) may be for the shelter's roof: its underside there; past the front, higher by two metres a
+ * metre, so a camera following you out rises clear of the thatch without a jump; Infinity anywhere else. Makes nothing.
+ */
+export function shelterRoof(x: number, z: number): number {
+  const dx = x - SHELTER.x, dz = z - SHELTER.z, hd = SHELTER.d / 2, { back, front, eave } = SHELTER_ROOF;
+  const across = SHELTER_FACES === 'N' || SHELTER_FACES === 'S';
+  const out = across ? (SHELTER_FACES === 'S' ? dz : -dz) : SHELTER_FACES === 'E' ? dx : -dx;
+  if (Math.abs(across ? dx : dz) > SHELTER.w / 2 || out < -hd) return Infinity;
+  const edge = hd + eave;
+  return back + (Math.min(out, edge) + hd) * ((front - back) / (2 * hd)) + 2 * Math.max(0, out - edge);
+}
 
 /**
  * Where the beta wakes the player (beta spec §3.1, §7.2, §16): in your room, just inside its open front with the
@@ -298,7 +316,7 @@ export const BASE_SOLIDS: readonly BaseBox[] = [
   ...BASE_PROPS.flatMap((p): BaseBox[] => {
     if (isWalkIn(p.kind)) {
       const h = p as BaseProp & { kind: WalkInKind };
-      return [...houseWalls(h, false), ...furnitureBoxes(p.id, h.kind).map((b) => ({ ...worldBox(p, b), furniture: true as const }))];
+      return [...houseWalls(h, false), ...furnitureBoxes(p.id, h.kind).map((b) => ({ ...worldBox(p, b), furniture: true as const, ...(b.h >= TALL ? { tall: true as const } : {}) }))];
     }
     return p.solid ? [footprint(p)] : p.kind === 'shelter' ? shelterWalls(p) : [];
   }),

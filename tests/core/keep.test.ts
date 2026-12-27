@@ -156,7 +156,11 @@ test('main.ts: a New Game begins a test, an ending updates the book, replay and 
   const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
   expect(main).toContain('if (save === null && reload === null) saveTest(kv, beginTest(loadTest(kv)));');
   expect(main).toMatch(/onEnding: \(id, day\) => \{\s+const first = book\.record\(id, day, test\);\s+replay\.reached\(seed, id\);\s+noteEnding\(kv, id, first\);\s+return first;/);
-  expect(main).toContain('exportText(save, game.ui.journal.marks, book.refresh(), loadKeep(kv))');
+  expect(main).toContain('exportText(save, game.ui.journal.marks, book.refresh(), loadKeep(kv), heard.toJSON())');
+  // What was heard is the game's: emptied by a New Game, kept by a reload, counted on by a Back to Day 1 or a Reinstall.
+  expect(main).toContain('if (reload === null) heard = heardIn(runSlot, save);');
+  expect(main).toContain('if (save === null) clearHeard(kv, runSlot);');
+  expect(main.match(/heard\.again\(\)/g)).toHaveLength(1);
   expect(main).toContain('if (got.keep) mergeKeep(kv, got.keep);');
   expect(main.match(/savePlayed\(kv, Date\.now\(\)\)/g)).toHaveLength(2); // a run's start, and the page put away mid-run
   const smoke = readFileSync(new URL('../../scripts/smoke.mjs', import.meta.url), 'utf8');

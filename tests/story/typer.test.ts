@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { S2 } from '../../src/story/script/s2';
 import { LUNCH_CLOSERS, LUNCH_OPENERS, LUNCH_REACTIONS } from '../../src/story/script/s3';
 import { BUILD_CALLS, DUSK_OPENERS, DUSK_REACTIONS, EDIT_REMARKS, NIGHT_LINES } from '../../src/story/script/s4';
-import { CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from '../../src/story/script/s6';
+import { CAUGHT_DUSK, CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from '../../src/story/script/s6';
 import { META_LINES } from '../../src/story/script/s16';
 import {
   CAPTION_COLS, CAPTION_ROWS, CHAR_MS, COMMA_MS, DEL_MS, ELLIPSIS_MS, P2_MS, PAGE_MIN_MS, P_MS, captionPages, fillMarks, finalText, keysBetween, planLine, typedAt, wrapCaption,
@@ -72,7 +72,7 @@ test('every dev line of S2, S3, S4, S6 and S16, filled with long names, reads in
     ...Object.values(LUNCH_OPENERS).flat(), ...Object.values(LUNCH_CLOSERS).flat(), ...Object.values(LUNCH_REACTIONS).flatMap((r) => Object.values(r)),
     ...Object.values(DUSK_OPENERS).flat(), ...Object.values(BUILD_CALLS).flat(), ...Object.values(DUSK_REACTIONS).flatMap((r) => Object.values(r)),
     ...EDIT_REMARKS, ...Object.values(NIGHT_LINES),
-    ...Object.values(NEXT_LINE).map((t) => t!), ...Object.values(REPEAT_LINES).flat(), ...Object.values(CAUGHT_LINES).flat(), CAUGHT_TWICE,
+    ...Object.values(NEXT_LINE).map((t) => t!), ...Object.values(REPEAT_LINES).flat(), ...Object.values(CAUGHT_LINES).flat(), ...CAUGHT_DUSK, CAUGHT_TWICE,
     ...Object.values(META_LINES).flatMap((r) => Object.values(r)),
   ];
   expect(all.length).toBeGreaterThan(250);

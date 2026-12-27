@@ -1,14 +1,14 @@
 import { BASE_PROPS, BEDROLL_ANCHOR, SHELTER } from '../../core/baseLayout';
 import { piecePads, pieceSites } from '../setPieces';
 import { CONFIG } from '../../config';
-import { worldToCell } from '../../core/grid';
+import { DIRS, SIDE_UNIT, edgeOfSide, worldToCell } from '../../core/grid';
 import { shiftPoseAt } from '../../core/timeline';
 import { burntFlag } from '../../people/breakables';
 import { isAlive } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import {
-  FOOT, aimAt, climbDown, columnRoute, fumble, kitRoute, kitWatch, reachUp, routeFoot, startAtRim, startClimb, stepClimb, topOf,
+  FOOT, ROUTE, aimAt, climbDown, columnRoute, fumble, kitRoute, kitWatch, reachUp, regrip, routeFoot, startAtRim, startClimb, stepClimb, topOf,
   type Climb, type Route,
 } from '../climbRoute';
 import { SITE_REACH } from '../deepSites';
@@ -24,7 +24,7 @@ import { SUNSET, WEST, benchGiven, benchSpot, newWatch, spotOf, sunsetRun, watch
 import { stageLine } from '../devLines';
 import { stageNow } from '../messages';
 import { DUSK_REACTIONS } from '../script/s4';
-import { faceAhead, faceOff, landingTop, overGap, sideOff, topAt, topsNear, zoneName, type Pad, type Top, type TopWorld } from '../tops';
+import { faceAhead, faceOff, landingTop, overGap, sideOff, topAt, topsNear, wallTopY, zoneName, type Pad, type Top, type TopWorld } from '../tops';
 
 // The climb (beta stage 05, spec §9): every way up a wall and what is up there. Kit's chalk route by the north gate from
 // day 1, by the climb ladder's step (story/ladder: raised, spikes, the air wall, the chalk wiped); a column of holds
@@ -60,8 +60,11 @@ export const FALL_OOB = 10;
 export const WALK_LOG = 1.5;
 /** Kit says her step's line within this of her route's foot. */
 const KIT_HEARD = 6;
-/** A look this far below level over a top's side offers the way down. */
-const LOOK_DOWN = -0.6;
+/**
+ * A look this far below level over a top's side offers the way down. At 0.6 it was `Sit` still with the ground in view
+ * under the chase camera, which looks 13° lower than you do, and the card says to look down (blind play, round 6).
+ */
+const LOOK_DOWN = -0.3;
 /** The pace on a top: a balance beam. */
 const TOP_PACE = 0.6;
 /** Within this of Mara she can be asked for gloves; within this of the workshop a log can be taken. */
@@ -99,6 +102,8 @@ interface Site {
   /** The way up's side and whether its walk was logged: a way down on the other side of a finished top is P1. */
   upN: { x: number; z: number } | null;
   logged: boolean;
+  /** The wall held on to, as the climb began on it, or -1: none there to fail (a stack, a wall end past its last cell). */
+  edge?: number;
 }
 
 /** On a top: how high, sitting, the walk so far, and what Game reads (`rule`, written in place). */
@@ -137,7 +142,7 @@ export function climbBeat(): Beat {
   let padsKey = '';
   let pads: readonly Pad[] = NO_PADS;
   // The uses, each kept and written in place where it moves with you.
-  const kitStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: SITE_REACH, priority: PRIORITY, ...CLIMB };
+  const kitStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: 2 * SITE_REACH, priority: PRIORITY, ...CLIMB };
   const wallStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: 1, priority: PRIORITY, ...CLIMB_UI.wall };
   const stackStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: 1, priority: PRIORITY, ...CLIMB_UI.stack };
   const reach: StoryUse = { use: 'wallReach', x: 0, z: 0, ...ON_WALL, ...REACH_FOR };
@@ -225,6 +230,7 @@ export function climbBeat(): Beat {
   const startKit = (c: StoryCtx, out: StoryCue[], step: number): void => {
     const r = kitRoute(isRaised(step));
     onFace(c, startClimb(c.player, r), { kind: 'kit', route: r, finished: true, white: false, subject: 'north', cell: worldToCell(r.base.x, r.base.z), down: false, nx: 0, nz: 1, upN: null, logged: false });
+    c.story.climb.kit = step; // whoever is on her route needs no `Try my route`: said once they had climbed it by night (blind play, round 5)
     out.push(say(c, 'kit', KIT_START), log({ log: 'wall', subject: 'kit' }));
   };
 
@@ -311,7 +317,42 @@ export function climbBeat(): Beat {
     if (run >= SUNSET.days && c.tp.day >= SUNSET.days) out.push({ kind: 'ending', id: 'sunset' });
   };
 
+  /**
+   * Whether the wall climbed is still there: a stretch can fail at 03:00, and a shift wall slide off. Only one that stood
+   * as the climb began can: a top reaches past its last cell, and at its end the cell at the foot has no wall at all.
+   */
+  const standing = (c: StoryCtx, cl: Climb, s: Site): boolean => {
+    if (!c.walls || s.kind === 'stack') return true;
+    if (s.edge === undefined) {
+      const cell = worldToCell(cl.route.foot.x, cl.route.foot.z);
+      const side = DIRS.find((d) => SIDE_UNIT[d][0] === -s.nx && SIDE_UNIT[d][1] === -s.nz);
+      const edge = cell < 0 || side === undefined ? -1 : edgeOfSide(cell, side);
+      s.edge = edge >= 0 && c.walls[edge] === 1 ? edge : -1;
+    }
+    return s.edge < 0 || c.walls[s.edge] === 1;
+  };
+
+  /** The route up the face as it stands now: the ladder's first fix raises the finished walls, with whoever is on one. */
+  const routeNow = (cl: Climb, s: Site, step: number): Route => {
+    if (s.kind === 'kit') return kitRoute(isRaised(step));
+    const rim = wallTopY(false, isRaised(step));
+    // Neither a stack's, a white wall's nor a shift wall's: the fix leaves those as they are (story/tops shiftTop).
+    if (!s.finished || s.subject[0] === 's' || cl.route.rim === rim) return cl.route;
+    return columnRoute(cl.route.id, cl.route.base, s.nx, s.nz, 0, rim);
+  };
+
   const stepFace = (c: StoryCtx, cl: Climb, s: Site, inputs: readonly StoryInput[], out: StoryCue[], step: number): void => {
+    if (cl.at !== FOOT && !standing(c, cl, s)) {
+      const { x, z, yaw } = cl.route.foot;
+      toGround(c);
+      out.push({ kind: 'cut', atOnce: true }, { kind: 'place', spot: { x, z, yaw }, level: true });
+      return;
+    }
+    const route = routeNow(cl, s, step);
+    if (route !== cl.route) {
+      regrip(cl, route);
+      s.route = route;
+    }
     const top = topOf(cl.route);
     if (cl.at === FOOT && cl.left === 0) {
       // Down at the foot: a way down the far side of a finished wall from the way up is a crossing (P1).
@@ -334,7 +375,10 @@ export function climbBeat(): Beat {
     // At the rim: the ladder's fixes hold a finished wall's (never a root wall's, a white one's or a stack's).
     const rule = s.finished && (s.kind === 'kit' || s.kind === 'wall') ? rimRule(step, c.story.climb.gloves, c.tp) : 'over';
     if (rule === 'spikes') return fall(c, out, cl.perch.y, cl.route.foot, s.kind === 'kit');
-    if (rule === 'over') over(c, out, s, step);
+    if (rule !== 'over' || over(c, out, s, step)) return;
+    // No top to climb out onto: you hold on as at any mark, and not for good.
+    cl.grip = Math.max(0, cl.grip - c.dt / ROUTE.grip);
+    if (cl.grip === 0) fall(c, out, cl.perch.y, cl.route.foot, s.kind === 'kit');
   };
 
   /**
@@ -506,9 +550,11 @@ export function climbBeat(): Beat {
       const step = stepOf(c), list: StoryUse[] = [];
       if (winded === 0) {
         const foot = routeFoot();
-        if (kitChalked(step)) {
-          kitStart.x = foot.x;
-          kitStart.z = foot.z;
+        // Offered by the foot to whoever faces the wall: its place is the face ahead of you. At the foot itself, 1.2 m
+        // out, it was behind anyone who stood at the wall and looked up at the marks (blind play, 2026-12-27).
+        if (kitChalked(step) && Math.hypot(c.player.x - foot.x, c.player.z - foot.z) <= SITE_REACH) {
+          kitStart.x = c.player.x;
+          kitStart.z = kitRoute().marks[0].z;
           list.push(kitStart);
         }
         const s = stackHere(c);
@@ -523,7 +569,8 @@ export function climbBeat(): Beat {
         }
       }
       const save = c.story.climb;
-      if (save.carry === null && c.people.stores.logs > 0) list.push(take);
+      // Not to someone at a duty's work: the log in their arms was one too many, and stood in its way (blind play, 2026-12-27).
+      if (save.carry === null && c.working !== true && c.people.stores.logs > 0) list.push(take);
       if (save.carry === 'log' && worldToCell(c.player.x, c.player.z) >= 0) {
         place.x = c.player.x;
         place.z = c.player.z;

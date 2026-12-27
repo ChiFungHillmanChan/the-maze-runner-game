@@ -20,7 +20,9 @@
 //   caught         caught, once; nothing else after (the run fades out on it)
 //   sinking        sink, once; nothing else (render/husk.ts gives the figure back to the pool once buried: SINK_BURIED)
 //   rising         rise, hard, at RISE_RATE as it starts, so its 2.3 s fit the sim's emerge; nothing else while it rises
-//   a hold starts  spot, which chains spot (0.85 s) -> drop (0.35 s) -> chase by itself: the sim's 1.2 s hold
+//   a hold starts  spot, which chains spot (0.85 s) -> drop (0.35 s) -> chase by itself: the sim's 1.2 s hold. A longer
+//                  hold rears that much slower, so it drops as the hold ends; one longer than REAR_MAX (nightFlow's
+//                  FIRST_STARE) stands and looks at you first (investigate, stood still), then rears over its last REAR_MAX
 //   holding        nothing: the chain runs on
 //   a new mode     the mode's state (STATE_FOR), unless the figure is in it already; a hold cut short goes straight there
 //   otherwise      nothing while a one-shot runs (it chains on by itself); a loop that is not the mode's (where a chain
@@ -30,6 +32,7 @@
 import { CONFIG } from '../../../config';
 import type { HuskMode } from '../../../core/husk';
 import { STATES, type MotionState } from './motion';
+import { DROP_GAME, SPOT_GAME } from './motionDriver';
 
 /** What a frame tells motionFor about one figure's Husk (see the head of this file for where each comes from). */
 export interface MotionCue {
@@ -46,6 +49,8 @@ export interface MotionCue {
 export interface MotionMemo {
   mode: HuskMode;
   holding: boolean;
+  /** In a hold, it stands and looks, and has yet to rear (REAR_MAX). */
+  staring: boolean;
   rising: boolean;
   sinking: boolean;
   caught: boolean;
@@ -83,6 +88,9 @@ export const STATE_FOR: Readonly<Record<HuskMode, MotionState>> = Object.freeze(
 /** The rise's clock rate: its 2.3 s of mockup in the sim's CONFIG.HUSK.emerge (2.0 s), so it stands as the Husk starts to hunt. */
 export const RISE_RATE = STATES.rise.dur / CONFIG.HUSK.emerge;
 
+/** The longest a rear is drawn out (s): slower than this it reads as a figure stuck. */
+export const REAR_MAX = 3.5;
+
 /** The tear's clock rate: its 1.7 s of mockup in the sim's CONFIG.HUSK.flushStun (1.0 s), so the vines are torn open as the
  *  Husk chases again, not cut off halfway. */
 export const FLUSH_RATE = STATES.flush.dur / CONFIG.HUSK.flushStun;
@@ -96,7 +104,7 @@ export const SINK_BURIED = 2.8;
 
 /** A memo as a figure stands before its first frame: `mode` (a new Husk's patrol), with no edge seen. Allocates: once per figure. */
 export function newMemo(mode: HuskMode = 'patrol'): MotionMemo {
-  return { mode, holding: false, rising: false, sinking: false, caught: false, burning: false };
+  return { mode, holding: false, staring: false, rising: false, sinking: false, caught: false, burning: false };
 }
 
 /** A play to write into. Allocates: once per figure. */
@@ -108,7 +116,7 @@ export function newPlay(): MotionPlay {
 /** `memo` as newMemo(mode) makes it, in place: a figure taken from the pool afresh (HuskMesh.emerge, idle). */
 export function resetMemo(memo: MotionMemo, mode: HuskMode = 'patrol'): MotionMemo {
   memo.mode = mode;
-  memo.holding = memo.rising = memo.sinking = memo.caught = memo.burning = false;
+  memo.holding = memo.staring = memo.rising = memo.sinking = memo.caught = memo.burning = false;
   return memo;
 }
 
@@ -133,7 +141,14 @@ export function motionFor(cue: MotionCue, memo: MotionMemo, current: MotionState
   } else if (cue.rising) {
     if (!memo.rising) { play = 'rise'; rate = RISE_RATE; }
   } else if (cue.hold > 0 && cue.mode === 'chase') {
-    if (!memo.holding) play = 'spot';
+    const stares = cue.hold > REAR_MAX;
+    if (stares) {
+      if (!memo.holding && current !== 'investigate') play = 'investigate';
+    } else if (!memo.holding || memo.staring) {
+      play = 'spot';
+      if (cue.hold > CONFIG.HUSK.spotHold) rate = SPOT_GAME / (cue.hold - DROP_GAME);
+    }
+    memo.staring = stares;
   } else {
     const want = STATE_FOR[cue.mode];
     if (want !== current && (cue.mode !== memo.mode || letGo || (!oneShot(current) && !oneShot(want)))) {

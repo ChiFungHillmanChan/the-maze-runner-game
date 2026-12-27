@@ -107,13 +107,14 @@ export const CONFIG = {
    * whose axis it stands within `hidePeople` m of, flat, and no higher than a little over their head (render/people
    * HIDE_OVER_HEAD): it would be inside them (R19). In a frame drawn third person, foliage (the trees' needle and leaf
    * cards) nearer the camera than the frame's subject plus `see.past` m fades out over the `see.band` m before that
-   * (R32): the camera is never moved for it.
+   * (R32): the camera is never moved for it. Out in the maze a wall behind you that cuts the arm under `over.from` m sends
+   * the camera up it, `over.lift` m at `over.full` or less, tilted to `over.down`°, at `over.speed` m/s.
    */
   CHASE: {
     back: 3.2, overHead: 0.9, headTop: 1.75, down: 13, pitchMin: -10, pitchMax: 65, clear: 0.3, minArm: 0.5,
     bodyArm: 0.7, outSpeed: 4, orbitBack: 0.35, sceneBlend: 0.6, sceneNear: 1.0, sceneTurn: 45, turnRate: 12,
     lantern: { right: 0.25, up: 1.0, ahead: 0.15 }, talk: { dist: 2.0, angle: 55, lookUp: 1.2 },
-    hidePeople: 0.6, thin: 0.8, see: { past: 0.4, band: 1.0 },
+    hidePeople: 0.6, thin: 0.8, see: { past: 0.4, band: 1.0 }, over: { from: 1.3, full: 0.5, lift: 2.8, down: 60, speed: 8 },
   },
 
   HUSK: {
@@ -159,6 +160,8 @@ export const CONFIG = {
    * falloff turned that wall white on screen. With no wall that close ahead the light is where the lantern is.
    */
   LANTERN_NEAR: 2.5,
+  /** Metres it keeps from the walls beside you, in third person from every wall: less than a corridor's half less the hand. */
+  LANTERN_SIDE: 1.3,
   /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
   SIGHT_DAY: 20,
   SIGHT_DARK: 6,
@@ -299,11 +302,11 @@ export const CONFIG = {
    * Duties and their mini-tasks (spec §6.5; people/tasks). `beat` s between the beats of a rhythm, a press within
    * `beatWindow` s of one counting; `hold` s held for one count of a hold, and `holdRest` s more before the next count
    * begins while it stays held (one long press works a hold step through); `reach` m from a station the task counts
-   * there; `leave` m from its station the task is dropped; `walkFor` m/s the walk minSeconds times a task by; `near` m
+   * there; `leave` m from its station the task waits for you, `wait` s, and is then dropped; `walkFor` m/s the walk minSeconds times a task by; `near` m
    * within which a person works beside you (their duty trust); `sharpTools` the counts' scale once Ewan has sharpened
    * your tools (his special, ruling C11).
    */
-  DUTIES: { beat: 0.8, beatWindow: 0.25, hold: 0.8, holdRest: 0.2, reach: 2.2, leave: 12, walkFor: 4, near: 15, sharpTools: 0.75 },
+  DUTIES: { beat: 0.8, beatWindow: 0.25, hold: 0.8, holdRest: 0.2, reach: 2.2, leave: 12, wait: 25, walkFor: 4, near: 15, sharpTools: 0.75 },
 
   /** Crops (people/crops): a sown bed ripens after `growDays` dawns on which it was watered. */
   CROPS: { growDays: 3 },

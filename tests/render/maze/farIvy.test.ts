@@ -103,7 +103,7 @@ describe('the curtain\'s material', () => {
     expect(m.transparent).toBe(false); // cut out, not blended: one draw although two-sided
     expect(m.customProgramCacheKey()).toBe(m.customProgramCacheKey());
     expect(ivyMaterial(new Surfaces('low', null), lt).customProgramCacheKey()).toBe(m.customProgramCacheKey());
-    expect(m.customProgramCacheKey()).toBe(`mz:${JSON.stringify({ keep: true, curtain: CURTAIN_REPEAT })}:strips`);
+    expect(m.customProgramCacheKey()).toBe(`mz:${JSON.stringify({ keep: true, curtain: CURTAIN_REPEAT })}:strips:leafglow`);
     expect(m.map).toBe(s.set('mazeivycurtain').map);
     const fs = compiled(m).fragmentShader;
     expect(fs).toContain('float faceDirection = 1.0;'); // both sides lit as the front

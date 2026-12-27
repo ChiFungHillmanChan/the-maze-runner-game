@@ -19,8 +19,11 @@ export const TOAST_MS_PER_CHAR = 65;
 /** No toast stays up longer than this, however long. */
 export const TOAST_MAX_MS = 8000;
 
-/** How long a toast of `text` stays up: TOAST_MS, or its reading time if that is more, up to TOAST_MAX_MS. */
-export const toastMs = (text: string): number => Math.min(TOAST_MAX_MS, Math.max(TOAST_MS, text.length * TOAST_MS_PER_CHAR));
+/** A person's words stay at least this long: they come as the talk's panel shuts, elsewhere on the screen. */
+export const WORDS_MS = 4500;
+
+/** How long a toast of `text` stays up: TOAST_MS (WORDS_MS for a person's `words`), or its reading time if that is more, up to TOAST_MAX_MS. */
+export const toastMs = (text: string, words = false): number => Math.min(TOAST_MAX_MS, Math.max(words ? WORDS_MS : TOAST_MS, text.length * TOAST_MS_PER_CHAR));
 
 export interface HudState {
   /** Player yaw: 0 faces north, growing clockwise. */
@@ -45,6 +48,8 @@ export interface HudState {
   prompt: string | null;
   /** A toast to start this frame, or null. */
   toast: string | null;
+  /** That toast is something a person says. */
+  toastWords?: boolean;
   /** The air timer while the player is hidden or out breathing; leave it out and the meter hides. */
   hide?: HideMeter;
   /** Crouching: `Crouching` shows under the stamina bar. */
@@ -130,8 +135,8 @@ export function promptParts(prompt: string): { key: string | null; verb: string 
   return m ? { key: m[1], verb: m[2] } : { key: null, verb: prompt };
 }
 
-/** The air timer's label: the seconds of air left, or 'breathing' while out of the spot. */
-export const hideMeterText = (m: HideMeter): string => (m.breathing ? 'breathing' : `air ${m.seconds}s`);
+/** The breath's label in a hiding place: how long you can still hold it, or that you are getting it back. */
+export const hideMeterText = (m: HideMeter): string => (m.breathing ? 'Catching your breath' : `Holding your breath · ${m.seconds} s`);
 
 const TAU = Math.PI * 2;
 const PHASES: readonly Phase[] = ['day', 'dusk', 'night', 'dawn'];
@@ -234,6 +239,8 @@ export class Hud {
   private readonly promptVerb: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
+  /** A person's words are up as a toast. */
+  wordsUp = false;
   /** What is on screen now, so unchanged values skip the DOM. */
   private shown = {
     strip: '', head: '', hand: '', moon: false, pages: '', stamina: '', movement: '', fed: false, hide: '', crouched: false, duty: null as string | null,
@@ -422,7 +429,7 @@ export class Hud {
       this.dutyEl.hidden = s.duty === null;
     }
 
-    this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null, s.compactGuide);
+    this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null, s.compactGuide, s.prompt !== null);
 
     const pin = s.pin ? (s.pin.where === null ? s.pin.text : `${s.pin.text} · ${s.pin.where}`) : null;
     if (pin !== shown.pin) {
@@ -470,15 +477,19 @@ export class Hud {
       }
     }
 
-    if (s.toast !== null) this.showToast(s.toast);
+    if (s.toast !== null) this.showToast(s.toast, s.toastWords === true);
   }
 
-  private showToast(text: string): void {
+  private showToast(text: string, words: boolean): void {
     // Toasts raised in one frame come joined by ' · ' (GameUi's TOAST_JOIN): each is its own key.
     const shown = text.split(' · ').map((t) => tr(t)).join(' · ');
     this.toastEl.textContent = scrub(shown); // beta stage 10: a deleted name is blank squares
     this.toastEl.classList.add('show');
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), toastMs(text));
+    this.wordsUp = words;
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.remove('show');
+      this.wordsUp = false;
+    }, toastMs(text, words));
   }
 }

@@ -73,6 +73,9 @@ export const NIGHT_TALK: readonly TalkExchange[] = Object.freeze([
   },
 ] as const satisfies readonly TalkExchange[]);
 
+/** S7.4, said once in place of the exchanges on a later night 7 with every answer heard. */
+export const NIGHT_TALK_DONE = "We've said all of it.{p} Stay anyway?";
+
 /** S7.5: the dev's line before night 7's last build without Everyone, by Humanity stage. */
 export const LAST_NIGHT: Readonly<Record<'b' | 'o' | 's', string>> = Object.freeze({
   b: 'Last night. Build, then ship.',

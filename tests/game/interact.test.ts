@@ -9,7 +9,7 @@ import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/b
 import { coreDoorSide } from '../../src/core/sealed';
 import type { InputFrame } from '../../src/game/input';
 import { promptText, useLabel, useText } from '../../src/game/gameUi';
-import { REACH, canSleep, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
+import { AT_HAND, REACH, canSleep, faced, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
 import { PeopleSystem } from '../../src/game/people';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
@@ -64,6 +64,8 @@ const inShelter = (): PlayerState => {
 test('the bedroll answers only from inside the shelter, never through its walls', () => {
   const night: TimePoint = { day: 2, phase: 'night', t: 20 };
   expect(findInteraction(inShelter(), W, newRun(), night)).toEqual({ kind: 'bedroll' });
+  // Beside it with your back to it: still yours to lie on (blind play, 2026-12-27: the prompt was gone at the bed's side).
+  expect(findInteraction({ ...inShelter(), yaw: inShelter().yaw + Math.PI }, W, newRun(), night)).toEqual({ kind: 'bedroll' });
   // Pressed against the back wall from outside, facing the bedroll: in reach, but behind the wall.
   const back = toWorld(SHELTER, 0, -SHELTER.d / 2 - CONFIG.PLAYER.radius - 0.01);
   const behind = at(back.x, back.z, yawTo(back, BEDROLL_ANCHOR));
@@ -234,6 +236,21 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(at(outYard.x, outYard.z, yawTo(outYard, outside)), only({}), newRun(), day, [anchor(outside, { walled: true })])).toEqual(ROOM);
   });
 
+  test('someone seen through a doorway is offered, from either side, and before the door; past the jamb they are not', () => {
+    const chart = BASE_PROPS.find((q) => q.kind === 'chartHouse')!, front = chart.d / 2;
+    const door: UseAnchor = { ...toWorld(chart, 0, front), reach: 2, priority: -1, target: { kind: 'break', id: 'door.charthouse', act: 'strike', prompt: '', verb: '' } };
+    const pell = (p: { x: number; z: number }) => talkAnchors([{ id: 'pell', x: p.x, z: p.z, onStage: true, activity: 'work' } as NpcPose]);
+    const seen = (from: { x: number; z: number }, to: { x: number; z: number }) =>
+      findInteraction(at(from.x, from.z, yawTo(from, to)), only({}), newRun(), day, [door, ...pell(to)]);
+    const inside = toWorld(chart, 0, front - 1), outside = toWorld(chart, 0, front + 0.8);
+    expect(seen(outside, inside)).toEqual({ kind: 'talk', npc: 'pell' });
+    expect(seen(inside, outside)).toEqual({ kind: 'talk', npc: 'pell' });
+    // The wall beside the doorway still stands between: the door is all there is.
+    expect(seen(toWorld(chart, 1.3, front + 0.9), toWorld(chart, 1.3, front - 1))).toMatchObject({ kind: 'break' });
+    // A duty's station never answers from the other side, doorway or not.
+    expect(findInteraction(at(outside.x, outside.z, yawTo(outside, inside)), only({}), newRun(), day, [anchor(inside, { walled: true })])).toBeNull();
+  });
+
   test('an extra anchor behind the player, or past its reach, is ignored', () => {
     const p = atPage();
     expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1, 180))])).toEqual(PAGE);
@@ -243,6 +260,19 @@ describe('extra use anchors (run systems)', () => {
     expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1.2), { reach: 1, priority: 2 })])).toEqual(PAGE);
     expect(findInteraction(p, world, newRun(), day, [anchor(off(p, 1, 180), { priority: 2 })])).toEqual(PAGE);
     expect(findInteraction(p, only({}), newRun(), day, [anchor(off(p, 1.2), { reach: 1 })])).toBeNull();
+  });
+
+  test("the running task's station answers all round it, giving way to what is in view but a thing to break", () => {
+    const p = atPage(), WORK = { kind: 'task', prompt: 'Chop', verb: 'Chop' } as const;
+    const work = (deg: number, d = 1.8) => anchor(off(p, d, deg), { target: WORK, priority: 2, reach: 2.2, around: true });
+    const gate = anchor(off(p, 1), { target: { kind: 'break', id: 'gate', act: 'strike', prompt: '', verb: '' }, priority: -1 });
+    for (const deg of [70, 120, 180, -90]) {
+      expect(findInteraction(p, only({}), newRun(), day, [work(deg)]), `${deg}`).toEqual(WORK);
+      for (const list of [[work(deg), gate], [gate, work(deg)]]) expect(findInteraction(p, only({}), newRun(), day, list), `${deg}`).toEqual(WORK);
+      expect(findInteraction(p, world, newRun(), day, [work(deg)]), `${deg}`).toEqual(PAGE); // the page they look at comes first
+    }
+    expect(findInteraction(p, world, newRun(), day, [work(-10)])).toEqual(WORK); // in view it owns the press, as before
+    expect(findInteraction(p, only({}), newRun(), day, [work(180, 2.4)])).toBeNull(); // never past its reach
   });
 
   test('a higher-priority anchor wins over a nearer one', () => {
@@ -348,5 +378,33 @@ describe('extra use anchors (run systems)', () => {
     expect(useText(anchor.target)).toEqual({ prompt: 'Settle Ivo in the cache', verb: 'Settle' });
     expect(promptText(anchor.target, [false, false, false, false, false, false], false)).toBe('E  Settle Ivo in the cache');
     expect(useLabel(anchor.target, [false, false, false, false, false, false])).toBe('Settle');
+  });
+});
+
+test('the one walked up to is the nearest on stage in view, never one behind, too far, away, or for a player crouched', () => {
+  const p = { x: 0, z: 30, yaw: 0, crouched: false }; // in the open, looking north
+  const who = (id: string, x: number, z: number, more: Partial<NpcPose> = {}): NpcPose => ({ id, x, z, onStage: true, activity: 'work', ...more }) as NpcPose;
+  expect(faced(p, [who('bram', 0, 28.4), who('kit', 0.2, 28.8)])).toBe('kit');
+  expect(faced(p, [who('kit', 0, 31)])).toBeNull();
+  expect(faced(p, [who('kit', 0, 27)])).toBeNull();
+  expect(faced(p, [who('kit', 0, 29, { activity: 'away' }), who('bram', 0, 29, { onStage: false })])).toBeNull();
+  expect(faced({ ...p, crouched: true }, [who('kit', 0, 29)])).toBeNull();
+});
+
+describe('right at hand (AT_HAND), whichever way the player faces', () => {
+  const thing = (x: number, z: number, npc: NpcId, priority = 0): UseAnchor => ({ x, z, reach: 2, priority, target: { kind: 'talk', npc } });
+  const ask = (...extra: UseAnchor[]) => findInteraction(at(0, 0, 0), only({}), newRun(), day, extra);
+
+  test("the card says `here`, so E answers with the thing beside or behind you; a step further off it is faced first", () => {
+    expect(ask(thing(0, AT_HAND - 0.05, 'rook'))).toEqual({ kind: 'talk', npc: 'rook' });
+    expect(ask(thing(AT_HAND - 0.05, 0, 'rook'))).toEqual({ kind: 'talk', npc: 'rook' });
+    expect(ask(thing(0, AT_HAND + 0.05, 'rook'))).toBeNull();
+  });
+
+  test('what is in view comes before a nearer thing that is not, in either order; a higher priority before both', () => {
+    const seen = thing(0, -1.5, 'kit'), behind = thing(0, 0.4, 'rook');
+    expect(ask(seen, behind)).toEqual({ kind: 'talk', npc: 'kit' });
+    expect(ask(behind, seen)).toEqual({ kind: 'talk', npc: 'kit' });
+    expect(ask(seen, { ...behind, priority: 2 })).toEqual({ kind: 'talk', npc: 'rook' });
   });
 });

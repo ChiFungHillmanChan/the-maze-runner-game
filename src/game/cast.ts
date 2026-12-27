@@ -10,12 +10,15 @@ import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/dev
 import type { BookId } from '../story/ids';
 import { canLeave, messageReplies, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
+import { plainLine } from '../story/script/s9';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { rescuedFlag } from '../people/husks';
 import { cameFlag } from '../people/lives';
+import type { HeardView } from '../story/heard';
 import type { NameSource } from '../story/huskNames';
 import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
-import { hasFlag, setFlag } from '../people/state';
+import { applyTrust, hasFlag, setFlag } from '../people/state';
+import { DOOR_FLAG, doorDue, doorPick, doorTalk } from '../story/beats/door';
 import {
   askView, decorateOpening, isAskPick, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, strikeFlag, strikeOffered, strikeView,
   unnamedTalk, zonesTonight,
@@ -38,6 +41,8 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   people: PeopleState;
   /** The dev log: the TODOs and the messages write to it. */
   log: { readonly dev: DevSave; logEvent(kind: LogKind, subject?: string, place?: string): void };
+  /** What was heard in this game (story/heard): a person's lead line is said once. */
+  heard?: HeardView;
   /** Ends the run with ending `id` (Too Soon, at the 21:00 after the message). */
   reachEnding(id: BookId): void;
   /** The people's sim, whose `absent` hook the cast wraps (after the runner's and the story's). */
@@ -101,21 +106,35 @@ export class CastSystem implements RunSystem {
   readonly talk: TalkBeta = {
     nameOf: (id) => this.nameOf(id),
     own: (id) => {
+      const h = this.host, { day } = h.timePoint();
+      if (id === 'rook' && doorDue(h.timePoint(), h.people, h.heard)) {
+        applyTrust(h.people, id, 'talk', day);
+        return doorTalk();
+      }
       if (!this.isUnnamed(id)) return null;
       this.host.log.logEvent('talk', UNNAMED_SUBJECT); // their actor's id names a Husk too: the log keeps them apart
       return unnamedTalk(id);
     },
     opening: (id, view) => {
       const h = this.host, tp = h.timePoint(), st = h.people, trust = st.trust[id] ?? 0;
-      const lead = leadLine({
+      const fresh = (l: string | null): string | null => (l === null || h.heard?.has(plainLine(l)) === true ? null : l);
+      const lead = fresh(leadLine({
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
         idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
-      }) ?? p4Line(h.log.dev, id, this.nameOf(id), tp.day);
+      })) ?? fresh(p4Line(h.log.dev, id, this.nameOf(id), tp.day));
       const name = nameOption(id, st.story.flags, h.log.dev), ask = askOption(id, trust, st.story.flags);
       return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null, ask?.text ?? null);
     },
     pick: (id, view, shown) => {
       if (isEndPick(view, shown)) return null;
+      const door = doorPick(view, shown);
+      if (door) {
+        const { day } = this.host.timePoint();
+        setFlag(this.host.people, DOOR_FLAG[door], day);
+        setFlag(this.host.people, `named.${id}`, day); // not met: his own first talk (who we are, where this is) is still to come
+        applyTrust(this.host.people, id, 'intro', day);
+        return null;
+      }
       if (isNamePick(view, shown)) {
         const name = nameOption(id, this.host.people.story.flags, this.host.log.dev);
         if (name === null) return null;

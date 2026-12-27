@@ -43,6 +43,19 @@ test('called: it follows you through the shut gate into the base, keeps its gap,
   expect(h.mode).toBe('called');
 });
 
+test('led to the lift: it walks there, not to you, for as long as it is led; then it follows again', () => {
+  const at = cellCenter(INSIDE), h = newHusk(3, INSIDE), e = env(), p = view(at.x, at.z), lift = { x: at.x + 4, z: at.z + 3 };
+  callHusk(h);
+  for (let i = 0; i < 40; i++) {
+    h.lure = { ...lift };
+    expect(stepHusk(h, p, e, 0.1)).toBe('none');
+  }
+  expect(Math.hypot(h.x - lift.x, h.z - lift.z)).toBeLessThan(1e-6);
+  expect([h.mode, h.lure]).toEqual(['called', null]);
+  for (let i = 0; i < 60; i++) stepHusk(h, p, e, 0.1);
+  expect(Math.hypot(h.x - p.x, h.z - p.z)).toBeLessThan(FOLLOW_GAP + 0.5);
+});
+
 test('a wrong name: it lunges, chasing at once with no scream, the player where they stand', () => {
   const h = newHusk(3, OUTSIDE), at = cellCenter(OUTSIDE);
   lungeHusk(h, at.x + 3, at.z);

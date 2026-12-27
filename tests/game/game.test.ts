@@ -25,7 +25,10 @@ import type { InputFrame } from '../../src/game/input';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from '../../src/game/people';
 import { LOOK_RATE, MAX_PITCH } from '../../src/game/player';
 import { RunnerSystem } from '../../src/game/runner';
-import { DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { CHASE_TIPS, DEATH_CAPTION, NAMES_KEPT, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { createWorld } from '../../src/core/world';
+import { learnedFlag } from '../../src/story/huskNames';
+import { firstLost } from '../../src/story/lostName';
 import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
@@ -52,7 +55,7 @@ import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story
 import { endingTitle } from '../../src/story/endings';
 import { S5 } from '../../src/story/script/s5';
 import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, rescuedFlag, type HuskOwner } from '../../src/people/husks';
-import { burntFlag } from '../../src/people/breakables';
+import { breakable, burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
 import type { Interaction } from '../../src/game/interact';
@@ -112,7 +115,7 @@ import { WallDust } from '../../src/render/maze';
 import { endingCardView } from '../../src/ui/endingView';
 import { Blackout as RealBlackout } from '../../src/ui/overlays';
 import { hudDay } from '../../src/ui/hud';
-import { HUSK_POOL } from '../../src/game/nightFlow';
+import { HUSK_POOL, firstStare } from '../../src/game/nightFlow';
 import { HUSK_H } from '../../src/render/husk/pure/frame';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { huskMaterials } from '../../src/render/husk/materials';
@@ -130,7 +133,7 @@ import { buildGrass, type GrassUniforms } from '../../src/render/base/grass';
 import { Surfaces } from '../../src/render/gfx/surfaces';
 import { fakeRenderer } from '../render/fakeRenderer';
 import { RIG_BONES, synthBody } from '../render/synthBody';
-import { day1Save } from '../../src/game/carry';
+import { day1Save, rollbackSave } from '../../src/game/carry';
 import { TODO_EXTRA } from '../../src/story/script/s18';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
@@ -692,6 +695,8 @@ function rig(over: {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: the save each death handed it to reload. */
   const deaths: SaveData[] = [];
+  /** The run as it stood at each of `deaths`: what main carries over with rollbackSave. */
+  const lives: SaveData[] = [];
   /**
    * Each ending the run told the session of (onEnding answers `over.first`, true by default), and the ending each reload
    * (a death, a rollback) or restart (Back to day 1, Reinstall: game/carry) came after.
@@ -737,8 +742,9 @@ function rig(over: {
     music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
     hooks: {
       menuOpen: () => false, onPause() {},
-      onDeath: (last: SaveData, _marks: unknown, ending: ReachedEnding | null) => {
+      onDeath: (last: SaveData, _marks: unknown, ending: ReachedEnding | null, live: SaveData) => {
         deaths.push(last);
+        lives.push(live);
         deathEndings.push(ending);
       },
       onRestart: (after: 'day1' | 'reinstall', live: SaveData, _marks: unknown, ending: ReachedEnding | null) => {
@@ -763,7 +769,7 @@ function rig(over: {
   };
   game.start();
   return {
-    game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, deaths, endings, deathEndings,
+    game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, deaths, lives, endings, deathEndings,
     book, freed, restarts,
   };
 }
@@ -925,7 +931,7 @@ describe('the dev log (beta stage 02)', () => {
     (g as unknown as { onCaught(): void }).onCaught();
     r.ui.blackout.finish();
     const dev = r.deaths.at(-1)?.dev;
-    expect(dev?.log.map((e) => [e.kind, e.subject])).toEqual([['talk', 'rook'], ['pause', undefined], ['caught', 'other']]);
+    expect(dev?.log.filter((e) => e.kind !== 'said').map((e) => [e.kind, e.subject])).toEqual([['talk', 'rook'], ['pause', undefined], ['caught', 'other']]);
   });
 });
 
@@ -1024,8 +1030,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d); the axe at a Husk and Remy (beta 15e); the live narrator (S19)
-    expect(own).toHaveLength(28);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12); P9's vault window, the lead and the day sleep (beta 15d); the axe at a Husk and Remy (beta 15e); the live narrator (S19); the walk through the maze (S22) and Kit's chalk in it (S23)
+    expect(own).toHaveLength(30);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -1303,6 +1309,26 @@ describe("day 1's start (beta stage 01, task 8)", () => {
     expect(rig().ui.blackout.active).toBe(false); // a run with no opening starts as ever
   });
 
+  // Four blind players shut the journal and found themselves looking at the ground or the top of their own head: the mouse
+  // that read the page had turned the view behind it (rounds 3 to 5).
+  test('reading the journal, the look stands still; walking with it up, it turns as ever', () => {
+    const r = rig(), g = r.game, p = g.player;
+    r.tick(0);
+    r.tick();
+    const turn = (over: Partial<InputFrame> = {}): [number, number] => {
+      const { yaw, pitch } = p;
+      r.input.next = { lookDX: 40, lookDY: 30, ...over };
+      r.tick();
+      return [Math.abs(p.yaw - yaw), Math.abs(p.pitch - pitch)];
+    };
+    expect(turn()[0]).toBeGreaterThan(0.01);
+    r.ui.journal.isOpen = true;
+    expect(turn()).toEqual([0, 0]);
+    expect(turn({ forward: 1 })[0]).toBeGreaterThan(0.01);
+    r.ui.journal.isOpen = false;
+    expect(turn()[0]).toBeGreaterThan(0.01);
+  });
+
   test("day 1's clock stands until the first input, then runs; a rig that never waits runs at once", () => {
     const r = rig({ testStart: true }), g = r.game;
     r.tick(0);
@@ -1322,6 +1348,30 @@ describe("day 1's start (beta stage 01, task 8)", () => {
     const f0 = f.clock.timePoint().t;
     for (let i = 0; i < 5; i++) free.tick(100);
     expect(f.clock.timePoint().t).toBeGreaterThan(f0);
+  });
+
+  test('on day 1 the clock waits while the journal or the Chart House board is read, not while you walk with the journal up, and on no other day', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const passes = (): boolean => {
+      const t = g.clock.timePoint().t;
+      for (let i = 0; i < 3; i++) r.tick(100);
+      return g.clock.timePoint().t > t;
+    };
+    expect(passes()).toBe(true);
+    r.ui.journal.isOpen = true;
+    expect(passes()).toBe(false);
+    r.input.next = { forward: 1 };
+    expect(passes()).toBe(true);
+    r.input.next = {};
+    r.ui.journal.isOpen = false;
+    r.ui.board.open(['No new locks.']);
+    expect(passes()).toBe(false);
+    r.ui.board.close();
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    r.ui.journal.isOpen = true;
+    expect(passes()).toBe(true);
   });
 
   test('two still minutes on day 1 reach No Response, whose after is Back to day 1', () => {
@@ -3174,6 +3224,32 @@ describe('stage 8, Task 7: breakables join the run', () => {
     expect(g.story.items.swings).toBe(1);
   });
 
+  test('a house door, open as you come to it: E breaks it only while you crouch, and the dev logs it', () => {
+    const r = rig(), g = r.game, hut = breakable('door.hut3');
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 150 });
+    vi.spyOn(g.peopleSystem, 'anchors').mockReturnValue([]); // whoever passes by is offered first
+    Object.assign(g.player, { x: hut.spot.x, z: hut.spot.z, yaw: hut.spot.yaw });
+    const press = (): void => {
+      r.input.next = { interact: true };
+      r.tick();
+      for (let k = 0; k < 4; k++) r.tick(100);
+    };
+    const logged = () => g.betaLog.dev.log.filter((e) => e.kind === 'breakdoor').map((e) => [e.subject, e.place]);
+    for (let k = 0; k < 10; k++) r.tick(100);
+    expect(g.houses.doorOpen(hut.prop)).toBe(true);
+    expect(r.ui.use).toBeNull();
+    for (let i = 0; i < 10; i++) press();
+    expect(logged()).toEqual([]);
+    r.input.next = { crouch: true };
+    r.tick();
+    r.tick();
+    expect(g.player.crouched).toBe(true);
+    expect(r.ui.use).toMatchObject({ kind: 'break', id: 'door.hut3', act: 'strike', prompt: `Break ${hut.name}` });
+    for (let i = 0; i < 8; i++) press();
+    expect(logged()).toEqual([[hut.owners[0], 'door.hut3']]);
+  });
+
   test("the axe gate is stage 5's: Bram once his memory mission is done, and only Bram and Cass hold axes", () => {
     const g = rig().game;
     expect(g.breaks.host.remembers('bram')).toBe(false);
@@ -3891,6 +3967,73 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     expect(r.deathEndings).toEqual([null]);
   });
 
+  test("a catch on the chase's night goes back to that evening, with the day's work done, again and again; the next night's to its morning", () => {
+    const evening = (r: ReturnType<typeof rig>, tip: string): void => {
+      const g = r.game;
+      expect([r.ui.blackout.active, r.ui.blackout.caption]).toEqual([true, tip]);
+      r.ui.blackout.finish();
+      const back = r.deaths.at(-1)!;
+      expect(back).toMatchObject({ cycle: 2, resume: 'dusk', pos: { ...ROOM_WAKE } });
+      expect(back.people.story.flags['test.chore']).toBe(1); // what the day did
+      expect(back.people.story.flags['test.night']).toBeUndefined(); // and nothing of the night
+      expect(g.lastSave.cycle === 1 || g.lastSave.resume === 'dusk').toBe(true); // the morning's save, or the evening it began from
+    };
+    const caught = (r: ReturnType<typeof rig>): void => {
+      vi.spyOn(r.game.night, 'step').mockReturnValueOnce('caught');
+      r.tick();
+    };
+    const r = rig({ save: { ...startSave(5), cycle: 1 } }), g = r.game;
+    r.tick(0);
+    setFlag(g.people, 'test.chore', 1);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: CONFIG.DAY - 0.05 });
+    for (let i = 0; i < 40 && g.clock.timePoint().phase === 'day'; i++) r.tick();
+    expect(g.clock.timePoint()).toMatchObject({ day: 2, phase: 'dusk' });
+    setFlag(g.people, 'test.night', 1);
+    g.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    caught(r);
+    evening(r, CHASE_TIPS[0]);
+    g.stop();
+    // The run it starts wakes at that dusk under the tip, and a second catch goes to the same evening.
+    const again = rig({ save: rollbackSave(r.deaths.at(-1)!, r.lives.at(-1)!, null), kv: r.kv, reload: { marks: [], saveWarned: false, deathRefused: false, ending: null } });
+    expect(again.game.clock.timePoint()).toEqual({ day: 2, phase: 'dusk', t: 0 });
+    expect([again.game.night.catches, firstStare(1) > firstStare(0)]).toEqual([1, true]); // the next Husk stares longer
+    expect(again.ui.blackout.caption).toBe(CHASE_TIPS[0]);
+    again.ui.blackout.finish();
+    again.game.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
+    again.tick();
+    caught(again);
+    evening(again, CHASE_TIPS[1]); // a tip is given once
+    again.game.stop();
+    // Night 3 is no chase: the morning's save, and the plain caption; with the first name known, that evening again.
+    const later = caughtRig();
+    later.catchBy(later.husk.id);
+    later.r.tick();
+    expect(later.b.caption).toBe(DEATH_CAPTION);
+    later.b.finish();
+    expect(later.r.deaths.at(-1)!.resume).toBeUndefined();
+  });
+
+  test('a catch on a night the first name can be called goes back to that evening too, and says the names are kept', () => {
+    const r = rig({ save: { ...startSave(5), cycle: 2 } }), g = r.game;
+    r.tick(0);
+    setFlag(g.people, learnedFlag(firstLost(createWorld(5)).owner), 3);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: CONFIG.DAY - 0.05 });
+    for (let i = 0; i < 40 && g.clock.timePoint().phase === 'day'; i++) r.tick();
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    vi.spyOn(g.night, 'step').mockReturnValueOnce('caught');
+    r.tick();
+    expect(r.ui.blackout.caption).toBe(NAMES_KEPT);
+    r.ui.blackout.finish();
+    expect(r.deaths.at(-1)).toMatchObject({ cycle: 3, resume: 'dusk' });
+    g.stop();
+    const again = rig({ save: rollbackSave(r.deaths.at(-1)!, r.lives.at(-1)!, null), kv: r.kv, reload: { marks: [], saveWarned: false, deathRefused: false, ending: null } });
+    expect(again.game.clock.timePoint()).toEqual({ day: 3, phase: 'dusk', t: 0 });
+    expect(again.ui.blackout.caption).toBe(NAMES_KEPT);
+    again.game.stop();
+  });
+
   test("a catch by no Husk (the truck's gate trap): no scene, the rollback's fade", () => {
     const { g, b, play } = movieRig();
     Object.assign(g.player, { x: 3, z: -90, yaw: 0.5 });
@@ -3999,7 +4142,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
   /** Frames of a tenth of a second while the black is up; the seconds it took to lift. */
   const lift = (r: ReturnType<typeof rig>): number => {
     let n = 0;
-    for (; n < 100 && r.ui.blackout.active; n++) r.tick(100);
+    for (; n < 300 && r.ui.blackout.active; n++) r.tick(100);
     expect(r.ui.blackout.active).toBe(false);
     return n / 10;
   };
@@ -4091,7 +4234,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       atDawn.push({ kind: 'ending', id: 'scare' });
       r.input.next = { interact: true };
       r.tick();
-      expect([b.active, veil.text]).toEqual([true, null]); // the sleep's fade
+      expect([b.active, veil.text]).toEqual([true, '']); // the sleep's fade, with the dev's words for the night over it
       lift(r);
       expect(g.clock.timePoint()).toMatchObject({ day: 4, phase: 'dawn' });
       expect([g.lastSave.cycle, r.endings.map((e) => e.id), r.deaths]).toEqual([4, ['scare'], []]);
@@ -4099,6 +4242,25 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect([b.active, veil.text]).toEqual([true, endingTitle('scare')]);
       expect(reached()).toEqual(['scare']);
       expect([r.deaths, r.restarts.map((x) => x.after)]).toEqual([[], ['reinstall']]); // Too Soon reinstalls
+    });
+
+    test("the sleep's black waits for the dev's words over it, and lifts once they are read; a night with nothing to say has the usual black", () => {
+      const c = cueRig(), { r, g, veil } = c;
+      for (let i = 0; i < 300; i++) r.tick(100); // day 1's own beat, told
+      toBed(c);
+      const sleep = (): number => {
+        r.input.next = { interact: true };
+        r.tick();
+        return lift(r);
+      };
+      const told = sleep();
+      expect(told).toBeGreaterThan(6);
+      expect(told).toBeLessThan(26);
+      expect(g.betaLog.dev.log.filter((e) => e.subject === 'thread.4.night')).toMatchObject([{ day: 4 }]);
+      expect(g.clock.timePoint()).toMatchObject({ day: 4, phase: 'dawn' });
+      toBed(c);
+      expect(sleep()).toBeLessThan(4);
+      expect(veil.text).toBeNull();
     });
 
     test("a second ending (or a catch) is refused, and the console says which and why: under an ending's scene, under an ending's own black, and while another waits on a cut", () => {
@@ -4208,11 +4370,11 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       r.ui.board.close();
       expect(press()).toBeCloseTo(GUN_RECOIL);
       expect(fire).toHaveBeenCalledTimes(1);
-      r.ui.journal.isOpen = true; // the look still turns under it, as the walk does on any day
+      r.ui.journal.isOpen = true; // nor does the look turn under it (below)
       const yaw = p.yaw;
       r.input.next = { lookDX: 50 };
       r.tick();
-      expect(p.yaw).toBeCloseTo(yaw + 50 * LOOK_RATE * SETTINGS.sensitivity);
+      expect(p.yaw).toBeCloseTo(yaw);
     });
   });
 
@@ -4685,6 +4847,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     Object.assign(g.view, { placeEye: (_p: unknown, _shake: number, _seconds: number, eye: number) => void eyes.push(eye) });
     Object.assign(g.player, { x: site.x, z: site.z, yaw: 0, pitch: 0 });
     r.tick(100);
+    r.tick(100); // the story sees you by the foot in one step, and Use offers its start in the next
     const press = (): void => {
       r.input.next = { interact: true };
       r.tick(100);
@@ -5004,11 +5167,20 @@ describe('third person', () => {
       expect(scale / back ** 2).toBeLessThanOrEqual(1 / CONFIG.LANTERN_NEAR ** 2 + 1e-9);
       expect(Math.abs(h.x - m.x)).toBeLessThan(0.5); // straight back from the wall, not off to a side
     }
-    // Three metres off, nothing moves: the light is at the hand, at its own strength, as before.
+    // Three metres off, third person throws it down the path, short of the wall by LANTERN_SIDE.
     Object.assign(g.player, { x: m.x, z: face + 3, yaw: 0, pitch: 0 });
     r.tick();
     r.tick();
-    expect(hands.at(-1)).toMatchObject({ ...g.rig.hand, scale: 1 });
+    const far = hands.at(-1)!;
+    expect(far.z).toBeLessThan(g.rig.hand.z - 1);
+    expect(far.z - face).toBeGreaterThanOrEqual(CONFIG.LANTERN_SIDE);
+    // First person has it on the lantern itself, at its own strength, as before.
+    settings.view = 'first';
+    r.tick();
+    r.tick();
+    expect(hands.at(-1)).toMatchObject({ scale: 1 });
+    expect(hands.at(-1)!.z - face).toBeGreaterThan(CONFIG.LANTERN_NEAR);
+    settings.view = 'third';
     // Put out, first person: back on the camera once, and left there.
     g.night.lanternOn = false;
     settings.view = 'first';
@@ -6639,8 +6811,8 @@ describe('beta 15d: the patches that change the world', () => {
       press();
       ticks(30);
     }
-    // Day 3: out at night, seen by a Husk, back.
-    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    // Night 2 too: out, seen by a Husk, back.
+    g.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
     ticks(2);
     const still = vi.spyOn(g.night, 'step').mockReturnValue('none');
     const out = cellCenter(g.world.vaults[0].cell);
@@ -6652,6 +6824,10 @@ describe('beta 15d: the patches that change the world', () => {
     Object.assign(g.player, { x: 0, z: 4 });
     ticks(2);
     still.mockRestore();
+    // Day 3: still in the base's centre through the 21:00 build.
+    g.clock.jumpTo({ day: 3, phase: 'dusk', t: CONFIG.DUSK - 1 });
+    Object.assign(g.player, { x: 0, z: 0 });
+    ticks(100);
     // Day 4: five mementos back on their landmarks.
     g.clock.jumpTo({ day: 4, phase: 'day', t: 50 });
     ticks(2);
@@ -6683,7 +6859,7 @@ describe('beta 15d: the patches that change the world', () => {
     board.onCut(board.view!.roster.cards.find((c) => c.cuttable)!.id!);
     board.clickClose();
     ticks(2);
-    expect(todos()).toEqual(['1:todo.1.b', '2:todo.2.a', '3:todo.3.a', '4:todo.4.a', '5:todo.5.a', '6:todo.6.a']);
+    expect(todos()).toEqual(['1:todo.1.b', '2:todo.2.a', '2:todo.3.a', '3:todo.2.b', '4:todo.4.a', '5:todo.5.a', '6:todo.6.a']);
     expect(zeroTodoDays(dev, 7)).toEqual([]);
     const facts = variantFacts(dev, rosterOf(g.people), null, false);
     expect(humanityOf(dev).reached.o).toBe(0);

@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { DAY1_CARRY, REINSTALL_START, day1Save, reinstallSave, rollbackSave } from '../../src/game/carry';
-import { POCKET_PAGES, dawnSave, startSave } from '../../src/game/runFlow';
+import { CONFIG } from '../../src/config';
+import { DAY1_CARRY, REINSTALL_START, catchesOn, day1Save, eveningSave, reinstallSave, rollbackSave } from '../../src/game/carry';
+import { DUSK_AGAIN, POCKET_PAGES, continueTime, dawnSave, startSave } from '../../src/game/runFlow';
+import { ROOM_WAKE } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { newRunner } from '../../src/people/runner';
 import { newStory } from '../../src/story/state';
-import type { SaveData } from '../../src/core/save';
+import { slotSummary, type SaveData } from '../../src/core/save';
 import { newDev, type DevSave } from '../../src/story/devlog';
 import { TOO_SOON_BASE } from '../../src/story/humanity';
 
@@ -25,6 +27,27 @@ test('DAY1_CARRY: the one list of what the dev remembers of a run, keys of its s
   // One place: no other file spells the list out.
   const carry = readFileSync(new URL('../../src/game/carry.ts', import.meta.url), 'utf8');
   expect(carry.match(/\['test', 'idles', 'climbKept', 'husks', 'tool', 'grey'\]/g)).toHaveLength(1);
+});
+
+test("the chase's evening: the run as its dusk began, in your room, read back by a slot as an evening", () => {
+  const now = { ...live(), cycle: 2 }, evening = eveningSave(now);
+  expect(evening).toEqual({ ...now, pos: { ...ROOM_WAKE }, resume: 'dusk' });
+  expect(continueTime(evening.cycle, evening.resume)).toEqual({ day: 2, phase: 'dusk', t: 0 });
+  expect(slotSummary(3, evening)).toMatchObject({ day: 2, evening: true });
+  // What a catch hands on keeps it an evening, with the dev's memory from the run as it stood.
+  expect(rollbackSave(evening, { ...now, story: { ...now.story!, idles: 5 } }, null)).toMatchObject({ cycle: 2, resume: 'dusk', story: { idles: 5 } });
+});
+
+test("the chase's evening, caught again: the third try begins just before nightfall, not with the whole dusk (blind round 6)", () => {
+  const caught = (day: number, p = 0): DevSave['log'][number] => ({ p, day, tp: 700, kind: 'caught', n: 1 });
+  const evening = (log: DevSave['log']): SaveData => ({ ...eveningSave({ ...live(), cycle: 2 }), dev: { ...newDev(), log } });
+  const starts = (log: DevSave['log']): number => { const s = evening(log); return continueTime(s.cycle, s.resume, catchesOn(s)).t; };
+  expect([starts([]), starts([caught(2)])]).toEqual([0, 0]);
+  expect(starts([caught(2), caught(2)])).toBe(CONFIG.DUSK - DUSK_AGAIN);
+  expect(starts([caught(2), caught(2), caught(2)])).toBe(CONFIG.DUSK - DUSK_AGAIN);
+  expect(starts([caught(1), caught(2)])).toBe(0); // another night's, or another pass's, does not count
+  expect(starts([caught(2, 3), caught(2)])).toBe(0);
+  expect(DUSK_AGAIN).toBeGreaterThan(CONFIG.GATE_CLOSE); // time to walk to the gate
 });
 
 test("a rollback: the run's own last dawn save, the dev's memory carried from the run as it stands, the opener set", () => {
@@ -116,7 +139,7 @@ test('main.ts: a rollback stores the carried dawn save; a restart builds its sav
   expect(main).toContain("if (after === 'day1') next = day1Save(live, id);");
   expect(main).toMatch(/const test = beginTest\(loadTest\(kv\)\);\s+saveTest\(kv, test\);\s+next = reinstallSave\(randomSeed\(\), live\.body, test\.n, id\);/);
   // Beta stage 13: after a Reinstall ending, the special credits (from the run as it ended) roll before the card.
-  expect(main).toMatch(/const stored = saveSlot\(kv, runSlot, next, marks\);\s+startRun\(runSlot, next\.seed, next, deathReload\(stored, marks, game\?\.saveWarned \?\? false, ending, roll\)\);/);
+  expect(main).toMatch(/const stored = saveSlot\(kv, runSlot, next, marks\);\s+heard\.again\(\);[^\n]*\s+startRun\(runSlot, next\.seed, next, deathReload\(stored, marks, game\?\.saveWarned \?\? false, ending, roll\)\);/);
   expect(main).toContain('const test = save?.story?.test || loadTest(kv).n;');
   expect(main).toContain('reload, body, test, kv');
 });

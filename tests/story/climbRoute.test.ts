@@ -198,6 +198,15 @@ describe('the look picks a mark', () => {
 });
 
 describe('the climb', () => {
+  test("a ledge's shelf is the ledge: a look at it from the mark below is the reach up, not a slip", () => {
+    // Blind play, 2026-12-27: the shelf fills the view from under it, and four presses on it were all "Not that one".
+    for (const ledge of ROUTE.ledges) {
+      const from = perchOf(ledge - 1), shelf = perchOf(ledge);
+      const look = Math.atan2(shelf.y - (from.y + CONFIG.PLAYER.eye), from.z - routeMarks()[ledge].z);
+      expect(aimAt(ledge - 1, 0, look), `under ledge ${ledge}`).toBe('reach');
+    }
+  });
+
   test('a clean climb: twelve reaches, each a lift of under a second to the next perch, a ledge named as it is gained, and the rim the top', () => {
     const c = startClimb({ x: site.x + 0.5, z: site.z + 0.8 });
     expect([c.at, c.grip, c.left]).toEqual([0, 1, ROUTE.reach]); // the first reach is the start itself
@@ -243,13 +252,21 @@ describe('the climb', () => {
     }
     expect(d.at).toBe(ROUTE.ledges[0]);
     expect(d.grip).toBeGreaterThan(0.15);
-    expect(d.grip).toBeLessThan(0.6);
+    expect(d.grip).toBeLessThan(0.7);
     const low = d.grip;
-    stepClimb(d, 1);
-    expect(d.grip).toBeCloseTo(low + 1 / ROUTE.rest); // resting
+    stepClimb(d, 0.2);
+    expect(d.grip).toBeCloseTo(low + 0.2 / ROUTE.rest); // resting
     stepClimb(d, ROUTE.rest);
     expect(d.grip).toBe(1);
-    expect([ROUTE.grip, ROUTE.rest]).toEqual([20, 3]);
+    expect([ROUTE.grip, ROUTE.rest]).toEqual([20, 1]);
+    // Kit says to shake your arms out as you gain the ledge: whoever goes on in half a second, with a sixth of their grip,
+    // and rests at the next mark instead, still hangs there after six (blind play, round 5: they fell, doing as told).
+    const e = standingAt(ROUTE.ledges[0]);
+    e.grip = 0.17;
+    stepClimb(e, 0.6);
+    reachUp(e);
+    arrive(e);
+    expect(stepClimb(e, 6)).toBeNull();
     expect(ROUTE.grip / 4).toBeGreaterThanOrEqual(5); // five seconds a reach between two rests: time for a thumb on a phone
   });
 

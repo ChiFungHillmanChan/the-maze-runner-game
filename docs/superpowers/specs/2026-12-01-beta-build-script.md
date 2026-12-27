@@ -24,7 +24,9 @@ Companion to `2026-12-01-beta-build-design.md` (§ numbers refer to it). Every p
 | open.wake | Waking, day 1 12:00 (mouth full, fork glyph) | "…OK.{p} Bot, get up." |
 | open.moved | First input within 10 s | "Good. It moves." |
 | open.moved_late | First input after 30 s | "There we go.{p} Thought I'd have to restart it." |
-| open.board_hint | 12:15 if the board not yet read | "Talk to everyone. It's on the board.{p} I did put it on the board, right?" |
+| open.people | You ask Rook for the people (2026-12-26) | "The bot went to meet the neighbours.{p} I've been meaning to do that myself. Since March." |
+| open.button | You ask Rook for the button (2026-12-26) | "The bot went to see about a button.{p} I'd have gone too." |
+| open.board_hint | 12:15 if the board not yet read | "There's a list on the board.{p} The bot could do the list. Or something more interesting." |
 | open.backtowork | 12:30 | "Back to work." |
 | open.idle2 | Second No Response, on waking | "Again?" |
 | open.idle3 | Third No Response, on waking | "Fine. I'm writing it down." (the Today card gains "Get up" at the top, typed in pen) |
@@ -71,7 +73,7 @@ Lunch plays: one opener, one or two morning reactions (from the log since 06:00,
 Dusk plays: an opener (S4.1), up to two event reactions (S4.2, by priority S4.0), one editing remark (S4.3), and the build call (S4.4). The first reaction is always about something the player did today; if nothing qualifies, `dusk.none`.
 
 ### S4.0 Priority (highest first)
-rescue, delete, cutdown_first, swap_console_seen, chain2, chain1, glass, shaft, door, gray_return, climb, sunset, stack, callright, callwrong, caught, fell, vault, breakdoor, truck, hithusk, shortcut, texture, talkmany, room, walkback, sleep, todo_fast, todo_none, none.
+rescue, delete, cutdown_first, swap_console_seen, chain2, chain1, glass, shaft, door, gray_return, climb, sunset, stack, callright, callwrong, caught, fell, vault, breakdoor, truck, hithusk, shortcut, texture, talkmany, room, walkback, sleep, todo_fast, talks, longwalk, jumps, todo_none, none.
 
 ### S4.1 Openers
 | stage | pool |
@@ -114,7 +116,10 @@ rescue, delete, cutdown_first, swap_console_seen, chain2, chain1, glass, shaft, 
 | dusk.room | Placed things in the room | "It's moving the furniture." | "It's decorating. Bots don't decorate." | "Your room's starting to look like someone lives there." | "I like what you did with the room." |
 | dusk.walkback | Walked back the way it came | "It turned around. Pathfinding bug?" | "It went back. For nothing. Like it forgot something." | "You went back. Did you forget something?" | "Did you find what you went back for?" |
 | dusk.todo_fast | Finished a TODO by the shortest route | "Fast. Good bot." | "Quick. Efficient. Weird today, though." | "Fast. Too fast. Like you wanted it done." | "You don't have to do those any more." |
-| dusk.todo_none | Did no TODO today | "It did nothing on the list." | "Nothing on the list. Again." | "You skipped the list. On purpose?" | "Good. Skip them." |
+| dusk.talks | Did no TODO, talked to 3 or more people (added 2026-12-26) | "Nothing on the list.{p} But it said hello to {n} people. I haven't said hello to {n} people since spring." | — | "Nothing on the list.{p} But you said hello to {n} people. I haven't said hello to {n} people since spring." | — |
+| dusk.longwalk | Did no TODO, walked 150 or more cells of the maze (added 2026-12-26) | "It walked a long way today, and not to anywhere.{p} I do that too, when the code won't compile." | — | "You walked a long way today, and not to anywhere.{p} I do that too, when the code won't compile." | — |
+| dusk.jumps | Did no TODO, jumped 15 or more times (added 2026-12-26) | "The log says it jumped {n} times.{p} Nothing to jump over. It just seemed to like the landing." | — | "The log says you jumped {n} times.{p} Nothing to jump over. You just seemed to like the landing." | — |
+| dusk.todo_none | Did nothing at all today (2026-12-26: it was "no TODO") | "It did nothing on the list." | "Nothing on the list. Again." | "You skipped the list. On purpose?" | "Good. Skip them." |
 | dusk.swap_console_seen | Stood at the console by day | "Why is it staring at my console?" | "It keeps looking at the console." | "That's mine." | "That's mine. …You can look." |
 | dusk.none | Nothing notable | "Nothing interesting today. Good." | "Quiet day for the bot." | "Quiet day. You OK?" | "Quiet day. Those are nice too." |
 
@@ -309,6 +314,7 @@ Six exchanges, 21:00 to 05:00. Each: the dev's lines, three replies (any is fine
    - Dev: "It's almost five. Hotfix time.{p} I'm not going to fix anything."
    - Replies: "Good." / "Sleep." / "Thank you."
    - Answers: "Good." / "After. I want to see this." / "No. Thank you."
+- On a later night 7 of the same game only the replies whose answer was not heard are offered. With every answer heard, the dev says once, at 21:00: "We've said all of it.{p} Stay anyway?" (added 2026-12-26)
 - At dawn: the last patch notes slip `REMOVED  Roster cap.` then the Everyone scene.
 
 ### S7.5 Night 7 without Everyone (Release; the dev's lines before the build)
@@ -351,6 +357,10 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 ## S9 People's lines (beta-only additions; existing routine lines stay)
 | id | Who | When | Line |
 |---|---|---|---|
+| rook.door1 | Rook | Day 1, by your door (2026-12-26) | "The list says say hello." |
+| rook.door2 | Rook | after it | "But Kit found a button in the maze, just past the north gate. It says not to press it." |
+| rook.door_people | You | your first answer | "Show me the people." |
+| rook.door_button | You | your second answer | "Where's the button?" |
 | rook.todo | Rook | Morning, first talk | "Board's up. Today it wants: {todo}." |
 | rook.todo_none | Rook | Morning, after notes replace the TODO | "Board's got a note on it, not a list. Never seen that." |
 | rook.trustlow | Rook | Trust < 30 | "You've been doing things that get people hurt. Stop." |
@@ -378,7 +388,7 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 | sol.leaves | Sol | Asked about trees | "Out past the third ring the trees have no leaves. Like nobody finished them." |
 | dace.build | Dace | Dusk | "Tonight it's {zone}. I can hear it already." |
 | dace.tape | Dace | Asked about the tape | "Found it in the maze. Someone whispering. Take it, it scares me." |
-| dace.tape_ask | Talk option | Dace, while Wren's name is not learned (asks about the tape) | "The tape?" (added by review-story) |
+| dace.tape_ask | Talk option | Dace, while Wren's name is not learned (asks about the tape) | "What's on that tape?" (added by review-story, reworded 2026-12-27: players had not heard of a tape) |
 | mara.lena_ask | Talk option | Mara, trust ≥ 70, until asked (asks about the box) | "The box's password starts with your name?" (added by gaps-loop) |
 | pell.todo_ask | Talk option | Pell, until asked (asks about the exit) | "Where's the exit?" (added by gaps-loop) |
 | hollis.camp_ask | Talk option | Hollis, until asked (asks about the old camp) | "Anything out there older than the base?" (added by gaps-loop) |
@@ -481,7 +491,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 
 ## S14 Script pages
 1. **Page 1 (pocket): "Protagonist, v0.1"** — "Grew up by the sea with an older sister, Lena, who patched everyone up. Father ran the camp. Set the box code with the team on day one: L, I, C, O. Afraid of heights. (Cut: afraid of heights. Needs to climb.)"
-2. **Page 2 (pocket): "Protagonist, v0.2 — REMY"** — "Remy. City kid. Worked for a café owner who only drank iced lemon tea. Little brother Kit, always climbing things. Was nearly out once; got cut before the last scene. (Note: Remy too similar to v0.1? Start over.)"
+2. **Page 2 (pocket): "Protagonist, v0.2 — REMY"** — "Remy. City kid. Worked for a café owner who only drank iced lemon tea. Little sister Kit, always climbing things. Was nearly out once; got cut before the last scene. (Note: Remy too similar to v0.1? Start over.)"
 3. **Page 3 (vault 1): "Cast list, v0.1 (draft)"** — twenty names, nine struck through by hand: Ivo, Cass, Oren, Juno, Bram, Ewan, Fen, Wren, Arlo. Margin: "too many. cut to ten."
 4. **Page 4 (vault 1): "The lift"** — "v0.1: the protagonist arrives in the lift. v0.2: no. Wake in your own room. The lift is for everyone else. Cut characters go to _cut/ under the lift. Don't let the test bot down there."
 5. **Page 5 (sealed zone): "Exit"** — "// TODO. Something with a big door. Everyone walks out? Too many to animate. Revisit."
@@ -497,7 +507,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | cr.protag | `Protagonist` · `{name}` or `Protagonist (unnamed)` |
 | cr.roster | `Roster` heading; rows `{person}: {relation} ({n})` |
 | cr.best | `your best friend` (most interactions, ties: earliest) |
-| cr.v02 | (20+) Rook `your headmaster` · Mara `your ex` · Pell `your old colleague` · Kit `your little brother` · Hollis `the one who fixed things` · Lio `your driving teacher` · Tamsin `your old boss` · Sol `your old boss's husband` · Dace `the one who listened` · Tove `the one who copied you` |
+| cr.v02 | (20+) Rook `your headmaster` · Mara `your ex` · Pell `your old colleague` · Kit `your little sister` · Hollis `the one who fixed things` · Lio `your driving teacher` · Tamsin `your old boss` · Sol `your old boss's husband` · Dace `the one who listened` · Tove `the one who copied you` |
 | cr.job | (1–19) Rook `read you the board` · Mara `patched you up` · Pell `drew maps with you` · Kit `showed you the wall` · Hollis `fixed things for you` · Lio `drove with you` · Tamsin `made your lunch` · Sol `grew your food` · Dace `heard the builds with you` · Tove `followed you around` |
 | cr.zero | `forgotten (0)` |
 | cr.v01 | If page 1 was read and Mara trust ≥ 70: Mara's row is `your sister (v0.1 restored)` |
@@ -567,13 +577,14 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 ## S18 UI strings
 | id | Text |
 |---|---|
-| todo.1 | "Talk to every character once. (dialogue test)" · "Be back in your room by 18:00." |
+| todo.1 | "Say hello to Rook, Kit and Dace. (dialogue test)" · "Be back in your room by 18:00." |
 | todo.2 | "Open and close the north gate 5 times." · "During the 21:00 build, stand still in the centre of the base." |
 | todo.3 | "At night: leave the base, get seen by a Husk, run back." |
 | todo.4 | "Return 5 mementos to their landmarks." |
 | todo.5 | "Walk to the outer vault door and back." |
 | todo.6 | "Cut one character on the roster. (testing the remove feature)" |
 | todo.7 | "After the 21:00 build, walk into the sealed zone." |
+| (2026-12-26) | The chase, `todo.3`, is on night 2, with the gates held open until 01:00; the centre test, the second line of `todo.2`, is on day 3. Their ids and words stay. |
 | todo.getup | "Get up." |
 | todo.check | "Stand at the board for a fault check." |
 | hud.next | `next build {time} · {mm:ss}` |
@@ -596,6 +607,10 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | call.prompt | `Hold Q to call a name` |
 | call.none | "You don't know any names yet." |
 | call.prompt.touch | `Hold the mouth to call a name` (added by husks) |
+| call.prompt.husk | `A Husk is near. Hold Q to call it by its name` (a Husk in earshot, not a bed; added 2026-12-27) |
+| call.prompt.husk.touch | `A Husk is near. Hold the mouth to call it by its name` (added 2026-12-27) |
+| call.pick | `Move the mouse to a name, then let go of Q` (under the open ring, added 2026-12-27) |
+| call.pick.touch | `Slide to a name, then let go` (added 2026-12-27) |
 | name.learned | `A name, remembered: {name}` (added by husks) |
 | name.look | `Look closer` · verb `Look` (added by husks) |
 | oob | `OUT OF BOUNDS` |
@@ -636,6 +651,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | tool.raise | `X · raise` · touch `Raise` (added by tools) |
 | tool.lower | `X · lower` · touch `Lower` (added by tools) |
 | tool.fire | `Click to delete` · touch `Delete` (added by tools) |
+| tool.miss | `Nothing here has a name to delete.` (a shot that meets nobody; it is spent all the same. Since 2026-12-27) |
 | tool.keys | `Raise or lower the delete tool` · `Delete what the ring is on` (the Settings key table's rows; added by tools) |
 | deleted.name | `□` for each letter of a deleted name, wherever the name is shown (blank squares; added by tools) |
 | sign.cut | `/assets/characters/_cut/` |

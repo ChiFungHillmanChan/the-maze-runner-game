@@ -60,14 +60,15 @@ export const DACE: Script = {
       lines: ["People get bored here. They start watching each other. Don't."],
       replies: [
         { text: 'All right.', next: 'end' },
-        { text: "I wasn't going to.", next: 'end' },
+        { text: "I wasn't going to.", next: 'end', last: "Good. Then we'll get on." },
       ],
     },
-    // What he listens to (the node keeps its old id): the walls, which he names at dusk (S9 dace.build).
+    // What he listens to (the node keeps its old id): the walls, which he names at dusk (S9 dace.build). Said by day and at
+    // dusk alike: "Ask me at dusk" was said at dusk, just after he had named them (blind round 5).
     trees: {
-      lines: ['The walls. They make a sound before they move. Ask me at dusk.'],
+      lines: ['The walls. They make a sound before they move. At dusk I can tell you which.'],
       replies: [
-        { text: 'I will.', next: 'end' },
+        { text: 'Understood.', next: 'end' },
         { text: 'Fair enough.', next: 'end' },
       ],
     },
@@ -268,6 +269,7 @@ export const DACE: Script = {
     { text: 'Fewer trees every week. One day we run out, and then what?', when: { days: [9, Infinity] } },
   ],
   caught: ["Move along. We're done here.", "Haven't you got work to do?"],
+  again: "Dace. I listen. You walk as if you know where the noise comes from.",
   storyTopics: [
     { step: 2, topic: 'what they found' },
     { step: 3, topic: 'why they hide it' },

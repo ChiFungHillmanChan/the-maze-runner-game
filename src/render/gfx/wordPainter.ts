@@ -497,7 +497,7 @@ export function sheetRows(ctx: Measure, sheet: Sheet): Row[] {
  * `text` split into the fewest rows (greedily) that each measure within `room`. Chinese may break
  * between characters except before closing punctuation. Only split a word wider than an entire row.
  */
-function wrap(ctx: Measure, text: string, room: number): string[] {
+export function wrap(ctx: Measure, text: string, room: number): string[] {
   const out: string[] = [];
   let row = '';
   for (const { word, space } of wrapUnits(text)) {

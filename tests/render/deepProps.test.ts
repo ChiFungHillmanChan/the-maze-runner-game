@@ -87,10 +87,10 @@ describe('the deep props', () => {
       'button whole', 'button removed', 'floatWall *', 'desk whole', 'desk moved', 'screen *', 'mark *',
     ]);
     expect(DEEP_TRIS).toEqual({
-      burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 1200, sap: 300, route: 400, stack: 600, bench: 120,
+      burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 1200, sap: 300, route: 600, stack: 600, bench: 120,
       axe: 200, fireCase: 200, chain: 600, bed: 600, sign: 100, terminal: 480, console: 480, follower: 1200, sitter: 200, wheel: 240,
       wallNote: 24, // beta 15e
-      button: 120, floatWall: 120, desk: 400, screen: 60, mark: 24, // S20
+      button: 260, floatWall: 120, desk: 400, screen: 60, mark: 24, // S20
     });
   });
 
@@ -235,7 +235,7 @@ describe('the deep props', () => {
     expect(b.max.x - b.min.x).toBeLessThan(2);
   });
 
-  test("Kit's route (ending 14, spec 10.3) is drawn from the route's own marks: a pale chalked hold at each, the rim's on the coping, a stone shelf under each ledge's perch, and nothing else", () => {
+  test("Kit's route (ending 14, spec 10.3) is drawn from the route's own marks: a hold crossed in chalk at each, the rim's on the coping, a stone shelf under each ledge's perch, and nothing else", () => {
     const { chalked } = DEEP_LOOKS.route;
     expect(chalked.glow).toBeUndefined();
     const g = geometry(chalked), pos = g.getAttribute('position'), col = g.getAttribute('color');
@@ -283,7 +283,24 @@ describe('the deep props', () => {
     expect(Math.max(-b.min.x, b.max.x)).toBeLessThan(1);
     expect(b.max.z).toBeLessThanOrEqual(0.5 + 0.03);
     for (let i = 0; i < pos.count; i++) expect(Math.abs(pos.getZ(i)) > 1e-3 && Math.abs(pos.getZ(i) - overhang) > 1e-3, `corner ${i}`).toBe(true);
-    expect(triangles(chalked)).toBeLessThanOrEqual(350);
+    expect(triangles(chalked)).toBeLessThanOrEqual(480);
+  });
+
+  test("a mark's cross is on its stone, front and underside, clear of the ivy: no chalk lies on the wall itself (blind round 5: strokes on the wall read as a bird, or the leaves hid them)", () => {
+    const g = geometry(DEEP_LOOKS.route.chalked), pos = g.getAttribute('position'), col = g.getAttribute('color'), nor = g.getAttribute('normal');
+    const site = climbSite(), marks = routeMarks();
+    marks.slice(0, -1).forEach((m, i) => {
+      let front = 0, under = 0;
+      for (let v = 0; v < pos.count; v++) {
+        if (Math.abs(pos.getX(v) - (m.x - site.x)) > 0.3 || Math.abs(pos.getY(v) - m.y) > 0.17) continue;
+        if (!(col.getX(v) > 0.7 && col.getY(v) > 0.65 && col.getZ(v) > 0.5)) continue; // chalk only
+        expect(pos.getZ(v), `mark ${i}`).toBeGreaterThan(1e-3); // out from the wall's face
+        if (pos.getZ(v) > 0.18) front++;
+        else if (nor.getY(v) < 0) under++;
+      }
+      expect(front, `mark ${i}: the face's two strokes`).toBeGreaterThanOrEqual(8);
+      expect(under, `mark ${i}: the underside's two`).toBeGreaterThanOrEqual(8);
+    });
   });
 
   test('NG-1: the lit mark is larger and whiter than every other, and nothing else about the route changes: the same boxes, the same triangles, one draw', () => {
@@ -317,8 +334,8 @@ describe('the deep props', () => {
           continue;
         }
         expect(now.n, `next${lit}`).toBe(was.n);
-        expect(now.w, `next${lit}`).toBeGreaterThan(was.w * 1.8); // nearly twice as wide
-        expect(now.w * now.h, `next${lit}`).toBeGreaterThan(was.w * was.h * 2.4); // and well over twice the chalk
+        expect(now.w, `next${lit}`).toBeGreaterThan(was.w * 1.45); // half as wide again
+        expect(now.w * now.h, `next${lit}`).toBeGreaterThan(was.w * was.h * (i === marks.length - 1 ? 1.6 : 2)); // and twice the stone (the rim's no higher than its coping)
         expect(now.white, `next${lit}`).toBeGreaterThan(was.white + 0.1); // whiter
         expect(now.out, `next${lit}`).toBeGreaterThan(was.out); // and prouder of the stone
       }

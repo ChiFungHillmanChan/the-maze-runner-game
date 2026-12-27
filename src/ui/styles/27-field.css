@@ -66,8 +66,11 @@
 .field-open .journal-person-trust { flex-wrap: wrap; }
 .field-open .journal-person-trust .field-number { font: 600 12px var(--font-ui); }
 
+/* The board's messages, 4.5:1 or better in every state (tests/ui/dutyBoard): a risky one wears its sign in the button's
+   own ink, one that cannot be left now is dimmed no further than that, and the warning is on paper, not on the cork. */
 .duty-msg-risk::before { content: '⚠ '; }
-.duty-msg-risk, .duty-msg-warning { color: var(--c-journal-special); }
+.duty-msg-pick:disabled { opacity: 0.7; }
+.duty-msg-warning { padding: 4px 8px; border-radius: 2px; background: var(--c-cast-card); color: var(--c-journal-special); }
 
 /* In a narrow touch journal let the book borrow the action buttons' gutter.
    Leave Pause on the right and keep the journal's own close button in reach. */

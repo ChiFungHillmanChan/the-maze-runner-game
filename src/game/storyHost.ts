@@ -20,6 +20,7 @@ import type { NpcId } from '../people/cast';
 import type { HuskStand, SceneSite, StoryCtx, StoryCue, StoryInput } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { NameSource } from '../story/huskNames';
+import type { Heard } from '../story/heard';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import type { LiftEvent } from '../story/lift';
@@ -60,7 +61,7 @@ export interface StoryParts {
   audio: AudioEngine;
   cutscene: CutscenePlayer;
   /** The dev's voice (beta stage 03): the story's lines as the dev go to its caption. None: said as a plain line. */
-  voice?: Pick<DevVoice, 'sayCue'>;
+  voice?: Pick<DevVoice, 'sayCue'> & Partial<Pick<DevVoice, 'pending'>>;
   kit: SceneKit;
   /** The story's props in the world (render/storyProps), made once a run with its trap light; the story system frees it. */
   props: Pick<StoryPropsView, 'apply' | 'dispose'>;
@@ -98,6 +99,10 @@ export interface StoryParts {
   keypad?: KeypadOpener;
   /** The dev's memory (game/betaLog), read by the beats as StoryCtx.dev (beta stage 05). */
   dev?(): Readonly<DevSave>;
+  /** What was heard in this game (story/heard). */
+  heard?: Pick<Heard, 'has' | 'add'>;
+  /** A duty's work is in hand (game/duties). */
+  working?(): boolean;
   /** An entry for the dev's log (its `log` cue: betaLog.logEvent). */
   log?(kind: LogKind, subject?: string, place?: string, n?: number): void;
   /** A fall of more than 10 m (its `oob` cue): black at once, under the `OUT OF BOUNDS` flash. */
@@ -140,9 +145,10 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
       const w = poses.find((q) => q.id === id && q.onStage);
       return w !== undefined && seenBy(w, player, (cover ??= coverOf(people.beds)));
     },
-    talking: p.people.talkingTo,
+    talking: p.people.talkingTo, mayTalk: p.people.figuresReady && !p.voice?.pending, working: p.working?.() === true,
     book: p.book(),
     ...(p.dev ? { dev: p.dev() } : {}),
+    ...(p.heard ? { heard: p.heard } : {}),
   };
 }
 
@@ -170,7 +176,10 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       if (cue.who === 'dev') {
         if (p.voice) p.voice.sayCue(cue.id, cue.text, cue.fills);
         else p.cutscene.say(null, finalText(tr(cue.text), cue.fills));
-      } else p.cutscene.say(cue.who, cue.text);
+      } else if (p.heard?.has(cue.text) !== true) { // once a game, like the dev's: Kit's calls from the foot came at every climb
+        p.heard?.add(cue.text);
+        p.cutscene.say(cue.who, cue.text);
+      }
       return;
     case 'toast':
       p.ui.notify(cue.text);
@@ -206,6 +215,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'watch':
       p.night.watch(cue.at);
       return;
+    case 'meet':
+      p.night.meet(p.player, cue.id);
+      return;
     case 'ignite':
       p.ignite?.(cue.id);
       return;
@@ -230,6 +242,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       return;
     case 'home':
       p.night.send(cue.id, cue.at);
+      return;
+    case 'lead':
+      p.night.lead(cue.id, cue.at);
       return;
     case 'sinkHusk':
       p.night.sinkAway(cue.id);

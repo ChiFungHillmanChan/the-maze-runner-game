@@ -1,7 +1,7 @@
 // The live narrator in a run (S19; design docs/superpowers/specs/2026-12-05-live-dev-narrator-design.md): the dev
 // talking while you play. It hears every dev-log event as it is written (game/betaLog onEvent) and offers a reaction
 // (story/liveLines LivePicker), sometimes an "I didn't ask for that" for an act no TODO asked for; it watches today's
-// TODOs for their prompts and the ignore ladder (story/promptWatch, logging `ignored` at a give-up), the dev's own night
+// TODOs for their prompts and reminders (story/promptWatch, logging `ignored` as a TODO's time ends), the dev's own night
 // (story/nightLife), standing still, and long quiet (a doubt). No live lines during a talk, a scene, a set piece,
 // the black or a card, or while the dev's own lines are queued: those come first. As a build
 // runs it says what it is fixing, straight after the build's own lines. It speaks through DevVoice.sayCue, so caption,
@@ -12,11 +12,13 @@ import { tpAt } from '../core/hours';
 import { rngFor } from '../core/rng';
 import type { DevLine } from '../story/devLines';
 import { absOf, buildTime, ctOf, type DevSave, type LogKind, type PatchNote } from '../story/devlog';
+import type { HeardView } from '../story/heard';
 import type { HumanityStage } from '../story/humanity';
 import { LivePicker, type Want } from '../story/liveLines';
 import { fixLines, nightWant } from '../story/nightLife';
 import { promptStep } from '../story/promptWatch';
-import type { LiveTrigger } from '../story/script/s19live';
+import { REPLIES, type LiveTrigger } from '../story/script/s19live';
+import { THREAD_DRY } from '../story/script/s21thread';
 import type { TodoId } from '../story/todos';
 import type { Fills } from '../story/typer';
 import type { RunSystem, StepFrame } from './system';
@@ -34,9 +36,12 @@ export interface NarratorLog {
 export interface NarratorHost {
   readonly seed: number;
   readonly log: NarratorLog;
-  readonly voice: { sayCue(id: string | undefined, text: string, fills?: Fills): void; readonly pending: number };
+  /** The dev's voice: how many lines wait there, and what it will not say now (DevVoice.closed). */
+  readonly voice: { sayCue(id: string | undefined, text: string, fills?: Fills): void; readonly pending: number; readonly closed: HeardView };
   /** A talk, a scene, the black, a card or a menu is up: no live line now. */
   busy(): boolean;
+  /** Work is in hand (game/duties): whoever stands at it is not standing still. */
+  working?(): boolean;
   /** A set piece is in play (S20, beats/setPieces): its lines are the dev's, so no reaction is offered. */
   pieceActive?(): boolean;
   /** Daytime and on solid ground in camp. Only invite an answer where jumping is safe. */
@@ -61,8 +66,15 @@ export const OFFSCRIPT_ODDS = 0.35;
 /** Real seconds standing still before the dev notices; the least move that counts as moving (m). */
 export const STILL_AFTER = 45;
 const STILL_MOVE = 0.5;
+/** The same out in the maze by day, where there is nobody else to notice (blind round 5: 40 s in a corner, unremarked). */
+export const STILL_IN_MAZE = 25;
+/** What the dev says of the walk itself (a dead end, a note) leaves this long since anything they said (real s). */
+export const WALK_QUIET = 25;
+const WALK: ReadonlySet<LiveTrigger> = new Set(['note', 'deadend', 'circle', 'landmark']);
 /** Real seconds with no event before the dev may doubt itself. */
 export const DOUBT_AFTER = 60;
+/** Real seconds the dev has said nothing, with something to say something of, before "I've run out of things to say". */
+export const DRY_AFTER = 300;
 /** A day's TODOs are prompted only once the run has gone this many game seconds (day 1's wake lines first). */
 const SETTLE = 30;
 /** A build's fix lines only when the build is this recent (game s): a load's catch-up builds say nothing. */
@@ -72,6 +84,7 @@ export class LiveNarrator implements RunSystem {
   private readonly picker: LivePicker;
   private now = 0;
   private lastEvent = 0;
+  private lastSaid = 0;
   private stillAt = { x: 0, z: 0, since: 0, told: false };
   private prev: TimePoint | null = null;
   /** The day number of the night last slept through: its dawn is no night stayed up (nightWant held). */
@@ -99,6 +112,7 @@ export class LiveNarrator implements RunSystem {
 
   step(f: StepFrame): void {
     const tp = f.tp, abs = absOf(tp.day, ctOf(tp));
+    if (this.settledFrom === null && tp.phase === 'dawn') this.slept = tp.day; // a Continue or a rollback wakes at the dawn: no night stayed up
     this.settledFrom ??= abs + SETTLE;
     const log = this.host.log, stage = log.stage();
     // A queued line isn't logged until typing starts. Rebuild these requests from the latest log each step so
@@ -123,10 +137,10 @@ export class LiveNarrator implements RunSystem {
     const note = this.note;
     this.note = null;
     if (note && !f.jumped && abs - buildTime(note.day, note.build) <= FIX_FRESH) {
-      for (const l of fixLines(note, stage)) this.say(l);
+      for (const l of fixLines(note, stage, this.host.voice.closed)) this.say(l);
     }
     if (f.jumped) return;
-    const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom);
+    const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom, this.host.voice.closed);
     for (const id of p.ignored) log.logEvent('ignored', id);
     if (this.host.pieceActive?.()) return;
     for (const w of p.wants) this.offer(w);
@@ -148,7 +162,8 @@ export class LiveNarrator implements RunSystem {
     if (Math.hypot(pl.x - s.x, pl.z - s.z) > STILL_MOVE) {
       if (s.told) this.picker.forget('react', (w) => w.kind === 'react' && w.trigger === 'still');
       this.stillAt = { x: pl.x, z: pl.z, since: this.now, told: false };
-    } else if (!s.told && this.now - s.since >= STILL_AFTER) {
+    } else if (this.host.working?.() === true) s.since = this.now; // `Waiting for a task`, to someone picking the dev's herbs
+    else if (!s.told && this.now - s.since >= (this.host.inCamp?.() === false ? STILL_IN_MAZE : STILL_AFTER)) {
       s.told = true;
       this.offer({ kind: 'react', trigger: 'still' });
     }
@@ -157,13 +172,33 @@ export class LiveNarrator implements RunSystem {
     const busy = this.host.voice.pending > 0;
     const day = this.prev?.day ?? 1;
     const inCamp = this.prev?.phase === 'day' && this.host.inCamp?.() === true;
-    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x) }, day, busy, inCamp);
-    if (line) this.say(line);
+    const line = this.picker.next(this.now, { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: (x) => this.host.nameOf(x), heard: this.host.voice.closed }, day, busy, inCamp);
+    if (line) {
+      this.say(line);
+      // The first steps into the maze: the button is a corner or two off, and not pressed yet.
+      const dev = this.host.log.dev;
+      if (day === 1 && line.id.startsWith('live.maze.') && !dev.log.some((e) => e.p === dev.pass && e.kind === 'setpiece' && e.subject === 'button')) {
+        this.host.voice.sayCue('live.maze.button', REPLIES['live.maze.button']);
+      }
+    }
+    // The player goes on, and there is nothing new left to say of it: the dev says that, once a game.
+    else if (!busy && this.picker.dry && this.now - this.lastSaid >= DRY_AFTER) this.host.voice.sayCue('thread.dry', THREAD_DRY);
   }
 
   dispose(): void {
     this.stop();
     this.host.log.onBuild = this.chained;
+  }
+
+  /**
+   * What the walk through the maze comes to (game/mazeWalk): `trigger` is said like a deed the log heard, but a remark on
+   * the walk itself only when the dev has been quiet a while: the maze has a dead end every half minute.
+   */
+  notice(trigger: LiveTrigger, subject?: string): void {
+    if (this.host.pieceActive?.() === true) return;
+    if (WALK.has(trigger) && this.now - this.lastSaid < WALK_QUIET) return;
+    this.lastEvent = this.now;
+    this.offer({ kind: 'react', trigger, subject });
   }
 
   private offer(w: Want): void {
@@ -176,10 +211,12 @@ export class LiveNarrator implements RunSystem {
 
   private heard(kind: LogKind, subject?: string, place?: string): void {
     if (kind === 'said') {
+      this.lastSaid = this.now;
+      this.picker.dry = false;
       if (subject === 'live.jump.listen') this.picker.listen(this.now);
       return;
     }
-    this.lastEvent = this.now;
+    if (kind !== 'walk') this.lastEvent = this.now; // a step on through the maze is no event: the dev may still doubt itself
     if (this.host.pieceActive?.() === true) return;
     let trigger = TRIGGER_OF[kind];
     if (!trigger) return;

@@ -37,6 +37,8 @@ export const LIVE_TRIGGERS = [
   'climbStart', 'climbTop', 'fell', 'jump', 'jumpgap', 'maze', 'duty', 'talk', 'breakdoor', 'hithusk', 'truck', 'stack',
   'shortcut', 'sunset', 'walkback', 'still', 'map', 'journal', 'axe', 'door', 'vault', 'cutdown', 'callright', 'callwrong',
   'message', 'offscript', 'lastTime',
+  // On foot in the maze (S22, 2026-12-27; game/mazeWalk): no act of the log's, but what the walk comes to.
+  'note', 'deadend', 'circle', 'landmark', 'hide', 'nose',
 ] as const;
 export type LiveTrigger = (typeof LIVE_TRIGGERS)[number];
 
@@ -376,6 +378,53 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
     2: { b: ["Last time too. Exactly the same. I'm keeping a list."] },
     3: { b: ["Every time. Every run. Like it's leaving a trail for someone."] },
   },
+  note: {
+    1: {
+      b: ["Oh. Those are my comments.{p} They were for me. Nobody was meant to read those."],
+      k: ["You're reading my comments.{p} Go on, then. It's nice to have them read."],
+    },
+    2: { b: ["It's reading my comments again.{p} My own colleagues have never done that."] },
+    3: { b: ["If the bot finds one that says “fix this”, it's welcome to."] },
+  },
+  deadend: {
+    1: {
+      b: [
+        "And here the path ended, as paths do when nobody finishes them.{p} Sorry. It's on the list.",
+        "A dead end.{p} I drew that one on a train. The train stopped, so I stopped.",
+      ],
+      k: ["Dead end. Take your time.{p} Nobody's marking this."],
+    },
+    2: { b: ["Another dead end.{p} There are over a thousand. I was going through something."] },
+    3: {
+      b: [
+        "You can just turn round, bot. That's all I ever do.",
+        "That one's on purpose.{p} They're all on purpose. That's what I tell people.",
+      ],
+    },
+  },
+  circle: {
+    1: { b: ["The bot passed the same corner again.{p} The corner pretended not to notice."] },
+    2: { b: ["Round again. I do this with the fridge.{p} There's nothing new in there either."] },
+    3: { b: ["I could tell it the way.{p} I'd be guessing. I'm nearly always guessing."] },
+  },
+  landmark: {
+    1: { b: ["Oh, it found one.{p} I put that there so I'd know where I was. It never worked."] },
+    2: { b: ["That one took me a week.{p} You can see all of it in four seconds. That's the job."] },
+    3: { b: ["The bot had a look at it.{p} That's all I wanted, honestly. Somebody to look."] },
+  },
+  hide: {
+    1: {
+      b: ["The bot hid.{p} Nothing was looking for it.{next}I do that at parties."],
+      k: ["You don't have to hide from me.{p} …Though I do see the appeal."],
+    },
+    2: { b: ["Hiding again. From what?{p} …Is it me?"] },
+    3: { b: ["It's in the leaves again. I'll count to ten.{p} I have a meeting in nine."] },
+  },
+  nose: {
+    1: { b: ["The bot examined the wall at very close range.{p} The wall had nothing to add."] },
+    2: { b: ["Still the wall.{p} If it's looking for the join, so was I. All of March."] },
+    3: { b: ["I've stared at that wall longer than anyone.{p} It always wins."] },
+  },
 };
 
 /** S19.2: each TODO as a prompt, the ignore ladder, and the replies. */
@@ -433,16 +482,13 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        "One hello each, bot. No making friends on company time.",
-        "Say hello to everyone once.{p} If it gets awkward, blame me. I wrote both sides.",
+        "Three hellos, bot. Rook, Kit and Dace.{p} If it gets awkward, blame me. I wrote both sides.",
       ],
     },
-    again: { b: ["Everyone gets a hello. The quiet ones count too."] },
     rephrase: { b: ['Let me put it nicely. Walk up to a person. Press talk. Then the next person.'] },
     lower: { b: ["One hello can keep a name on the roster."] },
-    done: { b: ["Everyone got a hello.{p} No zeroes left in the log."] },
-    late: { b: ["Even the quiet ones.{p} Thank you."] },
-    request: "If you want, could you say hi to everyone? No pressure.{next}They've been waiting a while. So have I, a bit.",
+    done: { b: ["Three hellos.{p} That's more than I managed today."] },
+    request: "If you want, could you say hi to Rook, Kit and Dace? No pressure.{next}They've been waiting a while. So have I, a bit.",
   },
   'todo.1.b': {
     ...LADDER,
@@ -471,7 +517,7 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        "Centre of the base at nine. Stand still for eight seconds.{p} I'll move everything else.",
+        "The bot would stand in the middle tonight.{p} It's the one spot I've never had to move.",
       ],
     },
     rephrase: { b: ["Centre of the base. Nine. Eight seconds."] },
@@ -487,6 +533,13 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     },
     rephrase: { b: ['Out the gate. A Husk sees it. It runs home. That is the whole task. Three steps.'] },
     lower: { b: ["OK. Just go outside. Look at the dark. Then come back. That's enough."] },
+    // Its own word for the win, late or not: the ladder's two were spent by then, and the dev was silent (blind play, 2026-12-27).
+    done: { b: [
+      "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.",
+    ] },
+    late: { b: [
+      "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.",
+    ] },
     request: "Don't go out tonight.{p} Or do. I'll be watching. I'll keep the lights on.",
   },
   'todo.4.a': {
@@ -537,8 +590,7 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        'And on the last night, after the build, the bot was to walk into the sealed zone.{next}It\'s the end of the demo. The last test. Then I send it off.',
-        "Last task. After the build, the sealed zone. That's the ending. That's all I have.",
+        "At nine tonight the last wall goes up.{p} Be at the sealed door. I'd like somebody to be there.",
       ],
     },
     rephrase: { b: ["The build ends. The bot walks. The sealed zone. In. Then we're done.{p} Then we're done."] },
@@ -595,11 +647,14 @@ export const NIGHT_LIFE = {
     s: ['It never sleeps either.{p} You never sleep either.'],
     k: ["Can't sleep? Me neither.{next}Work's in seven hours. Let's not think about that."],
   },
-  /** Said the morning after the bot slept the night (a sleep jumps the night, so it is said on waking). */
+  /**
+   * Said the morning after the bot slept the night (a sleep jumps the night, so it is said on waking). In this order, as
+   * every night's lines are: the second knows of the first (blind play, 2026-12-27: the same joke on two mornings).
+   */
   goodnight: {
     b: [
       'It went to bed last night. Like a person.{next}And I said goodnight to it. Out loud. In my flat. Alone. Normal.',
-      "Last night, the bot went to sleep, and the developer said goodnight.{next}Out loud. I'm not telling anyone that.",
+      "The bot went to bed again, and the developer said goodnight again.{next}Once was a slip. Twice is a habit. I've got a habit.",
     ],
     k: ['Morning. Did you sleep OK?{next}I did, for once. I think because you did.'],
   },
@@ -677,12 +732,14 @@ export const REPLIES = {
   'nightlife.stillUp.answer': "I left the curtains shut.{p} I knocked back.",
   'nightlife.goodnight.wall': "Mum used to knock twice through the wall at bedtime.{p} It meant “still here”.",
   'live.sunset.here': "Still here.{p2} Mind if I watch with you?",
+  'live.maze.button': "There's a button somewhere near here.{p} I'm not saying that to be helpful.",
   'live.maze.rollCall': "Off to say hello to everyone, starting with the walls.{p} Very sociable walls.",
   'live.walkback.rollCall': "Changed its mind.{p} Was it something the wall said?",
   'live.talk.return': "Back to {person}.{p} I asked for one hello. That one's yours.",
   'live.callright.name': "{person}.{p} I haven't said that name since I put the teeth in.",
   'live.callwrong.name': "Wrong name. They get faster when you do that.",
   'live.cutdown.wall': "Please don't knock twice down here.{p2} There are too many beds.",
+  'live.kit.chalk': "That one isn't mine.{p} I never gave her any chalk.",
   'live.fell.worry': "It's just a reset.{p} Why are my hands shaking?",
   'prompt.refuse.6a.0': "I put “Don't” there to test the button.{p2} Thank God it works.",
 } as const;

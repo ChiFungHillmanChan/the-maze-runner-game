@@ -14,6 +14,7 @@ import type { LogKind } from '../story/devlog';
 import { aimAt, aimRay, GUN_RANGE, type ShotTarget } from '../story/gun';
 import { huskName } from '../story/huskNames';
 import type { BookId } from '../story/ids';
+import { TOOL_UI } from '../story/script/s18tools';
 import { ToolHud, type ToolView } from '../ui/toolHud';
 import { setDeleted } from '../ui/scrub';
 import { sightClear } from './chase';
@@ -57,6 +58,7 @@ export interface ToolHost {
   blocked(): boolean;
   uiRoot: HTMLElement;
   touch(): boolean;
+  notify(text: string): void;
 }
 
 export class ToolSystem implements RunSystem {
@@ -102,6 +104,7 @@ export class ToolSystem implements RunSystem {
       if ((f.input.fire || taps.fire) && spendShot(tool)) {
         h.sound({ x: p.x, z: p.z });
         if (target) this.hit(target, f.tp.day);
+        else h.notify(TOOL_UI.miss); // seventeen shots at fences and walls said nothing (blind play, round 5)
         target = aimAt(aimRay(p.x, p.z, p.yaw, p.pitch), this.inSight(p), GUN_RANGE);
       }
     }

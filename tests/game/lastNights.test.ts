@@ -16,11 +16,12 @@ import { BURROW_ORIGIN } from '../../src/story/burrow';
 import { strikeFlag } from '../../src/story/castLines';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { newEditor } from '../../src/story/editorNight';
+import { Heard } from '../../src/story/heard';
 import type { BookId } from '../../src/story/ids';
 import { NIGHT_SEVEN } from '../../src/story/lastNights';
 import { NIGHT_SIX, n6Flag } from '../../src/story/nightSix';
 import { COOP_CAP } from '../../src/story/script/s5';
-import { AFTER_CHOICE, NIGHT_TALK } from '../../src/story/script/s7night';
+import { AFTER_CHOICE, NIGHT_TALK, NIGHT_TALK_DONE } from '../../src/story/script/s7night';
 import { worldSpots } from '../../src/story/worldSpots';
 
 // Beta stage 12's run system on a fake host: the builds held, the dev's lines, Release's sky bar and walk out, Everyone's
@@ -29,7 +30,7 @@ import { worldSpots } from '../../src/story/worldSpots';
 const WORLD = createWorld(3);
 const FIRE = BASE_PROPS.find((p) => p.id === 'campfire')!;
 
-function rig(o: { dev?: DevSave; broken?: 'dc' | 'late' | null } = {}) {
+function rig(o: { dev?: DevSave; broken?: 'dc' | 'late' | null; heard?: Heard } = {}) {
   const people = newPeople();
   const player = newPlayer(0);
   Object.assign(player, { x: ROOM_WAKE.x, z: ROOM_WAKE.z });
@@ -41,7 +42,7 @@ function rig(o: { dev?: DevSave; broken?: 'dc' | 'late' | null } = {}) {
   const editor = { isOpen: false, open: vi.fn((_s, done: () => void, stand: () => void) => void Object.assign(editor, { isOpen: true, done, stand })), step: vi.fn(), done: () => {}, stand: () => {} };
   const talk = { isOpen: false, open: vi.fn((_x, reply: (i: number) => void, close: () => void) => void Object.assign(talk, { reply, close })), reply: (_i: number) => {}, close: () => {} };
   const stood: unknown[] = [];
-  const freeze = vi.fn();
+  const freeze = vi.fn(), heard = o.heard ?? new Heard();
   const dev = o.dev ?? newDev();
   const host: LastNightsHost = {
     world: WORLD, people, player, timePoint: () => clock.tp, dev: () => dev,
@@ -55,7 +56,7 @@ function rig(o: { dev?: DevSave; broken?: 'dc' | 'late' | null } = {}) {
       step: () => {}, dispose: () => {}, isOn: (id: string) => shown.has(id),
     } as unknown as LastNightsHost['screens'],
     editor: () => editor as unknown as ReturnType<LastNightsHost['editor']>, talk: () => talk as unknown as ReturnType<LastNightsHost['talk']>,
-    release: vi.fn(), relock: vi.fn(), freeze, standHusks: (list) => void stood.push(list), broken: o.broken ?? null,
+    release: vi.fn(), relock: vi.fn(), freeze, standHusks: (list) => void stood.push(list), broken: o.broken ?? null, heard,
     openCoreDoor: vi.fn(), filming: () => false, closePanels: vi.fn(),
   };
   const sys = new LastNights(host);
@@ -65,7 +66,7 @@ function rig(o: { dev?: DevSave; broken?: 'dc' | 'late' | null } = {}) {
     sys.step(frame(clock.tp, dt));
   };
   const use = (t: Interaction): boolean => sys.use(t, frame(clock.tp));
-  return { sys, host, people, player, clock, said, endings, logged, shown, editor, talk, stood, freeze, dev, at, use, frame };
+  return { sys, host, heard, people, player, clock, said, endings, logged, shown, editor, talk, stood, freeze, dev, at, use, frame };
 }
 
 describe('night 6', () => {
@@ -135,6 +136,34 @@ describe('night 7', () => {
     expect(out.map((x) => x.target.kind === 'story' && x.target.use)).toEqual(['shipOut']);
     r.use(out[0]!.target);
     expect(r.endings.map(([id, s]) => [id, s?.exit !== undefined, s?.site])).toEqual([['ship', true, { x: ROOM_WAKE.x, z: ROOM_WAKE.z, yaw: ROOM_WAKE.yaw }]]);
+  });
+
+  test("Everyone again in the same game: only answers not had yet are offered; an exchange with none is passed over", () => {
+    const heard = new Heard();
+    heard.add(NIGHT_TALK[0]!.dev, NIGHT_TALK[0]!.answers[0], ...NIGHT_TALK[1]!.answers);
+    const r = rig({ heard });
+    setFlag(r.people, n6Flag('all'), NIGHT_SIX);
+    r.at(NIGHT_SEVEN, '21:00');
+    r.use({ kind: 'board' });
+    expect(r.talk.open.mock.calls[0]!.slice(3)).toEqual([[2]]); // "Tell me." and "Why?" have one answer between them
+    r.talk.reply(2);
+    r.at(NIGHT_SEVEN, '22:25');
+    expect(r.said.some(([id]) => id === 'n7.talk.job')).toBe(false);
+    expect(r.use({ kind: 'board' })).toBe(false);
+    r.at(NIGHT_SEVEN, '23:45');
+    expect(r.said.at(-1)![0]).toBe('n7.talk.cut');
+    expect(r.said.some(([id]) => id === 'n7.talk.done')).toBe(false);
+  });
+
+  test('Everyone with every answer had: the dev says so once, and the board is the board', () => {
+    const heard = new Heard();
+    heard.add(...NIGHT_TALK.flatMap((x) => [x.dev, ...x.answers]));
+    const r = rig({ heard });
+    setFlag(r.people, n6Flag('all'), NIGHT_SIX);
+    r.at(NIGHT_SEVEN, '21:00');
+    r.at(NIGHT_SEVEN, '03:45');
+    expect(r.said).toEqual([['n7.talk.done', NIGHT_TALK_DONE]]);
+    expect(r.use({ kind: 'board' })).toBe(false);
   });
 
   test("Everyone: no build, each exchange typed as it opens, the board answers it, and the hold is Everyone's dawn", () => {

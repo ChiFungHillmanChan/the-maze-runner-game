@@ -6,7 +6,7 @@ import type { Phase } from '../../src/core/clock';
 import { skyHooks } from '../../src/render/gfx/skyHook';
 import { skyLight } from '../../src/render/gfx/skyLight';
 import type { SceneLights } from '../../src/render/scene';
-import { applySky, heldSunset, mixHex, sceneSky, skyAt, type Sky } from '../../src/render/sky';
+import { applySky, firstBuildSky, heldSunset, mixHex, sceneSky, skyAt, type Sky } from '../../src/render/sky';
 import { HELD_AIR, LOW_BAND, hazeMask, hazeOf, skyParams, type SkyParams } from '../../src/render/gfx/skyLook';
 
 const rgb = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
@@ -29,6 +29,28 @@ test('sky phases', () => {
   expect(skyAt({ day: 1, phase: 'day', t: 120 }).sunDir.y).toBeGreaterThan(0.5);
   expect(skyAt({ day: 1, phase: 'day', t: 120 }).fogFar).toBe(110); // the 30 m walls' world is seen 110 m out by day
   const n = skyAt({ day: 1, phase: 'night', t: 60 }); expect(n.isMoon).toBe(true); expect(n.fogFar).toBe(25);
+});
+
+describe("day 1's first build", () => {
+  const seen = (t: number, day = 1, phase: Phase = 'night'): Sky => firstBuildSky(at(phase, t, day), { day, phase, t });
+  test('the fog lifts while the walls move, and the night is itself again after', () => {
+    expect(seen(0)).toEqual(at('night', 0));
+    for (const t of [1.2, 5, 10]) expect(seen(t).fogFar, `${t}`).toBeCloseTo(CONFIG.FOG_DAY, 6);
+    expect(seen(5).isMoon).toBe(true);
+    expect(seen(12.5)).toEqual(at('night', 12.5));
+  });
+  test('it comes and goes with no jump', () => {
+    let last = seen(0).fogFar;
+    for (let t = 1 / 60; t < 14; t += 1 / 60) {
+      const far = seen(t).fogFar;
+      expect(Math.abs(far - last), `${t}`).toBeLessThan(2);
+      last = far;
+    }
+  });
+  test('no other night and no other hour has it', () => {
+    for (let day = 2; day <= 7; day++) expect(seen(5, day)).toEqual(at('night', 5, day));
+    for (const phase of ['dawn', 'day', 'dusk'] as const) expect(seen(5, 1, phase)).toEqual(at(phase, 5));
+  });
 });
 
 describe('sky', () => {

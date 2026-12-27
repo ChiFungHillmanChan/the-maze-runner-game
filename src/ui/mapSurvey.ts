@@ -6,7 +6,7 @@ import { tr, trf } from '../core/i18n';
 import type { MapMemory } from '../core/mapMemory';
 import { vaultOpensOn, type RunState } from '../core/rules';
 import { inSealed } from '../core/sealed';
-import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
+import { SECTORS, isYard, sectorOfCell, type SectorDef } from '../core/sectors';
 import { DOOR_BLOCKS_ABOVE, vaultDoorPoseAt } from '../core/timeline';
 import { vaultStart, type Vault } from '../core/vaults';
 import type { World } from '../core/world';
@@ -15,6 +15,7 @@ import type { PieceRun } from '../story/beats/setPieces';
 import type { DevSave } from '../story/devlog';
 import { mementoSpots } from '../story/mementos';
 import { S20_SCREEN } from '../story/script/s20';
+import { PIECE_ZONE, pieceDay, type PieceId } from '../story/pieceIds';
 import { pieceSites } from '../story/setPieces';
 import type { StorySave } from '../story/state';
 import { SECRET, zoneProgress, type ZoneProgress } from '../story/survey';
@@ -71,17 +72,30 @@ export function vaultTimer(v: Vault, tp: TimePoint): string {
 }
 
 const TASK = [
-  'Take the marked door on the right.', 'Press the button', 'Follow the chalk for three laps.',
+  'Press the button', 'Take the marked door on the right.', 'Follow the chalk for three laps.',
   'Climb at the X. Walk and jump to the slab.', 'Obey or jump when told to stand still.', 'Climb at the X. Walk and jump to the slab.',
 ];
 const GATES = ['north gate', 'east gate', 'south gate', 'west gate'];
 const PAGE = (page: number): string => trf('Page {page}', { page });
 const join = (...a: string[]): string => a.filter(Boolean).join(' · ');
 
+/** A zone by its name, as people and the patch notes call it, with what is found there: `Ashen Reach 2/4`. */
+export const zoneCount = (s: Pick<SectorDef, 'name'>, z: Pick<ZoneProgress, 'total' | 'of'>): string => tr(s.name) + ' ' + z.total + '/' + z.of;
+
+/** What that count counts, a line each, ticked once found, under the zone's name. */
+export function zoneLines(s: Pick<SectorDef, 'name'>, z: ZoneProgress): string[] {
+  const tick = (v: boolean): string => v ? '✓ ' : '○ ';
+  const out = [zoneCount(s, z), tick(z.landmarks > 0) + tr('Landmarks') + ' ' + z.landmarks + '/3', tick(z.memory) + tr('Put the memento back')];
+  if (z.of === 4) out.push(tick(z.investigated) + tr('Visit the ? mark'), tick(z.secret) + tr('Learn its secret'));
+  return out;
+}
+
 /** The pencil chart knows destinations, never the walls between them. It only credits personal observations. */
 export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoint, ctx: SurveyInput, here: number, pin: MapPin | null): SurveyChart {
   const { dev, people, pieces, story } = ctx;
+  const sites = pieceSites(w).filter((s) => tp.day >= pieceDay(s.id));
   const zones = zoneProgress(w, own, people, dev);
+  if (tp.day >= 2) for (const z of SECTORS) if (!sites.some((s) => s.zone === z.id)) zones[z.id]!.of = 2;
   const marks: SurveyMark[] = [], vaults: string[] = [];
   const add = (id: string, cell: number, symbol: string, label: string, detail = '', zone = sectorOfCell(cell)): void => {
     marks.push({ id, cell, ...cellCenter(cell), symbol, label, detail, zone });
@@ -111,11 +125,11 @@ export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoi
   });
   add('base', YARD_CENTRE, '⌂', tr('Base centre'), '', -1);
   DIRS.forEach((side, i) => add(side, edgeCells(w.base.gateEdges[side]).find(isYard)!, side, tr(GATES[i]!), '', -1));
-  const clues = ['Cass', 'Oren', 'Ivo', 'Fen'];
+  /** Whose memory a zone's landmark holds, and the piece whose secret says so (story/survey SECRET). */
+  const clues: readonly [string, PieceId][] = [['Cass', 'doors'], ['Oren', 'button'], ['', 'corridor'], ['Fen', 'floatWall']];
   const memories = mementoSpots(w);
-  const sites = tp.day >= 2 ? pieceSites(w) : [];
   for (const z of SECTORS) {
-    const progress = zones[z.id]!, s = sites[z.id];
+    const progress = zones[z.id]!, s = sites.find((p) => p.zone === z.id);
     const loc = memories[z.id]!.place, cell = worldToCell(loc.x, loc.z);
     const name = w.landmarks.find((l) => l.cell === cell)!.name;
     if (s) {
@@ -129,7 +143,7 @@ export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoi
       if (s.passage !== undefined && pieces.open.includes(s.passage)) add('pass' + z.id, edgeCells(s.passage)[0], '↔', tr('Door'), secret, z.id);
     }
     if (tp.day >= 2 || own.seen[cell] >= 0) {
-      const who = progress.secret && z.id !== 2 ? clues[z.id] ?? '' : '';
+      const clue = clues[z.id], who = clue && zones[PIECE_ZONE[clue[1]]]!.secret ? clue[0] : '';
       const done = people.story.flags[`survey.memory.${z.id}`] === tp.day;
       add('memory' + z.id, cell, done ? '✓' : '◇', join(z.letter, tr(name), who), done ? '✓' : tr('Put the memento back'), z.id);
     }

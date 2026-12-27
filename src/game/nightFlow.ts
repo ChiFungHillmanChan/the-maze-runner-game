@@ -1,7 +1,7 @@
 import type { Object3D } from 'three';
 import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
-import { SIDE_UNIT, anchorOf, cellCenter, worldToCell, type Dir, type Walls } from '../core/grid';
+import { SIDE_UNIT, anchorOf, cellCenter, edgeCells, worldToCell, type Dir, type Walls } from '../core/grid';
 import { hideMeter, newAir, stepAir, type AirEvent, type HideMeter } from '../core/hiding';
 import {
   callHusk, isActiveNear, lungeHusk, lureHusk, newHusk, offLimits, openGates, raidHusk, reachHusk, repelHusk, shutGates, stepHusk, strikeHusk, wakeHusk,
@@ -14,8 +14,10 @@ import type { RunWalls } from '../core/shiftWalls';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import type { HuskStand, HuskView } from '../story/beat';
-import { ALL_HUSKS, MAX_HUSKS, huskHomes, huskLook, type HuskLook } from '../people/husks';
+import { ALL_HUSKS, MAX_HUSKS, OWN_HUSK, huskHomes, huskLook, type HuskLook } from '../people/husks';
 import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
+import { segmentClear } from '../core/los';
+import { bfsDistances } from '../core/pathfind';
 import { resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
@@ -33,6 +35,20 @@ export const HUSK_POOL = MAX_HUSKS + 2;
  * patrolling Husk within `reach` m (activeRadius cells) is drawn to the player's cell.
  */
 export const HUNT = { every: 15, reach: CONFIG.HUSKS.activeRadius * CONFIG.CELL } as const;
+/** How far off, in cells of walk, a Husk starts that comes to meet the player (NightFlow.meet). */
+export const MEET = { near: 9, far: 14 } as const;
+/**
+ * Seconds the first Husk to see the player after a meeting is called (meet) stands to scream, in place of HUSK.spotHold:
+ * time to read what it means, find the way and turn for home; STARE_MORE more for every catch that night, to STARE_MAX.
+ * (Blind rounds 3 to 6: each of the nine players who met one was caught the first time.) Measured over 20 mazes and 120
+ * chases, 34 m from the gate on average, by the seconds a player takes to start running: at the old 3.5 s one in 40 is
+ * caught after 1.5 s, 45 of 120 after 4.5 s and 98 after 6 s; at 5.5 s it is 4 and 38, and at 7.5 s 4 after 6 s.
+ */
+export const FIRST_STARE = 5.5;
+export const STARE_MORE = 2;
+export const STARE_MAX = 9.5;
+/** How long that stare is after `catches` this night. */
+export const firstStare = (catches: number): number => Math.min(STARE_MAX, FIRST_STARE + STARE_MORE * catches);
 /** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
 const HIDE_YAW = 0.7;
 const HIDE_PITCH = 0.4;
@@ -145,6 +161,12 @@ export class NightFlow {
   private readonly sinking: { husk: Husk; mesh: HuskMesh }[] = [];
   /** The burrow spots of the Husks risen since takeRisen() last read them: tonight's scream. */
   private risen: { x: number; z: number }[] = [];
+  /** A meeting was called (meet) and nobody has seen the player since: the first to does so with FIRST_STARE. */
+  private stare = false;
+  /** The Husk called to a meeting by its id (meet), until it sees the player, follows them or it is dawn; null for none. */
+  private meeting: number | null = null;
+  /** How many times this night has caught the player already, before the run was put back to its evening (game/carry catchesOn). */
+  catches = 0;
   /** Where the Husks stood that began a spot hold since takeSpotted() last read them: each one's scream. */
   private spotted: { x: number; z: number }[] = [];
   private readonly pool: HuskPool;
@@ -267,6 +289,7 @@ export class NightFlow {
    */
   dawn(): void {
     this.caught = false;
+    this.meeting = null;
     this.husks.forEach((husk, i) => {
       const mesh = this.meshes[i];
       if (husk.mode === 'called') return;
@@ -294,6 +317,58 @@ export class NightFlow {
     });
     if (nearest) near.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z) || a.id - b.id);
     for (const h of nearest ? near.slice(0, 1) : near) lureHusk(h, x, z);
+  }
+
+  /**
+   * A Husk comes to meet a player out in the maze (story/beats/loop, the chase's night): the nearest one patrolling
+   * rises MEET cells of walk away, out of sight and as far from the gates as there is room for, so the way home stays
+   * open, and walks to where the player is. One already that near is only drawn. Never NPC_10, whose touch is an ending.
+   * The night's burrows are 224 to 836 m of walk from the north gate (20 seeds), and its gates stay open 80 s. With `id`
+   * out tonight it is that one and no other, and until it sees the player the hunt draws nobody else (hunt).
+   * False when nobody can come: in the Yard, hidden, or no Husk or no place for one.
+   */
+  meet(p: Readonly<{ x: number; z: number }>, id?: number): boolean {
+    const cell = worldToCell(p.x, p.z);
+    if (cell < 0 || isYard(cell) || this.hiddenIn >= 0) return false;
+    this.stare = true;
+    this.meeting = this.husks.some((h) => h.id === id) ? id! : null;
+    const only = (h: Husk): boolean => this.meeting === null || h.id === this.meeting;
+    const { walls } = this.env, at = cellCenter(cell), from = bfsDistances(walls, [cell]);
+    const steps = (h: Husk): number => from[worldToCell(h.x, h.z)];
+    const by = this.husks.findIndex((h, i) => only(h) && this.awake(i) && h.mode !== 'called' && steps(h) >= 0 && steps(h) <= MEET.far);
+    if (by >= 0) {
+      if (!LURE_DEAF.has(this.husks[by].mode)) lureHusk(this.husks[by], at.x, at.z);
+      return true;
+    }
+    let who = -1, near = Infinity;
+    this.husks.forEach((h, i) => {
+      const d = Math.hypot(h.x - p.x, h.z - p.z);
+      if (h.id === OWN_HUSK || !only(h) || h.mode !== 'patrol' || d >= near) return;
+      // One in range is never taken as it rises, or where it would be seen to vanish. (Frozen, it is out of sight.)
+      if (!this.frozen[i] && (this.rising[i] > 0 || segmentClear(walls, p.x, p.z, h.x, h.z))) return;
+      who = i;
+      near = d;
+    });
+    const home = bfsDistances(walls, this.gateEdges.flatMap((e) => edgeCells(e))); // from the gates, open or shut
+    let spot = -1;
+    for (let c = 0; c < from.length; c++) {
+      if (from[c] < MEET.near || from[c] > MEET.far || (spot >= 0 && home[c] <= home[spot]) || this.env.avoid?.(c, walls)) continue;
+      const o = cellCenter(c);
+      if (!segmentClear(walls, p.x, p.z, o.x, o.z)) spot = c;
+    }
+    if (who < 0 || spot < 0) {
+      this.meeting = null; // nobody on the way: the hunt goes on
+      return false;
+    }
+    const h = this.husks[who], o = cellCenter(spot);
+    if (this.frozen[who]) this.wake(who);
+    h.x = o.x;
+    h.z = o.z;
+    lureHusk(h, at.x, at.z);
+    this.meshes[who].emerge(h);
+    this.rising[who] = CONFIG.HUSK.emerge;
+    this.risen.push({ x: h.x, z: h.z });
+    return true;
   }
 
   /**
@@ -449,6 +524,8 @@ export class NightFlow {
     });
     for (const s of this.sinking) this.pool.release(s.mesh);
     this.sinking.length = 0;
+    this.stare = false;
+    this.meeting = null;
     this.keepCalled();
   }
 
@@ -531,7 +608,12 @@ export class NightFlow {
       const h = this.husks[i], held = h.hold > 0;
       const e = stepHusk(h, v, this.env, dt);
       if (h.mode === 'raid') this.smash(h);
-      if (!held && h.hold > 0) this.spotted.push({ x: h.x, z: h.z }); // it saw the player: it stands to scream
+      if (!held && h.hold > 0) { // it saw the player: it stands to scream
+        this.spotted.push({ x: h.x, z: h.z });
+        if (this.stare) h.hold = firstStare(this.catches);
+        this.stare = false;
+        if (h.id === this.meeting) this.meeting = null; // they have met
+      }
       if (e === 'none' || this.god || this.up) continue;
       if (e === 'caught' && this.run.gatesHeld === true && isYard(worldToCell(p.x, p.z))) continue;
       if (e === 'caught') {
@@ -651,6 +733,7 @@ export class NightFlow {
     const i = this.husks.findIndex((h) => h.id === id);
     if (i < 0 || !this.awake(i) || this.husks[i].mode === 'called') return false;
     callHusk(this.husks[i]);
+    if (id === this.meeting) this.meeting = null;
     return true;
   }
 
@@ -686,6 +769,12 @@ export class NightFlow {
     this.wrong.add(id);
     h.speed = this.huskSpeed * WRONG_SPEED;
     return true;
+  }
+
+  /** Husk `id`, following the player, walks to `at` this step in place of them (core follow): into the open lift. */
+  lead(id: number, at: Readonly<{ x: number; z: number }>): void {
+    const h = this.husks.find((o) => o.id === id && o.mode === 'called');
+    if (h) h.lure = { x: at.x, z: at.z };
   }
 
   /** The ids of the Husks following the player now (called), in the order they rose. */
@@ -805,13 +894,16 @@ export class NightFlow {
     }
   }
 
-  /** The hunt's clock runs down; at 0 it starts again, and draws the nearest patrolling Husk if the player is out. */
+  /**
+   * The hunt's clock runs down; at 0 it starts again, and draws the nearest patrolling Husk if the player is out: nobody
+   * while one is on its way to a meeting, which is the one the player is to meet.
+   */
   private hunt(dt: number, p: PlayerState): void {
     this.huntIn -= dt;
     if (this.huntIn > 0) return;
     this.huntIn = HUNT.every;
     const cell = worldToCell(p.x, p.z);
-    if (this.hiddenIn >= 0 || isYard(cell)) return;
+    if (this.hiddenIn >= 0 || isYard(cell) || this.meeting !== null) return;
     const c = cellCenter(cell);
     this.lure(c.x, c.z, HUNT.reach, true);
   }

@@ -12,7 +12,8 @@
 //
 // The steps (--only takes any of them; each loads the page itself, so each runs alone): boot (the content notice, the
 // title, and its look after four tests: `Test #004` and Release's sticker), newgame (the first-start card, Who are
-// you?, `Test #001 started.` on black, the 12:00 wake in your room, the HUD), board (the duty board read, and the Today
+// you?, `Test #001 started.` on black, the 12:00 wake in your room, the HUD), door (Rook by your door, his two answers, the
+// card to the button), board (the duty board read, and the Today
 // card after it), captions (the dev's lunch caption at 12:30 and dusk caption at 18:00, each with its glyph), build (a
 // day that earns a patch, and the 21:00 build's patch slip), climb (Kit's route up, a walk on the top, down again, and
 // the ladder's first fix), lift (Bram's axe, the chain cut, the ride down), cut (a walk in `_cut/`, a bed's plate and
@@ -42,7 +43,7 @@
 // <dir>/i18n-misses.json too: the text a dev build met in English with no translation (src/core/i18n misses).
 //
 // --built (after `npm run build`): the boot check of the production build. It serves dist with `vite preview` on the
-// port and plays one step, `built`, in place of the twelve: a first visit's notice and title, New Game in slot 3 (the
+// port and plays one step, `built`, in place of the thirteen: a first visit's notice and title, New Game in slot 3 (the
 // first-start card, Who are you?), the black's first line, 12:00 on day 1, a walk, the journal, and an Export. A build
 // has no `window.game`, so that step plays and reads by the page alone (its DOM, keys, the mouse). Every request is kept
 // too: the step fails on one that failed, and names the script files the page fetched.
@@ -710,7 +711,7 @@ const bookOf = (...ids) => q(Object.fromEntries(ids.map((id) => [id, { firstDay:
 /** A clean start: the notice seen, and slot 3, its marks and the endings book as given (null: none). */
 const fresh = (endings = null, more = {}) => ({ [KEYS.notice]: '1', [KEYS.endings]: endings, [KEYS.slot]: null, [KEYS.marks]: null, ...KEPT_CLEAR, ...more });
 // On a first run, leaving the room brings up the Rook lesson before the daily checklist.
-const firstSteps = (card) => /NOW\s*\/\s*First steps\s*\/\s*Talk to Rook/i.test(card) && card.includes('18:00');
+const firstSteps = (card) => /NOW\s*\/\s*First steps\s*\/\s*Talk to Rook/i.test(card) && !card.includes('18:00');
 /** The run as the steps read it, or null while there is none (a reload). */
 const STATE = `(() => { const g = window.game; if (!g) return null; const tp = g.clock.timePoint(), u = g.ui.use; return {
   day: tp.day, phase: tp.phase, t: tp.t, scene: g.cutscene.playingId, pause: g.control.pause.reason, lock: __smoke.locked, black: g.ui.blackout.active,
@@ -947,6 +948,14 @@ function player(S) {
         if (use === want) return;
       }
       throw new Error(`the use "${want}" is not offered there: it is ${use}`);
+    },
+    /** At the Button (S20), 1.3 m out and 0.7 m aside, turned to it: the figure (third person) does not stand in front of it. */
+    atButton: async () => {
+      await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'); const s = p.pieceSites(game.world).find((x) => x.id === 'button');
+        const x = s.x + Math.sin(s.yaw) * 1.3 + Math.cos(s.yaw) * 0.7, z = s.z - Math.cos(s.yaw) * 1.3 + Math.sin(s.yaw) * 0.7;
+        Object.assign(game.player, { x, z, yaw: Math.atan2(s.x - x, -(s.z - z)), pitch: -0.35 }); })()`);
+      await S.wait(`game.ui.use && game.ui.use.use === 'pieceButton'`, 8, 'Press the button');
+      await sleep(1500);
     },
     person: (id) => S.eval(`game.peopleSystem.poses.find((p) => p.id === ${q(id)} && p.onStage) ?? null`),
     /** Next to a person, facing them, and E: their talk. */
@@ -1197,7 +1206,7 @@ function steps(S, G) {
       await walks('W walks you out of your room');
       G.check((await S.eval('game.clock.t')) > t0, 'and with it the clock runs');
       const card = await G.card();
-      G.check(firstSteps(card), `the first steps card names Rook and the return time: ${card}`);
+      G.check(firstSteps(card), `the first steps card names Rook and nothing else: ${card}`);
       G.check((await S.text()).includes('Pages 2 / 6'), 'pages 1 and 2 are in your pocket (Pages 2 / 6)');
       const yaw = (await G.state()).yaw;
       await G.turn(0.4);
@@ -1206,6 +1215,48 @@ function steps(S, G) {
       const t = JSON.parse((await stored(KEYS.test)) ?? 'null');
       G.check(t?.n === 1, `the test record counts it: test ${t?.n}`);
       await G.both('hud');
+    },
+
+    /**
+     * Rook at your door (day 1): he speaks first once you are near and the dev has finished, "Where's the button?" ends the talk, the dev answers
+     * it, and the card leads to the button by the north gate, where a press counts and is not said twice.
+     */
+    door: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await G.begin();
+      const rook = await G.person('rook'), here = await G.state();
+      G.check(!!rook && Math.hypot(rook.x - here.x, rook.z - here.z) < 12, `Rook waits by your door, ${rook ? Math.hypot(rook.x - here.x, rook.z - here.z).toFixed(1) : '?'} m from where you woke`);
+      await G.stand(rook.x, rook.z, 1.8, 0, -Math.PI / 2);
+      await G.shot('door-rook');
+      // The dev's opening first (about half a minute), then Rook: never over him.
+      if (!G.check(await S.maybe(`!!__smoke.find('.dialogue')`, 60), 'once the dev has finished, Rook speaks first')) return;
+      const day = await S.eval(`(async () => { const s = (await import('/src/story/script/s9.ts')).S9; const d = (await import('/src/story/script/s2.ts')).S2; return { lines: [s['rook.door1'], s['rook.door2']], people: s['rook.door_people'], button: s['rook.door_button'], answer: d['open.button'] }; })()`);
+      await S.wait(`__smoke.find('.dialogue')?.innerText.includes(${q(day.button)})`, 10, 'his two answers');
+      const t = await G.talk();
+      G.check(day.lines.every((l) => t.lines.join(' ').includes(l)) && [day.people, day.button].every((r) => t.replies.some((x) => x.includes(r))), `his two lines and your two answers: ${q(t)}`);
+      await G.both('door-talk');
+      await G.reply(day.button);
+      await S.wait(PLAYING, 10, 'play after the pick');
+      G.check(await S.maybe(`game.betaLog.dev.log.some((e) => e.kind === 'said' && e.subject === 'open.button')`, 30), 'the dev answers the choice');
+      const card = await S.wait(`(() => { const c = (__smoke.find('.hud-objective')?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' / '); return /button/i.test(c) ? c : null; })()`, 10, 'the card for the button');
+      G.did(`the card leads there: ${card}`);
+      await G.both('door-card');
+      const site = await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'), b = p.pieceSites(game.world).find((x) => x.id === 'button'); return b ? { ...b } : null; })()`);
+      if (!G.check(!!site, 'the button has a place in this maze')) return;
+      G.check(await S.eval(`(async () => (await import('/src/core/sectors.ts')).sectorOfCell(${site.cell}) === 0)()`), 'the button stands in zone A, past the north gate');
+      G.shortcut('the player is put next to a person or a thing instead of walking there');
+      await G.atButton();
+      await G.both('door-button');
+      const pressed = `game.betaLog.dev.log.some((e) => e.kind === 'setpiece' && e.subject === 'button')`;
+      G.check(!(await S.eval(pressed)), 'and it is not pressed yet');
+      await S.key('KeyE');
+      G.check(await S.maybe(pressed, 5), 'E presses it, and the log has it');
+      await S.maybe(`!/find the button/i.test(__smoke.find('.hud-objective')?.innerText ?? '')`, 10);
+      await S.maybe(`/say hello/i.test(__smoke.find('.hud-objective')?.innerText ?? '')`, 10);
+      const next = await G.card();
+      G.check(/Say hello to Rook, Kit and Dace/.test(next) && /1 ?\/ ?3/.test(next), `then the card has the day's list, Rook's hello counted: ${next}`);
+      await G.both('door-list');
     },
 
     /** 3. The duty board: walked up to and read, Close, and the Today card shows both tests, with the live contact count. */
@@ -1228,19 +1279,19 @@ function steps(S, G) {
       await S.wait(PLAYING, 10, 'play after the board');
       await S.wait(`!__smoke.find('.hud-objective')?.innerText.includes('Read the duty board')`, 5, 'the guide refresh');
       const after = await G.card();
-      G.check(after !== before && /Talk to every character/.test(after) && /18:00/.test(after) && /0 ?\/ ?9/.test(after), `the Today card moves on from "${before}" to "${after}"`);
+      G.check(after !== before && /Say hello to Rook, Kit and Dace/.test(after) && /18:00/.test(after) && /0 ?\/ ?3/.test(after), `the Today card moves on from "${before}" to "${after}"`);
       await G.both('today-card');
     },
 
     /**
-     * 4. The dev's captions by the clock on day 1 (S2): "Back to work." at 12:30 beside the fork and bowl, and "OK. I'm
-     * home. Let me read the log…" at 18:00 beside the editor; each typed out in full.
+     * 4. The dev's captions by the clock on day 1: the story's lunch line at 12:30 beside the fork and bowl (story/thread
+     * 1.noon), and S2's "OK. I'm home. Let me read the log…" at 18:00 beside the editor; each typed out in full.
      */
     captions: async () => {
       await S.load('', fresh());
       await G.start();
       await G.begin();
-      const said = await S.eval(`(async () => { const s = (await import('/src/story/script/s2.ts')).S2; return { noon: s['open.backtowork'], dusk: s['open.dusk1'] }; })()`);
+      const said = await S.eval(`(async () => { const s = (await import('/src/story/script/s2.ts')).S2; const t = (await import('/src/story/script/s21thread.ts')).THREAD, f = (await import('/src/story/typer.ts')).finalText; return { template: t['1.noon'], noon: f(t['1.noon']), dusk: f(s['open.dusk1']) }; })()`);
       /** The caption with `line` typed out in full beside `kind`'s glyph (and not the other's): the clock's label then, or null. */
       const caption = (line, kind) => `(() => { const c = document.querySelector('.dev-caption'); if (!c || !__smoke.shown(c)) return null;
         const g = (k) => { const e = c.querySelector('.dev-glyph-' + k); return !!e && __smoke.shown(e); };
@@ -1250,10 +1301,11 @@ function steps(S, G) {
       // clock run fast past them would leave them behind it.
       const past = (min) => `import('/src/core/hours.ts').then((h) => h.hourOf(game.clock.timePoint()) >= ${min})`;
       await G.clock(past(12 * 60 + 10), 20, 60); // before 12:15's board hint, which then types out before lunch as in play
-      const noon = await S.wait(caption(said.noon, 'lunch'), 60, `"${said.noon}" beside the bowl`);
-      G.check(/^12:3\d$/.test(noon), `at ${noon} the dev's lunch caption types out "${said.noon}" beside the fork and bowl`);
+      // It waits for a quiet moment, forty seconds after what the dev told on waking.
+      const noon = await S.wait(caption(said.noon, 'lunch'), 120, `"${said.noon}" beside the bowl`);
+      G.check(/^1[23]:\d\d$/.test(noon), `at ${noon} the dev's lunch caption types out "${said.noon}" beside the fork and bowl`);
       // The dev voice (a test branch): George says it as it types; the clips come from public/voice/dev.
-      const spoke = await S.wait(`(window.__devVoice?.said ?? []).includes(${q(said.noon)}) || null`, 10, `"${said.noon}" said aloud`);
+      const spoke = await S.wait(`(window.__devVoice?.said ?? []).includes(${q(said.template)}) || null`, 10, `"${said.noon}" said aloud`);
       G.check(spoke === true, `and the dev says "${said.noon}" aloud (dev voice; said so far: ${JSON.stringify(await S.eval('window.__devVoice?.said ?? []'))})`);
       await G.both('caption-lunch');
       await G.clock(past(17 * 60 + 58), 40, 120);
@@ -1308,18 +1360,14 @@ function steps(S, G) {
       await G.both('signal-window');
     },
     pieces: async () => {
-      // S20 (the spoken dev's test branch): day 2, the Button in zone B: walked up to, pressed three times, each press
+      // S20 (the spoken dev's test branch): day 2, the Button in zone A: walked up to, pressed three times, each press
       // logged. Let the first joke land, then hurry through the last two.
       await S.load('', fresh());
       await G.start();
       await G.begin();
       await G.jump(2, '10:00');
-      await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'); const s = p.pieceSites(game.world).find((x) => x.id === 'button');
-        // 1.3 m out and 0.7 m aside, turned to it: the figure (third person) does not stand in front of the button.
-        const x = s.x + Math.sin(s.yaw) * 1.3 + Math.cos(s.yaw) * 0.7, z = s.z - Math.cos(s.yaw) * 1.3 + Math.sin(s.yaw) * 0.7;
-        Object.assign(game.player, { x, z, yaw: Math.atan2(s.x - x, -(s.z - z)), pitch: -0.35 }); })()`);
-      await S.wait(`game.ui.use && game.ui.use.use === 'pieceButton'`, 8, 'Press the button');
-      G.did('at the Button in zone B the use is Press');
+      await G.atButton();
+      G.did('at the Button in zone A the use is Press');
       await G.both('piece-button');
       await S.key('KeyE');
       await S.wait(`game.betaLog.dev.log.some(e => e.kind === 'said' && e.subject?.startsWith('piece.button.press1.'))`, 40, 'the first press');
@@ -1367,8 +1415,8 @@ function steps(S, G) {
       await G.walk(1500);
       G.check(await S.eval(`game.betaLog.dev.log.some((e) => e.kind === 'climb')`), "a walk on the top is in the dev's log (climb)");
       // The live narrator (S19, test branch): the dev says something about the climb as it happens.
-      const live = await S.wait(`game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^live\\./.test(e.subject ?? '')).map((e) => e.subject).join(', ') || null`, 45, 'a live line on the climb');
-      G.check(/live\.(climbStart|climbTop|offscript)\./.test(live), `the dev reacts to the climb live: ${live}`);
+      const live = await S.wait(`game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^live\\.(climbStart|climbTop|offscript)\\./.test(e.subject ?? '')).map((e) => e.subject).join(', ') || null`, 60, 'a live line on the climb');
+      G.did(`the dev reacts to the climb live: ${live}`);
       // Space on the top jumps (in place, standing): up and down again on the same top, logged as a jump.
       await S.key('Space');
       const flew = await S.wait('game.airborne || null', 3, 'the jump');
@@ -1569,9 +1617,11 @@ function steps(S, G) {
     book: async () => {
       await S.load('', fresh(bookOf('ship', 'idle', 'crash')));
       await S.press('button', 'Endings', true);
+      await S.wait(`!!__smoke.find('button', 'The map', true)`, 6, 'the endings book');
+      await S.press('button', 'The map', true);
       await S.wait(`!!__smoke.find('.book-map')`, 6, "the book's map page");
       const found = await S.eval(`(__smoke.find('.book-found')?.textContent ?? '').trim()`);
-      G.check(/\b3 \/ 20\b/.test(found), `the title's Endings opens the book on its map page: ${found}`);
+      G.check(/\b3 \/ 20\b/.test(found), `the title's Endings opens the book, and The map its map page: ${found}`);
       await G.both('book-map');
       const at = await S.eval(`(() => { const n = [...document.querySelectorAll('.book-node.found[data-page]')].find(__smoke.shown); if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, page: n.getAttribute('data-page') }; })()`);
       if (!at) throw new Error('no found ending on the map');
@@ -1640,7 +1690,7 @@ function steps(S, G) {
       const day1 = await hudDay();
       G.check(day1 !== day0, `a walk of ${((Date.now() - t0) / 1000).toFixed(0)} s, and the clock runs ("${day0}" to "${day1}")`);
       const card = await G.card();
-      G.check(firstSteps(card), `the HUD shows the first steps card with Rook and the return time: ${card}`);
+      G.check(firstSteps(card), `the HUD shows the first steps card with Rook and nothing else: ${card}`);
       await G.both('built-hud');
       await play('before the journal');
       await S.key('Tab');
@@ -1718,7 +1768,7 @@ const BANNED = [
 ];
 
 /** The steps in the order they are played: what a first player meets first, then the late game. */
-const ORDER = ['boot', 'newgame', 'board', 'captions', 'build', 'climb', 'lift', 'cut', 'call', 'grey', 'endings', 'book'];
+const ORDER = ['boot', 'newgame', 'door', 'board', 'captions', 'build', 'climb', 'lift', 'cut', 'call', 'grey', 'endings', 'book'];
 /** A step's longest play: `endings` plays five runs, one of them a week and one two still minutes. */
 const LIMIT = { endings: 40 };
 

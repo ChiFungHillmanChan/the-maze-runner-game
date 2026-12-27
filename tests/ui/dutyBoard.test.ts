@@ -7,6 +7,7 @@ import { dutyBoardView, type DutyBoardView } from '../../src/story/dutyBoard';
 import { nightSixView } from '../../src/story/nightSix';
 import { DutyBoardPanel, TICK } from '../../src/ui/dutyBoard';
 import { npcDef } from '../../src/people/cast';
+import { STYLES, cssDepth } from './css';
 
 // Beta stage 04 (cast), task 11: the duty board's panel on just enough of a DOM to drive it (Node has none).
 
@@ -101,7 +102,7 @@ test('it opens on Today, under the heading, with the four tags; Close takes the 
   const text = board.shown();
   expect(text).toContain('Day 1 · gates close in 7:20');
   expect(text).toContain('TODO · day 1');
-  expect(text).toContain('Talk to every character once. (dialogue test)');
+  expect(text).toContain('Say hello to Rook, Kit and Dace. (dialogue test)');
   expect(text).toContain('Today: Farming with Sol.');
   expect(board.find('duty-scrap').map((e) => e.textContent)).toEqual(['Box code: MICO']); // beta stage 10: the box's code, as the board has it
   board.find('mission-board-close')[0].click();
@@ -115,7 +116,7 @@ test('Today: a line done shows the dev\'s tick from the next lunch; once they kn
   expect(root.find('duty-todo-line').filter((l) => l.has('ticked')).length).toBe(0); // day 2 before its lunch
   panel.open(view(2, (_, d) => appendEntry(d, entryAt(d, { day: 1, phase: 'day', t: 5 }, 'todo', 'todo.1.a')), 400), 'h');
   const ticked = root.find('duty-todo-line').filter((l) => l.has('ticked'));
-  expect(ticked.map((l) => l.shown())).toEqual([[TICK, 'Talk to every character once. (dialogue test)']]);
+  expect(ticked.map((l) => l.shown())).toEqual([[TICK, 'Say hello to Rook, Kit and Dace. (dialogue test)']]);
   const knows = view(3, (_, d) => {
     for (let i = 0; i < 8; i++) appendEntry(d, entryAt(d, { day: 3, phase: 'day', t: 5 + i }, 'callright', `h${i}`));
   });
@@ -239,4 +240,36 @@ test('night six: the last arrival can join reserves without forfeiting the choic
   root.find('duty-wait')[0].click();
   expect(waited).toBe(true);
   expect(root.find('duty-q-choice')).toHaveLength(4);
+});
+
+test("the message tab reads at 4.5:1 or better in every state: a message, a risky one, hovered, one that can't be left, the warning", () => {
+  const { depth } = cssDepth(STYLES), sheet = STYLES.replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length));
+  /** Property `prop` of the last top-level rule for exactly `selector` that sets it. */
+  const decl = (selector: string, prop: string): string | undefined => {
+    let out: string | undefined;
+    for (const m of sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (depth[m.index + m[1].length] !== 0 || !m[1].split(',').some((x) => x.trim() === selector)) continue;
+      out = new RegExp(`(?:^|[;\\s])${prop}: ([^;]+);`).exec(m[2])?.[1] ?? out;
+    }
+    return out;
+  };
+  type Rgb = number[];
+  const rgb = (v: string): Rgb => {
+    const hex = /^var\((--[\w-]+)\)$/.exec(v) ? new RegExp(`${v.slice(4, -1)}: (#[0-9a-f]{6});`).exec(STYLES)![1] : v;
+    return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  };
+  const light = (c: Rgb): number => c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a: Rgb, b: Rgb): number => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+  const under = (c: Rgb, back: Rgb, a: number): Rgb => c.map((v, i) => v * a + back[i] * (1 - a));
+
+  const cork = rgb(decl('.duty-board-body', 'background')!);
+  const ink = rgb(decl('.duty-msg-pick', 'color') ?? decl('.duty-button', 'color')!), risky = rgb(decl('.duty-msg-risk', 'color') ?? decl('.duty-button', 'color')!);
+  const button = rgb(decl('.duty-button', 'background')!), hover = rgb(decl('.duty-button:hover:not(:disabled)', 'background')!);
+  const dim = Number(decl('.duty-msg-pick:disabled', 'opacity') ?? decl('.duty-button:disabled', 'opacity'));
+  const states = {
+    message: ratio(ink, button), hovered: ratio(ink, hover), risky: ratio(risky, button), 'risky, hovered': ratio(risky, hover),
+    disabled: ratio(under(ink, cork, dim), under(button, cork, dim)),
+    warning: ratio(rgb(decl('.duty-msg-warning', 'color')!), rgb(decl('.duty-msg-warning', 'background') ?? decl('.duty-board-body', 'background')!)),
+  };
+  for (const [state, r] of Object.entries(states)) expect(r, state).toBeGreaterThanOrEqual(4.5);
 });

@@ -5,15 +5,25 @@ import { cellCenter } from '../../src/core/grid';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { npcDef } from '../../src/people/cast';
 import { poseAt } from '../../src/people/routine';
-import { newDev } from '../../src/story/devlog';
+import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
+import { pieceSites } from '../../src/story/setPieces';
 import { worldSpots } from '../../src/story/worldSpots';
 import { newStory } from '../../src/story/state';
 import { CHAIN_AT, newLiftRun } from '../../src/story/lift';
 import { todoCard } from '../../src/story/todos';
+import { routeFoot } from '../../src/story/climbRoute';
+import { SITE_REACH } from '../../src/story/deepSites';
 import { wheelSpot } from '../../src/story/northGate';
-import { guideFor, NO_CARD, trailLeads, type Guide } from '../../src/game/guide';
+import { guideFor, NO_CARD, OR_PASS_TIME, PASS_TIME, trailLeads, whereText, type Guide } from '../../src/game/guide';
+import { CONFIG } from '../../src/config';
 import { GuideCoach, type CoachFrame } from '../../src/game/guideCoach';
+import { inRoom } from '../../src/game/todoWatch';
 import type { TimePoint } from '../../src/core/clock';
+import { newRun } from '../../src/core/rules';
+import { findInteraction, storyAnchors } from '../../src/game/interact';
+import { newPlayer } from '../../src/game/player';
+import type { StoryCtx } from '../../src/story/beat';
+import { GATES_UNTIL, northGateBeat } from '../../src/story/beats/loop';
 
 const world = createWorld(875);
 function start() {
@@ -41,6 +51,15 @@ test('the first route advances from live actions and hands off to the timed chec
   i.poses = [{ ...poseAt(npcDef('rook'), { day: 1, phase: 'day', t: 10 }, 875), x: -2, z: 1, onStage: true }];
   expect(show(1).target?.label).toBe('Rook');
   setFlag(i.people, 'met.rook', 1);
+  expect(show(1).source).toBe('todo'); // the list first, whichever of the three is nearest
+  setFlag(i.people, 'day1.button', 1);
+  expect(show(1)).toMatchObject({ title: 'First steps', target: { label: 'Button' } });
+  i.player = cellCenter(pieceSites(world).find((s) => s.id === 'button')!.cell);
+  expect(show(1).target?.label).toBe('Button'); // out in the maze too, until it is pressed
+  appendEntry(i.dev, entryAt(i.dev, { day: 1, phase: 'day', t: 20 }, 'setpiece', 'button', 'press'));
+  expect(show(1).source).toBe('todo');
+  i.player = { x: -10, z: 0 };
+  appendEntry(i.dev, entryAt(i.dev, { day: 1, phase: 'day', t: 30 }, 'todo', 'todo.1.a'));
   expect(show(1).steps[0].text).toBe('Read the duty board');
   setFlag(i.people, 'board.read', 1);
   expect(show(1).how).toBe('J');
@@ -52,7 +71,54 @@ test('the first route advances from live actions and hands off to the timed chec
   expect(gate.label).toMatch(/north gate/i);
   i.player = gate;
   expect(show(1).source).toBe('todo');
-  expect(show(1).tip).toContain('H');
+});
+test('day 1 says one thing, what to do now: no riddle, no tip, no lead, wherever they stand; day 2 has them all', () => {
+  const { i, show } = start();
+  i.zone = { total: 0, of: 4 };
+  i.learned = ['fen'];
+  const gate = { x: wheelSpot(world).x, z: wheelSpot(world).z }, maze = cellCenter(world.vaults[0].cell);
+  const bare = (g: Guide): void => {
+    expect(g.steps.filter((s) => s.state === 'now')).toHaveLength(1);
+    expect([g.lead, g.tip, g.mystery]).toEqual([undefined, undefined, undefined]);
+  };
+  // Every first step, then the checklist: in the room, by the gate, out in the maze, and at dusk.
+  for (const read of [false, true]) {
+    if (read) for (const f of ['met.rook', 'board.read']) setFlag(i.people, f, 1);
+    for (const p of [ROOM_WAKE, { x: -10, z: 0 }, CHAIN_AT, gate, maze]) {
+      i.player = p;
+      bare(show(1));
+      bare(show(1, 'dusk'));
+    }
+  }
+  const day2 = show(2);
+  expect(day2.lead).toBeDefined();
+  expect(day2.tip).toBe('H · Endings'); // what H opens: it says nothing of the task in hand
+  expect(day2.mystery).toMatch(/^[A-Z][a-z]+( [A-Z][a-z]+)? · 0 of 4 found$/);
+  // What the player pinned themselves stays, on day 1 too.
+  i.clue = 'Find the last empty bed.';
+  expect(show(1).mystery).toBe(i.clue);
+});
+test('a later day whose clock waits for the player says so at once; day 1 gives them half a minute', () => {
+  const { i, show } = start();
+  i.idle = 4;
+  expect([show(1).lead, show(2, 'dawn').lead]).toEqual([undefined, 'Waiting for input…']);
+  i.idle = 31;
+  expect(show(1).lead).toBe('Waiting for input…');
+});
+test("at the gate wheel the card's `here` and the wheel's Use begin at the same step", () => {
+  const { i, show } = start();
+  const wheel = wheelSpot(world), tp: TimePoint = { day: 2, phase: 'day', t: 5 };
+  const anchors = storyAnchors(northGateBeat().uses!({ world, tp } as unknown as StoryCtx));
+  let here = 0;
+  // In from the Yard, straight at it and from either side.
+  for (const side of [-0.7, 0, 0.7]) for (let d = 5; d > 0.4; d -= 0.1) {
+    const p = { ...newPlayer(0), x: wheel.x + Math.sin(side) * d, z: wheel.z + Math.cos(side) * d, yaw: -side };
+    i.player = p;
+    const says = whereText(show(2).target!, p, p.yaw).endsWith('· here');
+    expect(findInteraction(p, world, newRun(), tp, anchors) !== null, `${d.toFixed(1)} m`).toBe(says);
+    if (says) here++;
+  }
+  expect(here).toBeGreaterThan(30);
 });
 test('the wheel, carried keepsake and outer vault each have a real destination', () => {
   const { i, show } = start();
@@ -64,15 +130,32 @@ test('the wheel, carried keepsake and outer vault each have a real destination',
   expect(show(5).target?.label).toBe('Outer vault');
   expect(show(6).target?.label).toContain('board');
 });
+test("the chase: out in the maze the card says how the lantern is lit; once seen, the footprints lead home round the corners", () => {
+  const { i, show } = start();
+  i.player = cellCenter(world.vaults[0].cell);
+  const chase = (progress: string): Guide => {
+    const checklist = todoCard(i.dev, 2, 0, 0), l = checklist.lines.find((x) => x.id === 'todo.3.a')!;
+    for (const x of checklist.lines) x.done = x.id !== 'todo.3.a';
+    l.progress = progress;
+    const tp: TimePoint = { day: 2, phase: 'night', t: GATES_UNTIL - 10 };
+    return new GuideCoach().run(guideFor({ tp, story: null, held: false, duties: null, player: i.player, runLine: null,
+      touch: i.touch, flags: i.people.story.flags, pin: null, beta: { checklist, todo: l.text } }), tp, i, checklist);
+  };
+  expect(chase('1 / 3')).toMatchObject({ target: null, lead: 'F lights your lantern. A Husk sees it from far away.' });
+  const home = chase('2 / 3');
+  expect(home.target?.label).toContain('gate');
+  expect(trailLeads(home, true)).toBe(true);
+  expect(home.lead).toBe('Hold Shift to run.');
+});
 test('map pins yield to work and the dusk warning, and can guide back into the yard', () => {
   const { i, show } = start();
   i.player = cellCenter(world.vaults[0].cell);
   i.pin = { x: 0, z: 0, label: 'Lift' };
-  expect(show(2).target).toEqual(i.pin);
-  expect(trailLeads(show(2), true)).toBe(true);
-  expect(show(2, 'dusk').target).not.toEqual(i.pin);
+  expect(show(4).target).toEqual(i.pin);
+  expect(trailLeads(show(4), true)).toBe(true);
+  expect(show(4, 'dusk').target).not.toEqual(i.pin);
   const work: Guide = { ...NO_CARD, source: 'task' };
-  expect(show(2, 'day', work)).toBe(work);
+  expect(show(4, 'day', work)).toBe(work);
 });
 test('an ending pin and a below-ground follower both stay legible without covering the wake meter', () => {
   const { i, show } = start();
@@ -85,6 +168,14 @@ test('an ending pin and a below-ground follower both stay legible without coveri
   i.hud = { meter: { label: 'Stirring', value: .3 }, items: null, objective: null };
   expect(show(4, 'day', card)).toBe(card);
 });
+test('a free night names both choices, bed or staying up, with the way to your room; the last nights keep their own card', () => {
+  // Blind play, 2026-12-26 and 27: an empty card after 21:00 was where three of eight players gave up or stood lost.
+  const { show } = start();
+  expect(show(1, 'night', NO_CARD)).toMatchObject({ steps: [{ text: 'Sleep in your room, or stay up.', state: 'now' }], target: { label: 'Your room' } });
+  expect(show(3, 'night', NO_CARD).steps[0].text).toBe('Sleep in your room, or stay up.');
+  expect(show(7, 'night', NO_CARD).steps[0].text).toBe('Stay above ground until dawn.');
+});
+
 test('on night seven the sealed zone remains the live objective out in the maze', () => {
   const { i, show } = start();
   i.player = cellCenter(world.vaults[0].cell);
@@ -94,4 +185,85 @@ test('on night seven the sealed zone remains the live objective out in the maze'
   const coop = start();
   setFlag(coop.i.people, 'n6.coop', 6);
   expect(coop.show(7, 'night').target?.label).toBe('Your room');
+});
+
+test("a later day with only the evening's test left: the button nobody pressed comes before a day of chores, the test under it", () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 30 }, 'todo', 'todo.2.a'));
+  // The board read, and no work of the day's duty to be had: the evening's test waits, and lying down passes the time.
+  const waiting = () => {
+    const checklist = todoCard(i.dev, 2, 0, 0);
+    return guideFor({ tp: { day: 2, phase: 'day', t: 60 }, story: null, held: false, player: i.player, runLine: null, touch: false, flags: {}, pin: null,
+      duties: { duty: null, label: null, known: true, done: false, runDay: false, task: null, start: null, board: { x: 0, z: 0 } }, beta: { checklist, todo: checklist.lines[1].text } });
+  };
+  const card = show(2, 'day', waiting());
+  expect(card).toMatchObject({ title: 'Free time', source: 'todo', lead: OR_PASS_TIME, target: { label: 'Button' } });
+  expect(card.steps.map((s) => s.state)).toEqual(['now', 'todo']);
+  expect(card.steps[0].text).toBe('Find the button.');
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 40 }, 'setpiece', 'button', 'press'));
+  // Then the wall, for whoever has not tried it: E answers there from the step the card says `here`.
+  const wall = show(2, 'day', waiting());
+  expect(wall).toMatchObject({ title: 'Free time', source: 'todo', how: 'E', lead: OR_PASS_TIME, target: { x: routeFoot().x, z: routeFoot().z, reach: SITE_REACH } });
+  expect(wall.steps.map((s) => s.text)[0]).toBe("Climb the wall by Kit's marks.");
+  expect(wall.mystery).toBeUndefined(); // not "Who drew those chalk marks?" beside it
+  // Out in the maze it is the same step (guide wayIn leads back to the gate): the card had changed to a day's chore and
+  // back each time a player crossed the gate line (blind play, round 6).
+  const inside = i.player;
+  i.player = { x: routeFoot().x, z: routeFoot().z - 6 };
+  expect(show(2, 'day', waiting()).steps[0].text).toBe("Climb the wall by Kit's marks.");
+  i.player = inside;
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 60 }, 'wall', 'kit'));
+  // Begun, it stays the step while they are on it, and is not offered again to someone who has walked away.
+  const { player } = i;
+  i.player = { x: routeFoot().x, z: routeFoot().z + 3 };
+  expect(show(2, 'day', waiting()).steps[0].text).toBe("Climb the wall by Kit's marks.");
+  i.player = player;
+  expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
+  // Behind the wall, out in the maze, the same few metres are stone: the card went from the wall to the herbs and back six
+  // times, with an arrow into it (blind play, round 5). On the wall's own top it is still the step.
+  i.player = { x: routeFoot().x, z: routeFoot().z - 6 };
+  expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
+  i.wall = 'top';
+  expect(show(2, 'day', waiting()).steps[0]).toMatchObject({ text: "Climb the wall by Kit's marks.", state: 'done' });
+});
+
+test('on a wall the card says what the hands do, and up on its top how to get down; no arrow leads off it', () => {
+  const { i, show } = start();
+  i.player = { x: routeFoot().x, z: routeFoot().z };
+  for (const day of [1, 2]) {
+    i.wall = 'face';
+    i.touch = false;
+    expect(show(day)).toMatchObject({ lead: 'Look up or down, then press E.', target: null, how: null });
+    i.touch = true;
+    expect(show(day).lead).toBe('Look up or down, then tap the button.');
+    i.wall = 'top';
+    expect(show(day).lead).toBe('Look down over the edge to climb down.');
+    i.wall = null;
+    expect(show(day).lead).not.toBe('Look down over the edge to climb down.');
+  }
+});
+
+test("at the bell's hour `here` is inside your room, where the bell counts it, and not beside it", () => {
+  const { i } = start();
+  const tp: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY - 20 }, checklist = todoCard(i.dev, 1, 0, 0);
+  const g = guideFor({ tp, story: null, held: false, duties: null, player: i.player, runLine: null, touch: false, flags: {}, pin: null, beta: { checklist, todo: checklist.lines[0].text } });
+  expect(g.target?.label).toBe('Your room');
+  let inside = 0, beside = 0;
+  for (let x = ROOM_WAKE.x - 6; x <= ROOM_WAKE.x + 6; x += 0.25) for (let z = ROOM_WAKE.z - 6; z <= ROOM_WAKE.z + 6; z += 0.25) {
+    const here = whereText(g.target!, { x, z }, 0).endsWith('· here');
+    if (here) expect(inRoom(x, z), `${x}, ${z}`).toBe(true);
+    if (here) inside++;
+    else if (!inRoom(x, z)) beside++;
+  }
+  expect([inside > 50, beside > 50]).toEqual([true, true]);
+});
+
+test("nobody asks who drew the marks of someone who has climbed by them", () => {
+  const { i, show } = start();
+  const { x, z } = wheelSpot(world);
+  i.player = { x, z };
+  expect(show(2).mystery).toBe('Who drew those chalk marks by the north gate?');
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'night', t: 60 }, 'wall', 'kit'));
+  expect(show(2).mystery).not.toBe('Who drew those chalk marks by the north gate?');
 });

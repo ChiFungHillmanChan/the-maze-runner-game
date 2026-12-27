@@ -66,7 +66,7 @@ export const BOOK_LINES = {
 
 /** S18 todo.*: each day's TODO lines (§5.1), then the two extras. A day with two lines lists both. */
 export const TODO_LINES: Readonly<Record<1 | 2 | 3 | 4 | 5 | 6 | 7, readonly string[]>> = {
-  1: ['Talk to every character once. (dialogue test)', 'Be back in your room by 18:00.'],
+  1: ['Say hello to Rook, Kit and Dace. (dialogue test)', 'Be back in your room by 18:00.'],
   2: ['Open and close the north gate 5 times.', 'During the 21:00 build, stand still in the centre of the base.'],
   3: ['At night: leave the base, get seen by a Husk, run back.'],
   4: ['Return 5 mementos to their landmarks.'],

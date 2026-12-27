@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { clockJumped, type TimePoint } from '../../src/core/clock';
-import { DutySystem, STEP_TOOLS, STEP_WORK, WORK_BEATS, WORK_TAIL, type DutyHost } from '../../src/game/duties';
+import { DutySystem, STEP_TOOLS, STEP_WORK, THANKS, WORK_BEATS, WORK_TAIL, type DutyHost } from '../../src/game/duties';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
@@ -15,6 +15,7 @@ import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { TASKS, type TaskId } from '../../src/people/tasks';
+import { wayBetween } from '../../src/people/walkGraph';
 import { TASK_SECONDS, TASK_STROKES, strokeSeconds, strokeTime } from '../../src/people/work';
 import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
 import { TODO_EXTRA, TODO_LINES } from '../../src/story/script/s18';
@@ -118,7 +119,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const setDay = (d: number) => void (tp = { day: d, phase: 'day', t: 100 });
   /** No Response restarted the day `n` times in all. */
   const setIdles = (n: number) => void (idles = n);
-  return { painted, dev, setIdles, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, footsteps, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
+  return { host, painted, dev, setIdles, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, footsteps, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -136,7 +137,7 @@ describe('DutySystem (game/duties)', () => {
     r.setDay(2);
     r.frame({}, null);
     expect(r.painted).toHaveLength(2);
-    expect(r.painted[1].notice).toEqual(['Day 2.', ...TODO_LINES[2]]);
+    expect(r.painted[1].notice).toEqual(['Day 2.', TODO_LINES[2][0], TODO_LINES[3][0]]);
   });
 
   test("day 1's painted words name no cut character: not Bram, Juno, Ewan, Fen or any of the nine in _cut/", () => {
@@ -180,7 +181,7 @@ describe('DutySystem (game/duties)', () => {
     r.setIdles(3); // the third No Response puts "Get up." up
     r.frame({}, null);
     expect(r.painted).toHaveLength(2);
-    expect(r.painted[1].notice).toEqual(['Day 3.', TODO_LINES[3][0], TODO_EXTRA.getup]);
+    expect(r.painted[1].notice).toEqual(['Day 3.', TODO_LINES[2][1], TODO_EXTRA.getup]);
   });
 
   // Main's E opened the board's papers with a toast; in the beta E opens the mission board (beta stage 04), which wins.
@@ -433,7 +434,7 @@ describe('DutySystem (game/duties)', () => {
     expect(r.sys.runner.run!.def.id).toBe('farm.plant');
     const anchor = () => r.sys.anchors(r.tp()).filter((a) => a.target.kind === 'task');
     const store = spot('store');
-    expect(anchor()).toEqual([{ x: store.x, z: store.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Fetch the seed from the store', verb: 'Fetch seed' }, walled: true }]);
+    expect(anchor()).toEqual([{ x: store.x, z: store.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Fetch the seed from the store', verb: 'Fetch seed' }, walled: true, around: true }]);
     // While a task runs no other bed offers work: a stray press never swaps tasks.
     expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'duty')).toBe(false);
     r.stand('store');
@@ -441,9 +442,79 @@ describe('DutySystem (game/duties)', () => {
     r.frame({ interact: true });
     expect(r.sys.runner.run!.carrying).toBe(true);
     const bed = spot('bed3');
-    expect(anchor()).toEqual([{ x: bed.x, z: bed.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Put it down', verb: 'Put down' }, walled: true }]);
+    expect(anchor()).toEqual([{ x: bed.x, z: bed.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Put it down', verb: 'Put down' }, walled: true, around: true }]);
     // The panel follows: the task, the step, and what it asks now.
     expect(r.panels.at(-1)).toMatchObject({ title: 'Planting a field', step: 'Step 1 of 3', prompt: 'Carry it to the field', count: '0 / 1' });
+  });
+
+  test("on the way the footprints lead from the task to its load, and while the card itself calls you off, no word of walking away", () => {
+    const r = rig(), warned = (): number => r.toasts.filter((t) => t === 'The work is waiting. Go back to it.').length;
+    r.stand('bed3');
+    r.frame({ interact: true }, 'duty', 'bed3');
+    const way = wayBetween(spot('bed3'), spot('store'))!;
+    for (let i = 1; i < way.length; i++) {
+      for (const k of [0.25, 0.5, 0.75, 1]) {
+        Object.assign(r.player, { x: way[i - 1].x + (way[i].x - way[i - 1].x) * k, z: way[i - 1].z + (way[i].z - way[i - 1].z) * k });
+        r.frame({}, null);
+      }
+    }
+    expect(warned()).toBe(0);
+    r.host.calledOff = () => true;
+    r.stand('bed3', 100, 0);
+    for (let t = 0; t < D.wait + 2; t += DT) r.frame({}, null);
+    expect(warned()).toBe(0);
+    expect(r.sys.runner.run).not.toBeNull();
+    r.host.calledOff = () => false;
+    r.frame({}, null);
+    expect(warned()).toBe(1);
+  });
+
+  test("the long way round between a load and its place is still the work, and so is the way back to it, however far", () => {
+    const r = rig(), warned = (): number => r.toasts.filter((t) => t === 'The work is waiting. Go back to it.').length;
+    r.stand('bed3');
+    r.frame({ interact: true }, 'duty', 'bed3');
+    // Beside the straight way, more than DUTIES.leave off it: round the other side of a house or the pen.
+    const a = spot('bed3'), b = spot('store'), len = Math.hypot(b.x - a.x, b.z - a.z), side = D.leave + 3;
+    Object.assign(r.player, { x: (a.x + b.x) / 2 - ((b.z - a.z) / len) * side, z: (a.z + b.z) / 2 + ((b.x - a.x) / len) * side });
+    r.frame({}, null);
+    expect(warned()).toBe(0);
+    // Far off (day 1's bell called them to their room), and then back toward it at a walk: said once, and not given up.
+    r.stand('store', 160, 0);
+    for (let t = 0; t < D.wait + 8; t += DT) {
+      r.player.x -= CONFIG.PLAYER.walk * DT;
+      r.frame({}, null);
+    }
+    expect(warned()).toBe(1);
+    expect(r.sys.runner.run).not.toBeNull();
+    r.stand('store', 160, 0);
+    for (let t = 0; t < D.wait + 2 && r.sys.runner.run; t += DT) r.frame({}, null); // standing there is not coming back
+    expect(r.sys.runner.run).toBeNull();
+  });
+
+  test('the bell at dusk ends work left behind, in kind words; work you stand at goes on into the dusk', () => {
+    const begin = (): ReturnType<typeof rig> => {
+      const r = rig();
+      r.stand('bed4');
+      r.frame({ interact: true }, 'duty', 'bed4');
+      return r;
+    };
+    const dusk = { type: 'phase', phase: 'dusk', day: 1 } as const, word = 'The bell. The work can wait until tomorrow.';
+    const at = begin();
+    at.frame();
+    at.sys.onClock(dusk);
+    expect(at.sys.runner.run).not.toBeNull();
+    expect(at.toasts).not.toContain(word);
+    const off = begin();
+    off.stand('bed4', D.leave + 1, 0);
+    off.frame({}, null);
+    off.sys.onClock(dusk);
+    expect(off.sys.runner.run).toBeNull();
+    expect(off.toasts.at(-1)).toBe(word);
+    const called = begin(); // day 1: the card called you to your room, which can stand on a carry's way
+    called.frame();
+    called.host.calledOff = () => true;
+    called.sys.onClock(dusk);
+    expect([called.sys.runner.run, called.toasts.at(-1)]).toEqual([null, word]);
   });
 
   test('walking away, a clock jump or nightfall drops the task, consuming nothing; a carry may cross the base', () => {
@@ -454,8 +525,19 @@ describe('DutySystem (game/duties)', () => {
     r.stand('bed4', D.leave - 1, 0);
     r.frame();
     expect(r.sys.runner.run).not.toBeNull(); // within DUTIES.leave of its station: still at it
-    r.stand('bed4', D.leave + 1, 0);
+    // Further off the work waits, and says so once; back in time, it goes on, with the whole wait again.
+    const leave = (secs: number): void => {
+      r.stand('bed4', D.leave + 1, 0);
+      for (let s = 0; s < secs; s += DT) r.frame({}, null);
+    };
+    leave(D.wait - 1);
+    expect(r.sys.runner.run).not.toBeNull();
+    expect(r.toasts.filter((t) => t === 'The work is waiting. Go back to it.')).toHaveLength(1);
+    r.stand('bed4', D.leave - 1, 0);
     r.frame();
+    leave(D.wait - 1);
+    expect(r.sys.runner.run).not.toBeNull();
+    leave(2);
     expect(r.sys.runner.run).toBeNull();
     expect(r.toasts.at(-1)).toBe('You walked away from the work.');
     // A jump of the clock (sleep, a debug key: no clock event) drops it too, silently.
@@ -532,10 +614,45 @@ describe('the other five duties in the base (Task 11)', () => {
       expect(r.sys.runner.run!.def.id).toBe('heal.bandage');
       return r.sys.runner.run!.target;
     };
-    expect(TASKS['heal.bandage'].steps[0].count).toBe(100);
-    expect(first([])).toBe(100);
-    expect(first(['m.memjuno'])).toBe(75);
-    expect(first(['m.memjuno', 'special.ewan'])).toBe(56);
+    expect(TASKS['heal.bandage'].steps[0].count).toBe(32);
+    expect(first([])).toBe(32);
+    expect(first(['m.memjuno'])).toBe(24);
+    expect(first(['m.memjuno', 'special.ewan'])).toBe(18);
+  });
+
+  test('the one the work is with has a word for it: once a game, a moment after, beside you or when you next pass them', () => {
+    const word = THANKS['build.repair']!, at = stationSpot('workbench', 2, 1, 0);
+    const hollis = (x: number, z: number): NpcPose => ({ ...lying('hollis'), x, z, activity: 'work' });
+    const mend = (r: ReturnType<typeof rig>) => {
+      r.stand('workbench');
+      r.frame({ interact: true }, 'duty', 'workbench');
+      r.work();
+      expect(r.sys.runner.run).toBeNull();
+    };
+    const wait = (r: ReturnType<typeof rig>, s: number) => { for (let i = 0; i < s / DT; i++) r.frame({}, null); };
+    const heard = new Set<string>(), r = rig(2, [hollis(at.x + 60, at.z)]);
+    r.host.heard = heard;
+    mend(r);
+    wait(r, 6);
+    expect(r.toasts).not.toContain(word); // out of earshot: it waits
+    Object.assign(r.crowd.sim.poses[0], { x: r.player.x + 3, z: r.player.z });
+    wait(r, 1);
+    expect(r.toasts.filter((t) => t === word)).toHaveLength(1);
+    expect(heard.has(word)).toBe(true);
+    // The next day's repair, in the same game: not a word of it again.
+    r.setDay(3);
+    r.frame({}, null);
+    mend(r);
+    wait(r, 6);
+    expect(r.toasts.filter((t) => t === word)).toHaveLength(1);
+    // Never over the work's own toast.
+    const now = rig(2, [hollis(at.x, at.z)]);
+    mend(now);
+    Object.assign(now.crowd.sim.poses[0], { x: now.player.x + 1, z: now.player.z });
+    wait(now, 2);
+    expect(now.toasts).not.toContain(word);
+    wait(now, 3);
+    expect(now.toasts).toContain(word);
   });
 
   test('felling a tree: logs in, one more felled (base life draws its stump), and the next tree offered', () => {
@@ -894,9 +1011,9 @@ describe('your own work, as your body shows it in third person (STEP_WORK, worki
     for (let i = 1; i < frames(D.beat); i++) r.frame();
     r.frame({ interact: true });
     expect(r.sys.working).toBe('pound');
-    // Walked away: dropped, and the work with it.
+    // Walked away for good: dropped, and the work with it.
     r.player.x += D.leave + 5;
-    r.frame();
+    for (let s = 0; s < D.wait + 1; s += DT) r.frame({}, null);
     expect(r.sys.runner.run).toBeNull();
     expect(r.sys.working).toBeNull();
   });

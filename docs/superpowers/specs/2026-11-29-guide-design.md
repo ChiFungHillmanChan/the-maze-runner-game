@@ -19,6 +19,7 @@ Today the HUD's objective card shows something only during the rescue. The rest 
    - places the story has shown or named: Ivo, his cache, Mara's landmark on the first run, the core door once the whisperers have revealed it, and the exit on the final run.
    - **Never** to a page not yet found, a vault not yet seen, or a burrow.
    - **No trail in the maze to anything that stands in the Yard:** a duty task, today's duty, or a story or mission place in the Yard, such as Rook, Mara or Ewan. The true route there would show unexplored cells. From the maze, the trail leads only to places out in the maze and, under the home rule, to the gates. The card keeps its arrow, with the distance as the crow flies.
+     Changed on 2026-12-27 for the day: out in the maze, a step done in the Yard points first to the nearest gate, with footprints, as at dusk. An arrow straight to the place pointed into stone, and it was the last thing a lost player followed before giving up (blind play, round 5). The route shown is the one the home rule already showed. By night, and for a pin of the player's own, nothing changed.
    - Inside the Yard, the trail always leads.
 
 ## 3. Goals, non-goals, anti-goals

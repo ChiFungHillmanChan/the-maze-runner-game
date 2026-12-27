@@ -21,6 +21,7 @@ import { STACK } from '../../src/story/stacks';
 import { copyClimb, readClimb } from '../../src/story/climbSave';
 import { WEST, benchHandler, spotOf } from '../../src/story/sunset';
 import { DUSK_REACTIONS } from '../../src/story/script/s4';
+import { VIEW_HALF_ANGLE } from '../../src/game/interact';
 import { WHITE_RING, stepTop } from '../../src/story/tops';
 
 const SEED = 4242;
@@ -59,6 +60,9 @@ function rig(o: { day?: number; phase?: TimePoint['phase']; t?: number; ladder?:
     tp: { day: o.day ?? Math.max(1, (o.ladder ?? 0) + 1), phase: o.phase ?? 'day', t: o.t ?? 100 } as TimePoint,
     player: { x: foot.x, z: foot.z, yaw: 0, pitch: 0, coarse: false },
     poses: [] as StoryCtx['poses'],
+    working: false,
+    /** Walls held up (1) or gone (0) whatever the world says: a stretch that failed at 03:00. */
+    forced: new Map<number, 0 | 1>(),
     last: null as Out | null,
     all: [] as StoryCue[],
     step(inputs: StoryInput[] = [], dt = 0.1): Out {
@@ -66,11 +70,13 @@ function rig(o: { day?: number; phase?: TimePoint['phase']; t?: number; ladder?:
       if (rules?.perch) Object.assign(r.player, { x: rules.perch.x, z: rules.perch.z });
       if (rules?.top) stepTop({ layout: world, pose: [], raised: rules.top.raised, pads: rules.top.pads }, r.player, rules.top.y);
       const cell = worldToCell(r.player.x, r.player.z);
+      const walls = wallsAt(world, r.tp, { coreDoorOpen: false, gatesHeld: false }).slice();
+      for (const [e, v] of r.forced) walls[e] = v;
       const c: StoryCtx = {
         seed: SEED, world, tp: r.tp, dt, people, runner: newRunner(), zone: null, story, run: newRun(), dev,
-        walls: wallsAt(world, r.tp, { coreDoorOpen: false, gatesHeld: false }),
+        walls,
         player: { ...r.player, cell, crouched: false, sprinting: false, hidden: false, inBase: false },
-        poses: r.poses, husks: [], seenBy: () => false, talking: null, book: {},
+        poses: r.poses, husks: [], seenBy: () => false, talking: null, working: r.working, book: {},
       };
       const cues: StoryCue[] = [];
       beat.step(c, inputs, cues);
@@ -89,10 +95,10 @@ function rig(o: { day?: number; phase?: TimePoint['phase']; t?: number; ladder?:
     wait(secs: number): void {
       for (let t = 0; t < secs; t += 0.1) r.step();
     },
-    /** Climbs `route` from the hold held now to its rim, as a player does: the look on the next hold, rests on ledges. */
-    climb(route: Route, from = 0): void {
+    /** Climbs `route` from the hold held now to its rim (or hold `to`), as a player does: the look on the next hold, rests on ledges. */
+    climb(route: Route, from = 0, to = topOf(route)): void {
       r.wait(1);
-      for (let at = from; at < topOf(route); at++) {
+      for (let at = from; at < to; at++) {
         Object.assign(r.player, lookAt(at, at + 1, route));
         r.step([], 0);
         expect(r.last!.uses.map((u) => u.use), `at ${at}`).toEqual(['wallReach']);
@@ -130,6 +136,32 @@ describe("Kit's route by the ladder (spec §9.3)", () => {
     expect(out.cues).toEqual([says(KIT_START), { kind: 'log', log: 'wall', subject: 'kit' }]);
     expect(out.rules.perch).toBeDefined();
     expect(r.logs()).toEqual(['wall kit']);
+  });
+
+  test("the climb is offered to whoever stands at the wall and looks up at the marks, and to nobody with their back to it", () => {
+    // Blind play, 2026-12-27: its place was the foot, 1.2 m out, so it showed only once the player turned away.
+    const r = rig(), foot = routeFoot(), face = kitRoute().marks[0].z;
+    const offered = (x: number, z: number, yaw: number): boolean => {
+      Object.assign(r.player, { x, z, yaw });
+      const u = r.step([], 0).uses.find((k) => k.use === 'climbWall' && k.prompt === CLIMB.prompt);
+      if (!u) return false;
+      const dx = u.x - x, dz = u.z - z, d = Math.hypot(dx, dz);
+      return d <= u.reach && (dx * Math.sin(yaw) - dz * Math.cos(yaw)) / d >= Math.cos(VIEW_HALF_ANGLE);
+    };
+    const near = face + CONFIG.PLAYER.radius;
+    for (const x of [foot.x - 1, foot.x, foot.x + 1]) for (const z of [near, foot.z, foot.z + 0.8]) {
+      expect(offered(x, z, 0), `at ${x}, ${z}`).toBe(true);
+      expect(offered(x, z, Math.PI), `back to it at ${x}, ${z}`).toBe(false);
+    }
+    expect(offered(foot.x + 3, foot.z, 0)).toBe(false);
+  });
+
+  test("nobody who has been up her route is asked to try it: climbed by night, when she says nothing, it is behind them by day", () => {
+    const r = rig({ day: 2, phase: 'night', t: 60 });
+    expect(r.step().cues).toEqual([]);
+    r.use('climbWall');
+    const day = rig({ day: 3, story: r.story }); // the next morning, back at the foot
+    expect(day.step().cues).toEqual([]);
   });
 
   test("Kit's line for a step is said once a run, across a reload: the step she announced rides on the story's climb block (beta 15a)", () => {
@@ -175,6 +207,68 @@ describe("Kit's route by the ladder (spec §9.3)", () => {
     r.climb(kitRoute(true));
     expect(topOf(kitRoute(true))).toBe(RAISED_MARKS);
     expect(r.last!.rules.top).toMatchObject({ y: H + RAISE, raised: true });
+  });
+
+  test('raised by the 21:00 build with you on it: you hold the new marks where you hang, and climb on over the 32 m rim', () => {
+    // Blind play, 2026-12-27: on day 2's card, up at 21:00, the climber kept the old marks, came to the old rim 2 m under
+    // the new one, and hung there for good: no reach, no grip running out, nothing but Quit to title.
+    // Held low, on the way, at the last mark, and in the last reach for the old rim.
+    for (const [at, reaching] of [[2, false], [5, false], [ROUTE.marks - 1, false], [ROUTE.marks - 1, true]] as const) {
+      const r = rig({ day: 1, phase: 'dusk', t: 100 }), old = kitRoute(), now = kitRoute(true);
+      r.step();
+      r.use('climbWall');
+      r.climb(old, 0, at);
+      if (reaching) {
+        Object.assign(r.player, lookAt(at, at + 1, old));
+        r.use('wallReach');
+        r.wait(ROUTE.reach / 2);
+      }
+      const y = r.last!.rules.perch!.y;
+      fixes(r.dev, 1);
+      r.wait(1.2);
+      const held = r.last!.rules.perch!.y;
+      expect(held, `from mark ${at}${reaching ? ', reaching' : ''}`).toBeLessThanOrEqual(y + 1e-6);
+      expect(y - held).toBeLessThan((now.rim - ROUTE.first) / RAISED_MARKS);
+      const hold = now.perches.findIndex((p) => Math.abs(p.y - held) < 1e-6) - 1;
+      expect(hold).toBeGreaterThanOrEqual(0);
+      r.climb(now, hold);
+      expect(r.last!.rules.perch).toBeUndefined();
+      expect(r.last!.rules.top).toMatchObject({ y: H + RAISE });
+    }
+  });
+
+  test('nobody hangs under a rim for good: where there is no top to climb out onto, the grip runs out', () => {
+    const r = rig(), foot = routeFoot(), edge = edgeOfSide(worldToCell(foot.x, foot.z), 'N');
+    r.step();
+    r.use('climbWall');
+    r.climb(kitRoute(), 0, ROUTE.marks - 1);
+    r.forced.set(edge, 1);
+    r.world.fixed[edge] = 0;
+    try {
+      Object.assign(r.player, lookAt(ROUTE.marks - 1, ROUTE.marks));
+      r.use('wallReach');
+      r.wait(ROUTE.grip + 2);
+    } finally {
+      r.world.fixed[edge] = 1;
+    }
+    expect(r.last!.rules.perch).toBeUndefined();
+    expect(r.all).toContainEqual({ kind: 'oob' });
+  });
+
+  test('a stretch that fails at 03:00 with you on it sets you down at its foot: nobody hangs on a wall that is not there', () => {
+    const r = rig({ phase: 'night', t: 10 }), foot = routeFoot();
+    r.step();
+    r.use('climbWall');
+    r.climb(kitRoute(), 0, 6);
+    r.all.length = 0;
+    r.forced.set(edgeOfSide(worldToCell(foot.x, foot.z), 'N'), 0);
+    r.step();
+    r.step();
+    expect(r.last!.rules.perch).toBeUndefined();
+    expect(r.all.filter((q) => q.kind === 'cut' || q.kind === 'place')).toEqual([
+      { kind: 'cut', atOnce: true }, { kind: 'place', spot: { x: foot.x, z: foot.z, yaw: foot.yaw }, level: true },
+    ]);
+    expect(r.all).not.toContainEqual({ kind: 'oob' });
   });
 
   test('spikes (step 2): the rim takes every second of grip without gloves, and the fall from it is OUT OF BOUNDS', () => {
@@ -298,6 +392,29 @@ describe('on a top (spec §9.4)', () => {
     expect(r.last!.rules).toEqual({});
     expect(r.player.z).toBeLessThan(kitRoute().base.z - CONFIG.WALL_T);
     expect(r.logs()).toContain(`climb e${edgeOfSide(worldToCell(r.player.x, r.player.z), 'S')}`);
+  });
+
+  test('wherever on the top the way down is offered, it is climbed: at a wall end over the open gate too', () => {
+    // A top reaches 0.3 m past its last cell, over the gate's: the wall at the foot there is none, and one press put a
+    // player on the ground 30 m below in a blink (blind play, round 6).
+    let offered = 0;
+    for (const dir of [-1, 1]) for (const yaw of [0, Math.PI]) {
+      const walk = upTop();
+      for (let i = 0; i < 90; i++) {
+        walk.player.x += dir * 0.1;
+        walk.step();
+        const r = upTop();
+        Object.assign(r.player, { x: walk.player.x, z: walk.player.z, yaw, pitch: -0.35 });
+        r.step();
+        if (!r.last!.uses.some((u) => u.use === 'wallDown')) continue;
+        offered++;
+        r.use('wallDown');
+        r.step();
+        r.step();
+        expect(r.last!.rules.perch?.y, `${walk.player.x.toFixed(1)} ${yaw.toFixed(1)}`).toBeGreaterThan(25);
+      }
+    }
+    expect(offered).toBeGreaterThan(200);
   });
 
   test('the save is the truth: a top taken out of it from outside lets go of you, no fall, no log', () => {
@@ -430,6 +547,11 @@ describe('stacking (spec §9.2)', () => {
     Object.assign(r.player, { x: workshop.x, z: workshop.z + workshop.d / 2 + 1 });
     r.step();
     expect(r.last!.uses).toContainEqual(expect.objectContaining({ use: 'stackTake', ...CLIMB_UI.take }));
+    r.working = true;
+    r.step();
+    expect(r.last!.uses.map((u) => u.use)).not.toContain('stackTake'); // at a duty's work, no second load
+    r.working = false;
+    r.step();
     const logs = r.people.stores.logs;
     r.use('stackTake');
     expect([r.story.climb.carry, r.people.stores.logs]).toEqual(['log', logs - 1]);

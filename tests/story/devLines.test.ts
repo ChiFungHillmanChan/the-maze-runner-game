@@ -12,10 +12,12 @@ import { LUNCH_OPENERS } from '../../src/story/script/s3';
 import { DUSK_REACTIONS, EDIT_REMARKS } from '../../src/story/script/s4';
 import { META_LINES } from '../../src/story/script/s16';
 import { finalText } from '../../src/story/typer';
+import { Heard } from '../../src/story/heard';
+import { heardOf } from './heardOf';
 
 // The dev's composer (§15, §17.1; S2–S4, S6, S16): what is said when, by the log and the stage.
 
-const ctx = (dev: DevSave, stage: HumanityStage = 'b', seed = 7): VoiceCtx => ({ dev, seed, stage, nameOf: defaultNameOf });
+const ctx = (dev: DevSave, stage: HumanityStage = 'b', seed = 7): VoiceCtx => ({ dev, seed, stage, nameOf: defaultNameOf, heard: heardOf(dev) });
 const log = (d: DevSave, tp: TimePoint, kind: LogKind, subject?: string, place?: string, n = 1): void => {
   appendEntry(d, entryAt(d, tp, kind, subject, place, n));
 };
@@ -34,38 +36,35 @@ test('stageLine: the stage, else the nearest lower stage; none below', () => {
 });
 
 describe('pools', () => {
-  test('a pick is never one of the slot\'s last three (a pool of three: the last two)', () => {
-    for (const [slot, size] of [['dusk.edit', EDIT_REMARKS.length], ['lunch.open', LUNCH_OPENERS.b.length]] as const) {
-      const d = newDev();
-      const picks: number[] = [];
-      for (let k = 0; k < 40; k++) {
-        const i = pickPool(d, slot, size, 3);
-        const keep = Math.min(3, size - 1);
-        expect(picks.slice(-keep), `${slot} ${k}`).not.toContain(i);
+  test('every line of a pool is picked once, then none', () => {
+    for (const [slot, pool] of [['dusk.edit', EDIT_REMARKS], ['lunch.open', LUNCH_OPENERS.b]] as const) {
+      const h = new Heard(), picks: number[] = [];
+      for (let i = pickPool(slot, pool, 3, h); i !== null; i = pickPool(slot, pool, 3, h)) {
         picks.push(i);
-        log(d, tpAt(1, '19:00'), 'said', `${slot}.${i}`, 'b');
+        h.add(pool[i]!);
       }
-      expect(new Set(picks).size).toBeGreaterThan(size / 2);
+      expect([...picks].sort((a, b) => a - b), slot).toEqual(pool.map((_, i) => i));
     }
   });
 
-  test('a pool of one, and an allowed list, still pick', () => {
-    const d = newDev();
-    log(d, tpAt(1, '19:00'), 'said', 'x.0', 'b');
-    expect(pickPool(d, 'x', 1, 1)).toBe(0);
-    expect(pickPool(d, 'x', 5, 1, [2])).toBe(2);
+  test('an allowed list keeps the rest out; the same words in another slot count as heard', () => {
+    const h = new Heard();
+    expect(pickPool('x', ['a', 'b', 'c'], 1, h, [2])).toBe(2);
+    h.add('c');
+    expect(pickPool('x', ['a', 'b', 'c'], 1, h, [2])).toBeNull();
+    expect(pickPool('y', ['c.', 'c{p}'], 1, h)).toBe(0);
   });
 
   test('picks are seeded: one run says the same as it replays', () => {
-    const a = newDev(), b = newDev();
-    expect(pickPool(a, 'dusk.edit', 13, 42)).toBe(pickPool(b, 'dusk.edit', 13, 42));
+    expect(pickPool('dusk.edit', EDIT_REMARKS, 42, new Heard())).toBe(pickPool('dusk.edit', EDIT_REMARKS, 42, new Heard()));
   });
 });
 
 describe('lunch (S3)', () => {
-  test('none on day 1; days 2–7: an opener, the morning\'s reactions by priority (two at most), a closer, all with the fork', () => {
+  test('"Back to work." alone on day 1; days 2–7: an opener, the morning\'s reactions by priority (two at most), a closer, all with the fork', () => {
     const d = newDev();
-    expect(lunchLines(ctx(d), 1)).toEqual([]);
+    expect(lunchLines(ctx(d), 1).map((l) => l.id)).toEqual(['open.backtowork']);
+    expect(lunchLines(ctx(d), 1, true)).toEqual([]); // the thread's beat in its place
     log(d, tpAt(2, '07:00'), 'maze');
     for (let i = 0; i < 4; i++) log(d, tpAt(2, '08:00'), 'talk', 'kit');
     log(d, tpAt(2, '09:00'), 'climb', 'north');
@@ -74,6 +73,18 @@ describe('lunch (S3)', () => {
     expect(ls.length).toBe(2 + MAX_REACTIONS);
     expect(ls.every((l) => l.glyph === 'lunch' && l.stage === 'o')).toBe(true);
     expect(finalText(ls[2]!.text, ls[2]!.fills)).toBe("Kit, 4 times. Bots don't have favourites.");
+  });
+
+  // "It's at the wall again", said to a player who had climbed at nine and stood at the duty board (blind round 5).
+  test('the bare "It\'s at the wall again" waits for a climb within the last hour; the later stages say it of the morning', () => {
+    const at = (time: string, stage: 'b' | 'o' | 's' | 'k'): string[] => {
+      const d = newDev();
+      log(d, tpAt(2, time), 'climb', 'north');
+      return ids(lunchLines(ctx(d, stage), 2));
+    };
+    expect(at('09:00', 'b')).toEqual(['lunch.open.#', 'lunch.base', 'lunch.close.#']);
+    expect(at('11:45', 'b')).toEqual(['lunch.open.#', 'lunch.wall', 'lunch.base', 'lunch.close.#']);
+    for (const s of ['o', 's', 'k'] as const) expect(at('09:00', s), s).toContain('lunch.wall');
   });
 
   test('an empty morning says lunch.none; an S16 line due takes a free reaction slot, once a run', () => {
@@ -123,8 +134,8 @@ describe('dusk (S4)', () => {
 
   test("the build call: S2's open.build1 on day 1, S4.4's pool after; the night's two lines by stage", () => {
     const d = newDev();
-    expect(buildCall(ctx(d), 1).id).toBe('open.build1');
-    expect(buildCall(ctx(d, 'k'), 2).id).toMatch(/^dusk\.build\.[01]$/);
+    expect(buildCall(ctx(d), 1)?.id).toBe('open.build1');
+    expect(buildCall(ctx(d, 'k'), 2)?.id).toMatch(/^dusk\.build\.[01]$/);
     expect(nightLine(ctx(d, 'o'), 2)).toBeNull();
     expect(nightLine(ctx(d, 's'), 2)?.id).toBe('night.00');
     expect(nightLine(ctx(d, 's'), 'dawn')).toBeNull();
@@ -146,6 +157,19 @@ describe('the dev remembers (S6)', () => {
     log(d, tpAt(2, '11:30'), 'caught', 'other');
     expect(caughtLine(ctx(d, 's'))!.id).toBe('caught.plain');
     expect(caughtLine(ctx(d, 'o'))!.id).toBe('caught.1');
+  });
+
+  test("a catch that went back to dusk says so, in order, each once, and never of the morning", () => {
+    const d = newDev(), heard = new Set<string>(), said: string[] = [];
+    log(d, tpAt(2, '22:00'), 'caught', 'kit');
+    log(d, tpAt(2, '22:10'), 'caught', 'kit');
+    for (let l = caughtLine({ ...ctx(d), heard }, true); l; l = caughtLine({ ...ctx(d), heard }, true)) {
+      said.push(l.id);
+      expect(finalText(l.text, l.fills)).not.toMatch(/morning|dawn/);
+      if (l.id.startsWith('caught.dusk.')) expect(lineTemplate(l.id, 'b')).toBe(l.text);
+      heard.add(l.text);
+    }
+    expect(said).toEqual(['caught.dusk.0', 'caught.dusk.1', 'caught.dusk.2', 'caught.twice', 'caught.plain']);
   });
 
   test("the next run's line (S6.1), then its repeats (S6.2)", () => {
@@ -220,21 +244,22 @@ describe('the Log tab (§17.1)', () => {
   });
 });
 
-test("day 1's S2 dusk lines are said once a pass: a replayed day 1 dusks from the pools, a new pass says them again", () => {
+test("day 1's S2 dusk lines are said once a game: a replayed day 1, and a new pass's, dusks from the pools", () => {
   const dev = newDev();
-  const c: VoiceCtx = { dev, seed: 5, stage: 'b', nameOf: defaultNameOf };
+  const c: VoiceCtx = { dev, seed: 5, stage: 'b', nameOf: defaultNameOf, heard: heardOf(dev) };
   const say = (l: DevLine): void => {
     const e = saidEntry(l);
     appendEntry(dev, entryAt(dev, tpAt(1, '18:00'), 'said', e.subject, e.place));
   };
   appendEntry(dev, entryAt(dev, tpAt(1, '17:00'), 'todo', 'x'));
   const first = duskLines(c, 1, 'North', {});
-  expect([first[0]!.id, buildCall(c, 1).id]).toEqual(['open.dusk1', 'open.build1']);
+  expect([first[0]!.id, buildCall(c, 1)?.id]).toEqual(['open.dusk1', 'open.build1']);
   first.forEach(say);
-  say(buildCall(c, 1));
+  say(buildCall(c, 1)!);
   expect([saidThisPass(dev, 'open.dusk1'), saidThisPass(dev, 'open.build1'), saidThisPass(dev, 'open.wake')]).toEqual([true, true, false]);
   expect(duskLines(c, 1, 'North', {})[0]!.id).toMatch(/^dusk\.open\.\d+$/);
-  expect(buildCall(c, 1).id).toMatch(/^dusk\.build\.\d+$/);
+  expect(buildCall(c, 1)?.id).toMatch(/^dusk\.build\.\d+$/);
   const next = { ...dev, pass: dev.pass + 1 };
   expect(saidThisPass(next, 'open.dusk1')).toBe(false);
+  expect(duskLines({ ...c, dev: next }, 1, 'North', {}).map((l) => l.id)).not.toContain('open.dusk1');
 });

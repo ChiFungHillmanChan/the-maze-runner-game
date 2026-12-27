@@ -13,11 +13,13 @@ import { cycleSeconds, type NpcPose } from '../people/routine';
 import { carriedByPlayer } from '../people/held';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
+import { wayBetween } from '../people/walkGraph';
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
 import type { DutyWork as PlayerWork } from '../render/playerFigure';
 import type { ToolId } from '../render/propsFile';
-import type { DevSave } from '../story/devlog';
+import { markedCut } from '../story/cast';
+import { PHASE_START, absOf, buildTime, ctOf, type DevSave } from '../story/devlog';
 import { paintedRoster, paintedToday } from '../story/dutyBoard';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { DutyGuideView, FreeView, GuideTask } from './guide';
@@ -84,6 +86,19 @@ const DONE: Readonly<Record<TaskId, (n: Named) => string>> = {
   'herd.feed': () => 'The goats are fed.', 'herd.mend': () => 'The pen fence is mended.',
 };
 
+/**
+ * What the one a duty is with makes of the work, the first time in a game each is done (`Nobody thanks me`: two of two
+ * blind players, 2026-12-27). Sol does not speak before the rescue, so what they do is told.
+ */
+export const THANKS: Partial<Readonly<Record<TaskId, string>>> = {
+  'farm.till': 'Sol looks along the rows, and nods.', 'farm.plant': 'Sol looks along the rows, and nods.', 'farm.water': 'Sol looks along the rows, and nods.',
+  'farm.harvest': 'Sol weighs the basket in both hands, and nods.', 'cook.meal': 'Tamsin: That will feed them. Sit down and have some.',
+  'heal.herbs': 'Mara: That is plenty. Thank you.', 'heal.bandage': 'Mara: Gentle hands. Thank you.',
+  'build.repair': "Hollis: Every nail straight. You've done this before.",
+};
+/** Seconds after the work's own toast before they say it, and how near (m) they are to be heard. */
+const THANKS_AFTER = 4, THANKS_NEAR = 9;
+
 /** The beds' stations, field1..field4. */
 const BEDS = ['bed1', 'bed2', 'bed3', 'bed4'] as const satisfies readonly StationId[];
 
@@ -134,6 +149,18 @@ const bedOf = (id: StationId): number | null => {
 
 type Pt = { x: number; z: number };
 
+/**
+ * Whether `p` is on some way between the ends of `way`, no more than `spare` m longer than it: the footprints lead from
+ * where the player stands, so they pass a house or the pen on either side of it.
+ */
+function onWay(p: Pt, way: readonly Pt[] | null, spare: number): boolean {
+  if (!way || way.length === 0) return false;
+  let len = 0;
+  for (let i = 1; i < way.length; i++) len += Math.hypot(way[i].x - way[i - 1].x, way[i].z - way[i - 1].z);
+  const a = way[0], b = way[way.length - 1];
+  return Math.hypot(p.x - a.x, p.z - a.z) + Math.hypot(p.x - b.x, p.z - b.z) <= len + spare;
+}
+
 /** Metres from `p` to the segment a..b. */
 function toSegment(p: Pt, a: Pt, b: Pt): number {
   const dx = b.x - a.x, dz = b.z - a.z, len = dx * dx + dz * dz;
@@ -165,8 +192,12 @@ export interface DutyHost {
   readonly panel: DutyPanel;
   /** The HUD's duty line under the day (GameUi.duty), or null for none. */
   dutyLine(text: string | null): void;
+  /** The Today card calls the player off the work in hand (guide bellSoon). Missing in rigs: it never does. */
+  calledOff?(): boolean;
   /** A toast on the next HUD update. */
   notify(text: string): void;
+  /** What was heard in this game (story/heard): a thanks is said once. Missing in rigs: nothing was. */
+  heard?: { has(line: string): boolean; add(line: string): void };
   /** The duty board read: the mission board opens (spec 9.8), with `today`, what the duty board says today, as its Today line. */
   openBoard(today: string): void;
   readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
@@ -192,6 +223,7 @@ export interface DutyHost {
  */
 class BoardInputs {
   private day = 0;
+  private dusk = false;
   private dev: DevSave | null = null;
   private log: DevSave['log'] | null = null;
   private logLength = -1;
@@ -206,14 +238,15 @@ class BoardInputs {
   private readonly cutDay: number[] = [];
 
   /** Whether anything differs from the last call (the first call: yes), and keeps what it saw. */
-  changed(day: number, dev: DevSave, idles: number, roster: RosterSave): boolean {
+  changed(day: number, dusk: boolean, dev: DevSave, idles: number, roster: RosterSave): boolean {
     const last = dev.log.length > 0 ? dev.log[dev.log.length - 1].n : 0;
     if (
-      day === this.day && dev === this.dev && dev.log === this.log && dev.log.length === this.logLength && last === this.lastN
+      day === this.day && dusk === this.dusk && dev === this.dev && dev.log === this.log && dev.log.length === this.logLength && last === this.lastN
       && dev.notes === this.notes && dev.notes.length === this.noteCount && dev.pass === this.pass && dev.base === this.base
       && idles === this.idles && roster === this.roster && this.sameSlots(roster)
     ) return false;
     this.day = day;
+    this.dusk = dusk;
     this.dev = dev;
     this.log = dev.log;
     this.logLength = dev.log.length;
@@ -270,8 +303,18 @@ export class DutySystem implements RunSystem {
   /** When the running task began, on `now`, and the bed (1..4) it began at. */
   private startedAt = 0;
   private bed = 1;
+  /** Seconds the player has been too far from the running task's work; DUTIES.wait of them drop it. */
+  private awayFor = 0;
+  /** The nearest the player has come to it since: coming nearer still, the wait holds. */
+  private awayAt = Infinity;
+  /** The running task's carries' ways through the base (away), found once for the run, the day and the trees down. */
+  private readonly carryWays: { run: TaskRun | null; day: number; felled: number; ways: (readonly Pt[] | null)[] } = { run: null, day: 0, felled: 0, ways: [] };
   /** The time at the last step: the duty line's. */
   private last: TimePoint | null = null;
+  /** The running task was left behind at the last step: too far off, called off it or not (away). */
+  private left = false;
+  /** A word on work done that waits to be said (THANKS): who by, on which day, and from when. */
+  private thanks: { npc: NpcId; text: string; day: number; from: number } | null = null;
   /** The day whose duty `duty` is (0 before the first step). */
   private day = 0;
   private duty: DutyId | null = null;
@@ -310,12 +353,12 @@ export class DutySystem implements RunSystem {
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
     if (this.host.journalOpen() || !working(tp)) return [];
-    const out: UseAnchor[] = [{ ...DUTY_BOARD_FACE, reach: D.reach, priority: 0, target: { kind: 'board' } }];
+    const out: UseAnchor[] = [{ ...DUTY_BOARD_FACE, reach: D.reach, priority: 0, target: { kind: 'board' }, around: true }];
     const run = this.runner.run;
     // A station is used only from its own room, or both outside (walled, part 6b: the hearth, the pantry, the chopping
     // table, the healer's worktable and the workbench are inside).
     if (run) {
-      out.push({ ...this.spot(this.stationNow(run), tp), reach: D.reach, priority: 2, target: this.taskTarget(run), walled: true });
+      out.push({ ...this.spot(this.stationNow(run), tp), reach: D.reach, priority: 2, target: this.taskTarget(run), walled: true, around: true });
       return out; // and no other station: a stray press never swaps the task
     }
     if (this.now < this.restUntil) return out;
@@ -324,7 +367,7 @@ export class DutySystem implements RunSystem {
       const task = taskAt(id, st, tp.day, patient !== null);
       if (task === null) continue;
       const prompt = BEGIN[task]({ patient, repair: this.repairOn(tp.day) });
-      out.push({ ...this.spot(id, tp), reach: D.reach, priority: 0, target: { kind: 'duty', station: id, prompt }, walled: true });
+      out.push({ ...this.spot(id, tp), reach: D.reach, priority: 0, target: { kind: 'duty', station: id, prompt }, walled: true, around: true });
     }
     return out;
   }
@@ -360,6 +403,7 @@ export class DutySystem implements RunSystem {
       return true;
     }
     this.startedAt = now;
+    this.awayFor = 0;
     this.bed = bed ?? 1;
     this.flash = null;
     if (def.duty === this.dutyOn(day)) this.knownOn = day;
@@ -374,17 +418,31 @@ export class DutySystem implements RunSystem {
     this.now += f.dt;
     this.last = { ...f.tp };
     this.dutyOn(f.tp.day);
+    this.thank(f);
     const run = this.runner.run;
     if (!run) return;
     if (f.jumped) {
       this.drop();
       return;
     }
-    if (this.away(run, f)) {
-      this.drop();
-      this.host.notify('You walked away from the work.');
-      return;
-    }
+    // Too far from it, the task waits a while and says so once: a run back for a load not in hand is not giving up.
+    // Not while the card itself calls you off it (day 1's bell): then it neither warns nor drops.
+    this.left = this.away(run, f);
+    if (this.left && !(this.host.calledOff?.() ?? false)) {
+      if (this.awayFor === 0) {
+        this.host.notify('The work is waiting. Go back to it.');
+        this.awayAt = Infinity;
+      }
+      // On the way back to it, however far, the wait holds.
+      const s = this.spot(this.stationNow(run), f.tp), d = Math.hypot(s.x - f.player.x, s.z - f.player.z), nearer = d < this.awayAt;
+      this.awayAt = Math.min(this.awayAt, d);
+      this.awayFor += nearer && this.awayFor > 0 ? 0 : f.dt;
+      if (this.awayFor >= D.wait) {
+        this.drop();
+        this.host.notify('You walked away from the work.');
+        return;
+      }
+    } else this.awayFor = 0;
     const patient = this.runner.forNpc;
     if (patient !== null && lyingHurt(this.host.crowd.sim.poses) !== patient) {
       this.drop();
@@ -499,9 +557,18 @@ export class DutySystem implements RunSystem {
     this.workUntil = this.now + (how === 'carry' ? TASK_SECONDS.gather : how === 'rhythm' ? WORK_BEATS * D.beat : WORK_TAIL);
   }
 
-  /** Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. */
+  /**
+   * Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. So does the bell at dusk, of work left
+   * behind for the evening: day 1 calls you to your room for it, and the card then sent you 70 m back out in the dark
+   * (blind play, 2026-12-27, two of two). At the work, you may finish it through dusk.
+   */
   onClock(e: ClockEvent): void {
     if (!this.runner.run) return;
+    if (e.type === 'phase' && e.phase === 'dusk' && (this.left || (this.host.calledOff?.() ?? false))) {
+      this.drop();
+      this.host.notify('The bell. The work can wait until tomorrow.');
+      return;
+    }
     this.runner.onClock(e);
     if (this.runner.run) return;
     this.drop();
@@ -522,7 +589,7 @@ export class DutySystem implements RunSystem {
 
   /**
    * Tells the board its words (the beta's board: the day, today's TODO as the Today tab words it, the roster as the
-   * Roster tab names it) when they changed since it was last told, so its page repaints only then (G2). A frame with
+   * Roster tab names it, tonight's cut stamped from 18:00) when they changed since it was last told, so its page repaints only then (G2). A frame with
    * nothing new to read makes nothing (BoardInputs), and a read that words the board the same (a log entry that changes
    * no line) tells nothing; someone waiting or in reserve is off the ten, so nothing new to read. Nothing is told before
    * the first step has worked the day out. Today's duty and a runner day are the HUD's and the mission board's, and
@@ -531,8 +598,9 @@ export class DutySystem implements RunSystem {
   private tellBoard(): void {
     if (this.day === 0) return;
     const dev = this.host.dev(), idles = this.host.idles(), people = this.host.people;
-    if (!this.boardFrom.changed(this.day, dev, idles, rosterOf(people))) return;
-    const words = dutyBoardWords(this.day, paintedToday(dev, this.day, idles), paintedRoster(people, this.day));
+    const now = absOf(this.day, this.last ? ctOf(this.last) : 0), dusk = now >= absOf(this.day, PHASE_START.dusk) && now < buildTime(this.day, 1);
+    if (!this.boardFrom.changed(this.day, dusk, dev, idles, rosterOf(people))) return;
+    const words = dutyBoardWords(this.day, paintedToday(dev, this.day, idles), paintedRoster(people, this.day, markedCut(dev, people, this.day, now)));
     if (this.told && sameLines(this.told.notice, words.notice) && sameLines(this.told.roster, words.roster)) return;
     this.told = words;
     this.host.boardWords(words);
@@ -656,7 +724,16 @@ export class DutySystem implements RunSystem {
     const p = f.player, spot = (at: StepAt) => this.spot(this.resolve(at), f.tp);
     let nearest = toSegment(p, spot(run.def.start), spot(run.def.start));
     for (const s of run.def.steps) nearest = Math.min(nearest, toSegment(p, spot(s.from ?? s.at), spot(s.at)));
-    return nearest > D.leave;
+    if (nearest <= D.leave) return false;
+    // A carry's way goes round the houses and the beds, not straight through them: on the way the footprints lead is on
+    // the work too, there and from the task's start.
+    const k = this.carryWays, felled = this.host.people.felled;
+    if (k.run !== run || k.day !== f.tp.day || k.felled !== felled) {
+      const start = spot(run.def.start);
+      const ways = run.def.steps.flatMap((s) => (s.from === undefined ? [] : [wayBetween(spot(s.from), spot(s.at)), wayBetween(start, spot(s.from))]));
+      Object.assign(k, { run, day: f.tp.day, felled, ways });
+    }
+    return !k.ways.some((way) => onWay(p, way, 2 * D.leave));
   }
 
   /**
@@ -681,7 +758,24 @@ export class DutySystem implements RunSystem {
     // One toast: the work done, then any live special it unlocked (Tamsin's gossip, Ewan's sharp tools).
     this.host.notify([DONE[run.def.id]({ patient, repair: this.repairOn(day) }), ...specialNews(this.runner.trust)].join(' '));
     if (run.def.duty === this.duty && day === this.day) this.doneOn = this.knownOn = day;
+    const npc = DUTY_WITH[run.def.duty], text = THANKS[run.def.id];
+    if (npc !== null && text !== undefined && !this.host.heard?.has(text)) this.thanks = { npc, text, day, from: this.now + THANKS_AFTER };
     this.restUntil = this.now + REST;
+  }
+
+  /** Their word on the work done, once they are near: beside you a moment after it, else when you next pass them that day. */
+  private thank(f: StepFrame): void {
+    const t = this.thanks;
+    if (t === null) return;
+    if (t.day !== f.tp.day || f.tp.phase === 'night') {
+      this.thanks = null;
+      return;
+    }
+    if (this.now < t.from || this.host.journalOpen()) return;
+    if (!this.host.crowd.sim.poses.some((p) => p.id === t.npc && p.onStage && Math.hypot(p.x - f.player.x, p.z - f.player.z) <= THANKS_NEAR)) return;
+    this.thanks = null;
+    this.host.heard?.add(t.text);
+    this.host.notify(t.text);
   }
 
   /** Drops the running task, consuming nothing. */

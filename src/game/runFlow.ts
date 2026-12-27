@@ -16,6 +16,7 @@ import type { BookId } from '../story/ids';
 import { CAUGHT_LINES } from '../story/script/s6';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
 import { copyStory, newStory, type StorySave } from '../story/state';
+import { CHASE_NIGHT } from '../story/todos';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 import type { CreditsView } from '../story/credits';
@@ -75,9 +76,24 @@ export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolea
   return { marks, saveWarned, deathRefused: !stored, ending, ...(credits ? { credits } : {}) };
 }
 
-/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION. */
-export function reloadCaption(reload: DeathReload | null | undefined): string {
-  return reload?.ending ? endingTitle(reload.ending.id) : DEATH_CAPTION;
+/** On the black after a catch on the chase's night: what helps on the next try, a new one each time; after them DEATH_CAPTION. */
+export const CHASE_TIPS = [
+  'Caught. A Husk screams before it runs. That is your head start.',
+  'Caught. The next Husk will stare at you for longer. Turn and run as soon as it stops.',
+  'Caught. Stay close to the gate. One Husk seeing you is enough.',
+] as const;
+/** The tip after the night's `n`th catch. */
+export const chaseTip = (n: number): string => CHASE_TIPS[Math.max(1, n) - 1] ?? DEATH_CAPTION;
+/** On the black after a sleeper's catch, and after one on a night a name can be called. */
+export const NAMES_KEPT = 'You keep the names you learned.';
+/** The tip after the `n`th catch of night `day`: the chase's, or that the names are kept (story/lostName). */
+export const eveningTip = (day: number, n: number): string => (day === CHASE_NIGHT ? chaseTip(n) : NAMES_KEPT);
+/** Seconds more that black holds, so the tip can be read. */
+export const TIP_HOLD = 2.4;
+
+/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION, or the tip when the catch, the night's `dusk`th, went back to the evening of `day`. */
+export function reloadCaption(reload: DeathReload | null | undefined, dusk = 0, day: number = CHASE_NIGHT): string {
+  return reload?.ending ? endingTitle(reload.ending.id) : dusk ? eveningTip(day, dusk) : DEATH_CAPTION;
 }
 
 /**
@@ -153,7 +169,7 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'vaultClosed':
       return s.playerCell === e.vaultCell && !e.god ? [{ kind: 'catch' }] : [];
     case 'caught':
-      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // no ending: a rollback to this morning (beta spec §7.1)
+      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // no ending: a rollback to this morning (beta spec §7.1), or the chase's evening
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
     case 'story':
@@ -207,13 +223,17 @@ export function dawnCrossed(from: TimePoint, to: TimePoint): number | null {
 /** Metres of overlap that still count as only touching. */
 const TOUCH = 1e-6;
 
+/** Seconds of dusk left when the chase's evening is played a third time: enough to walk to the north gate. */
+export const DUSK_AGAIN = 20;
+
 /**
  * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the afternoon of day 1
- * (CONFIG.FIRST_DAY_START). An old final run's save (`resume` 'dusk': nothing writes one any more) resumes at the dusk of
- * day `cycle`.
+ * (CONFIG.FIRST_DAY_START). A save with `resume` 'dusk' (the chase's evening: game/carry eveningSave; an old final run's)
+ * resumes at the dusk of day `cycle`; with two `catches` or more on that night (game/carry catchesOn) at its last
+ * DUSK_AGAIN seconds. (Blind round 6: "the third time the same evening" was the messer's lowest point.)
  */
-export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
-  if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };
+export function continueTime(cycle: number, resume?: 'dusk', catches = 0): TimePoint {
+  if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: catches < 2 ? 0 : CONFIG.DUSK - DUSK_AGAIN };
   return cycle === 0 ? { day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START } : { day: cycle, phase: 'dawn', t: 0 };
 }
 

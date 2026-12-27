@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { STYLES } from './css';
+import { STYLES, cssDepth, ruleHeads } from './css';
 
 // The talk panel's touch layout, pinned in the stylesheet (Node has no layout engine; the numbers were checked in a
 // browser at 844x390 with a 21 px bottom safe area): all four replies of a node show without scrolling, and the close
@@ -24,6 +24,26 @@ function rule(selector: string): Record<string, string> {
   return out;
 }
 
+test('above the compact layout the box is as tall as the talk, up to the screen, so a long one shows whole', () => {
+  // The first-time players (2026-12-26): held to the bottom 40%, more than half of the talks were cut at 1280x720.
+  const { depth } = cssDepth(css);
+  const top = ruleHeads(css, '.dialogue-box').filter((i) => depth[i] === 0);
+  expect(top).toHaveLength(1);
+  const box = css.slice(top[0], css.indexOf('}', top[0]));
+  const m = /max-height: calc\((\d+) \* var\(--vh\) - (\d+)px - var\(--safe-top\) - var\(--safe-bottom\)\);/.exec(box);
+  expect(m, 'a cap measured from the screen').not.toBeNull();
+  // The tallest talk of every script, its everyday line and four replies in, as measured in a browser (mouse and touch,
+  // English and German, the longest translation): what the box needs at each size.
+  for (const [w, h, needs] of [[1280, 720, 485], [1024, 768, 457], [390, 844, 744]]) {
+    expect((Number(m![1]) / 100) * h - Number(m![2]), `${w}x${h}`).toBeGreaterThanOrEqual(needs);
+  }
+  // A short talk stays short: nothing gives the box a height of its own.
+  expect(box).not.toMatch(/(?:^|[\s;{])(?:min-)?height:/);
+  // And one too tall even for the screen scrolls its lines, the replies in reach under them.
+  expect(rule('.dialogue-lines')).toMatchObject({ 'min-height': '0', 'overflow-y': 'auto' });
+  expect(css.slice(ruleHeads(css, '.dialogue-replies')[0])).toMatch(/^\{\s*flex: none;/);
+});
+
 test('in the compact touch layout the replies are two columns that never scroll, so all four show', () => {
   const compact = css.slice(css.indexOf('@media (max-height: 500px)'));
   expect(compact).toContain('.dialogue-touch .dialogue-replies {');
@@ -36,7 +56,7 @@ test('in the compact touch layout the replies are two columns that never scroll,
   expect(rule('.dialogue-lines')['overflow-y']).toBe('auto');
   // A thumb's row, and the bottom 40% rule, still hold.
   expect(rule('.dialogue-touch .dialogue-reply')['min-height']).toBe('32px');
-  expect(rule('.dialogue-box')['max-height']).toContain('40 * var(--vh)');
+  expect(rule('.dialogue-box')['max-height']).toContain('40 * var(--vh)'); // the compact layout's own, the later rule
 });
 
 test('on a short phone the compact touch box rises past 40% far enough for three lines over two rows of replies', () => {

@@ -3,7 +3,7 @@ import type { TimePoint } from '../../src/core/clock';
 import type { NpcId } from '../../src/people/cast';
 import { arrive, dropFromRoster, presence, rosterOf, unnamedActors } from '../../src/people/roster';
 import { arrived } from '../../src/people/lives';
-import { livePeople, newPeople, setFlag } from '../../src/people/state';
+import { hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { CastSystem, type CastHost } from '../../src/game/cast';
 import { LEAVE_SECS } from '../../src/story/cast';
 import { PHASE_START, absOf, appendEntry, buildTime, entryAt, interactionsOn, newDev, type LogKind } from '../../src/story/devlog';
@@ -194,13 +194,26 @@ test("night 6's Pin it sets n6.<choice>, once", () => {
   expect(people.story.flags['n6.white']).toBeUndefined();
 });
 
+test("Rook's first talk on day 1 is the one at the door: it counts, and the pick says what to do first", () => {
+  const { cast, people } = stand({ day: 1, phase: 'day', t: 300 });
+  const v = cast.talk.own('rook')!;
+  expect(v.node).toBe('cast.door');
+  expect(people.contacts.map((c) => c.npc)).toEqual(['rook']);
+  expect(hasFlag(people, 'met.rook')).toBe(false);
+  expect(cast.talk.own('kit')).toBeNull();
+  expect(cast.talk.pick('rook', v, 1)).toBeNull(); // the talk ends
+  expect(people.story.flags).toMatchObject({ 'day1.button': 1, 'named.rook': 1 });
+  expect(cast.talk.own('rook')).toBeNull(); // his own script from here on,
+  expect(hasFlag(people, 'met.rook')).toBe(false); // from its first meeting: where this is, and who they are
+});
+
 describe("the cast in talks (task 6)", () => {
   const VIEW = { npc: 'rook' as NpcId, node: 'n', lines: ['Hm.'], replies: [{ text: 'a', index: 0 }, { text: 'b', index: 1 }] };
 
   test("a lead line ahead of their own; \"Don't move tonight.\" from trust 70, its answer, the flag; a silent approach counts", () => {
-    const { cast, people, dev, clock } = stand({ day: 1, phase: 'day', t: 30 });
+    const { cast, people, dev, clock } = stand({ day: 2, phase: 'day', t: 30 });
     const v = cast.talk.opening('rook', VIEW);
-    expect(v.lines).toEqual(["Board's up. Today it wants: talk to every character once.", 'Hm.']);
+    expect(v.lines).toEqual(["Board's up. Today it wants: open and close the north gate 5 times.", 'Hm.']);
     expect(v.replies).toHaveLength(2);
     people.trust.rook = 75;
     const offered = cast.talk.opening('rook', VIEW);
@@ -208,18 +221,18 @@ describe("the cast in talks (task 6)", () => {
     expect(cast.talk.pick('rook', offered, 0)).toBeUndefined(); // the session's own
     const answer = cast.talk.pick('rook', offered, 2)!;
     expect(answer.lines).toEqual(['Nobody moves. Got it.']);
-    expect(people.story.flags['strike.rook']).toBe(1);
+    expect(people.story.flags['strike.rook']).toBe(2);
     expect(cast.talk.pick('rook', answer, 0)).toBeNull(); // "All right." ends it
     expect(cast.talk.opening('rook', VIEW).replies).toHaveLength(2); // asked today already
-    clock.tp = { day: 1, phase: 'dusk', t: 5 };
+    clock.tp = { day: 2, phase: 'dusk', t: 5 };
     cast.talk.silent('sol');
-    expect(interactionsOn(dev, 'sol', 1)).toBe(1);
+    expect(interactionsOn(dev, 'sol', 2)).toBe(1);
   });
 
   test("Dace's tape: asked, his answer, and Wren's name learned (§8.5 wren.tape; beta 15a)", () => {
     const { cast, learned } = stand({ day: 2, phase: 'day', t: 30 });
     const v = cast.talk.opening('dace', { ...VIEW, npc: 'dace' });
-    const at = v.replies.findIndex((r) => r.text === 'The tape?');
+    const at = v.replies.findIndex((r) => r.text === "What's on that tape?");
     expect(at).toBe(2);
     const answer = cast.talk.pick('dace', v, at)!;
     expect(answer.lines).toEqual(['Found it in the maze. Someone whispering. Take it, it scares me.']);

@@ -42,9 +42,10 @@ import { devNote, nextTodo, type TodoCard } from '../story/todos';
 import { isBelow } from '../story/burrow';
 import { buttonHere, lidShut } from '../story/lift';
 import { LIFT_TOAST } from '../story/script/s18lift';
-import { NO_CARD, arrowIndex, guideFor, trailLeads, undergroundGuide, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
+import { NO_CARD, apart, arrowIndex, guideFor, trailLeads, undergroundGuide, wayIn, whereAlong, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
+import { withLost } from './lostCard';
 import { NameTags } from '../ui/nameTags';
-import { guidePath, pathLength } from './guidePath';
+import { guidePath, pathLength, pointAhead } from './guidePath';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
 import type { NightFlow } from './nightFlow';
@@ -60,6 +61,8 @@ const GUIDE_TICK = 0.25;
 const PATH_EVERY = 0.5;
 /** A target that moves this many metres (someone walking) is a new one for the trail. */
 const TARGET_MOVE = 1;
+/** Metres along the trail the card's arrow looks: past a step's wobble, short of the bend after next. */
+const ARROW_AHEAD = 6;
 
 /** Between the toasts raised in one frame, shown as one. */
 const TOAST_JOIN = ' · ';
@@ -299,6 +302,8 @@ export class GameUi {
   private readonly fade: Fade;
   /** The toasts raised since the last HUD update, in order, each once: it shows them as one, so none hides another. */
   private readonly toasts: string[] = [];
+  /** One of them is something a person says. */
+  private toastWords = false;
   /** Real seconds to the next map update. */
   private readonly mapTick = new WallTick(MAP_TICK);
   private lastEdits: RunState['edits'];
@@ -346,6 +351,8 @@ export class GameUi {
   private inMaze = false;
   /** The where line as last made, and what it was made from, so an unchanged one is not made again. */
   private readonly whereShown = { label: '', arrow: -2, metres: -2, text: null as string | null };
+  /** Where the trail leads next, for the where line's arrow: one object, written over each frame. */
+  private readonly ahead = { x: 0, z: 0 };
   /** The HUD pin as last made, and what it was made from, likewise. */
   private readonly pinShown = { id: '', label: null as string | null, arrow: -2, metres: -2, pin: null as HudPin | null };
 
@@ -383,6 +390,11 @@ export class GameUi {
     this.miniMap.setTouch(on);
   }
 
+  /** What the Today card speaks for now, or null before the first. */
+  get cardSource(): Guide['source'] | null {
+    return this.guide?.source ?? null;
+  }
+
   /** The player is hidden in the vines, where the journal does not open. */
   get playerHidden(): boolean {
     return this.r.night.hiddenIn >= 0;
@@ -391,6 +403,17 @@ export class GameUi {
   /** A toast on the next HUD update, with any others raised before it (TOAST_JOIN). */
   notify(text: string): void {
     if (!this.toasts.includes(text)) this.toasts.push(text);
+  }
+
+  /** A toast of what a person says, up long enough to be read as speech (ui/hud WORDS_MS). */
+  notifyWords(text: string): void {
+    this.notify(text);
+    this.toastWords = true;
+  }
+
+  /** A person's words are up as a toast, or come up with the next HUD update: the dev waits for them (DevVoice). */
+  get wordsUp(): boolean {
+    return this.toastWords || this.hud.wordsUp;
   }
 
   /**
@@ -580,7 +603,7 @@ export class GameUi {
       pages: run.pages.filter(Boolean).length + (seven ? 1 : 0),
       pagesOf: seven ? CONFIG.PAGES + 1 : CONFIG.PAGES,
       prompt: blocked ?? (this.use && this.promptFor(this.use)),
-      toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null,
+      toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null, toastWords: this.toastWords,
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
@@ -595,6 +618,7 @@ export class GameUi {
       glow: (this.glow?.level ?? 0) > 0,
     });
     this.toasts.length = 0;
+    this.toastWords = false;
     this.touchSource.setUse(blocked ? null : useLabel(this.use, run.pages));
     this.touchSource.setCrouched(player.crouched);
   }
@@ -638,12 +662,12 @@ export class GameUi {
     k.pin = pin;
     k.held = held;
     const checklist = this.beta?.checklist?.(tp) ?? null;
-    const g = guideFor({
+    const g = withLost(guideFor({
       tp, player, story, held, duties: this.r.duties?.guideView(tp, player) ?? null,
       runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
       beta: this.beta ? { todo: this.beta.todo(tp.day), checklist } : null,
-    });
-    return (this.guide = this.beta?.coach?.(g, tp, this.touch, false, checklist) ?? g);
+    }), story?.lost, tp, player);
+    return (this.guide = wayIn(this.beta?.coach?.(g, tp, this.touch, false, checklist) ?? g, worldToCell(player.x, player.z), tp.phase));
   }
 
   /** The story holds the night or the gates: the exit night from its dusk, the stolen gun's line, below the roots. The day's routine is over. */
@@ -706,13 +730,15 @@ export class GameUi {
     const { player } = this.r, w = this.whereShown;
     if (isBelow(player.x, player.z) !== isBelow(t.x, t.z)) return null;
     const dx = t.x - player.x, dz = t.z - player.z;
-    const m = along ?? Math.sqrt(dx * dx + dz * dz);
-    const metres = whereMetres(m) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
+    const crow = Math.sqrt(dx * dx + dz * dz), m = whereAlong(along, crow, !this.inMaze && isYard(worldToCell(t.x, t.z)));
+    // With footprints laid the arrow says what they say: it pointed through the walls, and straight on where the way bent.
+    const toward = along !== null && this.path ? pointAhead(this.path, player, ARROW_AHEAD, this.ahead) : t;
+    const metres = whereMetres(t, m, crow, apart(t, player)) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(toward, player, player.yaw);
     if (w.text !== null && w.label === t.label && w.arrow === arrow && w.metres === metres) return w.text;
     w.label = t.label;
     w.arrow = arrow;
     w.metres = metres;
-    return (w.text = whereText(t, player, player.yaw, m));
+    return (w.text = whereText(t, player, player.yaw, m, toward));
   }
 
   /**
@@ -725,7 +751,7 @@ export class GameUi {
     if (card === null || g.mission === card.id) return null;
     const t = pinTarget(card, this.storyView.hud?.target, this.storyView.pinAt), { player } = this.r, p = this.pinShown;
     const dx = t === null ? 0 : t.x - player.x, dz = t === null ? 0 : t.z - player.z;
-    const metres = t === null ? -1 : whereMetres(Math.sqrt(dx * dx + dz * dz)) ?? -1;
+    const crow = Math.sqrt(dx * dx + dz * dz), metres = t === null ? -1 : whereMetres(t, crow, crow) ?? -1;
     const arrow = t === null || metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
     const label = t?.label ?? null, text = pinLine(card);
     if (p.pin !== null && p.id === card.id && p.pin.text === text && p.label === label && p.arrow === arrow && p.metres === metres) return p.pin;

@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, DIRS, MID, N, canPass, edgeOfSide, type Dir } from './grid';
+import { CELL_COUNT, DIRS, MID, N, canPass, edgeOfSide, neighbor, type Dir } from './grid';
 import type { Layout } from './layout';
 import { rngFor, type Rng } from './rng';
 import { inSealed } from './sealed';
@@ -33,6 +33,8 @@ export const LANDMARK_FOOTPRINT: Readonly<Record<string, Footprint>> = {
 
 export interface HideSpot { id: number; cell: number; side: Dir }
 export interface ExitPlacement { cell: number; side: Dir; sector: number }
+/** A bare face a note can hang on, read from `cell`: the wall on its side `side` (what it says: story/mazeNotes). */
+export interface NoteSpot { cell: number; side: Dir }
 
 /** Ring distance that splits the inner maze from the outer one for hide-spot density. */
 const OUTER_RING = 45;
@@ -160,4 +162,60 @@ export function placeBurrows(layout: Layout, exitCell: number): number[] {
 export function makeCode(seed: number): number[] {
   const ids = Array.from({ length: CONFIG.GLYPHS }, (_, i) => i);
   return rngFor(seed, 'code').shuffle(ids).slice(0, CONFIG.PAGES);
+}
+
+/** The least walk between two notes' places, in steps (a cell each). */
+export const NOTE_APART = 7;
+
+/**
+ * Where notes can hang in the maze (docs/superpowers/specs/2026-12-27-maze-by-day-design.md): walls that never move, seen
+ * head-on down two open cells or more. Dead ends first, since a path that ends owes you something, then the rest, each in
+ * a seeded order, every one NOTE_APART steps' walk or more from the others. None is in the Yard or on its wall, in the
+ * sealed block, a vault, a landmark's cell or a burrow, or on a wall that holds a page, a hide spot or the exit. The way
+ * to each is open in every wall state: only edges that are always open count.
+ */
+export function placeNotes(layout: Layout, taken: readonly { cell: number; side: Dir }[], burrows: readonly number[]): NoteSpot[] {
+  const shut = new Uint8Array(layout.fixed);
+  for (const w of layout.shiftWalls) for (const e of w.edges) shut[e] = 1;
+  for (const e of [...Object.values(layout.base.gateEdges), ...layout.vaults.map((v) => v.door), layout.base.sealed.door, ...layout.passages.map((p) => p.edge)]) shut[e] = 1;
+  const opens = (c: number, d: Dir): boolean => {
+    const e = edgeOfSide(c, d);
+    return e >= 0 && shut[e] === 0;
+  };
+  const no = new Set<number>([...layout.vaults.map((v) => v.cell), ...layout.landmarks.map((l) => l.cell), ...burrows]);
+  const held = new Set(taken.map((t) => `${t.cell}${t.side}`));
+  const ends: NoteSpot[] = [], faces: NoteSpot[] = [];
+  for (let c = 0; c < CELL_COUNT; c++) {
+    if (isYard(c) || no.has(c) || inSealed(layout.base.sealed, c)) continue;
+    for (const side of DIRS) {
+      const e = edgeOfSide(c, side), back = OPPOSITE[side];
+      if (e < 0 || !isPermanentWall(layout, c, side) || isYard(neighbor(c, side)) || held.has(`${c}${side}`)) continue;
+      const before = neighbor(c, back);
+      if (!opens(c, back) || isYard(before) || !opens(before, back)) continue;
+      (DIRS.filter((d) => opens(c, d)).length === 1 ? ends : faces).push({ cell: c, side });
+    }
+  }
+  const rng = rngFor(layout.seed, 'notes.maze'), near = new Uint8Array(CELL_COUNT), out: NoteSpot[] = [];
+  for (const s of [...rng.shuffle(ends), ...rng.shuffle(faces)]) {
+    if (near[s.cell] === 1) continue;
+    out.push(s);
+    // Every cell a shorter walk than NOTE_APART from here is spoken for, with every wall that can move out of the way.
+    let ring = [s.cell];
+    const seen = new Set(ring);
+    for (let step = 0; step < NOTE_APART; step++) {
+      const next: number[] = [];
+      for (const c of ring) {
+        near[c] = 1;
+        for (const d of DIRS) {
+          const e = edgeOfSide(c, d), n = e >= 0 && layout.fixed[e] === 0 ? neighbor(c, d) : -1;
+          if (n >= 0 && !seen.has(n)) {
+            seen.add(n);
+            next.push(n);
+          }
+        }
+      }
+      ring = next;
+    }
+  }
+  return out;
 }

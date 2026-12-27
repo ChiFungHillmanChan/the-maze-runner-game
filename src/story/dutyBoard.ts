@@ -1,3 +1,4 @@
+import { markedCut } from './cast';
 import { huskName } from './huskNames';
 import { npcDef, type NpcId } from '../people/cast';
 import { arrived } from '../people/lives';
@@ -33,7 +34,7 @@ export interface RosterCard {
   name: string | null;
   /** Their duty, under the name; null for the unnamed and the empty. */
   job: string | null;
-  /** The pink stamp of the last cut from this slot (`CUT · day N`), or null. */
+  /** The pink stamp of the last cut from this slot, or of tonight's from 18:00 (`CUT · day N`), or null. */
   stamp: string | null;
   /** Whether the card can be picked to cut now. */
   cuttable: boolean;
@@ -87,8 +88,8 @@ export function cutOpen(r: RosterSave, day: number): boolean {
   return r.waiting !== null || (day === CUT_DAY && !r.cuts.some((c) => c.how === 'board' && c.day === CUT_DAY));
 }
 
-/** The roster's ten cards. */
-export function rosterCards(s: PeopleSave, day: number, nameOf: (id: NpcId) => string): RosterCard[] {
+/** The roster's ten cards. `marked`: whom tonight's build cuts, stamped already (story/cast markedCut). */
+export function rosterCards(s: PeopleSave, day: number, nameOf: (id: NpcId) => string, marked: NpcId | null = null): RosterCard[] {
   const r = rosterOf(s), can = cutOpen(r, day);
   return r.slots.map((slot, i): RosterCard => {
     const stamp = slot.cut ? fill(BOARD_LINES.stamp, { day: slot.cut.day }) : null;
@@ -97,7 +98,10 @@ export function rosterCards(s: PeopleSave, day: number, nameOf: (id: NpcId) => s
     // Beta 15e: Remy (NPC_10) restored holds a slot by name; no duty, and never cut.
     if (isRemy(slot.who)) return { slot: i, id: null, kind: 'person', name: REMY_NAME, job: null, stamp: null, cuttable: false };
     const id = slot.who, here = arrived(s, id, day);
-    return { slot: i, id, kind: here ? 'person' : 'pending', name: nameOf(id), job: npcDef(id).dutyLabel, stamp: null, cuttable: can && here };
+    return {
+      slot: i, id, kind: here ? 'person' : 'pending', name: nameOf(id), job: npcDef(id).dutyLabel,
+      stamp: id === marked ? fill(BOARD_LINES.stamp, { day }) : null, cuttable: can && here,
+    };
   });
 }
 
@@ -118,12 +122,12 @@ export function paintedToday(dev: DevSave, day: number, idles = 0): string[] {
 
 /**
  * The roster on the board painted in the yard (beta spec §5, §17.4): the ten slots as the Roster tab's cards name them,
- * one line each in slot order. A name, or "Unnamed"; a slot someone was cut from keeps its card's stamp in words
- * ("CUT · day 6"); an empty or deleted slot is a blank line. Only a slot's holder and its cut decide a line (a holder
+ * one line each in slot order. A name, or "Unnamed"; a slot someone was cut from, or is cut from tonight (`marked`),
+ * has its card's stamp in words ("CUT · day 6"); an empty or deleted slot is a blank line. Only a slot's holder and its cut decide a line (a holder
  * by name is never the unnamed character's actor, so their own name is the one the tab shows). Pure.
  */
-export function paintedRoster(s: PeopleSave, day: number): string[] {
-  return rosterCards(s, day, (id) => npcDef(id).name).map((c) => [c.name, c.stamp].filter((t) => t !== null).join(', '));
+export function paintedRoster(s: PeopleSave, day: number, marked: NpcId | null = null): string[] {
+  return rosterCards(s, day, (id) => npcDef(id).name, marked).map((c) => [c.name, c.stamp].filter((t) => t !== null).join(', '));
 }
 
 /**
@@ -156,7 +160,7 @@ export function dutyBoardView(i: BoardInput): DutyBoardView {
       { header: OLD_SLIP.header, lines: OLD_SLIP.lines.map((l) => ({ ...l })) },
     ],
     roster: {
-      cards: rosterCards(i.people, i.day, i.nameOf),
+      cards: rosterCards(i.people, i.day, i.nameOf, markedCut(i.dev, i.people, i.day, i.now)),
       reserves: r.reserves.map((w) => (isRemy(w) ? REMY_NAME : i.nameOf(w))),
       waiting: r.waiting === null ? null : isRemy(r.waiting) ? REMY_NAME : i.nameOf(r.waiting),
       canCut: cutOpen(r, i.day),

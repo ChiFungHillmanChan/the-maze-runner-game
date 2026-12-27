@@ -433,6 +433,12 @@ describe('your own pages (stage 6, spec 5.4)', () => {
   });
 });
 
+// He names tonight's zone at dusk, ahead of his own first words (S9 dace.build): what he says of it must hold by day and then.
+test('Dace says what he listens to without putting it off: two blind players heard "Ask me at dusk" at dusk', () => {
+  expect(said(script('dace')).join(' ')).not.toMatch(/ask me at dusk/i);
+  expect(script('dace').nodes.trees.lines).toEqual(['The walls. They make a sound before they move. At dusk I can tell you which.']);
+});
+
 describe('the follow-up lane (Task 27-31b)', () => {
   const sol = script('sol');
   const talk = (o: Partial<TalkCtx>) => {

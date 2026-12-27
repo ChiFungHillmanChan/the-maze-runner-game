@@ -283,6 +283,7 @@ describe('the yard things', () => {
     expect(Math.max(...allVerts(s).map((v) => v.y))).toBeLessThanOrEqual(0.9);
     expect(verts(plaster).length).toBeGreaterThan(300);
     expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:plaster', 'base:wood']);
+    expect(s.triangles).toBeLessThan(3200); // four rows of plants, within Low's budget
   });
 
   test('a field is only its edging: nothing over 0.15 m, nothing inside the boards', () => {

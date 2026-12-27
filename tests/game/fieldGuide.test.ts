@@ -41,11 +41,12 @@ test('trust activities reset daily, strike support is the actual invitation rath
   expect(next.contacts.mara.meal).toBe(false);
 });
 test('onboarding follows observed actions, yields at the bell and is optional on a replay', () => {
-  const state = { day: 1, replay: false, inside: true, talked: false, board: false, journal: false, lift: false, gate: false, urgent: false };
+  const state = { day: 1, replay: false, inside: true, talked: false, listed: false, board: false, journal: false, lift: false, gate: false, urgent: false };
   expect(nextLesson(state)).toBe('leave');
   expect(nextLesson({ ...state, inside: false })).toBe('rook');
-  expect(nextLesson({ ...state, inside: false, talked: true })).toBe('board');
-  expect(nextLesson({ ...state, inside: false, talked: true, board: true })).toBe('journal');
+  expect(nextLesson({ ...state, inside: false, talked: true })).toBeNull(); // the day's own list, on the card
+  expect(nextLesson({ ...state, inside: false, talked: true, listed: true })).toBe('board');
+  expect(nextLesson({ ...state, inside: false, talked: true, listed: true, board: true })).toBe('journal');
   expect(nextLesson({ ...state, replay: true })).toBeNull();
   expect(nextLesson({ ...state, urgent: true })).toBeNull();
   expect(nextLesson({ ...state, day: 2 })).toBeNull();

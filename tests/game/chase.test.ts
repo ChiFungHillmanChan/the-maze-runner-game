@@ -3,9 +3,11 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
+  INDOOR,
   ARM, ChaseRig, PIVOT_Y, armCut, bendYaw, blendCam, chaseDown, easeArm, handPoint, isThin, lookNear, lookNearChase, pivotHeight, sightClear, stepYaw, talkClear, marginStop, wideFov,
   type ChaseCam, type ChaseFrom, type Spot3,
 } from '../../src/game/chase';
+import { ROOM_WAKE, SHELTER, SHELTER_ROOF, shelterRoof, shelterWalls } from '../../src/core/baseLayout';
 import { liveBoxSource } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 import { N, cellCenter, cellIdx } from '../../src/core/grid';
@@ -35,6 +37,51 @@ const far: ChaseCam = { x: 10, y: 6, z: -8, lookX: 12, lookY: 1, lookZ: -20, fov
 let rig: ChaseRig;
 beforeEach(() => {
   rig = fresh();
+});
+
+test('out in the maze a wall close behind sends the camera up it, looking down over your head: never first person', () => {
+  const O = CONFIG.CHASE.over, eye = CONFIG.PLAYER.eye;
+  const follow = (r: ChaseRig, boxes: WallBox[], p = P0): boolean => r.follow(p, eye, boxes, dt, 0, Infinity, null, true);
+  for (const z of [0.36, 0.5, 0.75]) {
+    const r = fresh();
+    let last = { ...r.cam }, first = true;
+    for (let i = 0; i < 60; i++) {
+      expect(follow(r, [wallAt(z)]), `wall ${z}, frame ${i}`).toBe(true);
+      if (!first) expect(Math.abs(r.cam.y - last.y), 'it climbs, never jumps').toBeLessThanOrEqual(O.speed * dt + 1e-9);
+      first = false;
+      last = { ...r.cam };
+    }
+    expect(r.cam.y).toBeCloseTo(PIVOT_Y + Math.sin(chaseDown(0)) * r.arm + O.lift, 6);
+    expect(r.cam.z).toBeLessThanOrEqual(z - CONFIG.CHASE.clear + 1e-9); // this side of the wall
+    expect(downOf(r.cam) / DEG).toBeCloseTo(O.down, 6);
+    expect(yawOf(r.cam)).toBeCloseTo(0, 6);
+    expect(r.bodyShown).toBe(true);
+    expect(r.reach, 'far enough that the body is drawn whole').toBeGreaterThan(CONFIG.CHASE.bodyArm + 0.8);
+    // Its head and the ground from its feet to 9 m ahead are in a 70° frame.
+    for (const [y, ahead] of [[1.75, 0], [0, 0], [0, 9]] as const) {
+      const off = Math.atan2(r.cam.y - y, ahead + r.cam.z) - downOf(r.cam);
+      expect(Math.abs(off) / DEG, `y ${y}, ${ahead} m ahead`).toBeLessThan(35);
+    }
+    // Room again: back to the plain chase, exactly.
+    for (let i = 0; i < 120; i++) follow(r, []);
+    const plain = fresh();
+    plain.follow(P0, eye, [], dt);
+    for (const f of FIELDS) expect(r.cam[f], f).toBeCloseTo(plain.cam[f], 9);
+  }
+  // Across a corridor from its middle there is room enough: the plain chase.
+  const mid = fresh(), old = fresh();
+  follow(mid, [wallAt(1.7)]);
+  old.follow(P0, eye, [wallAt(1.7)], dt);
+  expect(mid.cam).toEqual(old.cam);
+  // Looking up lowers the tilt, looking down never passes straight down.
+  const a = fresh(), b = fresh();
+  for (let i = 0; i < 60; i++) {
+    follow(a, [wallAt(0.4)], { ...P0, pitch: 20 * DEG });
+    follow(b, [wallAt(0.4)], { ...P0, pitch: -1.2 });
+  }
+  expect(downOf(a.cam) / DEG).toBeCloseTo(O.down - 20, 6);
+  expect(downOf(b.cam) / DEG).toBeLessThanOrEqual(80 + 1e-6);
+  expect(yawOf(b.cam)).toBeCloseTo(0, 6);
 });
 
 test('bendYaw: a body bending to the ground faces the way wanted unless its head would go into something solid, and then the nearest way either side that clears it', () => {
@@ -871,6 +918,24 @@ test("a walk-in house's wall always cuts the arm, however short a piece; its fur
   expect(sightClear(0, 0, 0, 3, [{ ...bed, furniture: undefined }])).toBe(false);
 });
 
+test("in your room, and out of its open front, the camera keeps under the roof; it rises clear of it without a jump", () => {
+  const wake: ChaseFrom = { ...ROOM_WAKE, pitch: 0 }, ahead = { x: Math.sin(ROOM_WAKE.yaw), z: -Math.cos(ROOM_WAKE.yaw) };
+  const r = fresh(), walls = shelterWalls(SHELTER).map((b): WallBox => ({ ...b, line: 'x', moving: false }));
+  let last: number | null = null;
+  for (let m = 0; m <= 8; m += 0.05) { // walking out, at 3 m/s
+    const p = { ...wake, x: wake.x + ahead.x * m, z: wake.z + ahead.z * m };
+    expect(r.follow(p, CONFIG.PLAYER.eye, walls, dt, 0, Infinity, shelterRoof)).toBe(true);
+    expect(r.cam.y).toBeLessThanOrEqual(shelterRoof(r.cam.x, r.cam.z) - INDOOR.under + 1e-9);
+    if (last !== null) expect(Math.abs(r.cam.y - last)).toBeLessThan(0.12);
+    last = r.cam.y;
+  }
+  const plain = fresh();
+  plain.follow(wake, CONFIG.PLAYER.eye, [], dt);
+  expect(last).toBeCloseTo(plain.cam.y, 6); // the plain chase's again
+  expect(shelterRoof(SHELTER.x, SHELTER.z)).toBeCloseTo((SHELTER_ROOF.back + SHELTER_ROOF.front) / 2, 9);
+  expect(shelterRoof(SHELTER.x + SHELTER.w, SHELTER.z)).toBe(Infinity);
+});
+
 test('indoors the camera keeps 0.3 m under the ceiling; outdoors it is not held down', () => {
   const look: ChaseFrom = { ...P0, pitch: -50 * DEG }; // looking down: the camera rises high over the pivot
   const out = fresh();
@@ -908,4 +973,13 @@ test('the doorway guard: indoors, a frame turned first person stays so until the
   for (let i = 0; i < 60; i++) expect(r.follow(P0, CONFIG.PLAYER.eye, [wallAt(1.05)], dt, 0, 2.75)).toBe(false);
   // Out of the house (the pivot outdoors), the hold lets go at once.
   expect(r.follow(P0, CONFIG.PLAYER.eye, [roomy], dt)).toBe(true);
+});
+
+test('a talk is never filmed from behind furniture as high as a face; over low furniture it is', () => {
+  // Blind play, 2026-12-27: beside the cookhouse's hearth the camera stood inside it, and half the picture was black.
+  const rig = fresh(), box = { minX: 0.5, maxX: 3, minZ: -3, maxZ: 1, line: 'x' as const, moving: false, furniture: true as const };
+  expect(rig.talk(P0, 1.7, 0, -2, [box])).toBe(true);
+  expect(rig.cam.x).toBeGreaterThan(0.5); // over a table, on your right
+  expect(rig.talk(P0, 1.7, 0, -2, [{ ...box, tall: true }])).toBe(true);
+  expect(rig.cam.x).toBeLessThan(0); // past a hearth, on your left
 });

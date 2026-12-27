@@ -33,7 +33,7 @@ test("today's notice: the day, then today's lines", () => {
 
 test("day 1's painted board: the day's TODO as the Today tab has it, and the ten by name", () => {
   const w = painted(newDev());
-  expect(w.notice).toEqual(['Day 1.', 'Talk to every character once. (dialogue test)', 'Be back in your room by 18:00.']);
+  expect(w.notice).toEqual(['Day 1.', 'Say hello to Rook, Kit and Dace. (dialogue test)', 'Be back in your room by 18:00.']);
   expect(w.roster).toEqual(THE_TEN);
   expect(w.roster).toEqual(ROSTER_START.map((id) => npcDef(id).name));
 });
@@ -49,9 +49,9 @@ test("no cut character's name is painted on day 1, nor on any day of the test wi
 
 test("today's lines are the Today tab's: today's card, the extras, the dev's note once they know", () => {
   const dev = newDev();
-  expect(paintedToday(dev, 2)).toEqual([...TODO_LINES[2]]);
+  expect(paintedToday(dev, 2)).toEqual([TODO_LINES[2][0], TODO_LINES[3][0]]);
   expect(paintedToday(dev, 6)).toEqual(['Cut one character on the roster. (testing the remove feature)']);
-  expect(paintedToday(dev, 3, 3)).toEqual([TODO_LINES[3][0], TODO_EXTRA.getup]); // the third No Response
+  expect(paintedToday(dev, 3, 3)).toEqual([TODO_LINES[2][1], TODO_EXTRA.getup]); // the third No Response
   // On a day with no TODO of its own, the latest card the tab still pins, under its head; then nothing.
   expect(paintedToday(dev, 9)).toEqual(['TODO · day 7', TODO_LINES[7][0]]);
   expect(paintedToday(dev, 10)).toEqual([]);

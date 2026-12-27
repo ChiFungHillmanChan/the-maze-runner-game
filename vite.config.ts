@@ -13,7 +13,7 @@ export function chunkOf(id: string): (typeof CHUNKS)[number] | null {
   return /[\\/]node_modules[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]fflate\.module\.js$/.test(id) ? 'fflate'
     : /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three'
     : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people'
-    : /[\\/]src[\\/]story[\\/]/.test(id) && !/[\\/]src[\\/]story[\\/](?:ids|names)\.ts$/.test(id) ? 'story'
+    : /[\\/]src[\\/]story[\\/]/.test(id) && !/[\\/]src[\\/]story[\\/](?:ids|names|heard)\.ts$/.test(id) ? 'story'
     : /[\\/]src[\\/]render[\\/]/.test(id) ? 'render'
     : null;
 }
@@ -81,15 +81,15 @@ export default defineConfig({
       output: {
         // three.js goes in a chunk of its own (ruling P2-R38), so the game's own code is a chunk apart from it. The people's
         // words and routines (src/people, mostly its dialogue lines) go in a second one. Rolldown puts into that chunk the
-        // modules src/people imports too (src/config, src/core's clock, grid, sectors, rng and layout, src/story's ids and
-        // names), and index imports them from it. The chunk imports nothing, so there is no circular chunk, and
+        // modules src/people imports too (src/config, src/core's clock, grid, sectors, rng and layout, src/story's ids, names
+        // and heard), and index imports them from it. The chunk imports nothing, so there is no circular chunk, and
         // index.html loads it at start with index and three, as all of it loaded inside index before.
         // (A chunk takes what its modules import along with it, so the groups are ranked: see the render chunk below.)
         // three's bundled fflate (render/kitLoad inflates the gzipped kit with it where DecompressionStream is missing) is a
         // chunk of its own, ahead of the three rule it sits under: it is imported dynamically, so only those browsers fetch it.
         // The story (src/story: its scenes, beats, missions and the endings' movies) is a third chunk of the game's own
         // code, since the redesign took index past its line. src/story is pure, so the chunk imports the people chunk and
-        // nothing of index. The two modules src/people itself imports from it (the ids and the names) are left unnamed,
+        // nothing of index. The modules src/people itself imports from it (the ids, the names, what was heard) are left unnamed,
         // for rolldown to place with the people as before: named 'story', the two chunks would import each other
         // (tests/build/chunks.test.ts walks the imports and holds the list to them). The endings' table reads the script
         // (src/story/script) and src/people no longer reaches it (beta stage 01), so it is the story chunk's.

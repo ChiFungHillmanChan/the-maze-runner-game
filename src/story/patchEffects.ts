@@ -52,6 +52,9 @@ export function doorStrength(d: Pick<DevSave, 'notes'>): number {
   return 1 + P10_STEP * Math.min(P10_MAX, timesFired(d, 'P10'));
 }
 
+/** P10: whether the doors were fixed by a build of day `day`'s night. */
+export const doorsFixedOn = (d: Pick<DevSave, 'notes'>, day: number): boolean => d.notes.some((n) => n.day === day && n.lines.some((l) => l.rule === 'P10'));
+
 /** P11: the share of the truck's top speed left. */
 export function truckTop(d: Pick<DevSave, 'notes'>): number {
   return P11_KEEP ** Math.min(P11_MAX, timesFired(d, 'P11'));

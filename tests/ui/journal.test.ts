@@ -8,7 +8,7 @@ import type { PlayerState } from '../../src/game/player';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { logHtml } from '../../src/ui/logTab';
 import { S14, pageSeven } from '../../src/story/script/s14';
-import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
+import { Journal, MAP_KEY, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
 import { heldLine, type PeopleRow } from '../../src/ui/peopleTab';
 import { ENDING_IDS } from '../../src/story/ids';
 
@@ -804,6 +804,16 @@ test("the glow's footprints go over the ink on the Map tab, and setGlow(null) ta
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("the map's key explains each mark, once", () => {
+  const { journal, root } = fakeDoc(false);
+  const chart = { zones: [], marks: [{ id: 'v0', cell: 0, symbol: '1', detail: '', zone: -1, label: 'v0', x: 0, z: 0 }], pin: null, sealed: false, vaults: [] };
+  journal.setStage(1);
+  journal.setChart(chart);
+  journal.setChart(chart);
+  const words = root.all('journal-key-text').map((e) => e.textContent);
+  expect(words).toEqual(MAP_KEY.map(([, text]) => text));
 });
 
 test('map destinations can be browsed, pinned and cleared under pointer lock. Named pins follow a moving target', () => {

@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
-import { ROOM_WAKE } from '../core/baseLayout';
+import { BASE_PROPS, ROOM_WAKE, SHELTER, footprint, roomAt, type BaseBox } from '../core/baseLayout';
 import { tr } from '../core/i18n';
-import type { TimePoint } from '../core/clock';
+import type { Phase, TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import type { NpcId } from '../people/cast';
@@ -15,8 +15,9 @@ import type { LiftRun } from '../story/lift';
 import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
 import { BOARD_LINES } from '../story/script/s18';
 import { homeTarget } from '../story/targets';
-import { todoText, type TodoCard } from '../story/todos';
+import { CHASE_NIGHT, DOOR_DAY, type TodoCard } from '../story/todos';
 import { PLACE } from '../ui/taskHud';
+import { VIEW_HALF_ANGLE } from './interact';
 
 // The guide (docs/superpowers/specs/2026-11-29-guide-design.md §4): what the HUD's Today card says to do now, how and
 // where, from the first source that applies: the story's objective, the way home at dusk, the duty task running,
@@ -47,6 +48,10 @@ export interface GuideTarget {
   x: number;
   z: number;
   label: string;
+  /** The room it is in, where only being inside is `here` (your own room, which is no walk-in house: baseLayout roomAt). */
+  room?: Pick<BaseBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>;
+  /** How near (m) its use answers, for a place the where line must not call `here` any sooner. Unset: HERE. */
+  reach?: number;
 }
 
 export interface Guide {
@@ -58,8 +63,10 @@ export interface Guide {
   tip?: string;
   /** An explicit map destination also permits a trail back into the Yard. */
   mapPin?: boolean;
+  /** `target` is the gate on the way to a place in the Yard (wayIn), not the now step's own place. */
+  viaGate?: boolean;
   steps: GuideStep[];
-  /** The now step's key (`E`, `Hold E`, `E to the beat`; on touch the Use button's verb), or null. */
+  /** The now step's key (`E`, `Hold E`; on touch the Use button's verb), or null. */
   how: string | null;
   target: GuideTarget | null;
   source: GuideSource;
@@ -141,8 +148,8 @@ export interface GuideInput {
   /**
    * A beta run's day (beta stage 15b), or absent (or null) for the old story's: `todo` is today's first TODO line not
    * done (story/todos nextTodo), or null with every line done. The old missions graph is gone in the beta (spec §1), so
-   * no mission is the card or its title; the card's free time is the TODO (fromTodo), and the night is never sleep
-   * (§6 rewards staying up 21:00–06:00, P7 punishes sleeping): with the TODO done, the night has no card.
+   * no mission is the card or its title; the card's free time is the TODO (fromTodo). With the TODO done, the night has
+   * no card here, and game/guideCoach names both choices: bed, or staying up (§6 rewards it).
    */
   beta?: { todo: string | null; checklist?: TodoCard | null } | null;
 }
@@ -163,9 +170,26 @@ const FREE_STEP = 'Talk to people, eat, or rest';
 const SLEEP_STEP = 'Sleep on your bedroll in the shelter once the Husks have screamed';
 /** Dawn's own line, as the clock chip says it (ui/clockText): too late to sleep, too early for the day's work. */
 const DAWN_STEP = 'The gates are opening: the day starts soon';
-const FIRE_STEP = 'Sit by the campfire with the others';
+const FIRE_STEP = 'Join the others at the campfire';
+const FIRE = BASE_PROPS.find((p) => p.id === 'campfire')!;
+/** The fire itself: the people stand and sit round it, within `here`. */
+const FIRE_AT = { x: FIRE.x, z: FIRE.z, label: 'Campfire' };
+/** Within this of it (m) you have joined them: the ring they sit in, and a step behind. */
+const BY_FIRE = 5;
 const MEAL_NOW = 'Eat at the cookhouse: E at the serving table';
 const REST_STEP = 'Explore the base, or rest';
+/** A test that waits for the evening, and nothing else to do: the bedroll by day runs the clock fast (game/daySleep). */
+export const PASS_TIME = 'Lie down in your room to pass the time.';
+/** Where that is: six houses alike, and yours unmarked (blind play, 2026-12-27). */
+const YOUR_ROOM: GuideTarget = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
+/** The walls it is between, as the bell counts it (game/todoWatch inRoom). */
+const ROOM = footprint(SHELTER);
+/** Within this of the bedroll (m), and between its room's walls, you are in it. */
+const IN_ROOM = 6;
+/** The same under work to do: a choice beside it, not a second order (`contradicts it`: blind play, 2026-12-27). */
+export const OR_PASS_TIME = 'Or lie down in your room to pass the time.';
+/** The tests that can only be done from the evening on: by day the card has something else to do first. */
+const EVENING_TESTS: readonly string[] = ['todo.2.b', 'todo.3.a'];
 
 /**
  * Each task step as the card says it, beside its own prompt (people/tasks): `{at}` is where the step is done and
@@ -190,9 +214,8 @@ const STEP_TEXT: Readonly<Record<TaskId, readonly string[]>> = {
 /** A step's place in words (`the woodpile`): the bed is the field, the repair the day's. */
 export const placeOf = (at: StepAt, repair: string): string => (at === 'bed' ? 'the field' : at === 'repair' ? repair : PLACE[at]);
 
-/** A place as the where line names it: without its `the`. */
 /** A place without its article, in the language on (a translation has none to drop). */
-const bare = (place: string): string => tr(place).replace(/^the /, '');
+export const bare = (place: string): string => tr(place).replace(/^the /, '');
 
 /** Step `index` of task `def` as the card says it, with its places; `repair` names the day's repair. */
 export function stepText(def: TaskDef, index: number, repair: string, touch = false): string {
@@ -203,16 +226,18 @@ export function stepText(def: TaskDef, index: number, repair: string, touch = fa
     .replace('{from}', s.from === undefined ? '' : placeOf(s.from, repair));
 }
 
-/** How the step is worked: a press (`E`), a hold, a press on the beat; on touch the Use button's verb, `Put down` for a load in hand. */
+/** How the step is worked: a press (`E`), a hold (taps too: people/tasks TAPS_HELD), a press on the beat; on touch the Use button's verb, `Put down` for a load in hand. */
 export function howText(s: TaskStep, carrying: boolean, touch: boolean): string {
   if (touch) return s.gesture === 'carry' && carrying ? 'Put down' : s.verb;
-  return s.gesture === 'hold' ? 'Hold E' : s.gesture === 'rhythm' ? 'E to the beat' : 'E';
+  return s.gesture === 'carry' ? 'E' : 'Hold E';
 }
 
 /** The eight arrows of the where line, clockwise from straight ahead. */
 export const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'] as const;
 /** Nearer than this (m) the where line says `here`. */
 export const HERE = 4;
+/** Nearer than this (m) you stand on it, and no way is the way to it. */
+const ON_IT = 0.5;
 /** Distances are told to the nearest this many metres. */
 const ROUND = 5;
 
@@ -226,17 +251,45 @@ export function arrowIndex(target: Pt, player: Pt, yaw: number): number {
   return ((k % 8) + 8) % 8;
 }
 
-/** Metres as the where line tells them, to the nearest ROUND; null under HERE. */
-export const whereMetres = (m: number): number | null => (m < HERE ? null : Math.round(m / ROUND) * ROUND);
+/** Whether `target` is in the view a use needs (game/interact VIEW_HALF_ANGLE). */
+const facing = (target: Pt, player: Pt, yaw: number): boolean => {
+  const dx = target.x - player.x, dz = target.z - player.z;
+  return dx * Math.sin(yaw) - dz * Math.cos(yaw) >= Math.hypot(dx, dz) * Math.cos(VIEW_HALF_ANGLE);
+};
+
+/**
+ * The metres to `target` as the where line tells them, `m` along the way and `crow` as the crow flies: to the nearest
+ * ROUND, or null for `here`, under HERE. A target with a reach of its own is `here` only within it, measured as its use
+ * is (game/interact), and in whole metres from there out to HERE; never through a house's wall (`walled`).
+ */
+export function whereMetres(target: Pick<GuideTarget, 'label' | 'reach'>, m: number, crow: number, walled = false): number | null {
+  if (target.reach === undefined ? m < HERE : crow <= target.reach && !walled) return null;
+  return m < HERE ? Math.ceil(Math.max(m, crow)) : Math.round(m / ROUND) * ROUND;
+}
+
+/**
+ * The metres the where line tells, of `along` the trail's way (null for none) and as the `crow` flies. Across the open
+ * base, both ends in it, the crow's: the way is laid afresh round the houses as you leave it, and its length jumped as
+ * you ran (`70, 40, 30, 55, 45`: blind play, 2026-12-27). Close to, the way's again, so a wall between is no `here`.
+ */
+export const whereAlong = (along: number | null, crow: number, inBase: boolean): number => (inBase && crow >= HERE ? crow : along ?? crow);
+
+/** Whether `a` and `b` are in two rooms, or one in a house or its own room and the other outside: near each other, but not at hand. */
+export const apart = (a: Pt & Pick<GuideTarget, 'room'>, b: Pt): boolean =>
+  roomAt(a.x, a.z) !== roomAt(b.x, b.z) || (a.room !== undefined && !(b.x > a.room.minX && b.x < a.room.maxX && b.z > a.room.minZ && b.z < a.room.maxZ));
 
 /**
  * The where line: `↙ woodpile · 50 m`, the arrow from where the player faces and the distance along `pathLength` when
- * given (the trail's way), else as the crow flies; `woodpile · here` under HERE.
+ * given (the trail's way), else as the crow flies; the arrow points `toward` where that way leads next, when it is told; `woodpile · here` under HERE, or in the target's own reach. A use
+ * answers only to someone facing it, so with the place behind or to a side the arrow stays: `↓ woodpile · here`.
  */
-export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number): string {
-  const m = whereMetres(pathLength ?? Math.hypot(target.x - player.x, target.z - player.z));
+export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number, toward: Pt = target): string {
+  const crow = Math.hypot(target.x - player.x, target.z - player.z), m = whereMetres(target, pathLength ?? crow, crow, apart(target, player));
   const label = tr(target.label);
-  return m === null ? `${label} · here` : `${ARROWS[arrowIndex(target, player, yaw)]} ${label} · ${m} m`;
+  if (m !== null) return `${ARROWS[arrowIndex(toward, player, yaw)]} ${label} · ${m} m`;
+  const k = arrowIndex(target, player, yaw);
+  const here = `${label} · here`;
+  return crow > ON_IT && !facing(target, player, yaw) ? ARROWS[k] + ' ' + here : here;
 }
 
 const plain = (t: StoryTarget | null | undefined): GuideTarget | null => (t ? { x: t.x, z: t.z, label: t.label } : null);
@@ -265,9 +318,8 @@ function fromHome(i: GuideInput): Guide | null {
   const cell = worldToCell(i.player.x, i.player.z);
   if (i.held || cell < 0 || isYard(cell)) return null;
   const { phase, t } = i.tp;
-  // The tests on nights three and seven require being outside when the gates close.
-  if ((i.tp.day === 3 && i.beta?.todo === todoText('todo.3.a'))
-    || (i.tp.day === 7 && i.beta?.todo === todoText('todo.7.a'))) return null;
+  // The chase and the last night's walk are out there on purpose.
+  if (i.beta?.checklist?.lines.some((l) => !l.done && (l.id === 'todo.3.a' || l.id === 'todo.7.a'))) return null;
   if (phase === 'night') return { title: HOME_TITLE, label: 'Now', steps: one(NIGHT_STEP), how: null, target: null, source: 'home', mission: null };
   if (phase !== 'dusk' && !(phase === 'day' && t >= CONFIG.DAY - HOME_WARN)) return null;
   return { title: HOME_TITLE, label: 'Now', steps: one(HOME_STEP), how: null, target: plain(homeTarget(cell)), source: 'home', mission: null };
@@ -285,8 +337,19 @@ function fromTask(i: GuideInput): Guide | null {
   });
   // A carry is picked up at `from` and goes to `at`: the place it goes once it is in hand.
   const at = s.gesture === 'carry' && !task.carrying ? s.from! : s.at;
-  const target = { ...task.spot(at), label: bare(placeOf(at, task.repair)) };
-  return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task', mission: null };
+  const target = { ...task.spot(at), label: bare(placeOf(at, task.repair)), reach: CONFIG.DUTIES.reach };
+  // What the day still asks stays on the card under the chore, so no work the player took up hides it: the next test, and
+  // while it can only be done tonight, that lying down passes the time.
+  const next = i.beta?.checklist?.lines.find((l) => !l.done && !l.expired);
+  if (next) steps.push({ text: next.hint ?? next.text, state: 'todo', ...(next.progress ? { count: next.progress } : {}) });
+  const lead = next && i.tp.phase === 'day' && EVENING_TESTS.includes(next.id) ? { lead: OR_PASS_TIME } : {};
+  return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task', mission: null, ...lead };
+}
+
+/** Day 1's last minute before the bell, with the player's room still to be in: it comes before any work in hand. */
+function bellSoon(i: GuideInput): boolean {
+  return i.tp.day === 1 && i.tp.phase === 'day' && i.tp.t >= CONFIG.DAY - HOME_WARN
+    && (i.beta?.checklist?.lines.some((l) => l.id === 'todo.1.b' && !l.done && !l.expired) ?? false);
 }
 
 /**
@@ -303,18 +366,18 @@ function fromDuty(i: GuideInput): Guide | null {
     if (i.tp.phase === 'dusk' || line === null || line === RUN_DONE) return null;
     return { title: RUN_TITLE, label: 'Today', steps: one(line), how: null, target: null, source: 'run', mission: null };
   }
-  if (d.duty === null || d.done) return null;
+  if (d.duty === null || d.done || (i.beta && i.tp.phase === 'dusk')) return null; // no work is begun in the day's last minute: the fire's
   if (!d.known) {
     return {
       title: DUTY_TITLE, label: 'Today', steps: one(BOARD_STEP), how: i.touch ? 'Read' : 'E',
-      target: { x: d.board.x, z: d.board.z, label: 'duty board' }, source: 'duty', mission: null,
+      target: { x: d.board.x, z: d.board.z, label: 'duty board', reach: CONFIG.DUTIES.reach }, source: 'duty', mission: null,
     };
   }
   const start = d.start;
   if (!start) return null; // nothing of it can be worked now: the rest of the day is the missions'
   return {
     title: d.label ?? DUTY_TITLE, label: 'Today', steps: one(`Start work: ${start.prompt}`), how: i.touch ? 'Work' : 'E',
-    target: { x: start.x, z: start.z, label: bare(PLACE[start.station]) }, source: 'duty', mission: null,
+    target: { x: start.x, z: start.z, label: bare(PLACE[start.station]), reach: CONFIG.DUTIES.reach }, source: 'duty', mission: null,
   };
 }
 
@@ -350,10 +413,10 @@ function fromTodo(i: GuideInput): Guide | null {
   const lines = card.lines.filter((l) => !l.expired);
   const first = lines.find((l) => !l.done);
   if (!first) return null;
-  const room = i.tp.day === 1 && i.tp.phase === 'day' && i.tp.t >= CONFIG.DAY - HOME_WARN;
+  const room = bellSoon(i);
   const now = (room && lines.find((l) => l.id === 'todo.1.b' && !l.done)) || first;
   let target: GuideTarget | null = null;
-  if (now.id === 'todo.1.b') target = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
+  if (now.id === 'todo.1.b') target = { ...YOUR_ROOM, reach: IN_ROOM, room: ROOM }; // `here` only inside, where the bell counts it (game/todoWatch inRoom)
   if (now.id === 'todo.2.b') target = { x: 0, z: 0, label: 'Base centre' };
   const steps = lines.map((l): GuideStep => ({
     text: l.hint ?? l.text, state: l.done ? 'done' : l === now ? 'now' : 'todo',
@@ -374,21 +437,24 @@ function freeTime(i: GuideInput): Guide {
   const f = i.duties?.free;
   const base = { title: FREE_TITLE, label: 'Today' as const, how: null, source: 'free' as const, mission: null };
   const { phase } = i.tp;
-  if (phase === 'night') return { ...base, steps: one(SLEEP_STEP), target: null };
+  if (phase === 'night') return { ...base, steps: one(SLEEP_STEP), target: { ...YOUR_ROOM } };
   if (phase === 'dawn') return { ...base, steps: one(DAWN_STEP), target: null };
-  if (!f) return { ...base, steps: one(phase === 'dusk' ? FIRE_STEP : FREE_STEP), target: null };
+  if (!f) return { ...base, steps: one(phase === 'dusk' ? FIRE_STEP : FREE_STEP), target: phase === 'dusk' ? { ...FIRE_AT } : null };
   const steps: GuideStep[] = [];
   let target: GuideTarget | null = null;
   const add = (text: string, at?: Pt & { label: string }): void => {
-    steps.push({ text, state: steps.length === 0 ? 'now' : 'todo' });
+    steps.push({ text, state: steps.some((s) => s.state === 'now') ? 'todo' : 'now' });
     if (at && target === null) target = { x: at.x, z: at.z, label: at.label };
   };
   if (f.meal && f.meal.in <= 0) add(MEAL_NOW, { ...f.meal, label: 'serving table' });
   if (f.hurt) add(`Bandage ${f.hurt.name} at the healer's`, { ...f.hurt, label: "healer's worktable" });
-  if (phase === 'dusk') add(FIRE_STEP);
+  if (phase === 'dusk') {
+    if (Math.hypot(i.player.x - FIRE.x, i.player.z - FIRE.z) <= BY_FIRE) steps.push({ text: FIRE_STEP, state: 'done' });
+    else add(FIRE_STEP, FIRE_AT);
+  }
   if (f.untalked > 0) add(`Talk to someone you haven't today (${f.untalked} left)`);
   if (f.meal && f.meal.in > 0 && f.meal.in <= MEAL_SOON) add(`Supper at the cookhouse in ${Math.max(1, Math.round(f.meal.in / 60))} min`);
-  if (steps.length === 0) add(REST_STEP);
+  if (!steps.some((s) => s.state === 'now')) add(REST_STEP);
   return { ...base, steps, target };
 }
 
@@ -401,7 +467,18 @@ function freeTime(i: GuideInput): Guide {
  * Ewan): out in the maze the trail leads only to places out there, and home to the gates (guide review 2, M5).
  */
 export const trailLeads = (g: Guide, inMaze: boolean): boolean =>
-  !inMaze || g.source === 'home' || g.mapPin === true || ((g.source === 'story' || g.source === 'mission' || g.source === 'todo') && g.target !== null && !inYard(g.target));
+  !inMaze || g.source === 'home' || g.mapPin === true || g.viaGate === true || ((g.source === 'story' || g.source === 'mission' || g.source === 'todo') && g.target !== null && !inYard(g.target));
+
+/**
+ * `g` for a player at `cell` out in the maze by day, whose now step is done in the Yard: its target is the nearest gate,
+ * as at dusk (fromHome), so the footprints lead out. The arrow to the place itself pointed through the stone, and whoever
+ * was lost followed it from corner to corner and gave up (blind play, round 5). Else `g` itself: in the Yard, by night
+ * with the gates shut, for a place out there, and for the player's own pin.
+ */
+export function wayIn(g: Guide, cell: number, phase: Phase): Guide {
+  if (phase !== 'day' || cell < 0 || isYard(cell) || g.target === null || g.source === 'home' || g.mapPin === true || !inYard(g.target)) return g;
+  return { ...g, how: null, target: homeTarget(cell), viaGate: true };
+}
 
 /** Whether a point stands in the Yard's cells (off the grid is not). */
 function inYard(p: { readonly x: number; readonly z: number }): boolean {
@@ -449,6 +526,32 @@ export function undergroundGuide(view: UndergroundView, tp: TimePoint, flags: Gu
 }
 
 /**
+ * A test that counts has begun and is not done, day 1's three hellos or day 2's gate: its list comes before the day's
+ * duty, whether or not the board was read (design 2026-12-26), so its count is seen.
+ */
+function begun(i: GuideInput): boolean {
+  const line = i.beta?.checklist?.lines.find((l) => l.id === 'todo.1.a' || l.id === 'todo.2.a');
+  return line !== undefined && !line.done && !line.expired && line.progress !== undefined && !line.progress.startsWith('0');
+}
+
+/**
+ * By day, with only an evening's test left on the list: the day's duty with its place, else the bedroll, and the test
+ * under it. Without this the card named a thing nobody could do for up to nine minutes. Null at any other time.
+ */
+function untilEvening(i: GuideInput, todo: Guide): Guide | null {
+  const now = todo.steps.findIndex((s) => s.state === 'now');
+  const line = i.beta?.checklist?.lines.filter((l) => !l.expired)[now];
+  if (i.tp.phase !== 'day' || i.duties?.task || !line || !EVENING_TESTS.includes(line.id)) return null;
+  const later = todo.steps.slice(now).map((s): GuideStep => ({ ...s, state: 'todo' }));
+  const duty = i.duties?.known ? fromDuty(i) : null;
+  if (duty) return { ...duty, steps: [...duty.steps, ...later], lead: OR_PASS_TIME };
+  return {
+    title: FREE_TITLE, label: 'Today', steps: [...one(PASS_TIME), ...later], how: null,
+    target: { ...YOUR_ROOM }, source: 'free', mission: null,
+  };
+}
+
+/**
  * What the Today card says now: the first of §4's sources that applies. While the story holds the gates or the night
  * (GuideInput.held: the exit night from its dusk through the walk and the stand, the stolen gun's line, below the
  * roots) the day's routine is over, whatever the clock still says: no task, duty or run and no free time (no meal, no
@@ -459,8 +562,9 @@ export function guideFor(i: GuideInput): Guide {
   const urgent = fromStory(i) ?? fromHome(i);
   if (urgent) return urgent;
   const todo = fromTodo(i);
-  if (i.held) return fromMission(i) ?? (i.tp.day === 7 ? todo : null) ?? NO_CARD;
-  const work = fromTask(i) ?? (i.duties?.known ? todo : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
+  if (i.held) return fromMission(i) ?? (i.tp.day === CHASE_NIGHT || i.tp.day === DOOR_DAY || i.story?.lost ? todo : null) ?? NO_CARD;
+  if (bellSoon(i)) return todo ?? NO_CARD;
+  const work = fromTask(i) ?? (i.duties?.known || begun(i) ? todo && (untilEvening(i, todo) ?? todo) : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
   if (work) return work;
   // A beta night with the TODO done: no card, never the old bedroll line.
   return i.beta && i.tp.phase === 'night' ? NO_CARD : freeTime(i);

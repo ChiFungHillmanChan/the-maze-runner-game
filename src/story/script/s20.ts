@@ -71,6 +71,10 @@ export const S20: Readonly<Record<PieceId, Readonly<Record<string, LivePools>>>>
     press3: { b: ["The wall opened.{p2} Something knocked back."] },
     press4: { b: ["It's open. Who was that one for?"] },
     press5: { b: ["Oh.{p2} Me.{p} Hello."] },
+    through: {
+      b: ["And behind the wall there was… more maze.{p} I'm sorry. It looked so hopeful."],
+      k: ["It's just more maze back there.{p} I'm sorry. You looked so hopeful."],
+    },
     thanks: { b: ["Twenty seconds.{p} Now I want to press it."] },
     again: { b: ["The bot met its old friend, the Button."], k: ["The button. Hi, button."] },
     lastTime: { b: ["This button and the bot have history."] },

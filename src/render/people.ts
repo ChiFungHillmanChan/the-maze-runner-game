@@ -411,6 +411,14 @@ export class PeopleView extends THREE.Group {
     return this.figures.get(id);
   }
 
+  /** Where the head of a figure drawn sitting or lying is, as last rendered, into `out`; false for anyone on their feet. */
+  headAt(id: NpcId, out: THREE.Vector3): boolean {
+    const f = this.figures.get(id), clips = this.kit?.clips;
+    if (!f?.bones || !clips || f.clip === null || (f.clip !== clips.get('sit') && f.clip !== clips.get('lie'))) return false;
+    out.setFromMatrixPosition(f.bones.head.matrixWorld);
+    return true;
+  }
+
   /** The clip a figure is playing, or fading into; null before its first motion. */
   clipOf(id: NpcId): THREE.AnimationClip | null {
     return this.figures.get(id)?.clip ?? null;

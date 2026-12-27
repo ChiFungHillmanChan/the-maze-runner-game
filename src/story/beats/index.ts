@@ -10,6 +10,7 @@ import { newLiftRun, type LiftRun } from '../lift';
 import { endingsABeat } from './endingsA';
 import { climbBeat } from './climb';
 import { deadlineBeat } from './deadline';
+import { doorBeat } from './door';
 import { makeFeatBeats } from './feats';
 import { makeFireBeats } from './fire';
 import { gunBoxBeat } from './gunBox';
@@ -30,6 +31,7 @@ import { truckBeat } from './truck';
 import { makeWhisperBeats } from './whisper';
 import { worldBeat } from './world';
 import { makeLoopBeats } from './loop';
+import { lostNameBeat } from './lostName';
 
 /**
  * Every beat of the story, in the order they are stepped (`lift`, the lift's session state, is Game's to read); the feats come last, to see what every other beat did. The
@@ -42,7 +44,7 @@ import { makeLoopBeats } from './loop';
 export function makeBeats(lift: LiftRun = newLiftRun(), pieces: PieceRun = newPieceRun()): Beat[] {
   const deep = newDeep();
   return [
-    openBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
+    openBeat(), doorBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
     ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
     ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(),
     // Beta stage 07: the lift, then `_cut/` (the run's LiftRun shared, which Game reads), ahead of the deadline: Recycle
@@ -55,7 +57,8 @@ export function makeBeats(lift: LiftRun = newLiftRun(), pieces: PieceRun = newPi
     endingsABeat(), // beta stage 11: Not Responding's line at the next dusk, Bram's at the pile
     worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
     setPiecesBeat(pieces), // S20: the maze's six set pieces (the spoken dev's test branch)
-    ...makeLoopBeats(), // beta 15d: night 2's ten things waking, the north gate's wheel, the mementos
+    ...makeLoopBeats(), // beta 15d: the ten things waking, the chase night's gates, the north gate's wheel, the mementos
+    lostNameBeat(), // S23: the first name, and Kit's chalk to it
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), climbBeat(),
     ...makeFeatBeats(),
@@ -116,6 +119,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       out.hud.items ??= h.items ?? null;
       if (h.mementoTarget) out.hud.mementoTarget = h.mementoTarget;
       if (h.testCount) out.hud.testCount = h.testCount;
+      if (h.lost) out.hud.lost = h.lost;
       if (h.gun && !out.hud.gun) out.hud.gun = h.gun;
     }
   }

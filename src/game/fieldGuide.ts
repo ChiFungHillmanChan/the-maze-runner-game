@@ -50,13 +50,15 @@ export function fieldReport(people: PeopleState, dev: DevSave, tp: TimePoint, fo
 
 interface LessonState {
   day: number; replay: boolean; urgent: boolean; inside: boolean;
-  talked: boolean; board: boolean; journal: boolean; lift: boolean; gate: boolean;
+  talked: boolean; listed: boolean; board: boolean; journal: boolean; lift: boolean; gate: boolean;
 }
 
+/** Rook first, then the day's own list (no lesson: the card has it), and with that done the rest of the base. */
 export function nextLesson(s: LessonState) {
   if (s.day !== 1 || s.replay || s.urgent) return null;
   if (s.inside && !s.talked && !s.board) return 'leave';
   if (!s.talked) return 'rook';
+  if (!s.listed) return null;
   if (!s.board) return 'board';
   if (!s.journal) return 'journal';
   if (!s.lift) return 'lift';

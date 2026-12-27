@@ -39,6 +39,7 @@ import type { EndingsBook } from '../story/book';
 import { fxScreens, type FxActive, type FxOn } from '../story/endingFx';
 import { S5 } from '../story/script/s5';
 import { devHistory, duskLines, lunchLines, openLine, saidEntry, type DevLine, type LogRow, type VoiceCtx } from '../story/devLines';
+import { NOTHING_HEARD } from '../story/heard';
 import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave, type PatchNote } from '../story/devlog';
 import { hudClock } from '../story/hudClock';
 import { TODO_LINES } from '../story/script/s18';
@@ -498,7 +499,7 @@ export const GALLERY_NOTE: PatchNote = {
 /** Two days of the dev's lines as the Log tab lists them: day 1's (S2), day 2's lunch and dusk, said and logged. */
 function galleryLog(): readonly LogRow[] {
   const dev = newDev();
-  const c: VoiceCtx = { dev, seed: GALLERY_SEED, stage: 'o', nameOf: defaultNameOf };
+  const c: VoiceCtx = { dev, seed: GALLERY_SEED, stage: 'o', nameOf: defaultNameOf, heard: NOTHING_HEARD };
   const say = (when: string, day: number, lines: readonly (DevLine | null)[]): void => {
     for (const l of lines) {
       if (!l) continue;
@@ -775,7 +776,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     // A New Game's black, `Test #004 started.` typed in the middle of it.
     drawRun(l, s, { hud: { story: dayStory } });
     new Blackout(l.fade).start(0, noop, '');
-    new DevCaption(l.root).showSystem(finalText(openLine({ dev: newDev(), seed: GALLERY_SEED, stage: 'b', nameOf: defaultNameOf }, 'open.black').text, { n: '004' }), true);
+    new DevCaption(l.root).showSystem(finalText(openLine({ dev: newDev(), seed: GALLERY_SEED, stage: 'b', nameOf: defaultNameOf, heard: NOTHING_HEARD }, 'open.black').text, { n: '004' }), true);
   }),
   runScreen('patch-slip', 'night', 'night', 'both', (l, s) => {
     // A build's slip, up: Patch 0.3.1 with a line of yours underlined in pink.
