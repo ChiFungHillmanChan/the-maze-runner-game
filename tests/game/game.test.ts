@@ -52,7 +52,7 @@ import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story
 import { endingTitle } from '../../src/story/endings';
 import { S5 } from '../../src/story/script/s5';
 import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, rescuedFlag, type HuskOwner } from '../../src/people/husks';
-import { burntFlag } from '../../src/people/breakables';
+import { breakable, burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
 import type { Interaction } from '../../src/game/interact';
@@ -3196,6 +3196,32 @@ describe('stage 8, Task 7: breakables join the run', () => {
     const f = { dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null } as unknown as StepFrame;
     expect(g.breaks.use({ kind: 'break', id: 'pen.gate', act: 'burn', prompt: 'Set the pen gate alight', verb: 'Burn' }, f)).toBe(true);
     expect(g.story.items.swings).toBe(1);
+  });
+
+  test('a house door, open as you come to it: E breaks it only while you crouch, and the dev logs it', () => {
+    const r = rig(), g = r.game, hut = breakable('door.hut3');
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 150 });
+    vi.spyOn(g.peopleSystem, 'anchors').mockReturnValue([]); // whoever passes by is offered first
+    Object.assign(g.player, { x: hut.spot.x, z: hut.spot.z, yaw: hut.spot.yaw });
+    const press = (): void => {
+      r.input.next = { interact: true };
+      r.tick();
+      for (let k = 0; k < 4; k++) r.tick(100);
+    };
+    const logged = () => g.betaLog.dev.log.filter((e) => e.kind === 'breakdoor').map((e) => [e.subject, e.place]);
+    for (let k = 0; k < 10; k++) r.tick(100);
+    expect(g.houses.doorOpen(hut.prop)).toBe(true);
+    expect(r.ui.use).toBeNull();
+    for (let i = 0; i < 10; i++) press();
+    expect(logged()).toEqual([]);
+    r.input.next = { crouch: true };
+    r.tick();
+    r.tick();
+    expect(g.player.crouched).toBe(true);
+    expect(r.ui.use).toMatchObject({ kind: 'break', id: 'door.hut3', act: 'strike', prompt: `Break ${hut.name}` });
+    for (let i = 0; i < 8; i++) press();
+    expect(logged()).toEqual([[hut.owners[0], 'door.hut3']]);
   });
 
   test("the axe gate is stage 5's: Bram once his memory mission is done, and only Bram and Cass hold axes", () => {
