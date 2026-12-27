@@ -237,6 +237,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'home':
       p.night.send(cue.id, cue.at);
       return;
+    case 'lead':
+      p.night.lead(cue.id, cue.at);
+      return;
     case 'sinkHusk':
       p.night.sinkAway(cue.id);
       return;

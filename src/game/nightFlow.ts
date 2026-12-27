@@ -771,6 +771,12 @@ export class NightFlow {
     return true;
   }
 
+  /** Husk `id`, following the player, walks to `at` this step in place of them (core follow): into the open lift. */
+  lead(id: number, at: Readonly<{ x: number; z: number }>): void {
+    const h = this.husks.find((o) => o.id === id && o.mode === 'called');
+    if (h) h.lure = { x: at.x, z: at.z };
+  }
+
   /** The ids of the Husks following the player now (called), in the order they rose. */
   following(): number[] {
     const out: number[] = [];

@@ -204,7 +204,7 @@ Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to
 **What to look at first in round 7**
 
 - Night with the lantern lit, close to walls and in dead ends: is anything still white, or now too dark?
-- A reason to go deep into the maze. Notes alone are not one.
+- A reason to go deep into the maze. Notes alone are not one: see "And a reason to go deep" below.
 - The first Husk: does anybody get home on the first try now? Is a stare of 5.5 s still frightening?
 - The camera that goes up the wall when your back is to it: does it help, or does it make anybody lose their way?
 - Heard from one or two, and still open: a log put down beside the workbench does not count for "Fetch wood"; there is no way to sit down at the fire; the camera beside a chimney or inside a roof; what a Husk, a vault and "Face west. Stay still for 30 seconds" are.
@@ -230,6 +230,18 @@ Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to
 | 7.5 s (after one catch) | | | 4 | 5 |
 
 It knows the way home and never takes a wrong turn, so a person does worse than this. That the Husk comes more often than it must from the side of the gate was looked for too, and is not so: it stood between player and gate in 6 or 7 of 120.
+
+**And a reason to go deep** (branch `feat/call-its-name`, approved by the owner on 2026-12-27)
+
+On days 3 to 5 the card offers one name to find. `NPC_03 had a name. Something of theirs is still in the maze.` Chalk arrows on the floor lead from a gate to that thing. With the name known the gates stay open that night until 01:00, the same Husk comes, and holding Q and picking the name brings a person home by the lift. It is the Husk that came on night 2. Nothing of it is one of the day's tests.
+
+Measured before it was built, over 40 mazes and days 3 to 5: there is always a way to the thing, 13 to 101 cells from the gate and 30 in the median (about 120 m), with 7 to 72 arrows.
+
+Round 7 has passed when, of the four players:
+
+- three go more than 100 m into the maze on day 3 without being told to;
+- two call the first name right before night 3 ends;
+- all four can say what a Husk is.
 
 **Two traps in the seat itself.** They cost round 5 two false reports, so look for them first when a key "does nothing":
 

@@ -1145,7 +1145,7 @@ export class Game {
         away: () => this.taken() || this.story.climb.up != null || !!this.storySystem.rules().perch || this.truck?.seated === true
           || this.duties.runner.run !== null || isBelow(this.player.x, this.player.z) || this.airborne,
       }));
-      this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView.hud)); // S23: Kit's chalk to the first name
+      this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView?.hud)); // S23: Kit's chalk to the first name
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not

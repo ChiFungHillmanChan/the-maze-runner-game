@@ -4,7 +4,7 @@ import type { TimePoint } from '../../src/core/clock';
 import { cellCenter, edgeCells, neighbor, DIRS, canPass, edgeBetween, worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
-import { createWorld } from '../../src/core/world';
+import { createWorld, type World } from '../../src/core/world';
 import { rescuedFlag } from '../../src/people/husks';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryHud } from '../../src/story/beat';
@@ -20,12 +20,18 @@ import { CHASE_NIGHT } from '../../src/story/todos';
 
 const RUN = { coreDoorOpen: false, gatesHeld: false };
 const SEEDS = [1, 5, 8, 10, 23, 32];
+const WORLDS = new Map<number, World>();
+/** A maze takes a while to make: each once. */
+function worldOf(seed: number): World {
+  if (!WORLDS.has(seed)) WORLDS.set(seed, createWorld(seed));
+  return WORLDS.get(seed)!;
+}
 const day = (d: number, t = 100): TimePoint => ({ day: d, phase: 'day', t });
 const night = (d: number, t: number): TimePoint => ({ day: d, phase: 'night', t });
 
 describe('the first one lost', () => {
   test.each(SEEDS)('seed %i: a thing out in the maze, the way to it open on every day it is looked for', (seed) => {
-    const w = createWorld(seed), f = firstLost(w);
+    const w = worldOf(seed), f = firstLost(w);
     expect(isYard(f.cell)).toBe(false);
     expect(firstLost(w)).toBe(f);
     for (let d = LOST_DAYS.from; d <= LOST_DAYS.to; d++) {
@@ -38,19 +44,19 @@ describe('the first one lost', () => {
   });
 
   test('is one of four, and they are not all the same one', () => {
-    const owners = new Set(SEEDS.map((s) => firstLost(createWorld(s)).owner));
+    const owners = new Set(SEEDS.map((s) => firstLost(worldOf(s)).owner));
     expect(owners.size).toBeGreaterThan(1);
     for (const o of owners) expect(['ivo', 'cass', 'oren', 'fen']).toContain(o);
   });
 
   test('him or her, as they always were spoken of', () => {
-    const said = SEEDS.map((s) => callText(firstLost(createWorld(s))));
+    const said = SEEDS.map((s) => callText(firstLost(worldOf(s))));
     for (const t of said) expect(t).toMatch(/^NPC_0\d is ((Ivo|Oren)\. Tonight, call him by his name\.|(Cass|Fen)\. Tonight, call her by her name\.)$/);
   });
 });
 
 describe("Kit's chalk", () => {
-  const w = createWorld(5), f = firstLost(w), walls = wallsAt(w, day(3), RUN), cells = chalkRoute(w, walls), chalk = chalkOn(cells, walls, f);
+  const w = worldOf(5), f = firstLost(w), walls = wallsAt(w, day(3), RUN), cells = chalkRoute(w, walls), chalk = chalkOn(cells, walls, f);
 
   test('an arrow wherever the way turns or parts, each pointing at the next cell: whoever goes straight on without one is right', () => {
     const at = new Map(chalk.arrows.map((a) => [worldToCell(a.x, a.z), a]));
@@ -82,7 +88,7 @@ describe("Kit's chalk", () => {
 });
 
 describe('where it stands', () => {
-  const w = createWorld(5), f = firstLost(w);
+  const w = worldOf(5), f = firstLost(w);
   test('nothing before the morning after the chase; then the name, then the call, then the way home, then done', () => {
     const p = newPeople();
     expect(lostStage(w, p, CHASE_NIGHT, false)).toBe(null);
@@ -98,7 +104,7 @@ describe('where it stands', () => {
 });
 
 function rig(seed = 5) {
-  const world = createWorld(seed), first = firstLost(world), beat = lostNameBeat(), people = newPeople();
+  const world = worldOf(seed), first = firstLost(world), beat = lostNameBeat(), people = newPeople();
   const c = {
     world, people, dev: newDev(), dt: 0.5, tp: day(3), walls: wallsAt(world, day(3), RUN), husks: [] as StoryCtx['husks'],
     story: { lift: newLift(), husks: { catches: {}, extra: [] } }, player: { x: 0, z: 0, inBase: true },
@@ -147,6 +153,21 @@ describe('the beat', () => {
     const b = r.lost();
     if (b?.stage !== 'seek') throw new Error('not seek');
     expect(b.chalk === a.chalk || stillOpen(b.chalk!.cells, cut)).toBe(true);
+  });
+
+  test('the chalk stays to the evening of the day it led to the name, the way back; not the next day', () => {
+    const r = rig(), chalk = (): unknown => { const l = r.lost(); return l && l.stage !== 'home' ? l.chalk : undefined; };
+    r.step();
+    const was = chalk();
+    setFlag(r.people, learnedFlag(r.first.owner), 3);
+    r.step(day(3, 300));
+    expect([r.lost()?.stage, chalk()]).toEqual(['call', was]);
+    r.step({ day: 3, phase: 'dusk', t: 10 });
+    expect(chalk()).toBe(was);
+    r.step(night(3, 10));
+    expect(chalk()).toBe(null);
+    r.step(day(4));
+    expect([r.lost()?.stage, chalk()]).toEqual(['call', null]);
   });
 
   test('no chalk at night, when the walls move', () => {
@@ -207,7 +228,7 @@ describe('the beat', () => {
     r.c.husks = [{ id: r.first.husk, x: 0, z: 0, mode: 'called' }];
     r.step(night(3, 60));
     r.c.husks = [];
-    r.step(night(3, 61));
+    expect(r.step(night(3, 61))).toEqual([{ kind: 'toast', text: expect.stringMatching(/^\w+ is in the lift\. Wait for the morning\.$/) as unknown as string }]);
     expect(r.lost()).toBeUndefined();
     setFlag(r.people, rescuedFlag(r.first.owner), 3);
     r.step(night(3, 70));
@@ -215,6 +236,15 @@ describe('the beat', () => {
     const said = r.step(day(4, BACK_AFTER));
     expect(said).toEqual([{ kind: 'toast', text: expect.stringMatching(/^\w+ is back\. The others are still out there\.$/) as unknown as string }]);
     expect(r.step(day(4, BACK_AFTER + 1))).toEqual([]);
+  });
+
+  test('gone from anywhere else, as they are at dawn: no word of a lift', () => {
+    const r = rig();
+    setFlag(r.people, learnedFlag(r.first.owner), 3);
+    r.c.husks = [{ id: r.first.husk, x: 9, z: 9, mode: 'called' }];
+    r.step(night(3, 60));
+    r.c.husks = [];
+    expect(r.step({ day: 3, phase: 'dawn', t: 0 })).toEqual([]);
   });
 
   test('loaded with them following: nothing until they rise beside you', () => {
@@ -227,7 +257,7 @@ describe('the beat', () => {
 });
 
 test("the chase's own Husk is the one whose name is looked for", () => {
-  const w = createWorld(5), b = chaseMeetBeat(), out: StoryCue[] = [], at = cellCenter(chalkRoute(w, wallsAt(w, day(3), RUN))[0]);
+  const w = worldOf(5), b = chaseMeetBeat(), out: StoryCue[] = [], at = cellCenter(chalkRoute(w, wallsAt(w, day(3), RUN))[0]);
   for (let t = 14; t < 20; t += 0.5) b.step({ world: w, tp: night(CHASE_NIGHT, t), dt: 0.5, player: at, husks: [] } as unknown as StoryCtx, [], out);
   expect(out[0]).toEqual({ kind: 'meet', id: firstLost(w).husk });
 });

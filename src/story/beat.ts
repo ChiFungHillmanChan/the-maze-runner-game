@@ -229,6 +229,8 @@ export type StoryCue =
   | { kind: 'caught' }
   /** Husk `id` walks to `at` (NightFlow.send): home, before dawn (stage 10). */
   | { kind: 'home'; id: number; at: Pt }
+  /** Husk `id`, following the player, walks to `at` for this step in place of them (NightFlow.lead). */
+  | { kind: 'lead'; id: number; at: Pt }
   /** Husk `id` sinks where it stands, seen (NightFlow.sinkAway). */
   | { kind: 'sinkHusk'; id: number }
   /** Open the box's keypad (stage 7): the story system's own, as the name entry is. It answers with a `keyed` input. */
@@ -315,7 +317,8 @@ export type LostHud =
     /** What to do for it, the gate the chalk starts from, and whether the player stands by the chalk now. */
     readonly follow: string; readonly gate: PlaceStep['target']; readonly onChalk: boolean; readonly chalk: Chalk | null;
   }
-  | { readonly stage: 'call'; readonly title: string; readonly text: string }
+  /** `chalk`: still on the floor for the rest of the day it led to the name. */
+  | { readonly stage: 'call'; readonly title: string; readonly text: string; readonly chalk: Chalk | null }
   /** `door`: what still keeps the lift's door shut, in the order it is done. */
   | { readonly stage: 'home'; readonly title: string; readonly text: string; readonly door: readonly PlaceStep[] };
 

@@ -228,13 +228,16 @@ describe('the rides (§8.1)', () => {
 describe('rescue (§7.5, §8.6, P17)', () => {
   test('a Husk following you at the car is taken down, and comes up restored to a free slot; chained, it cannot get in', () => {
     const shut = rig({ day: 3, phase: 'night', t: 60 });
-    shut.husks = [{ id: 0, x: LIFT_SPOT.x + 1, z: LIFT_SPOT.z + 1, mode: 'called' }];
-    expect(shut.step().cues).not.toContainEqual({ kind: 'removeHusk', id: 0 });
+    shut.husks = [{ id: 0, x: LIFT_SPOT.x, z: LIFT_SPOT.z + 1, mode: 'called' }];
+    expect(shut.step().cues.map((q) => q.kind)).not.toEqual(expect.arrayContaining([expect.stringMatching(/sinkHusk|lead/)]));
     const r = rig({ day: 3, phase: 'night', t: 60 });
     r.story.lift.chain = 'none';
-    r.husks = [{ id: 0, x: LIFT_SPOT.x + 1, z: LIFT_SPOT.z + 1, mode: 'called' }];
+    // Beside you at the door it is out of the car's reach: it is led in, and not from across the Yard.
+    r.husks = [{ id: 0, x: LIFT_SPOT.x + 1.6, z: LIFT_SPOT.z + 3, mode: 'called' }, { id: 1, x: LIFT_SPOT.x, z: LIFT_SPOT.z + LIFT.huskSees + 1, mode: 'called' }];
+    expect(r.step().cues.filter((q) => q.kind === 'lead' || q.kind === 'sinkHusk')).toEqual([{ kind: 'lead', id: 0, at: LIFT_SPOT }]);
+    r.husks = [{ id: 0, x: LIFT_SPOT.x, z: LIFT_SPOT.z + 1, mode: 'called' }];
     const out = r.step().cues;
-    expect(out).toContainEqual({ kind: 'removeHusk', id: 0 });
+    expect(out).toContainEqual({ kind: 'sinkHusk', id: 0 });
     r.husks = [];
     rosterOf(r.people).slots[3] = { who: null, since: 2 };
     const later = r.run((LIFT.way * 2 + LIFT.dwell) * 10 + 5);

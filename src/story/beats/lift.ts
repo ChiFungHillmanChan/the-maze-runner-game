@@ -247,14 +247,19 @@ export function liftBeat(run: LiftRun): Beat {
     }
   }
 
-  /** A Husk following you (§8.6) at the car's rim at the top: the lift takes it down, and brings its person up. */
+  /** A Husk following you (§8.6) near the car at the top walks in: the lift takes it down, and brings its person up. */
   function takeFollowers(c: StoryCtx, out: StoryCue[]): void {
     if (run.motion.at !== 'top' || !doorOpen(c.story.lift, c.dev, c.tp)) return; // in only by an open door
     for (const h of c.husks) {
-      if (h.mode !== 'called' || Math.hypot(h.x - LIFT_SPOT.x, h.z - LIFT_SPOT.z) > LIFT.huskIn) continue;
+      const far = Math.hypot(h.x - LIFT_SPOT.x, h.z - LIFT_SPOT.z);
+      if (h.mode !== 'called' || far > LIFT.huskSees) continue;
       const owner = ownerOf(h.id, c.story.husks.extra);
       if (owner === null) continue;
-      out.push({ kind: 'removeHusk', id: h.id });
+      if (far > LIFT.huskIn) {
+        out.push({ kind: 'lead', id: h.id, at: LIFT_SPOT });
+        continue;
+      }
+      out.push({ kind: 'sinkHusk', id: h.id }); // down with the car
       spawn(run.motion, { kind: 'restored', owner });
     }
   }

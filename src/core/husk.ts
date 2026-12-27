@@ -728,8 +728,14 @@ function reach(h: Husk, dt: number): HuskEvent {
 /**
  * Called by its right name (beta §7.6, §8.6): it follows the player on the real walls with the gates open (env.open),
  * into the base too, keeping FOLLOW_GAP; it hurries past FOLLOW_FAR. It never catches, and never plans round the Yard.
+ * Led somewhere this step (`lure`: the open lift, story/beats/lift), it walks there instead, and has to be led again.
  */
 function follow(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number): HuskEvent {
+  if (h.lure) {
+    goTo(h, env.open ?? env.walls, H.investigate * move, h.lure.x, h.lure.z);
+    h.lure = null;
+    return 'none';
+  }
   const walls = env.open ?? env.walls;
   const d = Math.hypot(p.x - h.x, p.z - h.z);
   if (d <= FOLLOW_GAP) {

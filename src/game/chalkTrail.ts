@@ -5,6 +5,9 @@ import type { StoryHud } from '../story/beat';
 import { lightOf } from './mazeWalk';
 import type { RunSystem, StepFrame } from './system';
 
+/** The floor lies in the walls' shade: chalk as white as paper would shine there. */
+const DULL = 0.75;
+
 /** Kit's chalk to the first name's thing (story/beats/lostName), on the maze's floor while the story says it is there. */
 export class ChalkTrail implements RunSystem {
   private readonly view: ChalkTrailView;
@@ -20,7 +23,7 @@ export class ChalkTrail implements RunSystem {
 
   draw(): void {
     const lost = this.hud()?.lost;
-    this.view.update(lost?.stage === 'seek' ? lost.chalk : null, this.tp ? lightOf(this.tp) : 1);
+    this.view.update(lost && lost.stage !== 'home' ? lost.chalk : null, DULL * (this.tp ? lightOf(this.tp) : 1));
   }
 
   dispose(): void {

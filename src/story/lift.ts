@@ -98,8 +98,13 @@ export const LIFT = Object.freeze({
   /** Reach of the chain's use from its anchor, and of the button's from the car's middle. */
   chainReach: 1.6,
   buttonReach: 0.9,
-  /** A following Husk this near the car's middle at the top walks in (§8.6). */
-  huskIn: 2.6,
+  /**
+   * A following Husk this near the car's middle walks in by itself, with the car up and its door open (§8.6): it keeps
+   * 1.6 m from you (core FOLLOW_GAP), and beside you at the door it stood out of reach of the car for good.
+   */
+  huskSees: 6,
+  /** And this near the middle it is in: the car takes it down. */
+  huskIn: 1.1,
 });
 
 /** The car's middle at the top: the hatch's centre. */

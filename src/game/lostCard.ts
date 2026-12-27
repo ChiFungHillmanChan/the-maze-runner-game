@@ -3,9 +3,8 @@ import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import type { LostHud } from '../story/beat';
 import { GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
-import { LIFT_SPOT } from '../story/lift';
-import { homeTarget, gateTarget } from '../story/targets';
-import { gateLines } from '../story/sites';
+import { CHAIN_AT, LIFT } from '../story/lift';
+import { homeTarget } from '../story/targets';
 import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT } from '../story/todos';
 import { HOME_WARN, OR_PASS_TIME, PASS_TIME, bare, type Guide, type GuideStep, type GuideTarget } from './guide';
 import { CONFIG } from '../config';
@@ -15,7 +14,6 @@ import { CONFIG } from '../config';
 // the day asks; the nights the name can be called it is the card; and with them behind you it is the card until they are
 // in the lift. Put on guideFor's card before the coach's own (game/guideCoach). Pure.
 
-const north = gateTarget(gateLines().find((g) => g.gate === 'N')!);
 const plain = (t: { x: number; z: number; label: string; reach?: number }): GuideTarget => ({ ...t, label: bare(t.label) });
 const todo = (text: string): GuideStep => ({ text, state: 'todo' });
 
@@ -29,7 +27,7 @@ export function withLost(g: Guide, lost: LostHud | undefined, tp: TimePoint, pla
 
   if (lost.stage === 'home') {
     if (inMaze) return card([{ text: lost.text, state: 'now' }], homeTarget(cell), { source: 'home' }); // the footprints lead in
-    const [first, ...rest] = [...lost.door, { text: lost.text, target: { ...LIFT_SPOT, label: 'Lift' } }];
+    const [first, ...rest] = [...lost.door, { text: lost.text, target: { ...CHAIN_AT, label: 'Lift', reach: LIFT.chainReach } }]; // the door: they walk in by themselves
     return card([{ text: first.text, state: 'now' }, ...rest.map((s) => todo(s.text))], plain(first.target));
   }
 
@@ -37,7 +35,7 @@ export function withLost(g: Guide, lost: LostHud | undefined, tp: TimePoint, pla
     if (phase === 'night') {
       if (t >= GATES_UNTIL) return g; // the gates are shut: tomorrow night
       if (day === CENTRE_NIGHT && t <= CENTRE_HOLD_SECONDS + 1 && g.source === 'todo') return under(lost.text);
-      return card([{ text: lost.text, state: 'now' }], inMaze ? null : north);
+      return card([{ text: lost.text, state: 'now' }], inMaze ? null : homeTarget(cell)); // every gate is open: the nearest
     }
     const next = under(lost.text);
     return phase === 'dusk' && next !== g && !g.lead ? { ...next, lead: GATES_OPEN } : next;

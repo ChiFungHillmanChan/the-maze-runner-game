@@ -7,7 +7,7 @@ import { GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
 import type { LostHud } from '../../src/story/beat';
 import { NO_CARD, OR_PASS_TIME, PASS_TIME, type Guide } from '../../src/game/guide';
 import { withLost } from '../../src/game/lostCard';
-import { LIFT_SPOT } from '../../src/story/lift';
+import { CHAIN_AT, LIFT } from '../../src/story/lift';
 
 // The first name on the Today card (game/lostCard): offered, never ordered, until the night it can be called.
 
@@ -16,7 +16,7 @@ const at = (day: number, phase: TimePoint['phase'], t: number): TimePoint => ({ 
 const seek = (onChalk = false): LostHud => ({
   stage: 'seek', title: 'NPC_01', text: 'had a name', follow: 'follow', gate: { x: 0, z: 40, label: 'south gate' }, onChalk, chalk: null,
 });
-const call: LostHud = { stage: 'call', title: 'NPC_01', text: 'call him' };
+const call: LostHud = { stage: 'call', title: 'NPC_01', text: 'call him', chalk: null };
 const base = { label: 'Today', how: null, target: null, mission: null } as const;
 const room = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
 const waiting: Guide = { ...base, title: 'Free time', source: 'free', target: room, steps: [{ text: PASS_TIME, state: 'now' }, { text: 'Stand in the centre', state: 'todo' }] };
@@ -68,8 +68,8 @@ describe('its name known', () => {
 
   test("at night it is the card, after the centre's eight seconds, until the gates shut", () => {
     expect(texts(withLost(centre, call, at(3, 'night', 4), YARD))).toEqual(['now:Stand still', 'todo:call him']);
-    const c = withLost(NO_CARD, call, at(3, 'night', 12), YARD);
-    expect([texts(c), c.label, c.target?.label]).toEqual([['now:call him'], 'Now', 'north gate']);
+    const c = withLost(NO_CARD, call, at(3, 'night', 12), { x: 50, z: 5 });
+    expect([texts(c), c.label, c.target?.label]).toEqual([['now:call him'], 'Now', 'east gate']); // the nearest: all are open
     expect(withLost(NO_CARD, call, at(3, 'night', 30), MAZE).target).toBe(null);
     expect(withLost(NO_CARD, call, at(3, 'night', GATES_UNTIL), YARD)).toBe(NO_CARD);
   });
@@ -82,7 +82,7 @@ describe('its name known', () => {
     expect(texts(chained)).toEqual(['now:Take the axe', 'todo:Cut the chain', 'todo:take him']);
     expect(chained.target).toEqual({ x: 5, z: 6, label: 'woodpile' });
     const open = withLost(duty, home([]), at(4, 'day', 60), YARD);
-    expect(open.target).toEqual({ ...LIFT_SPOT, label: 'Lift' });
+    expect(open.target).toEqual({ ...CHAIN_AT, label: 'Lift', reach: LIFT.chainReach });
   });
 
   test("never over the story's own urgent card", () => {
