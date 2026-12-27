@@ -86,7 +86,7 @@ export interface UseAnchor {
   walled?: boolean;
   /**
    * Answers whichever way the player faces, from anywhere in its reach: the running task's own station, which the card
-   * calls `here`. Not in view it gives way to whatever is (a person, a bed), but not to a thing to break.
+   * calls `here`, and the bedroll, underfoot by the time you are at it. Not in view it gives way to whatever is (a person, a bed), but not to a thing to break.
    */
   around?: boolean;
 }
@@ -126,7 +126,7 @@ export function findInteraction(
   }
   // The sealed door has no anchor of its own: the Husk's core opens it, at its socket (the story's use, Task 26).
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
-  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, BED_REACH, 0)) best = { kind: 'bedroll' };
+  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, BED_REACH, 0, true)) best = { kind: 'bedroll' };
   // A walk-in house's walls stand between its room and the yard (part 6b): a walled anchor answers only from the same
   // room as it, or both outside, so no station indoors is used, or anyone talked to, through a wall. Someone seen through
   // the doorway answers (it stands open with either of you this near), so they are offered and not the door they stand at.

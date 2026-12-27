@@ -33,7 +33,7 @@ import { worldSpots } from '../story/worldSpots';
 import { BOARD_READ } from './cast';
 import { inRoom } from './todoWatch';
 import { nextLesson, vaultApproach } from './fieldGuide';
-import { HOME_WARN, PASS_TIME, type Guide, type GuideTarget } from './guide';
+import { HOME_WARN, OR_PASS_TIME, PASS_TIME, type Guide, type GuideTarget } from './guide';
 
 export interface CoachFrame {
   world: World;
@@ -58,7 +58,7 @@ export interface CoachFrame {
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.z - q.z);
 const at = (p: Pt, label: string) => ({ x: p.x, z: p.z, label });
 const fire = at(BASE_PROPS.find(p => p.id === 'campfire')!, 'Campfire');
-const board = at(DUTY_BOARD_FACE, 'the duty board');
+const board: GuideTarget = { ...at(DUTY_BOARD_FACE, 'the duty board'), reach: CONFIG.DUTIES.reach }; // `here` only where E reads it
 const north = gateTarget(gateLines().find(g => g.gate === 'N')!);
 const lift = at(CHAIN_AT, 'Lift');
 const once = (text: string, target: GuideTarget | null = null, how: string | null = null): Guide =>
@@ -85,7 +85,8 @@ function daily(g: Guide, i: CoachFrame, tp: TimePoint, card: TodoCard | null, ri
     case 'todo.1.a': {
       const seen = interactionsByPerson(dev, 1);
       const people = HELLOS.filter(id => rosterPeople(rosterOf(i.people)).includes(id) && !seen[id] && !poses.some(p => p.id === id && p.activity === 'hurt'));
-      const friends = people.map(id => personTarget({ poses }, id, targetSlot())).filter(p => !!p);
+      const friends = people.map(id => personTarget({ poses }, id, targetSlot())).filter(p => !!p)
+        .map((p): GuideTarget => ({ ...p, reach: CONFIG.PEOPLE.talkReach })); // `here` only where E talks to them
       return { ...g, target: friends.sort((a, b) => dist(a, player) - dist(b, player))[0] ?? null, how: use };
     }
     case 'todo.2.a': return { ...g, target: { ...at(wheelSpot(world), 'Turn the gate wheel'), reach: WHEEL_REACH }, how: use, lead: 'Close it, then reopen it. Wait for each turn.' };
@@ -170,10 +171,10 @@ export class GuideCoach {
     if (button) guide = { ...once('Find the button.', at(button, 'Button'), use), title: 'First steps' };
     // A later day whose only test left waits for the evening: the button nobody pressed yet comes before a day of chores.
     // The day's test stays under it, and the duty is still there to take up.
-    const unpressed = day > 1 && (guide.lead === PASS_TIME || guide.steps[0]?.text === PASS_TIME) && !pressed(dev) && !pieceFixed(dev, 'button') ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
+    const unpressed = day > 1 && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME) && !pressed(dev) && !pieceFixed(dev, 'button') ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
     if (unpressed) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
-      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: at(unpressed, 'Button'), lead: PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
+      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: at(unpressed, 'Button'), lead: OR_PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
     }
     if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);

@@ -12,7 +12,7 @@ import { newStory } from '../../src/story/state';
 import { CHAIN_AT, newLiftRun } from '../../src/story/lift';
 import { todoCard } from '../../src/story/todos';
 import { wheelSpot } from '../../src/story/northGate';
-import { guideFor, NO_CARD, PASS_TIME, trailLeads, whereText, type Guide } from '../../src/game/guide';
+import { guideFor, NO_CARD, OR_PASS_TIME, PASS_TIME, trailLeads, whereText, type Guide } from '../../src/game/guide';
 import { GuideCoach, type CoachFrame } from '../../src/game/guideCoach';
 import type { TimePoint } from '../../src/core/clock';
 import { newRun } from '../../src/core/rules';
@@ -177,7 +177,7 @@ test("a later day with only the evening's test left: the button nobody pressed c
       duties: { duty: null, label: null, known: true, done: false, runDay: false, task: null, start: null, board: { x: 0, z: 0 } }, beta: { checklist, todo: checklist.lines[1].text } });
   };
   const card = show(2, 'day', waiting());
-  expect(card).toMatchObject({ title: 'Free time', source: 'todo', lead: PASS_TIME, target: { label: 'Button' } });
+  expect(card).toMatchObject({ title: 'Free time', source: 'todo', lead: OR_PASS_TIME, target: { label: 'Button' } });
   expect(card.steps.map((s) => s.state)).toEqual(['now', 'todo']);
   expect(card.steps[0].text).toBe('Find the button.');
   appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 40 }, 'setpiece', 'button', 'press'));

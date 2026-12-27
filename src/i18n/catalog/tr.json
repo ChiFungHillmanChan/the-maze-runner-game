@@ -164,7 +164,7 @@
  "Talk to people, eat, or rest": "İnsanlarla konuş, yemek ye ya da dinlen",
  "Sleep on your bedroll in the shelter once the Husks have screamed": "Kabuklar çığlık attıktan sonra barınaktaki döşeğinde uyu",
  "The gates are opening: the day starts soon": "Kapılar açılıyor: gün birazdan başlıyor",
- "Sit by the campfire with the others": "Diğerleriyle kamp ateşinin başına otur",
+ "Join the others at the campfire": "Kamp ateşindeki diğerlerine katıl",
  "Eat at the cookhouse: E at the serving table": "Aşevinde yemek ye: servis masasında E",
  "Explore the base, or rest": "Kampı gez ya da dinlen",
  "Lie down in your room to pass the time.": "Zaman geçsin diye odanda uzan.",
@@ -5144,5 +5144,6 @@
  "That is its name. It walks with you now.": "Adı bu. Artık seninle yürüyor.",
  "That is not its name. It is running at you!": "Adı bu değil. Sana doğru koşuyor!",
  "The gates are shut. The chase test was not done.": "Kapılar kapandı. Kovalamaca testi yapılmadı.",
- "The bell. The work can wait until tomorrow.": "Çan çaldı. İş yarına kalabilir."
+ "The bell. The work can wait until tomorrow.": "Çan çaldı. İş yarına kalabilir.",
+ "Or lie down in your room to pass the time.": "Ya da zaman geçsin diye odanda uzan."
 }

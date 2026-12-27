@@ -164,7 +164,7 @@
  "Talk to people, eat, or rest": "找人聊聊、吃飯，或休息",
  "Sleep on your bedroll in the shelter once the Husks have screamed": "空殼尖叫過後，到棚屋裡的鋪蓋上睡覺",
  "The gates are opening: the day starts soon": "閘門正在打開：白天快開始了",
- "Sit by the campfire with the others": "和大家一起坐在營火旁",
+ "Join the others at the campfire": "去營火旁找大家",
  "Eat at the cookhouse: E at the serving table": "到伙房吃飯：在配餐桌按 E",
  "Explore the base, or rest": "逛逛營地，或休息",
  "Lie down in your room to pass the time.": "在你的房間躺下，讓時間過得快些。",
@@ -5144,5 +5144,6 @@
  "That is its name. It walks with you now.": "這就是它的名字。它現在跟著你走。",
  "That is not its name. It is running at you!": "那不是它的名字。它正衝向你！",
  "The gates are shut. The chase test was not done.": "閘門關了。追逐測試沒有完成。",
- "The bell. The work can wait until tomorrow.": "鐘響了。工作可以留到明天。"
+ "The bell. The work can wait until tomorrow.": "鐘響了。工作可以留到明天。",
+ "Or lie down in your room to pass the time.": "或者在你的房間躺下，讓時間過得快些。"
 }

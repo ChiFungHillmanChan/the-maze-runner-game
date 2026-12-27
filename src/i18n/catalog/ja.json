@@ -164,7 +164,7 @@
  "Talk to people, eat, or rest": "人と話す、食べる、休む",
  "Sleep on your bedroll in the shelter once the Husks have screamed": "ハスクの叫びが聞こえたら、寝小屋の寝袋で眠る",
  "The gates are opening: the day starts soon": "門が開いていく。もうすぐ一日が始まる",
- "Sit by the campfire with the others": "みんなと焚き火のそばに座る",
+ "Join the others at the campfire": "焚き火のみんなのところへ行く",
  "Eat at the cookhouse: E at the serving table": "炊事場で食べる: 配膳台で E",
  "Explore the base, or rest": "拠点を見て回るか、休む",
  "Lie down in your room to pass the time.": "自分の部屋で横になって時間をつぶす。",
@@ -5144,5 +5144,6 @@
  "That is its name. It walks with you now.": "それがその名前だ。もう一緒に歩いてくれる。",
  "That is not its name. It is running at you!": "それはその名前じゃない。こっちへ走ってくる！",
  "The gates are shut. The chase test was not done.": "門は閉まった。追跡テストはできなかった。",
- "The bell. The work can wait until tomorrow.": "鐘が鳴った。仕事は明日でいい。"
+ "The bell. The work can wait until tomorrow.": "鐘が鳴った。仕事は明日でいい。",
+ "Or lie down in your room to pass the time.": "または、自分の部屋で横になって時間をつぶす。"
 }

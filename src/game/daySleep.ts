@@ -66,7 +66,7 @@ export class DaySleep implements RunSystem {
     const p = this.host.player;
     if (this.asleep) return [{ x: p.x, z: p.z, reach: 1, priority: UP_PRIORITY, target: UP }];
     if ((tp.phase !== 'day' && tp.phase !== 'dusk') || !this.host.rules().sleep || !inRoom(p.x, p.z)) return NONE;
-    return [{ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, reach: BED_REACH, priority: 0, target: LIE }];
+    return [{ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, reach: BED_REACH, priority: 0, target: LIE, around: true }];
   }
 
   use(t: Interaction, f: StepFrame): boolean {

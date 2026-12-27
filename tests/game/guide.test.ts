@@ -8,8 +8,8 @@ import { segmentEntry } from '../../src/core/wallBoxes';
 import { stationSpot } from '../../src/people/duties';
 import { segmentClear } from '../../src/people/walkGraph';
 import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
-import { PASS_TIME,
-  ARROWS, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask,
+import {
+  ARROWS, OR_PASS_TIME, PASS_TIME, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask, HERE, whereAlong,
 } from '../../src/game/guide';
 import { guidePath, pathLength } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
@@ -79,7 +79,7 @@ test('the first source that applies wins: story, home, task, duty, mission, free
 
 test("the beta's dusk begins no work: the evening's fire, and a chore already in hand goes on", () => {
   const dusk = { tp: { day: 1, phase: 'dusk', t: 10 } as TimePoint, player: BOARD, beta: { todo: null } };
-  for (const known of [false, true]) expect(guideFor(input({ ...dusk, duties: duties({ known }) })).steps[0].text).toBe('Sit by the campfire with the others');
+  for (const known of [false, true]) expect(guideFor(input({ ...dusk, duties: duties({ known }) })).steps[0].text).toBe('Join the others at the campfire');
   expect(guideFor(input({ ...dusk, duties: duties({ task: task('wood.fell', 0), known: true }) })).source).toBe('task');
 });
 
@@ -151,7 +151,7 @@ test('the duty: the board until it is read, then the nearest work; done or with 
   const board = guideFor(input({ duties: duties() }));
   expect(board).toEqual({
     title: 'Your duty', label: 'Today', steps: [{ text: 'Read the duty board', state: 'now' }], how: 'E',
-    target: { ...BOARD, label: 'duty board' }, source: 'duty', mission: null,
+    target: { ...BOARD, label: 'duty board', reach: CONFIG.DUTIES.reach }, source: 'duty', mission: null,
   });
   expect(guideFor(input({ touch: true, duties: duties() })).how).toBe('Read');
   const tree = stationSpot('fellTree', DAY.day, 1, 0);
@@ -184,7 +184,7 @@ test("at dusk a run day's card is the evening's: the gates are closing, so the m
   expect([g.source, g.title, g.steps[0]?.text]).toEqual(['mission', 'The council', 'Tell Rook the way out is found, at the evening fire.']);
   // With no mission open, the fire.
   const free = guideFor(input({ tp: dusk, duties: runDay, runLine: line, flags: doneThrough('everyname') }));
-  expect([free.source, free.steps[0]?.text]).toEqual(['free', 'Sit by the campfire with the others']);
+  expect([free.source, free.steps[0]?.text]).toEqual(['free', 'Join the others at the campfire']);
   // Out in the maze at dusk the card is the way home, as before.
   expect(guideFor(input({ tp: dusk, player: MAZE, duties: runDay, runLine: line })).source).toBe('home');
 });
@@ -368,7 +368,15 @@ describe('free time says what there is to do now', () => {
     expect(later.target).toEqual({ x: 5, z: 6, label: "healer's worktable" });
     expect(free({ meal: { in: 400, x: 1, z: 2 } }).steps.map((s) => s.text)).toEqual(['Explore the base, or rest']); // too far off to wait for
     const dusk = free({ untalked: 2 }, { day: LATE, phase: 'dusk', t: 10 });
-    expect(dusk.steps.map((s) => s.text)).toEqual(['Sit by the campfire with the others', "Talk to someone you haven't today (2 left)"]);
+    expect(dusk.steps.map((s) => s.text)).toEqual(['Join the others at the campfire', "Talk to someone you haven't today (2 left)"]);
+    expect(dusk.target).toEqual({ x: 12, z: 12, label: 'Campfire' }); // where it is, not only that there is one
+  });
+
+  test('across the base the distance is the crow\'s, which never jumps; close to, or in the maze, the way\'s', () => {
+    expect(whereAlong(48, 41, true)).toBe(41);
+    expect(whereAlong(9, HERE - 1, true)).toBe(9); // round a wall from it: not `here`
+    expect(whereAlong(48, 41, false)).toBe(48);
+    expect(whereAlong(null, 41, false)).toBe(41);
   });
 
   test('by night, sleep; with no view, the plain line', () => {
@@ -489,7 +497,7 @@ describe('a beta run (15b): the missions graph is gone, and the night is for sta
       { id: 'todo.2.a', text: 'Gate', done: true, ticked: false }, { id, text: TODO, done: false, ticked: false },
     ] } } as GuideInput['beta'], ...over }));
     const duty = g({ duties: duties({ known: true, start: { ...BOARD, station: 'bed1', prompt: 'Dig' } }) });
-    expect(duty).toMatchObject({ source: 'duty', lead: PASS_TIME, target: { x: BOARD.x, z: BOARD.z } });
+    expect(duty).toMatchObject({ source: 'duty', lead: OR_PASS_TIME, target: { x: BOARD.x, z: BOARD.z } });
     expect(duty.steps).toEqual([{ text: 'Start work: Dig', state: 'now' }, { text: TODO, state: 'todo' }]);
     for (const id of ['todo.3.a', 'todo.2.b']) {
       const free = g({ duties: duties({ known: true, done: true }) }, id);
@@ -574,7 +582,7 @@ describe('a chore in hand hides nothing the day asks', () => {
 
   test("the night's test stays under the chore, with how to pass the time", () => {
     const g = card({ day: 2, phase: 'day', t: 100 }, line('todo.2.a', 'The gate', { done: true }), line('todo.3.a', 'Tonight'));
-    expect([g.source, g.lead, g.steps.at(-1)]).toEqual(['task', PASS_TIME, { text: 'Tonight', state: 'todo' }]);
+    expect([g.source, g.lead, g.steps.at(-1)]).toEqual(['task', OR_PASS_TIME, { text: 'Tonight', state: 'todo' }]);
   });
 
   test("day 1's last minute before the bell: the room comes before the chore, until the player is in it", () => {

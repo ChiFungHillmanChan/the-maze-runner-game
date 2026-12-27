@@ -164,7 +164,7 @@
  "Talk to people, eat, or rest": "Fale com as pessoas, coma ou descanse",
  "Sleep on your bedroll in the shelter once the Husks have screamed": "Durma no colchonete do abrigo depois que as Cascas gritarem",
  "The gates are opening: the day starts soon": "Os portões estão abrindo: o dia já vai começar",
- "Sit by the campfire with the others": "Sente-se na fogueira com os outros",
+ "Join the others at the campfire": "Junte-se aos outros na fogueira",
  "Eat at the cookhouse: E at the serving table": "Coma na cozinha: E na mesa de servir",
  "Explore the base, or rest": "Explore a base, ou descanse",
  "Lie down in your room to pass the time.": "Deite-se no seu quarto para passar o tempo.",
@@ -5144,5 +5144,6 @@
  "That is its name. It walks with you now.": "Esse é o nome dela. Agora ela anda com você.",
  "That is not its name. It is running at you!": "Esse não é o nome dela. Ela está correndo na sua direção!",
  "The gates are shut. The chase test was not done.": "Os portões fecharam. O teste de perseguição não foi feito.",
- "The bell. The work can wait until tomorrow.": "O sino. O trabalho pode esperar até amanhã."
+ "The bell. The work can wait until tomorrow.": "O sino. O trabalho pode esperar até amanhã.",
+ "Or lie down in your room to pass the time.": "Ou deite-se no seu quarto para passar o tempo."
 }

@@ -164,7 +164,7 @@
  "Talk to people, eat, or rest": "사람들과 이야기하거나, 먹거나, 쉬기",
  "Sleep on your bedroll in the shelter once the Husks have screamed": "껍데기들이 비명을 지르고 나면 숙소의 잠자리에서 자기",
  "The gates are opening: the day starts soon": "문이 열리고 있다. 곧 하루가 시작된다",
- "Sit by the campfire with the others": "다른 사람들과 모닥불 곁에 앉기",
+ "Join the others at the campfire": "모닥불 곁의 사람들에게 가기",
  "Eat at the cookhouse: E at the serving table": "취사장에서 먹기: 배식대에서 E",
  "Explore the base, or rest": "캠프를 둘러보거나 쉬기",
  "Lie down in your room to pass the time.": "내 방에 누워서 시간을 보내기.",
@@ -5144,5 +5144,6 @@
  "That is its name. It walks with you now.": "그 이름이 맞다. 이제 함께 걷는다.",
  "That is not its name. It is running at you!": "그 이름이 아니다. 너에게 달려온다!",
  "The gates are shut. The chase test was not done.": "문이 닫혔다. 추격 테스트는 하지 못했다.",
- "The bell. The work can wait until tomorrow.": "종이 울렸다. 일은 내일 해도 된다."
+ "The bell. The work can wait until tomorrow.": "종이 울렸다. 일은 내일 해도 된다.",
+ "Or lie down in your room to pass the time.": "아니면 내 방에 누워서 시간을 보내기."
 }

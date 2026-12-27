@@ -164,7 +164,7 @@
  "Talk to people, eat, or rest": "Поговори с людьми, поешь или отдохни",
  "Sleep on your bedroll in the shelter once the Husks have screamed": "Когда Оболочки прокричат, ложись спать на лежанку в укрытии",
  "The gates are opening: the day starts soon": "Ворота открываются: скоро день",
- "Sit by the campfire with the others": "Посиди у костра со всеми",
+ "Join the others at the campfire": "Подойди ко всем у костра",
  "Eat at the cookhouse: E at the serving table": "Поешь на кухне: E у раздаточного стола",
  "Explore the base, or rest": "Осмотри лагерь или отдохни",
  "Lie down in your room to pass the time.": "Приляг в своей комнате, чтобы время прошло быстрее.",
@@ -5144,5 +5144,6 @@
  "That is its name. It walks with you now.": "Это её имя. Теперь она идёт с тобой.",
  "That is not its name. It is running at you!": "Это не её имя. Она бежит на тебя!",
  "The gates are shut. The chase test was not done.": "Ворота закрыты. Тест погони не сделан.",
- "The bell. The work can wait until tomorrow.": "Колокол. Работа подождёт до завтра."
+ "The bell. The work can wait until tomorrow.": "Колокол. Работа подождёт до завтра.",
+ "Or lie down in your room to pass the time.": "Или приляг в своей комнате, чтобы время прошло быстрее."
 }

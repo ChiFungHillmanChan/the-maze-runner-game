@@ -64,6 +64,8 @@ const inShelter = (): PlayerState => {
 test('the bedroll answers only from inside the shelter, never through its walls', () => {
   const night: TimePoint = { day: 2, phase: 'night', t: 20 };
   expect(findInteraction(inShelter(), W, newRun(), night)).toEqual({ kind: 'bedroll' });
+  // Beside it with your back to it: still yours to lie on (blind play, 2026-12-27: the prompt was gone at the bed's side).
+  expect(findInteraction({ ...inShelter(), yaw: inShelter().yaw + Math.PI }, W, newRun(), night)).toEqual({ kind: 'bedroll' });
   // Pressed against the back wall from outside, facing the bedroll: in reach, but behind the wall.
   const back = toWorld(SHELTER, 0, -SHELTER.d / 2 - CONFIG.PLAYER.radius - 0.01);
   const behind = at(back.x, back.z, yawTo(back, BEDROLL_ANCHOR));

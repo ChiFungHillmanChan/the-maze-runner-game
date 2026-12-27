@@ -42,7 +42,7 @@ import { devNote, nextTodo, type TodoCard } from '../story/todos';
 import { isBelow } from '../story/burrow';
 import { buttonHere, lidShut } from '../story/lift';
 import { LIFT_TOAST } from '../story/script/s18lift';
-import { NO_CARD, apart, arrowIndex, guideFor, trailLeads, undergroundGuide, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
+import { NO_CARD, apart, arrowIndex, guideFor, trailLeads, undergroundGuide, whereAlong, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
 import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength } from './guidePath';
 import type { InputFrame } from './input';
@@ -711,7 +711,7 @@ export class GameUi {
     const { player } = this.r, w = this.whereShown;
     if (isBelow(player.x, player.z) !== isBelow(t.x, t.z)) return null;
     const dx = t.x - player.x, dz = t.z - player.z;
-    const crow = Math.sqrt(dx * dx + dz * dz), m = along ?? crow;
+    const crow = Math.sqrt(dx * dx + dz * dz), m = whereAlong(along, crow, !this.inMaze && isYard(worldToCell(t.x, t.z)));
     const metres = whereMetres(t, m, crow, apart(t, player)) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
     if (w.text !== null && w.label === t.label && w.arrow === arrow && w.metres === metres) return w.text;
     w.label = t.label;

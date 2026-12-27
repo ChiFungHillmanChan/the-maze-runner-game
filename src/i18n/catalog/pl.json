@@ -164,7 +164,7 @@
  "Talk to people, eat, or rest": "Porozmawiaj z ludźmi, zjedz albo odpocznij",
  "Sleep on your bedroll in the shelter once the Husks have screamed": "Kiedy Skorupy już wrzasną, idź spać na posłanie w szałasie",
  "The gates are opening: the day starts soon": "Bramy się otwierają: zaraz zacznie się dzień",
- "Sit by the campfire with the others": "Usiądź z innymi przy ognisku",
+ "Join the others at the campfire": "Dołącz do innych przy ognisku",
  "Eat at the cookhouse: E at the serving table": "Zjedz w kuchni: E przy stole wydawczym",
  "Explore the base, or rest": "Rozejrzyj się po obozie albo odpocznij",
  "Lie down in your room to pass the time.": "Połóż się w swoim pokoju, żeby czas szybciej minął.",
@@ -5144,5 +5144,6 @@
  "That is its name. It walks with you now.": "To jest jej imię. Teraz idzie z tobą.",
  "That is not its name. It is running at you!": "To nie jej imię. Biegnie na ciebie!",
  "The gates are shut. The chase test was not done.": "Bramy są zamknięte. Test pościgu się nie odbył.",
- "The bell. The work can wait until tomorrow.": "Dzwon. Praca może poczekać do jutra."
+ "The bell. The work can wait until tomorrow.": "Dzwon. Praca może poczekać do jutra.",
+ "Or lie down in your room to pass the time.": "Albo połóż się w swoim pokoju, żeby czas szybciej minął."
 }
