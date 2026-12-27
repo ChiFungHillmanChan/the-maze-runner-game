@@ -311,3 +311,20 @@ export function wallsAt(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>):
   if (handOf(layout) >= 0.5) walls[layout.base.gateEdges.N] = 1; // beta 15d: the north gate shut by hand
   return applyEdits(walls, run.edits);
 }
+
+const kept = new WeakMap<Layout, { key: string; epoch: number; core: boolean; edits: RunWalls['edits']; walls: Walls }>();
+
+/**
+ * wallsAt, kept until something that makes it changes (perf, 2026-12-27): a door, a lock or a gate past half way
+ * (blockingKey), a wave's start and end (wallEpoch), the core door, or the run's edits, which are replaced and never
+ * written into (game/worldSystem). For whoever asks at every step, as the climb does of the wall in front of you: each
+ * wallsAt is a new copy of the whole edge array, about 48 kB. The same array every time, so it is only ever read.
+ */
+export function wallsNow(layout: Layout, tp: TimePoint, run: Readonly<RunWalls>): Walls {
+  const held = run.gatesHeld === true, key = blockingKey(layout, tp, held), epoch = wallEpoch(tp, held);
+  const k = kept.get(layout);
+  if (k && k.key === key && k.epoch === epoch && k.core === run.coreDoorOpen && k.edits === run.edits) return k.walls;
+  const walls = wallsAt(layout, tp, run);
+  kept.set(layout, { key, epoch, core: run.coreDoorOpen, edits: run.edits, walls });
+  return walls;
+}

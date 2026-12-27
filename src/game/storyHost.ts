@@ -7,7 +7,7 @@ import type { GameClock } from '../core/clock';
 import { worldToCell, type Walls } from '../core/grid';
 import type { RunState } from '../core/rules';
 import { isYard } from '../core/sectors';
-import { wallsAt } from '../core/timeline';
+import { wallsNow } from '../core/timeline';
 import type { World } from '../core/world';
 import { coverOf, seenBy } from '../people/cover';
 import type { HuskOwner } from '../people/husks';
@@ -132,13 +132,12 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
   };
   const poses = p.people.poses;
   let cover: ReturnType<typeof coverOf> | null = null;
-  // The walls are built when a beat first reads them this step, never before (perf, 2026-12-17): wallsAt copies the
-  // whole edge array (about 48 kB) and most steps read none of it, so building it every frame was garbage for nothing.
-  let walls: Walls | null = null;
   return {
     seed: p.seed, world: p.world, tp, dt, people, runner: p.runner, zone: zoneOf(p.runnerSys.rotaOn(tp.day), 'player'), story, run: p.run,
+    // Asked for when a beat reads them, and the same array until a wall, a door or a lock moves (core/timeline wallsNow):
+    // building them each step was about 48 kB of garbage a frame (perf, 2026-12-17 and 2026-12-27).
     get walls(): Walls {
-      return (walls ??= wallsAt(p.world, tp, p.run));
+      return wallsNow(p.world, tp, p.run);
     },
     player, poses, husks: p.night.views(),
     seenBy: (id) => {

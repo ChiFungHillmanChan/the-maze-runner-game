@@ -6,7 +6,7 @@ import { buildLayout, planThrough, type Layout } from '../../src/core/layout';
 import { wallsForState } from '../../src/core/shiftWalls';
 import {
   DOOR_BLOCKS_ABOVE, blockingKey, coreDoorPoseAt, gatePoseAt, gatePoseOf, lockChanges, lockPoseAt, locksAt, locksOfNight, openVaultsAt,
-  shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt,
+  shiftPoseAt, stateIndexAt, vaultDoorPoseAt, vaultWarningAt, wallsAt, wallsNow,
 } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 
@@ -394,4 +394,38 @@ test('beta 15d: the north gate by hand (TODO 2a): its pose is the hand\'s where 
   expect(blockingKey(w, day)).toBe(open);
   expect(gatePoseOf(w, 'N', { day: 2, phase: 'night', t: 10 })).toBe(1); // the clock's shut wins
   delete w.base.northHand;
+});
+
+test('wallsNow: always the walls wallsAt would make, and the same array until something moves', () => {
+  const w = createWorld(7), other = createWorld(8), phases = [['day', CONFIG.DAY], ['dusk', CONFIG.DUSK], ['night', CONFIG.NIGHT], ['dawn', CONFIG.DAWN]] as const;
+  const edits = { open: [w.base.gateEdges.E], closed: [w.shiftWalls[0].edges[0]], sides: [] };
+  let made = 0, asked = 0, last: Uint8Array | null = null;
+  const run: { coreDoorOpen: boolean; gatesHeld?: boolean; edits?: typeof edits } = { coreDoorOpen: false };
+  const look = (tp: TimePoint): void => {
+    const now = wallsNow(w, tp, run);
+    asked++;
+    if (now !== last) made++;
+    last = now;
+    if (Buffer.compare(now, wallsAt(w, tp, run)) !== 0) throw new Error(`day ${tp.day} ${tp.phase} t ${tp.t}`);
+  };
+  for (const day of [1, 2, 5]) for (const [phase, seconds] of phases) for (let t = 0; t < seconds; t += phase === 'night' || phase === 'dusk' ? 0.1 : 2.5) look({ day, phase, t });
+  expect(made).toBeLessThan(asked / 50);
+
+  // What the run does to them shows at once, by day and with the gates shut at night; so does the north gate's hand.
+  for (const tp of [{ day: 3, phase: 'day', t: 100 }, { day: 3, phase: 'night', t: 30 }] as TimePoint[]) {
+    look(tp);
+    for (const change of [{ coreDoorOpen: true }, { gatesHeld: true }, { edits }, { edits: { ...edits, open: [] } }, { edits: undefined }, { gatesHeld: false }, { coreDoorOpen: false }]) {
+      Object.assign(run, change);
+      look(tp);
+      const was = last;
+      look(tp);
+      expect(last).toBe(was);
+      wallsNow(other, tp, run); // another maze asked between
+    }
+    const base = w.base as { northHand?: number };
+    base.northHand = 1;
+    look(tp);
+    base.northHand = 0;
+    look(tp);
+  }
 });
