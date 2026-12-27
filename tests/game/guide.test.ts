@@ -578,3 +578,11 @@ describe('a chore in hand hides nothing the day asks', () => {
     expect(card(soon, { ...room, done: true }).source).toBe('task');
   });
 });
+
+test('a load just outside the wall is not `here` from inside the room, only from its own side', () => {
+  const store = { ...stationSpot('store', 2, 7, 0), label: 'store', reach: CONFIG.DUTIES.reach };
+  const inside = { x: store.x - 1.7, z: store.z }, outside = { x: store.x + 1.5, z: store.z };
+  expect(roomAt(inside.x, inside.z)).toBeGreaterThanOrEqual(0);
+  expect(whereText(store, inside, Math.PI / 2, 52)).toBe('↑ store · 50 m');
+  expect(whereText(store, outside, -Math.PI / 2, 1.5)).toBe('store · here');
+});

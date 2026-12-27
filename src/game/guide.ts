@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { ROOM_WAKE } from '../core/baseLayout';
+import { ROOM_WAKE, roomAt } from '../core/baseLayout';
 import { tr } from '../core/i18n';
 import type { TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
@@ -237,12 +237,15 @@ export function arrowIndex(target: Pt, player: Pt, yaw: number): number {
 /**
  * The metres to `target` as the where line tells them, `m` along the way and `crow` as the crow flies: to the nearest
  * ROUND, or null for `here`, under HERE. A target with a reach of its own is `here` only within it, measured as its use
- * is (game/interact), and in whole metres from there out to HERE.
+ * is (game/interact), and in whole metres from there out to HERE; never through a house's wall (`walled`).
  */
-export function whereMetres(target: Pick<GuideTarget, 'label' | 'reach'>, m: number, crow: number): number | null {
-  if (target.reach === undefined ? m < HERE : crow <= target.reach) return null;
+export function whereMetres(target: Pick<GuideTarget, 'label' | 'reach'>, m: number, crow: number, walled = false): number | null {
+  if (target.reach === undefined ? m < HERE : crow <= target.reach && !walled) return null;
   return m < HERE ? Math.ceil(Math.max(m, crow)) : Math.round(m / ROUND) * ROUND;
 }
+
+/** Whether `a` and `b` are in two rooms, or one in a house and the other outside: near each other, but not at hand. */
+export const apart = (a: Pt, b: Pt): boolean => roomAt(a.x, a.z) !== roomAt(b.x, b.z);
 
 /**
  * The where line: `↙ woodpile · 50 m`, the arrow from where the player faces and the distance along `pathLength` when
@@ -250,7 +253,7 @@ export function whereMetres(target: Pick<GuideTarget, 'label' | 'reach'>, m: num
  * answers only to someone facing it, so with the place behind or to a side the arrow stays: `↓ woodpile · here`.
  */
 export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number): string {
-  const crow = Math.hypot(target.x - player.x, target.z - player.z), m = whereMetres(target, pathLength ?? crow, crow);
+  const crow = Math.hypot(target.x - player.x, target.z - player.z), m = whereMetres(target, pathLength ?? crow, crow, apart(target, player));
   const label = tr(target.label);
   const k = arrowIndex(target, player, yaw);
   if (m !== null) return `${ARROWS[k]} ${label} · ${m} m`;
