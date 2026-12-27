@@ -13,6 +13,7 @@ import { cycleSeconds, type NpcPose } from '../people/routine';
 import { carriedByPlayer } from '../people/held';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
+import { wayBetween } from '../people/walkGraph';
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
 import type { DutyWork as PlayerWork } from '../render/playerFigure';
@@ -136,6 +137,12 @@ const bedOf = (id: StationId): number | null => {
 type Pt = { x: number; z: number };
 
 /** Metres from `p` to the segment a..b. */
+function toWay(p: Pt, way: readonly Pt[] | null): number {
+  let nearest = Infinity;
+  if (way) for (let i = 1; i < way.length; i++) nearest = Math.min(nearest, toSegment(p, way[i - 1], way[i]));
+  return nearest;
+}
+
 function toSegment(p: Pt, a: Pt, b: Pt): number {
   const dx = b.x - a.x, dz = b.z - a.z, len = dx * dx + dz * dz;
   const k = len === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / len));
@@ -166,6 +173,8 @@ export interface DutyHost {
   readonly panel: DutyPanel;
   /** The HUD's duty line under the day (GameUi.duty), or null for none. */
   dutyLine(text: string | null): void;
+  /** The Today card calls the player off the work in hand (guide bellSoon). Missing in rigs: it never does. */
+  calledOff?(): boolean;
   /** A toast on the next HUD update. */
   notify(text: string): void;
   /** The duty board read: the mission board opens (spec 9.8), with `today`, what the duty board says today, as its Today line. */
@@ -275,6 +284,8 @@ export class DutySystem implements RunSystem {
   private bed = 1;
   /** Seconds the player has been too far from the running task's work; DUTIES.wait of them drop it. */
   private awayFor = 0;
+  /** The running task's carries' ways through the base (away), found once for the run, the day and the trees down. */
+  private readonly carryWays: { run: TaskRun | null; day: number; felled: number; ways: (readonly Pt[] | null)[] } = { run: null, day: 0, felled: 0, ways: [] };
   /** The time at the last step: the duty line's. */
   private last: TimePoint | null = null;
   /** The day whose duty `duty` is (0 before the first step). */
@@ -387,7 +398,8 @@ export class DutySystem implements RunSystem {
       return;
     }
     // Too far from it, the task waits a while and says so once: a run back for a load not in hand is not giving up.
-    if (this.away(run, f)) {
+    // Not while the card itself calls you off it (day 1's bell): then it neither warns nor drops.
+    if (this.away(run, f) && !(this.host.calledOff?.() ?? false)) {
       if (this.awayFor === 0) this.host.notify('The work is waiting. Go back to it.');
       this.awayFor += f.dt;
       if (this.awayFor >= D.wait) {
@@ -668,7 +680,16 @@ export class DutySystem implements RunSystem {
     const p = f.player, spot = (at: StepAt) => this.spot(this.resolve(at), f.tp);
     let nearest = toSegment(p, spot(run.def.start), spot(run.def.start));
     for (const s of run.def.steps) nearest = Math.min(nearest, toSegment(p, spot(s.from ?? s.at), spot(s.at)));
-    return nearest > D.leave;
+    if (nearest <= D.leave) return false;
+    // A carry's way goes round the houses and the beds, not straight through them: on the way the footprints lead is on
+    // the work too, there and from the task's start.
+    const k = this.carryWays, felled = this.host.people.felled;
+    if (k.run !== run || k.day !== f.tp.day || k.felled !== felled) {
+      const start = spot(run.def.start);
+      const ways = run.def.steps.flatMap((s) => (s.from === undefined ? [] : [wayBetween(spot(s.from), spot(s.at)), wayBetween(start, spot(s.from))]));
+      Object.assign(k, { run, day: f.tp.day, felled, ways });
+    }
+    return !k.ways.some((way) => toWay(p, way) <= D.leave);
   }
 
   /**

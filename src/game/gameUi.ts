@@ -383,6 +383,11 @@ export class GameUi {
     this.miniMap.setTouch(on);
   }
 
+  /** What the Today card speaks for now, or null before the first. */
+  get cardSource(): Guide['source'] | null {
+    return this.guide?.source ?? null;
+  }
+
   /** The player is hidden in the vines, where the journal does not open. */
   get playerHidden(): boolean {
     return this.r.night.hiddenIn >= 0;

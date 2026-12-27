@@ -1,4 +1,4 @@
-import { edgeCells, cellCenter, edgeCenter } from '../../core/grid';
+import { DIRS, canPass, edgeCells, cellCenter, edgeCenter, neighbor, worldToCell } from '../../core/grid';
 import type { Beat, PropView, StoryCtx, StoryCue, StoryInput, StoryUse } from '../beat';
 import type { DevSave } from '../devlog';
 import { NOTHING_HEARD } from '../heard';
@@ -46,6 +46,24 @@ const OOB_AFTER = 6; // the storybook "back you go" is two pages: the black come
 const MARK_R = 0.6, MARK_START = 5, NORTH_TOL = 0.35, STILL_FOR = 10, STILL_MOVE = 0.2, SPEAK_FOR = 6, NUDGE_AFTER = 30, OBEY_LEAVE = 8;
 
 const dist = (ax: number, az: number, bx: number, bz: number): number => Math.hypot(ax - bx, az - bz);
+/**
+ * Whether a piece at (x, z) is in plain sight of the player's cell: the same cell, or straight down open cells to it. The
+ * dev says nothing about, and holds nothing back for, a piece on the far side of a wall.
+ */
+function inSight(c: StoryCtx, x: number, z: number): boolean {
+  const from = c.player.cell, to = worldToCell(x, z);
+  if (from < 0 || to < 0) return false;
+  if (from === to) return true;
+  for (const d of DIRS) {
+    for (let cell = from; cell >= 0 && canPass(c.walls, cell, d);) {
+      cell = neighbor(cell, d);
+      if (cell === to) return true;
+      const p = cell >= 0 ? cellCenter(cell) : null;
+      if (!p || dist(p.x, p.z, c.player.x, c.player.z) > LEAVE) break;
+    }
+  }
+  return false;
+}
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 /** Whether a step from `from` to `to` went through `edge`. */
 const through = (edge: number, from: number, to: number): boolean => {
@@ -88,11 +106,13 @@ interface Day {
   nearFor: number;
   thanked: boolean;
   returningButton: boolean;
+  /** The button was in plain sight on this visit (inSight): from then on the piece is in play until the player is LEAVE away. */
+  buttonSeen: boolean;
   corridor: { far: boolean; laps: number };
   prompt: { i: number; at: number; nudged: boolean; obeyed: number; anchor: { x: number; z: number; since: number } };
 }
 const newDay = (): Day => ({
-  started: new Set(), done: new Set(), sealAt: -1, oobAt: -1, nearFor: 0, thanked: false, returningButton: false, corridor: { far: false, laps: 0 },
+  started: new Set(), done: new Set(), sealAt: -1, oobAt: -1, nearFor: 0, thanked: false, returningButton: false, buttonSeen: false, corridor: { far: false, laps: 0 },
   prompt: { i: -1, at: 0, nudged: false, obeyed: 0, anchor: { x: 0, z: 0, since: 0 } },
 });
 
@@ -178,7 +198,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
     const s = site(c, 'button');
     if (!s) return;
     const r = dist(c.player.x, c.player.z, s.x, s.z), gone = fixed(c, 'button');
-    if (r <= APPROACH) {
+    if (r > LEAVE) d.buttonSeen = false;
+    else if (r <= APPROACH) d.buttonSeen ||= inSight(c, s.x, s.z);
+    if (r <= APPROACH && d.buttonSeen) {
       run.active = 'button';
       if (!d.started.has('button')) {
         if (gone) d.started.add('button');

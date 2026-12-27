@@ -15,6 +15,7 @@ import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { TASKS, type TaskId } from '../../src/people/tasks';
+import { wayBetween } from '../../src/people/walkGraph';
 import { TASK_SECONDS, TASK_STROKES, strokeSeconds, strokeTime } from '../../src/people/work';
 import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
 import { TODO_EXTRA, TODO_LINES } from '../../src/story/script/s18';
@@ -118,7 +119,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   const setDay = (d: number) => void (tp = { day: d, phase: 'day', t: 100 });
   /** No Response restarted the day `n` times in all. */
   const setIdles = (n: number) => void (idles = n);
-  return { painted, dev, setIdles, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, footsteps, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
+  return { host, painted, dev, setIdles, setDay, sys, people, toasts, boards, panels, crowd, cuts, tools, footsteps, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -444,6 +445,28 @@ describe('DutySystem (game/duties)', () => {
     expect(anchor()).toEqual([{ x: bed.x, z: bed.z, reach: D.reach, priority: 2, target: { kind: 'task', prompt: 'Put it down', verb: 'Put down' }, walled: true }]);
     // The panel follows: the task, the step, and what it asks now.
     expect(r.panels.at(-1)).toMatchObject({ title: 'Planting a field', step: 'Step 1 of 3', prompt: 'Carry it to the field', count: '0 / 1' });
+  });
+
+  test("on the way the footprints lead from the task to its load, and while the card itself calls you off, no word of walking away", () => {
+    const r = rig(), warned = (): number => r.toasts.filter((t) => t === 'The work is waiting. Go back to it.').length;
+    r.stand('bed3');
+    r.frame({ interact: true }, 'duty', 'bed3');
+    const way = wayBetween(spot('bed3'), spot('store'))!;
+    for (let i = 1; i < way.length; i++) {
+      for (const k of [0.25, 0.5, 0.75, 1]) {
+        Object.assign(r.player, { x: way[i - 1].x + (way[i].x - way[i - 1].x) * k, z: way[i - 1].z + (way[i].z - way[i - 1].z) * k });
+        r.frame({}, null);
+      }
+    }
+    expect(warned()).toBe(0);
+    r.host.calledOff = () => true;
+    r.stand('bed3', D.leave + 40, 0);
+    for (let t = 0; t < D.wait + 2; t += DT) r.frame({}, null);
+    expect(warned()).toBe(0);
+    expect(r.sys.runner.run).not.toBeNull();
+    r.host.calledOff = () => false;
+    r.frame({}, null);
+    expect(warned()).toBe(1);
   });
 
   test('walking away, a clock jump or nightfall drops the task, consuming nothing; a carry may cross the base', () => {

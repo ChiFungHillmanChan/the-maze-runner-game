@@ -170,6 +170,8 @@ const MEAL_NOW = 'Eat at the cookhouse: E at the serving table';
 const REST_STEP = 'Explore the base, or rest';
 /** A test that waits for the evening, and nothing else to do: the bedroll by day runs the clock fast (game/daySleep). */
 export const PASS_TIME = 'Lie down in your room to pass the time.';
+/** The tests that can only be done from the evening on: by day the card has something else to do first. */
+const EVENING_TESTS: readonly string[] = ['todo.2.b', 'todo.3.a'];
 
 /**
  * Each task step as the card says it, beside its own prompt (people/tasks): `{at}` is where the step is done and
@@ -207,10 +209,10 @@ export function stepText(def: TaskDef, index: number, repair: string, touch = fa
     .replace('{from}', s.from === undefined ? '' : placeOf(s.from, repair));
 }
 
-/** How the step is worked: a press (`E`), a hold, a press on the beat; on touch the Use button's verb, `Put down` for a load in hand. */
+/** How the step is worked: a press (`E`), a hold (taps too: people/tasks TAPS_HELD), a press on the beat; on touch the Use button's verb, `Put down` for a load in hand. */
 export function howText(s: TaskStep, carrying: boolean, touch: boolean): string {
   if (touch) return s.gesture === 'carry' && carrying ? 'Put down' : s.verb;
-  return s.gesture === 'hold' ? 'Hold E' : s.gesture === 'rhythm' ? 'E to the beat' : 'E';
+  return s.gesture === 'hold' || s.gesture === 'tap' ? 'Hold E' : s.gesture === 'rhythm' ? 'E to the beat' : 'E';
 }
 
 /** The eight arrows of the where line, clockwise from straight ahead. */
@@ -302,7 +304,18 @@ function fromTask(i: GuideInput): Guide | null {
   // A carry is picked up at `from` and goes to `at`: the place it goes once it is in hand.
   const at = s.gesture === 'carry' && !task.carrying ? s.from! : s.at;
   const target = { ...task.spot(at), label: bare(placeOf(at, task.repair)), reach: CONFIG.DUTIES.reach };
-  return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task', mission: null };
+  // What the day still asks stays on the card under the chore, so no work the player took up hides it: the next test, and
+  // while it can only be done tonight, that lying down passes the time.
+  const next = i.beta?.checklist?.lines.find((l) => !l.done && !l.expired);
+  if (next) steps.push({ text: next.hint ?? next.text, state: 'todo', ...(next.progress ? { count: next.progress } : {}) });
+  const lead = next && i.tp.phase === 'day' && EVENING_TESTS.includes(next.id) ? { lead: PASS_TIME } : {};
+  return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task', mission: null, ...lead };
+}
+
+/** Day 1's last minute before the bell, with the player's room still to be in: it comes before any work in hand. */
+function bellSoon(i: GuideInput): boolean {
+  return i.tp.day === 1 && i.tp.phase === 'day' && i.tp.t >= CONFIG.DAY - HOME_WARN
+    && (i.beta?.checklist?.lines.some((l) => l.id === 'todo.1.b' && !l.done && !l.expired) ?? false);
 }
 
 /**
@@ -366,7 +379,7 @@ function fromTodo(i: GuideInput): Guide | null {
   const lines = card.lines.filter((l) => !l.expired);
   const first = lines.find((l) => !l.done);
   if (!first) return null;
-  const room = i.tp.day === 1 && i.tp.phase === 'day' && i.tp.t >= CONFIG.DAY - HOME_WARN;
+  const room = bellSoon(i);
   const now = (room && lines.find((l) => l.id === 'todo.1.b' && !l.done)) || first;
   let target: GuideTarget | null = null;
   if (now.id === 'todo.1.b') target = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
@@ -473,9 +486,6 @@ function begun(i: GuideInput): boolean {
   return line !== undefined && !line.done && !line.expired && line.progress !== undefined && !line.progress.startsWith('0');
 }
 
-/** The tests that can only be done from the evening on: by day the card has something else to do first. */
-const EVENING_TESTS: readonly string[] = ['todo.2.b', 'todo.3.a'];
-
 /**
  * By day, with only an evening's test left on the list: the day's duty with its place, else the bedroll, and the test
  * under it. Without this the card named a thing nobody could do for up to nine minutes. Null at any other time.
@@ -505,6 +515,7 @@ export function guideFor(i: GuideInput): Guide {
   if (urgent) return urgent;
   const todo = fromTodo(i);
   if (i.held) return fromMission(i) ?? (i.tp.day === CHASE_NIGHT || i.tp.day === DOOR_DAY ? todo : null) ?? NO_CARD;
+  if (bellSoon(i)) return todo ?? NO_CARD;
   const work = fromTask(i) ?? (i.duties?.known || begun(i) ? todo && (untilEvening(i, todo) ?? todo) : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
   if (work) return work;
   // A beta night with the TODO done: no card, never the old bedroll line.

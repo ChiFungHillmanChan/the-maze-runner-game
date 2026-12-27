@@ -12,7 +12,7 @@ import { newStory } from '../../src/story/state';
 import { CHAIN_AT, newLiftRun } from '../../src/story/lift';
 import { todoCard } from '../../src/story/todos';
 import { wheelSpot } from '../../src/story/northGate';
-import { guideFor, NO_CARD, trailLeads, whereText, type Guide } from '../../src/game/guide';
+import { guideFor, NO_CARD, PASS_TIME, trailLeads, whereText, type Guide } from '../../src/game/guide';
 import { GuideCoach, type CoachFrame } from '../../src/game/guideCoach';
 import type { TimePoint } from '../../src/core/clock';
 import { newRun } from '../../src/core/rules';
@@ -157,4 +157,22 @@ test('on night seven the sealed zone remains the live objective out in the maze'
   const coop = start();
   setFlag(coop.i.people, 'n6.coop', 6);
   expect(coop.show(7, 'night').target?.label).toBe('Your room');
+});
+
+test("a later day with only the evening's test left: the button nobody pressed comes before a day of chores, the test under it", () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 30 }, 'todo', 'todo.2.a'));
+  // The board read, and no work of the day's duty to be had: the evening's test waits, and lying down passes the time.
+  const waiting = () => {
+    const checklist = todoCard(i.dev, 2, 0, 0);
+    return guideFor({ tp: { day: 2, phase: 'day', t: 60 }, story: null, held: false, player: i.player, runLine: null, touch: false, flags: {}, pin: null,
+      duties: { duty: null, label: null, known: true, done: false, runDay: false, task: null, start: null, board: { x: 0, z: 0 } }, beta: { checklist, todo: checklist.lines[1].text } });
+  };
+  const card = show(2, 'day', waiting());
+  expect(card).toMatchObject({ title: 'Free time', source: 'todo', lead: PASS_TIME, target: { label: 'Button' } });
+  expect(card.steps.map((s) => s.state)).toEqual(['now', 'todo']);
+  expect(card.steps[0].text).toBe('Find the button.');
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 40 }, 'setpiece', 'button', 'press'));
+  expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
 });

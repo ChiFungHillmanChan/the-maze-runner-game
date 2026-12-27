@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT, MID, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
+import { WALKIN_HOUSES, footprint, houseWalls, roomAt } from '../../src/core/baseLayout';
 import { isYard } from '../../src/core/sectors';
+import { segmentEntry } from '../../src/core/wallBoxes';
 import { stationSpot } from '../../src/people/duties';
 import { segmentClear } from '../../src/people/walkGraph';
 import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
@@ -136,7 +138,7 @@ test("how: the key on a desktop, the Use button's verb on touch, `Put down` for 
     .toEqual(['Hold E', 'E', 'E', 'E to the beat']);
   expect([howText(chop, false, true), howText(logs, false, true), howText(logs, true, true), howText(split, false, true)])
     .toEqual(['Chop', 'Take logs', 'Put down', 'Split']);
-  expect(howText(TASKS['farm.plant'].steps[1], false, false)).toBe('E');
+  expect(howText(TASKS['farm.plant'].steps[1], false, false)).toBe('Hold E'); // taps too: held, they count by themselves
 });
 
 test('the duty: the board until it is read, then the nearest work; done or with none to do, the missions', () => {
@@ -533,5 +535,46 @@ describe('a beta run (15b): the missions graph is gone, and the night is for sta
     // The story's objective keeps the card, with no old mission's title beside it.
     const s = beta(null, { flags: open, story: story('Find the lift.') });
     expect([s.source, s.title, s.mission, s.steps[0].text]).toEqual(['story', '', null, 'Find the lift.']);
+  });
+});
+
+test('from any spot in a house, behind a table or in a corner, the footprints go out by the door, never through a wall', () => {
+  // The third blind play-through: at the kitchen's back wall the prints led straight into it, to the store outside.
+  const walls = WALKIN_HOUSES.flatMap((p) => houseWalls(p, false)), store = stationSpot('store', 2, 7, 0);
+  let spots = 0;
+  for (const h of WALKIN_HOUSES) {
+    const f = footprint(h);
+    for (let x = f.minX + 0.6; x < f.maxX - 0.5; x += 0.7) {
+      for (let z = f.minZ + 0.6; z < f.maxZ - 0.5; z += 0.7) {
+        if (roomAt(x, z) < 0 || walls.some((w) => x > w.minX && x < w.maxX && z > w.minZ && z < w.maxZ)) continue;
+        spots++;
+        const path = guidePath({ x, z }, store, null)!;
+        for (let i = 1; i < path.length; i++) {
+          const a = path[i - 1], b = path[i];
+          expect(walls.filter((w) => segmentEntry(a.x, a.z, b.x, b.z, w, 0) !== Infinity), `${h.id} ${x},${z}`).toEqual([]);
+        }
+        expect(path.at(-1)).toEqual({ x: store.x, z: store.z });
+      }
+    }
+  }
+  expect(spots).toBeGreaterThan(500);
+});
+
+describe('a chore in hand hides nothing the day asks', () => {
+  const line = (id: string, text: string, over: object = {}) => ({ id, text, done: false, expired: false, ...over });
+  const cooking = duties({ task: task('cook.meal', 1), known: true });
+  const card = (tp: TimePoint, ...lines: object[]) => guideFor(input({ tp, duties: cooking, beta: { todo: 'x', checklist: { lines } } as unknown as GuideInput['beta'] }));
+
+  test("the night's test stays under the chore, with how to pass the time", () => {
+    const g = card({ day: 2, phase: 'day', t: 100 }, line('todo.2.a', 'The gate', { done: true }), line('todo.3.a', 'Tonight'));
+    expect([g.source, g.lead, g.steps.at(-1)]).toEqual(['task', PASS_TIME, { text: 'Tonight', state: 'todo' }]);
+  });
+
+  test("day 1's last minute before the bell: the room comes before the chore, until the player is in it", () => {
+    const soon: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY - 50 };
+    const room = line('todo.1.b', 'Room', { hint: 'Be in your room', progress: '0:50' });
+    expect(card({ ...soon, t: CONFIG.DAY - 200 }, room).source).toBe('task');
+    expect(card(soon, room)).toMatchObject({ source: 'todo', label: 'Now', target: { label: 'Your room' } });
+    expect(card(soon, { ...room, done: true }).source).toBe('task');
   });
 });

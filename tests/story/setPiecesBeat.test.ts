@@ -1,10 +1,10 @@
 import { humanityOf } from '../../src/story/humanity';
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
-import { CELL_COUNT, EDGE_COUNT, cellCenter, edgeCells, worldToCell } from '../../src/core/grid';
+import { CELL_COUNT, DIRS, EDGE_COUNT, cellCenter, edgeBetween, edgeCells, neighbor, worldToCell } from '../../src/core/grid';
 import { createWorld, type World } from '../../src/core/world';
 import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
-import { SEAL_AFTER, newPieceRun, setPiecesBeat, type PieceRun } from '../../src/story/beats/setPieces';
+import { APPROACH, SEAL_AFTER, newPieceRun, setPiecesBeat, type PieceRun } from '../../src/story/beats/setPieces';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { pieceSites, type PieceSite } from '../../src/story/setPieces';
 import { ON_WALL, ROOM } from '../../src/story/beats/climb';
@@ -20,10 +20,10 @@ const day = (d: number, t = 3000): TimePoint => ({ day: d, phase: 'day', t });
 function rig(dev: DevSave = newDev(), d = 2, world: World = W) {
   const run: PieceRun = newPieceRun();
   const beat = setPiecesBeat(run);
-  const st = { x: 0, z: 0, yaw: Math.PI, up: null as null | { y: number }, husks: [] as { id: number; x: number; z: number; mode: string }[], tp: day(d) };
+  const st = { walls: new Uint8Array(EDGE_COUNT), x: 0, z: 0, yaw: Math.PI, up: null as null | { y: number }, husks: [] as { id: number; x: number; z: number; mode: string }[], tp: day(d) };
   const said: string[] = [], logs: string[] = [], cues: StoryCue[] = [];
   const ctx = (dt: number): StoryCtx => ({
-    seed: 7, world, tp: st.tp, dt, dev,
+    seed: 7, world, tp: st.tp, dt, dev, walls: st.walls,
     player: { x: st.x, z: st.z, yaw: st.yaw, cell: worldToCell(st.x, st.z) },
     story: { climb: { up: st.up }, climbKept: { nowallPass: -1, flatPass: -1 } }, husks: st.husks,
   }) as unknown as StoryCtx;
@@ -147,6 +147,19 @@ describe('the Button', () => {
     for (let i = 0; i < 3; i++) r.wait(0.5, [use('pieceButton')]);
     expect(r.logs).toEqual(['button press', 'button press', 'button press']);
     expect(r.said.filter((id) => /press\d/.test(id)).map((id) => id.split('.')[2])).toEqual(['press1', 'press2', 'press3']);
+  });
+
+  test('on the far side of a wall it is not met: no word about it, and the narrator keeps the floor', () => {
+    const s = site('button'), r = rig(), walls = new Uint8Array(EDGE_COUNT);
+    const near = DIRS.map((d) => neighbor(s.cell, d)).find((c) => c >= 0 && Math.hypot(cellCenter(c).x - s.x, cellCenter(c).z - s.z) <= APPROACH)!;
+    walls[edgeBetween(s.cell, near)] = 1;
+    r.st.walls = walls;
+    r.at(...centre(near));
+    r.wait(2);
+    expect([r.said, r.run.active]).toEqual([[], null]);
+    r.st.walls = new Uint8Array(EDGE_COUNT); // the way to it open: it is in sight
+    r.wait(1);
+    expect([r.said.length, r.run.active]).toEqual([1, 'button']);
   });
 
   test('left alone near it for 20 s: thank you', () => {

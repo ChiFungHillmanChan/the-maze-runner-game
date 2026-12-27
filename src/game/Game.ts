@@ -826,7 +826,7 @@ export class Game {
       this.peopleSystem.view.enableContacts();
       this.duties = new DutySystem({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
-        dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen, openBoard: (today) => this.openMissionBoard(today),
+        dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen, calledOff: () => this.ui.cardSource === 'todo', openBoard: (today) => this.openMissionBoard(today),
         boardWords: (w) => this.base.showDutyBoard(w),
         dev: () => this.betaLog.dev, idles: () => this.story.idles, // the painted board is the beta's: today's TODO and the roster
       });

@@ -27,13 +27,13 @@ import type { ZoneProgress } from '../story/survey';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
 import { doorChoice } from '../story/beats/door';
 import { GATES_UNTIL } from '../story/beats/loop';
-import { pieceSites } from '../story/setPieces';
+import { pieceFixed, pieceSites } from '../story/setPieces';
 import { HELLOS, doneOn, type TodoCard } from '../story/todos';
 import { worldSpots } from '../story/worldSpots';
 import { BOARD_READ } from './cast';
 import { inRoom } from './todoWatch';
 import { nextLesson, vaultApproach } from './fieldGuide';
-import { HOME_WARN, type Guide, type GuideTarget } from './guide';
+import { HOME_WARN, PASS_TIME, type Guide, type GuideTarget } from './guide';
 
 export interface CoachFrame {
   world: World;
@@ -126,8 +126,8 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   return undefined;
 }
 
-/** The button was pressed on day 1. */
-const pressed = (dev: DevSave): boolean => todayEvents(dev, 1).some(e => e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
+/** The button was pressed in this pass. */
+const pressed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
 
 /** One test's optional orientation. No added story flags, no lock on the player's actions. */
 export class GuideCoach {
@@ -168,6 +168,13 @@ export class GuideCoach {
     const button = day === 1 && phase === 'day' && guide.source !== 'home' && doorChoice(people, day) === 'button' && !pressed(dev)
       ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
     if (button) guide = { ...once('Find the button.', at(button, 'Button'), use), title: 'First steps' };
+    // A later day whose only test left waits for the evening: the button nobody pressed yet comes before a day of chores.
+    // The day's test stays under it, and the duty is still there to take up.
+    const unpressed = day > 1 && (guide.lead === PASS_TIME || guide.steps[0]?.text === PASS_TIME) && !pressed(dev) && !pieceFixed(dev, 'button') ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
+    if (unpressed) {
+      const tonight = guide.steps.filter(s => s.state === 'todo');
+      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: at(unpressed, 'Button'), lead: PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
+    }
     if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);
     if (day === 7 && choice === 'coop') guide = once('Use the desk in your room after 21:00.', at(ROOM_WAKE, 'Your room'), phase === 'night' ? use : null);
