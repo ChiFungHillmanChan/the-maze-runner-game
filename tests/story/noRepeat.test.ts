@@ -90,6 +90,17 @@ function play(rng: Rng, heard: Heard, said: { text: string; id: string; day: num
 const exempt = (id: string): boolean => /^piece\.promptMark\.(mark|north|jump|still|speak|leave)\b/.test(id);
 
 describe('one game, one telling', () => {
+  test('the Prompt Mark uses every wording of an instruction before it says one again', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      for (const slot of ['mark', 'north', 'jump', 'still', 'speak', 'leave']) {
+        const heard = new Set<string>(), pool = S20.promptMark[slot]!.b;
+        for (const _ of pool) heard.add(pieceLine(heard, seed, 'b', 'promptMark', slot)!.text);
+        expect(heard.size, `${slot}, seed ${seed}`).toBe(pool.length);
+        expect(heard.has(pieceLine(heard, seed, 'b', 'promptMark', slot)!.text)).toBe(true); // still said: they stood on the mark
+      }
+    }
+  });
+
   test('60 games of three starts: no line is said twice, through catches, Continue and Reinstall', () => {
     for (let seed = 1; seed <= 60; seed++) {
       const rng = rngFor(seed, 'game'), said: { text: string; id: string; day: number }[] = [];

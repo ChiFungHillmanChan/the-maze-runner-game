@@ -29,7 +29,7 @@ export const PIECE_RULE: Readonly<Partial<Record<PieceId, string>>> = {
 
 /**
  * Whether `said` is one of the Prompt Mark's instructions: the player stood on the mark for them, so they are said every
- * time, the one thing the dev says twice in a game.
+ * time, in words not used yet while there are any. Past those, they are the one thing the dev says twice in a game.
  */
 export const isInstruction = (said: string): boolean => /^piece\.promptMark\.(?:mark|north|jump|still|speak|leave)\./.test(said);
 
@@ -38,7 +38,7 @@ export function pieceLine(heard: HeardView, seed: number, stage: HumanityStage, 
   const pools = S20[id][slot];
   if (!pools) throw new RangeError(`no S20 slot ${id}.${slot}`);
   const pool = livePool(pools, stage), key = `piece.${id}.${slot}`;
-  const i = pickPool(key, pool, seed, isInstruction(`${key}.`) ? NOTHING_HEARD : heard);
+  const i = pickPool(key, pool, seed, heard) ?? (isInstruction(`${key}.`) ? pickPool(key, pool, seed, NOTHING_HEARD) : null);
   return i === null ? null : { id: `${key}.${i}`, text: pool[i]!, fills, glyph: null, stage };
 }
 

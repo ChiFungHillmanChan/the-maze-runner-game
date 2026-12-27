@@ -42,7 +42,7 @@ Always do this first. To look deeper, still free:
 node scripts/first-time-players/run.mjs --smoke --players 40 --minutes 90
 ```
 
-This is the check for repeated lines: 90 minutes can cover the week. With the same 40 players, the game before the continuing story said 2,748 of 6,826 lines again (40%), and the game after it 0 of 5,275 (2026-12-26). Six players for 90 minutes took one minute. If a player fails, the line names their maze: `--seed <number>` puts everybody in it.
+This is the check for repeated lines: 90 minutes can cover the week. With the same 40 players, the game before the continuing story said 2,748 of 6,826 lines again (40%), and the game after it 0 of 5,373 (2026-12-27). The Prompt Mark's six instructions are the one thing the dev may say again, once both wordings are used: a line of theirs in this check is no fault. Printed patch slips are not counted. Six players for 90 minutes took one minute. If a player fails, the line names their maze: `--seed <number>` puts everybody in it.
 
 ### Small: 40 players
 

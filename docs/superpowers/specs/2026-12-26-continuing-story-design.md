@@ -111,7 +111,8 @@ says nothing. `DevVoice.enqueue` refuses a heard line as a last guard. Only `ope
   spoken, and each new answer is spoken. So a second visit is a new conversation. When every reply has been used:
   `We've said all of it.{p} Stay anyway?`
 
-**Exceptions**, because the player asked for them: the Prompt Mark's instructions while that piece is in play, and the
+**Exceptions**, because the player asked for them: the Prompt Mark's instructions while that piece is in play (in words
+not used yet, while there are any), and the
 board's written reply to a message sent again (shown on the slip, not spoken again).
 
 **No rule of the game may hang on a caption.** Two do today, and both move to an event of their own:
@@ -369,6 +370,8 @@ explaining the story and knowing why have not been measured on the new version: 
   simulated players (26%). E held strikes every beat. Whoever a duty is with has a word for the work, once a game.
 - **Work ends at the bell** in kind words, and no work is begun at dusk.
 - **The wall is on the card.** On day 2, after the gate test and the button, free time offers Kit's marks before the chores.
+  The marks are crosses of chalk: as pale squares they were taken for boxes in the wall.
+- **The chase won has a line of its own.** The two lines for any finished task were spent by then, and the dev was silent.
 - **The card is true.** The arrow points where the footprints lead next, the distance across the base is as the crow flies,
   and `here` for the board, a person or a station is where E answers, whichever way the player faces.
 - **The open journal has the mouse:** its tabs, pin and buttons can be clicked, the view stays still, and Esc shuts it. Its
@@ -376,6 +379,11 @@ explaining the story and knowing why have not been measured on the new version: 
 - **A question that ends a first meeting gets an answer:** 23 last words, said as the talk closes.
 - **The dev knows what is going on:** nobody sent out to be chased is asked why they are not in bed, nobody at work is
   told they stand still, the glass box is only the fire axe's, and the second good night follows the first.
+
+The same 40 rule-driven players on the final version, 90 minutes each: no crash, 0 of 5,373 spoken lines said again, first
+step into the maze at 3.4 min (median), 15 pressed the button, 8 said the three hellos, 11 tried the wall, 13 were on day 7
+at the end. A run just before it caught one instruction of the Prompt Mark said twice in the same words; it now takes its
+other wording first.
 
 ## Calls made here that the owner can overrule
 
@@ -392,5 +400,5 @@ explaining the story and knowing why have not been measured on the new version: 
 7. The fact that the exit was never built stays with the night 7 talk. Day 5 only leans toward it.
 8. The length of the chores, the catch on night 2 and the wall on day 2's card (above) change earlier rulings. They follow
    from what the blind players said, and each is a number or one condition to put back.
-9. Four dev lines and thirty short lines of the camp's were written after the owner approved the words above: the three for
-   a catch on night 2, the second good night, six words of thanks, 23 last words and one line on the card.
+9. Five dev lines and thirty short lines of the camp's were written after the owner approved the words above: the three for
+   a catch on night 2, the chase won, the second good night, six words of thanks, 23 last words and one line on the card.
