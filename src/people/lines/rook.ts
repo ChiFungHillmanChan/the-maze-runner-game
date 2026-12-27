@@ -74,7 +74,7 @@ export const ROOK: Script = {
         "That's all. If there's light left, I'll walk you round the place: cookhouse, fields, the healer, the Chart House, the fire.",
       ],
       replies: [
-        { text: "I'll be there.", next: 'end', effects: counted },
+        { text: "I'll be there.", next: 'end', last: "Good. I'll be counting.", effects: counted },
         { text: 'Why count?', next: 'whyCount', effects: counted },
         { text: 'Who started it?', next: 'whoStarted', effects: counted },
         // The walk round, offered with the count and only while there is daylight for it: the tour runs in the day.
@@ -403,6 +403,7 @@ export const ROOK: Script = {
     { text: 'Some nights I wonder how long we can keep this going. Then it gets light, and we do.', when: { days: [9, Infinity] } },
     { text: "You've been here long enough to have opinions. I'd like to hear them some time.", when: { days: [9, Infinity] } },
   ],
+  again: "Easy. Take a breath. I'm Rook. …Have I said that to you already? I say it to everyone.",
   storyTopics: [
     { step: 2, topic: 'the first person he lost' },
     { step: 3, topic: 'what you would change' },

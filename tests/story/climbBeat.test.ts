@@ -21,6 +21,7 @@ import { STACK } from '../../src/story/stacks';
 import { copyClimb, readClimb } from '../../src/story/climbSave';
 import { WEST, benchHandler, spotOf } from '../../src/story/sunset';
 import { DUSK_REACTIONS } from '../../src/story/script/s4';
+import { VIEW_HALF_ANGLE } from '../../src/game/interact';
 import { WHITE_RING, stepTop } from '../../src/story/tops';
 
 const SEED = 4242;
@@ -59,6 +60,7 @@ function rig(o: { day?: number; phase?: TimePoint['phase']; t?: number; ladder?:
     tp: { day: o.day ?? Math.max(1, (o.ladder ?? 0) + 1), phase: o.phase ?? 'day', t: o.t ?? 100 } as TimePoint,
     player: { x: foot.x, z: foot.z, yaw: 0, pitch: 0, coarse: false },
     poses: [] as StoryCtx['poses'],
+    working: false,
     last: null as Out | null,
     all: [] as StoryCue[],
     step(inputs: StoryInput[] = [], dt = 0.1): Out {
@@ -70,7 +72,7 @@ function rig(o: { day?: number; phase?: TimePoint['phase']; t?: number; ladder?:
         seed: SEED, world, tp: r.tp, dt, people, runner: newRunner(), zone: null, story, run: newRun(), dev,
         walls: wallsAt(world, r.tp, { coreDoorOpen: false, gatesHeld: false }),
         player: { ...r.player, cell, crouched: false, sprinting: false, hidden: false, inBase: false },
-        poses: r.poses, husks: [], seenBy: () => false, talking: null, book: {},
+        poses: r.poses, husks: [], seenBy: () => false, talking: null, working: r.working, book: {},
       };
       const cues: StoryCue[] = [];
       beat.step(c, inputs, cues);
@@ -130,6 +132,24 @@ describe("Kit's route by the ladder (spec §9.3)", () => {
     expect(out.cues).toEqual([says(KIT_START), { kind: 'log', log: 'wall', subject: 'kit' }]);
     expect(out.rules.perch).toBeDefined();
     expect(r.logs()).toEqual(['wall kit']);
+  });
+
+  test("the climb is offered to whoever stands at the wall and looks up at the marks, and to nobody with their back to it", () => {
+    // Blind play, 2026-12-27: its place was the foot, 1.2 m out, so it showed only once the player turned away.
+    const r = rig(), foot = routeFoot(), face = kitRoute().marks[0].z;
+    const offered = (x: number, z: number, yaw: number): boolean => {
+      Object.assign(r.player, { x, z, yaw });
+      const u = r.step([], 0).uses.find((k) => k.use === 'climbWall' && k.prompt === CLIMB.prompt);
+      if (!u) return false;
+      const dx = u.x - x, dz = u.z - z, d = Math.hypot(dx, dz);
+      return d <= u.reach && (dx * Math.sin(yaw) - dz * Math.cos(yaw)) / d >= Math.cos(VIEW_HALF_ANGLE);
+    };
+    const near = face + CONFIG.PLAYER.radius;
+    for (const x of [foot.x - 1, foot.x, foot.x + 1]) for (const z of [near, foot.z, foot.z + 0.8]) {
+      expect(offered(x, z, 0), `at ${x}, ${z}`).toBe(true);
+      expect(offered(x, z, Math.PI), `back to it at ${x}, ${z}`).toBe(false);
+    }
+    expect(offered(foot.x + 3, foot.z, 0)).toBe(false);
   });
 
   test("Kit's line for a step is said once a run, across a reload: the step she announced rides on the story's climb block (beta 15a)", () => {
@@ -430,6 +450,11 @@ describe('stacking (spec §9.2)', () => {
     Object.assign(r.player, { x: workshop.x, z: workshop.z + workshop.d / 2 + 1 });
     r.step();
     expect(r.last!.uses).toContainEqual(expect.objectContaining({ use: 'stackTake', ...CLIMB_UI.take }));
+    r.working = true;
+    r.step();
+    expect(r.last!.uses.map((u) => u.use)).not.toContain('stackTake'); // at a duty's work, no second load
+    r.working = false;
+    r.step();
     const logs = r.people.stores.logs;
     r.use('stackTake');
     expect([r.story.climb.carry, r.people.stores.logs]).toEqual(['log', logs - 1]);

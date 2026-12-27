@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { ClockEvent } from '../../src/core/clock';
 import { DUTY_WITH, FELL_ORDER, stationSpot, type StationId } from '../../src/people/duties';
-import { DutyRunner, TASKS, TaskRun, minSeconds, taskAt, type TaskDef, type TaskId } from '../../src/people/tasks';
+import { DutyRunner, TAPS_HELD, TASKS, TaskRun, minSeconds, taskAt, type TaskDef, type TaskId } from '../../src/people/tasks';
 import {
   SPECIALS, applyTrust, hasFlag, livePeople, newPeople, setFlag, trustLevel, type PeopleState, type Stores,
 } from '../../src/people/state';
@@ -129,7 +129,7 @@ describe('a hold counts held at the station, and held on it goes on counting', (
   });
 
   test('a hold step after a carry begins with the press that put the load down, held on', () => {
-    // Cooking: fetch crops, chop, fetch water (2 loads), then stir.
+    // Cooking: fetch crops, chop, fetch water, then stir.
     const t = runOf('cook.meal', { bed: 1 });
     t.skip(1);
     const press = (at: StationId) => t.go({ pressed: true, at });
@@ -138,7 +138,7 @@ describe('a hold counts held at the station, and held on it goes on counting', (
     expect(press('pantry')).toBe('step');
     for (let i = 0; i < TASKS['cook.meal'].steps[1].count; i++) press('chopTable');
     expect(t.run.stepIndex).toBe(2);
-    press('trough'); press('hearth'); press('trough');
+    press('trough');
     expect(t.go({ pressed: true, held: true, at: 'hearth' })).toBe('step'); // the last load down, and E stays down
     expect(t.run.stepIndex).toBe(3);
     t.hold(D.hold, { held: true, at: 'hearth' });
@@ -161,6 +161,22 @@ describe('rhythm, tap and carry', () => {
     // Off the station, even on a beat, nothing happens.
     expect(t.at(10 * B, { pressed: true, at: null })).toBe('none');
     expect(t.run.progress).toBe(3);
+  });
+
+  test('a rhythm held strikes every beat, once each: the press that hit it, or missed it, is not counted again', () => {
+    const t = runOf('farm.till'), B = D.beat, held = { held: true, at: 'bed1' } as const;
+    t.at(4 * B, {});
+    expect(t.hold(3 * B, held)).toBe('beat');
+    expect(t.run.progress).toBe(3);
+    // Pressed just before the beat at 10: that beat is hit, and held through it counts nothing more until the next.
+    expect(t.at(10 * B - 0.2, { ...held, pressed: true })).toBe('beat');
+    expect(t.at(10 * B + 0.1, held)).toBe('none');
+    expect(t.at(11 * B + 0.01, held)).toBe('beat');
+    // Pressed between beats: a miss, and the next beat is the next to count.
+    expect(t.at(12 * B + 0.4, { ...held, pressed: true })).toBe('miss');
+    expect(t.at(12 * B + 0.5, held)).toBe('none');
+    expect(t.at(13 * B + 0.01, held)).toBe('beat');
+    expect(t.at(14 * B + 0.01, { held: true, at: null })).toBe('none'); // off the station, nothing
   });
 
   test('tap counts presses at the station; a carry needs the pick-up first, at its own spot', () => {
@@ -235,7 +251,7 @@ describe('the press that starts a task is not its first beat (Review Focus 3)', 
   });
 });
 
-describe('every task takes 1 to 3 minutes', () => {
+describe('every task takes 20 to 85 seconds, and no way is walked three times over', () => {
   /**
    * Every place a task's stations can stand: the first 60 trees to fell, and days 1..40 of seeds 1..3, which bring
    * each of the three resin trees and every repair round (duties.test pins that they do).
@@ -245,16 +261,17 @@ describe('every task takes 1 to 3 minutes', () => {
     ...[1, 2, 3].flatMap((seed) => Array.from({ length: 40 }, (_, i) => ({ day: i + 1, seed, felled: 0 }))),
   ];
 
-  test('minSeconds lies in 60..180 at scale 1 and 0.75 for all 12 tasks at every bed, and within 165 s at scale 1 (P2-R23)', () => {
+  test('minSeconds lies in 20..85 at scale 1 and 0.75 for all 12 tasks at every bed, and no step carries more than two loads', () => {
     expect(TASK_IDS).toHaveLength(12);
+    for (const id of TASK_IDS) for (const s of TASKS[id].steps) if (s.gesture === 'carry') expect(s.count, id).toBeLessThanOrEqual(2);
     const bad: string[] = [];
     for (const id of TASK_IDS) {
       for (const bed of [1, 2, 3, 4]) {
         for (const at of WHERE) {
           const full = minSeconds(TASKS[id], 1, bed, at), sharp = minSeconds(TASKS[id], 0.75, bed, at);
           const where = `${id} bed ${bed} day ${at.day} seed ${at.seed} felled ${at.felled}`;
-          if (!(full >= 60 && full <= 165)) bad.push(`${where} scale 1: ${full.toFixed(1)} s`);
-          if (!(sharp >= 60 && sharp <= 180)) bad.push(`${where} scale 0.75: ${sharp.toFixed(1)} s`);
+          if (!(full >= 20 && full <= 85)) bad.push(`${where} scale 1: ${full.toFixed(1)} s`);
+          if (!(sharp >= 20 && sharp <= 85)) bad.push(`${where} scale 0.75: ${sharp.toFixed(1)} s`);
         }
       }
     }
@@ -620,5 +637,25 @@ describe('the remembered perks at a task\'s end (stage 5)', () => {
     expect(done('herd.feed', { 'm.memarlo': 1 }).cloth).toBe(1);
     // Someone else's memory gives nothing here.
     expect(done('cook.meal', { 'm.membram': 1 }).meals).toBe(4);
+  });
+});
+
+describe('a tap step held', () => {
+  test('E kept down sows TAPS_HELD times a second, the whole step through, and stops when it is let go', () => {
+    const t = runOf('farm.plant');
+    t.skip(1);
+    t.go({ pressed: true, held: true, at: 'store' });
+    t.go();
+    t.go({ pressed: true, held: true, at: 'bed1' });
+    expect(t.run.stepIndex).toBe(1);
+    t.go();
+    t.hold(2, { held: true, at: 'bed1' });
+    expect(t.run.progress).toBe(2 * TAPS_HELD);
+    t.hold(2, { at: 'bed1' });
+    expect(t.run.progress).toBe(2 * TAPS_HELD);
+    t.hold(2, { held: true, at: 'store' }); // held, but away from the bed
+    expect(t.run.progress).toBe(2 * TAPS_HELD);
+    t.hold(TASKS['farm.plant'].steps[1].count / TAPS_HELD, { held: true, at: 'bed1' });
+    expect(t.run.stepIndex).toBe(2);
   });
 });

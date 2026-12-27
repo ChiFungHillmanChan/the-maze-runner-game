@@ -29,7 +29,7 @@ export const S15 = Object.freeze({
 
 /** S15 cr.v02: the relation of someone with 20+ interactions (their v0.2 draft). */
 export const V02: Readonly<Record<CreditPerson, string>> = Object.freeze({
-  rook: 'your headmaster', mara: 'your ex', pell: 'your old colleague', kit: 'your little brother', hollis: 'the one who fixed things',
+  rook: 'your headmaster', mara: 'your ex', pell: 'your old colleague', kit: 'your little sister', hollis: 'the one who fixed things',
   lio: 'your driving teacher', tamsin: 'your old boss', sol: "your old boss's husband", dace: 'the one who listened', tove: 'the one who copied you',
 });
 

@@ -343,25 +343,96 @@ function woodpile(s: Solid, p: BaseProp): void {
   }
 }
 
-/** The herb bed: soil edged in a wood frame 0.25 m high, four rows of low herbs, a few in flower. Walkable, like a field. */
+/** A leaf's colour goes to this share of itself at the soil, where its neighbours shade it, and is its own LEAF_LIT m up. */
+const LEAF_SHADE = 0.45;
+const LEAF_LIT = 0.24;
+const shaded = (at: Vec3, c: THREE.Color): void => {
+  c.multiplyScalar(LEAF_SHADE + (1 - LEAF_SHADE) * Math.min(1, Math.max(0, (at.y - 0.12) / LEAF_LIT)));
+};
+
+/**
+ * One leaf from (x, y, z): `len` long toward `yaw`, risen by `rise` rad, `w` across its middle, folded along its rib. One
+ * that rises steeply is seen from below too; a thin one (a blade, a stalk) is a single flat face each way.
+ */
+function leafOf(s: Solid, x: number, y: number, z: number, yaw: number, rise: number, len: number, w: number, color: number): void {
+  const along = Math.cos(rise) * len, dx = Math.sin(yaw), dz = Math.cos(yaw);
+  const at = (t: number, side: number, lift: number): Vec3 => ({ x: x + dx * along * t + dz * side, y: y + Math.sin(rise) * len * t + lift, z: z + dz * along * t - dx * side });
+  const o = { color, tint: shaded };
+  if (w < 0.03) {
+    const tip = at(1, 0, 0), l = at(0, -w / 2, 0), r = at(0, w / 2, 0);
+    s.triangle('plaster', [l, tip, r], o).triangle('plaster', [l, r, tip], o);
+    return;
+  }
+  const foot = at(0, 0, 0), tip = at(1, 0, -0.12 * len), l = at(0.5, -w / 2, 0.2 * w), r = at(0.5, w / 2, 0.2 * w);
+  s.triangle('plaster', [foot, tip, r], o).triangle('plaster', [foot, l, tip], o);
+  if (rise > 0.7) s.triangle('plaster', [foot, r, tip], o).triangle('plaster', [foot, tip, l], o);
+}
+
+/** What the herb bed grows, a row each: what stands at (x, z) on the ridge, `k` its number (its turns and sizes). */
+const HERBS: readonly ((s: Solid, x: number, z: number, k: number) => void)[] = [
+  // Sage: broad grey-green leaves in a loose rosette, the upper ones steeper.
+  (s, x, z, k) => {
+    for (let i = 0; i < 10; i++) {
+      leafOf(s, x, 0.13 + 0.008 * i, z, i * 2.4 + jitter(k, i), 0.3 + 0.07 * i, 0.22 + 0.07 * jitter(i, k), 0.095, i % 3 === 0 ? 0x9db48a : 0x7f9c70);
+    }
+  },
+  // Lavender: a tuft of thin leaves and a spray of stalks, each with its flower head.
+  (s, x, z, k) => {
+    for (let i = 0; i < 5; i++) leafOf(s, x, 0.12, z, i * 1.26 + jitter(k, i), 0.8 + 0.4 * jitter(i, k), 0.2, 0.028, 0x7d9476);
+    for (let i = 0; i < 6; i++) {
+      const yaw = i * 2.4 + jitter(k, i + 20), lean = i === 0 ? 0.04 : 0.16 + 0.3 * jitter(i, k + 5), len = 0.3 + 0.1 * jitter(k + 3, i);
+      leafOf(s, x, 0.12, z, yaw, Math.PI / 2 - lean, len, 0.016, 0x6f8a5c);
+      // The head: three narrow faces from just under the stalk's top to a point past it.
+      const along = (t: number, turn: number, r: number): Vec3 => {
+        const out = Math.sin(lean) * t;
+        return { x: x + Math.sin(yaw) * out + Math.sin(turn) * r, y: 0.12 + Math.cos(lean) * t, z: z + Math.cos(yaw) * out + Math.cos(turn) * r };
+      };
+      for (let q = 0; q < 3; q++) {
+        s.triangle('plaster', [along(len * 0.85, yaw + q * 2.094, 0.026), along(len * 0.85, yaw + (q + 1) * 2.094, 0.026), along(len + 0.1, 0, 0)],
+          { color: i % 3 === 0 ? 0xa08fd0 : 0x7f6cb8 });
+      }
+    }
+  },
+  // Mint: upright stems of paired leaves.
+  (s, x, z, k) => {
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.57 + jitter(k, i), sx = x + Math.sin(a) * 0.07, sz = z + Math.cos(a) * 0.07;
+      for (let j = 0; j < 3; j++) for (const half of [0, Math.PI]) {
+        leafOf(s, sx, 0.15 + 0.065 * j, sz, a + j * 1.57 + half, 0.25 + 0.2 * j, 0.13 - 0.02 * j, 0.065, j === 2 ? 0x86b35c : 0x5f9148);
+      }
+    }
+  },
+  // Chamomile: feathery green and small white flowers with yellow hearts.
+  (s, x, z, k) => {
+    for (let i = 0; i < 6; i++) leafOf(s, x, 0.12, z, i * 1.05 + jitter(k, i), 0.5 + 0.7 * jitter(i, k), 0.2, 0.024, 0x6f9a4a);
+    for (let i = 0; i < 4; i++) {
+      const yaw = i * 1.57 + jitter(k, i + 40), lean = 0.12 + 0.45 * jitter(i, k + 9), len = 0.2 + 0.09 * jitter(k + 7, i);
+      const fx = x + Math.sin(yaw) * Math.sin(lean) * len, fz = z + Math.cos(yaw) * Math.sin(lean) * len, fy = 0.12 + Math.cos(lean) * len;
+      leafOf(s, x, 0.12, z, yaw, Math.PI / 2 - lean, len, 0.014, 0x6f9a4a);
+      const petal = (a: number, r: number, y: number): Vec3 => ({ x: fx + Math.sin(yaw + a) * r, y, z: fz + Math.cos(yaw + a) * r });
+      for (const turn of [0, Math.PI / 4]) s.quad('plaster', [0, 1, 2, 3].map((q) => petal(turn + q * Math.PI / 2, 0.034, fy + turn * 0.004)) as unknown as Quad, { color: 0xf6f3ea });
+      s.triangle('plaster', [petal(0, 0.016, fy + 0.008), petal(2.094, 0.016, fy + 0.008), petal(4.189, 0.016, fy + 0.008)], { color: 0xe2b13c });
+    }
+  },
+];
+
+/**
+ * The herb bed: soil edged in a wood frame 0.25 m high, and a ridge each of sage, lavender, mint and chamomile. It was
+ * rows of cones and lumps, which players took for things not yet drawn (blind play, 2026-12-27). Walkable, like a field.
+ */
 function herbBed(s: Solid, p: BaseProp): void {
   const { w, d } = p, edge = 0.12, H = 0.25;
   for (const sz of [-1, 1]) {
     s.box('wood', 0, 0, sz * (d / 2 - edge / 2), w, H, edge, { color: RAIL, band: PLANK_BAND });
     s.box('wood', sz * (w / 2 - edge / 2), 0, 0, edge, H, d - 2 * edge, { color: RAIL, band: PLANK_BAND });
   }
-  s.box('plaster', 0, 0, 0, w - 2 * edge, 0.08, d - 2 * edge, { color: SOIL });
-  const rows = 4, step = 0.5, n = Math.floor((w - 1) / step);
+  s.box('plaster', 0, 0, 0, w - 2 * edge, 0.08, d - 2 * edge, { color: SOIL, buried: { bottom: true, back: true, left: true, right: true } });
+  const rows = HERBS.length, step = 0.5, n = Math.floor((w - 1) / step);
   for (let r = 0; r < rows; r++) {
     const z = (r - (rows - 1) / 2) * ((d - 0.8) / (rows - 1));
-    s.box('plaster', 0, 0.05, z, w - 0.5, 0.1, 0.4, { color: SOIL_RIDGE });
+    s.box('plaster', 0, 0.05, z, w - 0.5, 0.1, 0.4, { color: SOIL_RIDGE, buried: { bottom: true } });
     for (let i = 0; i <= n; i++) {
-      const x = -(n * step) / 2 + i * step + (jitter(r, i) - 0.5) * 0.12, zz = z + (jitter(i, r + 11) - 0.5) * 0.1;
-      if (r % 2 === 0) s.cyl('plaster', x, 0.12, zz, 0.17, 0.2, 6, { top: 0.08, color: r === 0 ? 0x5f8a45 : 0x7d9a6a });
-      else {
-        s.cyl('plaster', x, 0.14, zz, 0.07, 0.45, 5, { top: 0, color: 0x6a5a9a });
-        s.cyl('plaster', x, 0.1, zz, 0.1, 0.14, 5, { top: 0.04, color: 0x4f7a3a });
-      }
+      HERBS[r](s, -(n * step) / 2 + i * step + (jitter(r, i) - 0.5) * 0.14, z + (jitter(i, r + 11) - 0.5) * 0.12, r * 31 + i);
     }
   }
 }

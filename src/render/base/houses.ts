@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BASE_PROPS, SHELTER_WALL, WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
+import { BASE_PROPS, SHELTER_ROOF, SHELTER_WALL, WALKIN_HOUSES, type BaseProp } from '../../core/baseLayout';
 import { DOOR_HEAD, HOUSE_FORMS, PLINTH_H, SILL_Y, TOWER_CEILING, WALL_INSET, isWalkIn, type Side, type WalkInKind } from '../../core/houseForm';
 import type { Aware } from '../gfx/aware';
 import { OAK, PLANK_PITCH, oak, plank, type BaseMaterials } from './materials';
@@ -893,7 +893,7 @@ function bellTower(s: Solid, F: THREE.Matrix4, p: BaseProp): void {
  * thatch roof of one slope rising toward the front, 2.3 m at the back and 2.75 m at the front.
  */
 function shelter(s: Solid, p: BaseProp): void {
-  const hw = p.w / 2, hd = p.d / 2, t = SHELTER_WALL, foot = 0.3, back = 2.3, front = 2.75, k = (front - back) / (2 * hd);
+  const hw = p.w / 2, hd = p.d / 2, t = SHELTER_WALL, foot = 0.3, { back, front, eave } = SHELTER_ROOF, k = (front - back) / (2 * hd);
   /** The roof's underside over z. */
   const under = (z: number): number => back + (z + hd) * k;
   for (const sign of [-1, 1]) {
@@ -947,7 +947,7 @@ function shelter(s: Solid, p: BaseProp): void {
   span(s, 'wood', -hw + t, hw - t, 0, 0.04, -hd + t, hd, { color: 0xe2d3bc });
   // The thatch: its underside on the walls' tops, 0.15 m past the back and 0.35 m past the front, turned half round first
   // so its v runs up the slope (from the back to the front).
-  const T = 0.25, a = Math.atan(k), zb = -hd - 0.15, zf = hd + 0.35, zm = (zb + zf) / 2, len = (zf - zb) / Math.cos(a);
+  const T = 0.25, a = Math.atan(k), zb = -hd - 0.15, zf = hd + eave, zm = (zb + zf) / 2, len = (zf - zb) / Math.cos(a);
   const cy = under(zm) + (T / 2) * Math.cos(a), cz = zm - (T / 2) * Math.sin(a);
   s.box('thatch', 0, cy - T / 2, cz, 2 * hw + 0.4, T, len, { rot: [-a, Math.PI, 0] });
   strawEdge(s, hw + .2, under(zf), zf, -a, T, 12, 0xf2d19b);

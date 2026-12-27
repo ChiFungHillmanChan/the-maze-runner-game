@@ -101,9 +101,11 @@ export interface BlackoutOpts {
   /**
    * The hold waits while this answers true, and then gives what it waited for WAIT_SHOWN s more, at most WAIT_MAX s
    * from the start (a New Game's opening line, typed over the black: the beta's play-test, 2026-12-02, found the black
-   * lifting one character short when frames were slow, since the typing counts only frames drawn).
+   * lifting one character short when frames were slow, since the typing counts only frames drawn). `waitMax`: another
+   * longest wait, for a longer line (the bedroll's, game/devVoice goToSleep).
    */
   waitWhile?: () => boolean;
+  waitMax?: number;
 }
 
 /** Real seconds a blackout's waitWhile keeps it black once it answers false, and the longest it may wait. */
@@ -131,6 +133,7 @@ export class Blackout {
   /** Seconds from the start to the last piece of work: the hold counts from here. */
   private last = 0;
   private waitWhile: (() => boolean) | null = null;
+  private waitMax = WAIT_MAX;
 
   constructor(private readonly veil: Veil, private readonly hold = BLACK_HOLD, private readonly fadeIn = FADE_BACK) {}
 
@@ -154,6 +157,7 @@ export class Blackout {
     this.next = opts.then?.work ?? null;
     this.last = fadeOut + (opts.then?.after ?? 0);
     this.waitWhile = opts.waitWhile ?? null;
+    this.waitMax = opts.waitMax ?? WAIT_MAX;
     this.captioned = caption !== null;
     this.veil.caption(caption);
     // With no fade out, or a cut, it starts black: a reloaded run wakes under it, and the last bullet shows nothing.
@@ -198,7 +202,7 @@ export class Blackout {
       this.veil.set(rising); // it never lifts, and never ends
       return;
     }
-    if (this.waitWhile && t < WAIT_MAX) {
+    if (this.waitWhile && t < this.waitMax) {
       if (this.waitWhile()) this.last = Math.max(this.last, t + WAIT_SHOWN);
     } else this.waitWhile = null;
     const back = t - this.last - this.hold;

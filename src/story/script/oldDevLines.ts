@@ -12,6 +12,7 @@ const late = "And at last, the bot did as it was asked. Eventually. In its own t
 const lateAgain = "Oh. Now it listens. Fine. I'll take it. I'm not proud.";
 
 const OLD_LINES: Readonly<Record<string, OldLine>> = {
+  'open.board_hint': "Talk to everyone. It's on the board.{p} I did put it on the board, right?",
   'live.climbStart.1.0': { b: "The bot looked up at the wall, and thought, as bots do, of nothing at all.{next}…It's climbing. Of course it's climbing. There is no climb button.{next}I built that wall over a whole weekend in April. It's a very good wall.", k: "Careful up there. I never wrote fall damage properly.{next}It's on the TODO list. Everything's on the TODO list." },
   'live.climbStart.1.1': { b: "Our hero, a humble test bot, kept to the path laid out for it.{next}…It is not on the path. It is on the wall. Going up.{next}Fine. Bug four hundred and twelve: the bot has ambition." },
   'live.climbTop.1.0': beforeKnows("At last the bot stood atop the great maze, and beheld the world below.{next}…The world below is grey. I never textured up there.{next}Please don't look at the grey. Nobody was ever meant to see the grey."),
@@ -36,6 +37,8 @@ const OLD_LINES: Readonly<Record<string, OldLine>> = {
   'live.cutdown.1.1': early("Beneath the maze lay a quiet place, and the bot, being curious, went down.{next}Wait. Not there. Please. Come back up."),
   'live.offscript.1.0': beforeKnows("And the bot did exactly as it was asked.{p2} …No. It didn't. Not even slightly.{next}I gave it a TODO. A very clear TODO. With a number on it."),
 
+  'prompt.ask.7a.0': "And on the last night, after the build, the bot was to walk into the sealed zone.{next}It's the end of the demo. The last test. Then I send it off.",
+  'prompt.ask.7a.1': "Last task. After the build, the sealed zone. That's the ending. That's all I have.",
   'prompt.again.1a.0': "Talk. To. Everyone. Once.{p} Please. It's the only task today.",
   'prompt.done.1a.0': done,
   'prompt.done.1a.1': doneAgain,
@@ -90,8 +93,29 @@ const OLD_LINES: Readonly<Record<string, OldLine>> = {
   'piece.floatWall.lastTime.0': "Last time the bot found this too.{next}And I still didn't finish it. Some TODOs just… stay.",
 };
 
-/** Unversioned journal entries only. Never used to select new dialogue. */
-export function oldDevLine(id: string, stage: HumanityStage): string | undefined {
-  const line = OLD_LINES[id];
-  return typeof line === 'string' ? line : line?.[stage];
+/** The wording between, of lines reworded a second time (2026-12-26). */
+const SECOND_LINES: Readonly<Record<string, OldLine>> = {
+  'prompt.ask.1a.0': "One hello each, bot. No making friends on company time.",
+  'prompt.ask.1a.1': "Say hello to everyone once.{p} If it gets awkward, blame me. I wrote both sides.",
+  'prompt.again.1a.0': "Everyone gets a hello. The quiet ones count too.",
+  'prompt.done.1a.0': "Everyone got a hello.{p} No zeroes left in the log.",
+  'prompt.late.1a.0': "Even the quiet ones.{p} Thank you.",
+  'prompt.request.1a': "If you want, could you say hi to everyone? No pressure.{next}They've been waiting a while. So have I, a bit.",
+  'prompt.ask.2b.0': "Centre of the base at nine. Stand still for eight seconds.{p} I'll move everything else.",
+};
+
+/** Which wording of its line a journal entry has: the first (no mark), the second or the third. */
+export type Wording = '' | '2' | '3';
+
+/** An earlier wording, as entry mark `was` says; undefined: today's. Never used to select new dialogue. */
+export function oldDevLine(id: string, stage: HumanityStage, was: Wording): string | undefined {
+  const read = (lines: Readonly<Record<string, OldLine>>): string | undefined => {
+    const line = lines[id];
+    return typeof line === 'string' ? line : line?.[stage];
+  };
+  return was === '3' ? undefined : (was === '' ? read(OLD_LINES) : undefined) ?? read(SECOND_LINES);
 }
+
+/** The mark a line said today is written with. */
+export const wordingNow = (id: string, stage: HumanityStage): Wording =>
+  oldDevLine(id, stage, '2') !== undefined ? '3' : oldDevLine(id, stage, '') !== undefined ? '2' : '';

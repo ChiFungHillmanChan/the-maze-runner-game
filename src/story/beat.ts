@@ -17,6 +17,7 @@ import type { AnchorName, BookId, MissionId, SceneId, SceneMotion, StoryPropId, 
 import type { StorySave } from './state';
 import type { DevSave, LogKind } from './devlog';
 import type { Pad } from './tops';
+import type { HeardView } from './heard';
 import type { NameSource } from './huskNames';
 import type { LiftEvent } from './lift';
 
@@ -70,8 +71,14 @@ export interface StoryCtx {
   husks: readonly HuskView[];
   seenBy(id: NpcId): boolean;
   talking: NpcId | null;
+  /** The figures are drawn and the dev has nothing to say: a beat may open a talk of its own. Missing in rigs: it may. */
+  mayTalk?: boolean;
+  /** A duty's work is in hand (game/duties): no beat offers another load to carry. */
+  working?: boolean;
   /** The dev's memory (game/betaLog), read only: the climb ladder and the sunset read it (beta stage 05). Missing in old rigs. */
   dev?: Readonly<DevSave>;
+  /** What was heard in this game (story/heard). Missing in old rigs: nothing was. */
+  heard?: HeardView;
   /** The browser's endings book as it stands: what a beat that waits on an ending reads. */
   book: EndingsBook;
 }
@@ -197,6 +204,8 @@ export type StoryCue =
   | { kind: 'repel'; x: number; z: number; yaw: number; reach: number; seconds: number }
   | { kind: 'lure'; x: number; z: number; radius: number; nearest: boolean }
   | { kind: 'watch'; at: Pt | null }
+  /** A Husk comes to meet the player out in the maze (NightFlow.meet). */
+  | { kind: 'meet' }
   /** A breakable set alight (stage 8's BreakSystem.ignite(id, false)): a root wall, by the story's own use. */
   | { kind: 'ignite'; id: string }
   /** The night's Husks cleared and these stood still (NightFlow.standAll); an empty list sinks every stood one. */

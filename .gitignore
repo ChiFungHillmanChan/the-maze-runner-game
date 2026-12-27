@@ -6,3 +6,5 @@ dist
 .env.*
 .wrangler/
 assets/props/raw/
+# The runs of the first-time-player test (scripts/first-time-players).
+output/first-time-players/

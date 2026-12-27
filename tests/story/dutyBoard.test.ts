@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { npcDef, type NpcId } from '../../src/people/cast';
-import { dropFromRoster, fillUnnamed, rosterOf } from '../../src/people/roster';
+import { ROSTER_START, dropFromRoster, fillUnnamed, rosterOf } from '../../src/people/roster';
 import { newPeople, setFlag } from '../../src/people/state';
 import { absOf, appendEntry, buildTime, entryAt, newDev } from '../../src/story/devlog';
-import { CUT_DAY, EMPTY_DUTY_BOARD, OLD_SLIP, cutOpen, dutyBoardView, rosterCards } from '../../src/story/dutyBoard';
+import { CUT_DAY, EMPTY_DUTY_BOARD, OLD_SLIP, cutOpen, dutyBoardView, paintedRoster, rosterCards } from '../../src/story/dutyBoard';
 import { S17 } from '../../src/story/script/s17';
 
 // Beta stage 04 (cast), task 11: the duty board as data (story/dutyBoard).
@@ -43,6 +43,15 @@ describe('the duty board', () => {
     expect(cards[9]).toMatchObject({ id: 'tove', kind: 'pending' });
     setFlag(p, 'came.tove', 2);
     expect(rosterCards(p, 6, nameOf)[9]).toMatchObject({ kind: 'person', cuttable: true });
+  });
+
+  test("from 18:00 the card of whom tonight's build cuts is stamped, on the tab and on the painted board", () => {
+    const d = newDev(), p = newPeople();
+    for (const day of [2, 3]) for (const id of ROSTER_START) if (id !== 'kit') appendEntry(d, entryAt(d, { day, phase: 'day', t: 100 }, 'talk', id));
+    const kit = (now: number) => dutyBoardView({ dev: d, people: p, day: 3, now, today: null, tonight: null, nameOf }).roster.cards[3];
+    expect(kit(absOf(3, 500))).toMatchObject({ name: 'Kit', stamp: null });
+    expect(kit(absOf(3, 600))).toMatchObject({ name: 'Kit', kind: 'person', stamp: 'CUT · day 3' });
+    expect(paintedRoster(p, 3, 'kit')[3]).toBe('Kit, CUT · day 3');
   });
 
   test("day 1's board: the old patch notes slip beside the TODO, REMOVED  9 characters. (§16.4, S17 patch.first_old; beta 15a)", () => {

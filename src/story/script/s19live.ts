@@ -433,16 +433,13 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        "One hello each, bot. No making friends on company time.",
-        "Say hello to everyone once.{p} If it gets awkward, blame me. I wrote both sides.",
+        "Three hellos, bot. Rook, Kit and Dace.{p} If it gets awkward, blame me. I wrote both sides.",
       ],
     },
-    again: { b: ["Everyone gets a hello. The quiet ones count too."] },
     rephrase: { b: ['Let me put it nicely. Walk up to a person. Press talk. Then the next person.'] },
     lower: { b: ["One hello can keep a name on the roster."] },
-    done: { b: ["Everyone got a hello.{p} No zeroes left in the log."] },
-    late: { b: ["Even the quiet ones.{p} Thank you."] },
-    request: "If you want, could you say hi to everyone? No pressure.{next}They've been waiting a while. So have I, a bit.",
+    done: { b: ["Three hellos.{p} That's more than I managed today."] },
+    request: "If you want, could you say hi to Rook, Kit and Dace? No pressure.{next}They've been waiting a while. So have I, a bit.",
   },
   'todo.1.b': {
     ...LADDER,
@@ -471,7 +468,7 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        "Centre of the base at nine. Stand still for eight seconds.{p} I'll move everything else.",
+        "The bot would stand in the middle tonight.{p} It's the one spot I've never had to move.",
       ],
     },
     rephrase: { b: ["Centre of the base. Nine. Eight seconds."] },
@@ -487,6 +484,13 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     },
     rephrase: { b: ['Out the gate. A Husk sees it. It runs home. That is the whole task. Three steps.'] },
     lower: { b: ["OK. Just go outside. Look at the dark. Then come back. That's enough."] },
+    // Its own word for the win, late or not: the ladder's two were spent by then, and the dev was silent (blind play, 2026-12-27).
+    done: { b: [
+      "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.",
+    ] },
+    late: { b: [
+      "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.",
+    ] },
     request: "Don't go out tonight.{p} Or do. I'll be watching. I'll keep the lights on.",
   },
   'todo.4.a': {
@@ -537,8 +541,7 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     ...LADDER,
     ask: {
       b: [
-        'And on the last night, after the build, the bot was to walk into the sealed zone.{next}It\'s the end of the demo. The last test. Then I send it off.',
-        "Last task. After the build, the sealed zone. That's the ending. That's all I have.",
+        "At nine tonight the last wall goes up.{p} Be at the sealed door. I'd like somebody to be there.",
       ],
     },
     rephrase: { b: ["The build ends. The bot walks. The sealed zone. In. Then we're done.{p} Then we're done."] },
@@ -595,11 +598,14 @@ export const NIGHT_LIFE = {
     s: ['It never sleeps either.{p} You never sleep either.'],
     k: ["Can't sleep? Me neither.{next}Work's in seven hours. Let's not think about that."],
   },
-  /** Said the morning after the bot slept the night (a sleep jumps the night, so it is said on waking). */
+  /**
+   * Said the morning after the bot slept the night (a sleep jumps the night, so it is said on waking). In this order, as
+   * every night's lines are: the second knows of the first (blind play, 2026-12-27: the same joke on two mornings).
+   */
   goodnight: {
     b: [
       'It went to bed last night. Like a person.{next}And I said goodnight to it. Out loud. In my flat. Alone. Normal.',
-      "Last night, the bot went to sleep, and the developer said goodnight.{next}Out loud. I'm not telling anyone that.",
+      "The bot went to bed again, and the developer said goodnight again.{next}Once was a slip. Twice is a habit. I've got a habit.",
     ],
     k: ['Morning. Did you sleep OK?{next}I did, for once. I think because you did.'],
   },
@@ -677,6 +683,7 @@ export const REPLIES = {
   'nightlife.stillUp.answer': "I left the curtains shut.{p} I knocked back.",
   'nightlife.goodnight.wall': "Mum used to knock twice through the wall at bedtime.{p} It meant “still here”.",
   'live.sunset.here': "Still here.{p2} Mind if I watch with you?",
+  'live.maze.button': "There's a button somewhere near here.{p} I'm not saying that to be helpful.",
   'live.maze.rollCall': "Off to say hello to everyone, starting with the walls.{p} Very sociable walls.",
   'live.walkback.rollCall': "Changed its mind.{p} Was it something the wall said?",
   'live.talk.return': "Back to {person}.{p} I asked for one hello. That one's yours.",

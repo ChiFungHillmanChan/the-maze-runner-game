@@ -1,7 +1,8 @@
-/* A conversation: the partner's lines and the replies, over the bottom of the view, never above its bottom 40%. Time
-   stands still while it is open and the pointer is free, so only the box takes the mouse: a click beside it reaches
-   the canvas, which takes no lock during a talk. The lines scroll inside when they do not fit; on a desktop the replies
-   never do. */
+/* A conversation: the partner's lines and the replies, over the bottom of the view, as tall as what is said: a short
+   talk keeps to the bottom 40%, and a long one rises until it shows whole (held to 40%, more than half of the talks
+   were cut at 1280x720). Time stands still while it is open and the pointer is free, so only the box takes the mouse: a
+   click beside it reaches the canvas, which takes no lock during a talk. The lines scroll inside when even the whole
+   screen is too short for them; on a desktop the replies never do. */
 .dialogue {
   position: absolute;
   left: 0;
@@ -24,7 +25,7 @@
   gap: 10px;
   box-sizing: border-box;
   width: min(780px, 100%);
-  max-height: calc(40 * var(--vh) - 14px - var(--safe-bottom));
+  max-height: calc(100 * var(--vh) - 28px - var(--safe-top) - var(--safe-bottom));
   padding: 18px var(--s-5) 14px;
   border-radius: var(--r-2);
   background: var(--c-talk-box);

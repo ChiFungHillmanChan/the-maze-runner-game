@@ -286,12 +286,15 @@ export function itemBox(i: RoomItem): LocalBox {
   return { x0: i.x - hx, x1: i.x + hx, z0: i.z - hz, z1: i.z + hz };
 }
 
-/** The solid furniture's boxes in a house's frame (the floor's things only: what hangs or stands on a table is not). */
-export function furnitureBoxes(id: string, kind: WalkInKind): LocalBox[] {
-  const out = roomItems(id, kind).filter((i) => isSolidFurniture(i.kind) && i.y < 0.05).map(itemBox);
+/** This high (m) or more, a piece of furniture stands between a talk's camera, at the eye, and a face. */
+export const TALL = 1.1;
+
+/** The solid furniture's boxes in a house's frame, `h` high (the floor's things only: what hangs or stands on a table is not). */
+export function furnitureBoxes(id: string, kind: WalkInKind): (LocalBox & { h: number })[] {
+  const out = roomItems(id, kind).filter((i) => isSolidFurniture(i.kind) && i.y < 0.05).map((i) => ({ ...itemBox(i), h: i.size[2] }));
   if (kind === 'cookhouse' || kind === 'chartHouse') {
     const h = HEARTHS[kind];
-    out.push({ x0: Math.min(h.x0, h.slab), x1: Math.max(h.x1, h.slab), z0: h.z0, z1: h.z1 });
+    out.push({ x0: Math.min(h.x0, h.slab), x1: Math.max(h.x1, h.slab), z0: h.z0, z1: h.z1, h: h.h });
   }
   return out;
 }

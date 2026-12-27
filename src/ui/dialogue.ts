@@ -50,8 +50,9 @@ const span = (doc: Document, className: string, text = ''): HTMLSpanElement =>
 /**
  * The talk panel, one layer of a run's UI. While it is open its own keydown listener takes 1 to 4 (the reply shown
  * there) and Esc (it closes, then onClose), as replyKey says; a click or tap on a reply takes that one, and in touch
- * mode a tap on its close control does as Esc does. Never more than the bottom 40% of the screen: the lines scroll
- * inside it when they do not fit, and in touch mode the replies do too (except in the compact layout, where they are two columns that all show).
+ * mode a tap on its close control does as Esc does. As tall as the talk needs, up to the screen (the bottom 40% in the
+ * compact layout): the lines scroll inside it when they do not fit, and in touch mode the replies do too (except in the
+ * compact layout, where they are two columns that all show).
  */
 export class DialoguePanel {
   isOpen = false;

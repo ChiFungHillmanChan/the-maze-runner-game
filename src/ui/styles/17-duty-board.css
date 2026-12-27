@@ -6,6 +6,14 @@
   width: min(640px, 94vw);
 }
 
+/* It hangs from the top, so its tabs stay under the hand when a page is longer or shorter than the last. */
+@media (min-height: 501px) {
+  .mission-board.duty-board {
+    align-items: flex-start;
+    padding-top: calc(max(128px, 20vh) + var(--safe-top));
+  }
+}
+
 .duty-tabs {
   display: flex;
   gap: 4px;

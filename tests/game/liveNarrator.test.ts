@@ -1,18 +1,20 @@
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { tpAt } from '../../src/core/hours';
-import { DOUBT_AFTER, LiveNarrator, STILL_AFTER, type NarratorLog } from '../../src/game/liveNarrator';
+import { DRY_AFTER, DOUBT_AFTER, LiveNarrator, STILL_AFTER, type NarratorLog } from '../../src/game/liveNarrator';
 import type { StepFrame } from '../../src/game/system';
 import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../../src/story/devlog';
 import { GAP, LISTEN_SECONDS, REACT_GAP } from '../../src/story/liveLines';
 import { REPLIES } from '../../src/story/script/s19live';
 import type { TodoId } from '../../src/story/todos';
+import { THREAD_DRY } from '../../src/story/script/s21thread';
+import { heardOf } from '../story/heardOf';
 
 // The live narrator in a run (S19): what it hears, when it speaks, and what it leaves alone.
 
 function rig(start = tpAt(1, '13:00')) {
   const dev = newDev();
-  const st = { tp: start, busy: false, pending: 0, piece: false, defer: false, camp: true, todos: [] as TodoId[] };
+  const st = { tp: start, busy: false, working: false, pending: 0, piece: false, defer: false, camp: true, dry: false, todos: [] as TodoId[] };
   const heard: ((k: LogKind, s?: string, p?: string) => void)[] = [];
   const said: { id: string; text: string; person?: string | number }[] = [];
   const player = { x: 0, z: 0 };
@@ -25,9 +27,10 @@ function rig(start = tpAt(1, '13:00')) {
     onEvent: (fn) => (heard.push(fn), () => heard.splice(heard.indexOf(fn), 1)),
   };
   const n = new LiveNarrator({
-    seed: 9, log, player, busy: () => st.busy, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
+    seed: 9, log, player, busy: () => st.busy, working: () => st.working, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
     voice: {
       get pending() { return st.pending; },
+      closed: { has: (t) => (st.dry && t !== THREAD_DRY) || heardOf(dev).has(t) },
       sayCue: (id, text, fills) => {
         said.push({ id: id!, text, person: fills?.person });
         if (st.defer) st.pending++;
@@ -81,7 +84,7 @@ describe('two jumps for hello', () => {
     expect(r.said.map((l) => l.id)).toEqual([expect.stringMatching(/^live\.jumpgap\./)]);
   });
 
-  test('a piece or a clock jump cancels an unanswered question', () => {
+  test('a piece or a clock jump cancels an unanswered question, which is not asked again', () => {
     for (const piece of [true, false]) {
       const r = rig();
       r.step(r.st.tp);
@@ -97,12 +100,9 @@ describe('two jumps for hello', () => {
       r.run(REACT_GAP);
       r.log.logEvent('jump');
       r.run(LISTEN_SECONDS + 1);
-      expect(r.said.map((l) => l.id)).toEqual(['live.jump.listen', 'live.jump.listen', 'signal.none']);
-      r.step(tpAt(3, '11:00'));
-      r.run(REACT_GAP);
-      r.log.logEvent('jump');
-      r.run(1);
-      expect(r.said.filter((l) => l.id === 'live.jump.listen')).toHaveLength(2);
+      const ids = r.said.map((l) => l.id);
+      expect(ids.filter((id) => id === 'live.jump.listen')).toHaveLength(1);
+      expect(ids.filter((id) => id.startsWith('signal.'))).toEqual([]);
     }
   });
 
@@ -129,6 +129,23 @@ describe('two jumps for hello', () => {
     r.log.logEvent('map');
     r.run(2);
     expect(r.said[1]?.id).toBe('nightlife.notAsleep.window');
+  });
+
+  test("once two jumps were the bot's hello, the dev makes no joke of a jump again", () => {
+    const jokes = (answer: string): number => {
+      const r = rig();
+      r.log.logEvent('said', 'live.jump.listen', 'b');
+      r.log.logEvent('said', answer, 'b');
+      for (let i = 0; i < 12; i++) {
+        r.run(REACT_GAP + 1);
+        r.log.logEvent('jump');
+        r.run(1);
+      }
+      return r.said.filter((l) => /^live\.jump\.\d/.test(l.id)).length;
+    };
+    expect(jokes('signal.twice')).toBe(0);
+    expect(jokes('signal.many')).toBe(0);
+    expect(jokes('signal.none')).toBeGreaterThan(0);
   });
 
   test('the window, the reply, the memory on waking and the sunset each require their own setup', () => {
@@ -176,7 +193,7 @@ describe('the live narrator', () => {
     r.run(REACT_GAP + 0.1);
     r.log.logEvent('walkback');
     r.run(0.1);
-    expect(r.said.map((l) => l.id)).toEqual(['live.maze.rollCall', 'live.walkback.rollCall']);
+    expect(r.said.map((l) => l.id)).toEqual(['live.maze.rollCall', 'live.maze.button', 'live.walkback.rollCall']);
   });
 
   test('a correct call names the Husk, a wrong guess never leaks the name', () => {
@@ -189,6 +206,17 @@ describe('the live narrator', () => {
     expect(r.said[0]?.person).toBeUndefined();
     expect(r.said[1]).toMatchObject({ id: 'live.callright.name', person: 'IVO' });
   });
+  test('a walk on through the maze is no event: the dev may still doubt itself', () => {
+    const r = rig();
+    r.step(r.st.tp);
+    for (let i = 0; i < 80 && r.said.length === 0; i++) {
+      r.player.x += 3;
+      r.log.logEvent('walk');
+      r.run(1);
+    }
+    expect(r.said[0]?.id).toMatch(/^doubt\./);
+  });
+
   test('climbing gets a live line at once', () => {
     const r = rig();
     r.step(tpAt(1, '13:00'));
@@ -218,7 +246,19 @@ describe('the live narrator', () => {
     expect(r.said).toEqual([]);
     r.st.pending = 0;
     r.run(0.1);
-    expect(r.said).toHaveLength(1);
+    expect(r.said.map((l) => l.id)).toEqual([expect.stringMatching(/^live\.maze\.1\./), 'live.maze.button']);
+  });
+
+  test("day 1's first steps into the maze: the button is near, unless it was pressed, or it is another day", () => {
+    const said = (day: number, pressed: boolean): boolean => {
+      const r = rig();
+      r.step(tpAt(day, '13:00'));
+      if (pressed) r.log.logEvent('setpiece', 'button', 'press');
+      r.log.logEvent('maze');
+      r.run(REACT_GAP + 0.1);
+      return r.said.some((l) => l.id === 'live.maze.button');
+    };
+    expect([said(1, false), said(1, true), said(2, false)]).toEqual([true, false, false]);
   });
 
   test('no reaction while a set piece is in play (S20): the piece has the floor', () => {
@@ -351,6 +391,52 @@ describe('the live narrator', () => {
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);
   });
 
+  test('two nights slept: the second good night follows the first, and is not the same joke', () => {
+    const r = rig(tpAt(1, '22:40'));
+    const wake = (day: number) => {
+      r.step(tpAt(day, '22:00'));
+      r.step(tpAt(day + 1, '06:00'), true);
+      r.step(tpAt(day + 1, '06:01'));
+      r.player.x += 1;
+      r.run(GAP + 0.1);
+      return r.said.filter((l) => l.id.startsWith('nightlife.goodnight.')).map((l) => l.id);
+    };
+    expect(wake(1)).toEqual(['nightlife.goodnight.0']);
+    expect(wake(2)).toEqual(['nightlife.goodnight.0', 'nightlife.goodnight.1']);
+    expect(wake(3)).toHaveLength(2); // and a third night has nothing new to say
+  });
+
+  test('sent out to be chased, the bot is not asked why it is not in bed, until it has been', () => {
+    const r = rig(tpAt(2, '21:30'));
+    const night = () => r.said.filter((l) => /^nightlife\.(notAsleep|stillUp)\./.test(l.id));
+    r.step(tpAt(2, '22:40'));
+    r.run(GAP + 0.1);
+    expect(night()).toEqual([]);
+    r.log.logEvent('todo', 'todo.3.a');
+    r.step(tpAt(2, '23:30'));
+    r.player.x += 1;
+    r.run(2 * GAP);
+    expect(night()).toHaveLength(1);
+  });
+
+  test('standing at work is not standing still', () => {
+    const r = rig();
+    r.st.working = true;
+    r.step(r.st.tp);
+    r.run(120);
+    expect(r.said.filter((l) => l.id.startsWith('live.still.'))).toEqual([]);
+  });
+
+  test('a run that starts at the dawn (a Continue, a rollback) was not up all night: no line of the night is said', () => {
+    const r = rig({ day: 1, phase: 'dawn', t: 0 });
+    for (const t of ['05:00', '05:20', '05:40', '05:55']) {
+      r.step(tpAt(1, t));
+      r.player.x += 1;
+      r.run(GAP + 0.1);
+    }
+    expect(r.said.filter((s) => s.id.startsWith('nightlife.'))).toEqual([]);
+  });
+
   test('a night slept on the bedroll gets the morning-after line: the wake is at dawn, before the day (browser 2026-12-05)', () => {
     const r = rig(tpAt(1, '22:40'));
     r.step(tpAt(1, '22:40'));
@@ -374,11 +460,34 @@ describe('the live narrator', () => {
     expect(after.filter((id) => /^nightlife\.(notAsleep|stillUp|dawnUp)\./.test(id))).toEqual([]);
   });
 
+  test("with nothing new to say of what the player does, five quiet minutes on the dev says so", () => {
+    const r = rig();
+    r.st.dry = true; // every line of the game was heard
+    r.step(r.st.tp);
+    const act = (seconds: number): void => {
+      for (let i = 0; i < seconds; i += 10) {
+        r.player.x += 1;
+        r.log.logEvent('map');
+        r.run(10);
+      }
+    };
+    act(DRY_AFTER - 10);
+    expect(r.said).toEqual([]);
+    act(30);
+    expect(r.said[0]).toMatchObject({ id: 'thread.dry', text: THREAD_DRY });
+    // Not for someone who does nothing at all: that is no lack of words.
+    const idle = rig();
+    idle.st.dry = true;
+    idle.step(idle.st.tp);
+    idle.run(DRY_AFTER + 30);
+    expect(idle.said.filter((l) => l.id !== 'thread.dry')).toEqual([]);
+  });
+
   test('the ignored TODO is logged at its give-up', () => {
     const r = rig(tpAt(2, '07:00'));
     const n = new LiveNarrator({
       seed: 1, log: r.log, player: r.player, busy: () => false, todos: () => ['todo.2.a'], nameOf: (s) => s,
-      voice: { pending: 0, sayCue: (id) => void appendEntry(r.dev, entryAt(r.dev, r.st.tp, 'said', id!, 'b')) },
+      voice: { pending: 0, closed: heardOf(r.dev), sayCue: (id) => void appendEntry(r.dev, entryAt(r.dev, r.st.tp, 'said', id!, 'b')) },
     });
     const at = (hhmm: string): void => {
       r.st.tp = tpAt(2, hhmm);

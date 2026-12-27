@@ -15,7 +15,7 @@ import { MAX_STORE, applyTrust, setFlag, type Bed, type PeopleState, type Stores
 
 const D = CONFIG.DUTIES;
 
-/** hold: held `DUTIES.hold` s for a count, and held on it goes on counting; tap: a press; rhythm: a press within `beatWindow` of a beat; carry: Use at `from`, then at `at`. */
+/** hold: held `DUTIES.hold` s for a count, and held on it goes on counting; tap: a press; rhythm: a press within `beatWindow` of a beat, or held, every beat; carry: Use at `from`, then at `at`. */
 export type Gesture = 'hold' | 'tap' | 'rhythm' | 'carry';
 
 /** `bed` is the bed the task started at. */
@@ -51,67 +51,67 @@ const def = (
 ): TaskDef => ({ id, duty, start, steps, needs, gives });
 
 /**
- * The tasks. The counts are tuned so that the "every task takes 1 to 3 minutes" test holds at both task scales, at
- * every bed and wherever the moving stations stand (minSeconds): 60 s or more at 0.75, 165 s or less at 1 (ruling
- * P2-R23, which leaves a person's own route and pauses room inside 3 minutes).
+ * The tasks. The counts are tuned so that the "every task takes 20 to 85 seconds" test holds at both task scales, at
+ * every bed and wherever the moving stations stand (minSeconds), and nothing is carried the same way three times. They
+ * took 1 to 3 minutes (ruling P2-R23) until the first-time-player test of 2026-12-26: "the tasks feel like chores" was the
+ * first complaint of 815 simulated players, and every blind player's lowest point was a count of 60 or a fourth load.
  */
 export const TASKS: Readonly<Record<TaskId, TaskDef>> = Object.freeze({
   'farm.till': def('farm.till', 'farmer', [
-    step('rhythm', 104, 'bed', 'Dig', 'Dig the rows to the beat'),
+    step('rhythm', 36, 'bed', 'Dig', 'Dig the rows to the beat'),
   ]),
   'farm.plant': def('farm.plant', 'farmer', [
     step('carry', 1, 'bed', 'Fetch seed', 'Fetch the seed from the store', 'store'),
-    step('tap', 30, 'bed', 'Sow', 'Sow the seed'),
-    step('carry', 2, 'bed', 'Fetch water', 'Fetch water from the trough', 'trough'),
+    step('tap', 12, 'bed', 'Sow', 'Sow the seed'),
+    step('carry', 1, 'bed', 'Fetch water', 'Fetch water from the trough', 'trough'),
   ], { seeds: 2 }),
   'farm.water': def('farm.water', 'farmer', [
-    step('carry', 8, 'bed', 'Fetch water', 'Carry water from the trough', 'trough'),
-    step('tap', 10, 'bed', 'Water', 'Water the rows'),
+    step('carry', 2, 'bed', 'Fetch water', 'Carry water from the trough', 'trough'),
+    step('tap', 8, 'bed', 'Water', 'Water the rows'),
   ]),
   'farm.harvest': def('farm.harvest', 'farmer', [
-    step('hold', 24, 'bed', 'Pick', 'Hold to pick the crop'),
-    step('carry', 2, 'store', 'Carry', 'Carry the crop to the store', 'bed'),
+    step('hold', 8, 'bed', 'Pick', 'Hold to pick the crop'),
+    step('carry', 1, 'store', 'Carry', 'Carry the crop to the store', 'bed'),
   ], {}, { crops: 4 }),
   'wood.fell': def('wood.fell', 'woodcutter', [
-    step('hold', 10, 'fellTree', 'Chop', 'Hold to chop the trunk'),
-    step('carry', 2, 'woodpile', 'Take logs', 'Take up the logs', 'fellTree'),
-    step('rhythm', 20, 'woodpile', 'Split', 'Split the logs to the beat'),
+    step('hold', 6, 'fellTree', 'Chop', 'Hold to chop the trunk'),
+    step('carry', 1, 'woodpile', 'Take logs', 'Take up the logs', 'fellTree'),
+    step('rhythm', 10, 'woodpile', 'Split', 'Split the logs to the beat'),
   ], {}, { logs: 4 }, 'fellTree'),
   'wood.resin': def('wood.resin', 'woodcutter', [
-    step('hold', 16, 'resin', 'Tap', 'Hold to tap the resin'),
-    step('carry', 2, 'workbench', 'Take resin', 'Take up the resin', 'resin'),
+    step('hold', 8, 'resin', 'Tap', 'Hold to tap the resin'),
+    step('carry', 1, 'workbench', 'Take resin', 'Take up the resin', 'resin'),
   ], {}, { resin: 1 }, 'resin'),
   'cook.meal': def('cook.meal', 'cook', [
     // Part 6b: the crops go from the store to the pantry and are chopped at the chopping table, inside; the pot is on the
     // hearth inside. The same four steps, counts, needs and gives.
     step('carry', 1, 'pantry', 'Fetch crops', 'Fetch the crops from the store', 'store'),
-    step('tap', 24, 'chopTable', 'Chop', 'Chop the vegetables'),
-    step('carry', 2, 'hearth', 'Fetch water', 'Fetch water from the trough', 'trough'),
-    step('hold', 6, 'hearth', 'Stir', 'Hold to stir the pot'),
+    step('tap', 12, 'chopTable', 'Chop', 'Chop the vegetables'),
+    step('carry', 1, 'hearth', 'Fetch water', 'Fetch water from the trough', 'trough'),
+    step('hold', 4, 'hearth', 'Stir', 'Hold to stir the pot'),
   ], { crops: 2 }, { meals: 4 }, 'hearth'),
   'heal.herbs': def('heal.herbs', 'healer', [
-    step('hold', 32, 'herbBed', 'Pick', 'Hold to pick the herbs'),
-    // Four loads, not six (part 6b): the worktable is inside now, through the front door from the herb bed behind.
-    step('carry', 4, 'healerDoor', 'Take herbs', 'Take up the herbs', 'herbBed'),
+    step('hold', 10, 'herbBed', 'Pick', 'Hold to pick the herbs'),
+    step('carry', 1, 'healerDoor', 'Take herbs', 'Take up the herbs', 'herbBed'),
   ], {}, { herbs: 3 }, 'herbBed'),
   'heal.bandage': def('heal.bandage', 'healer', [
-    step('rhythm', 100, 'healerDoor', 'Grind', 'Grind the herbs to the beat'),
-    step('tap', 8, 'healerDoor', 'Bind', 'Bind the bandage'),
+    step('rhythm', 32, 'healerDoor', 'Grind', 'Grind the herbs to the beat'),
+    step('tap', 6, 'healerDoor', 'Bind', 'Bind the bandage'),
   ], { herbs: 1, cloth: 1 }, {}, 'healerDoor'),
   'build.repair': def('build.repair', 'builder', [
     step('carry', 1, 'workbench', 'Fetch wood', 'Fetch wood from the woodpile', 'woodpile'),
     step('hold', 4, 'workbench', 'Saw', 'Hold to saw the planks'),
     step('carry', 1, 'repair', 'Take planks', 'Take up the planks', 'workbench'),
-    step('rhythm', 60, 'repair', 'Hammer', 'Hammer to the beat'),
+    step('rhythm', 16, 'repair', 'Hammer', 'Hammer to the beat'),
   ], { logs: 2 }, {}, 'workbench'),
   'herd.feed': def('herd.feed', 'herder', [
-    step('carry', 3, 'penFeed', 'Fetch feed', 'Fetch feed from the store', 'store'),
-    step('tap', 12, 'penFeed', 'Feed', 'Feed the goats'),
+    step('carry', 1, 'penFeed', 'Fetch feed', 'Fetch feed from the store', 'store'),
+    step('tap', 8, 'penFeed', 'Feed', 'Feed the goats'),
   ], { crops: 1 }, {}, 'penFeed'),
   'herd.mend': def('herd.mend', 'herder', [
     step('carry', 1, 'penFence', 'Fetch wood', 'Fetch wood from the woodpile', 'woodpile'),
-    step('hold', 6, 'penFence', 'Brace', 'Hold the rail in place'),
-    step('rhythm', 16, 'penFence', 'Hammer', 'Hammer to the beat'),
+    step('hold', 4, 'penFence', 'Brace', 'Hold the rail in place'),
+    step('rhythm', 10, 'penFence', 'Hammer', 'Hammer to the beat'),
   ], { logs: 1 }, {}, 'penFence'),
 });
 
@@ -162,7 +162,7 @@ export function minSeconds(d: TaskDef, scale = 1, bed = 1, where: TaskWhere = {}
   for (const s of d.steps) {
     const n = scaled(s.count, scale);
     if (s.gesture === 'hold') total += n * (D.hold + D.holdRest);
-    else if (s.gesture === 'tap') total += n * 0.25;
+    else if (s.gesture === 'tap') total += n / TAPS_HELD;
     else if (s.gesture === 'rhythm') total += n * D.beat;
     else total += n * 2 * walk(spot(s.from!), spot(s.at));
   }
@@ -185,6 +185,8 @@ export type StepResult = 'none' | 'beat' | 'miss' | 'step' | 'done';
 
 /** Held within this much of `hold` counts (frame times add up with rounding). */
 const EPS = 1e-6;
+/** A tap step's taps a second while E is held: the pace minSeconds counts a tapped one at. */
+export const TAPS_HELD = 4;
 
 /**
  * One task being worked: where it stands in its steps and what counts. Presses within TALK.openGrace of `startedAt`
@@ -201,6 +203,8 @@ export class TaskRun {
   /** Seconds toward the hold's next count; below zero while it rests after one. */
   private heldFor = 0;
   private finished = false;
+  /** The last beat counted or missed: one beat counts once, however it was struck. */
+  private lastBeat = 0;
 
   constructor(readonly def: TaskDef, private readonly bed: number | null, scale: number, private readonly startedAt: number) {
     this.counts = def.steps.map((s) => scaled(s.count, scale));
@@ -225,6 +229,9 @@ export class TaskRun {
     const s = this.def.steps[this.index];
     const here = (at: StepAt) => f.at !== null && f.at === resolve(at, this.bed);
     let r: StepResult = 'none';
+    const beats = (f.now - this.startedAt) / D.beat, beat = Math.floor(beats + EPS);
+    // Beats gone by with E up, away or in another step are gone: a hold begins with the next one.
+    if (s.gesture !== 'rhythm' || !(f.held || f.pressed) || !here(s.at)) this.lastBeat = Math.max(this.lastBeat, beat);
     switch (s.gesture) {
       case 'hold':
         if (!here(s.at) || !f.held) { this.heldFor = 0; break; }
@@ -235,10 +242,26 @@ export class TaskRun {
         }
         break;
       case 'tap':
-        if (f.pressed && here(s.at)) r = this.count();
+        // Tapped, or held: E kept down taps TAPS_HELD times a second, so no step is a test of the finger.
+        if (!here(s.at)) { this.heldFor = 0; break; }
+        if (f.pressed) this.heldFor = 0;
+        else if (f.held) this.heldFor += f.dt;
+        if (f.pressed || this.heldFor >= 1 / TAPS_HELD - EPS) {
+          this.heldFor = 0;
+          r = this.count();
+        }
         break;
       case 'rhythm':
-        if (f.pressed && here(s.at)) r = this.onBeat(f.now) ? this.count() : 'miss';
+        if (!here(s.at)) break;
+        // Pressed in time, or held: E kept down strikes every beat, so no step is a test of the ear either.
+        if (f.pressed) {
+          const on = this.onBeat(f.now);
+          this.lastBeat = on ? Math.round(beats) : beat;
+          r = on ? this.count() : 'miss';
+        } else if (f.held && beat > this.lastBeat) {
+          this.lastBeat = beat;
+          r = this.count();
+        }
         break;
       case 'carry':
         if (!f.pressed) break;

@@ -3,7 +3,7 @@ import { YARD_CENTRE, cellIdx, edgeCells } from '../../src/core/grid';
 import { tpAt } from '../../src/core/hours';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
-import { SECTORS } from '../../src/core/sectors';
+import { SECTORS, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { newPeople, setFlag } from '../../src/people/state';
 import { newPieceRun } from '../../src/story/beats/setPieces';
@@ -21,10 +21,11 @@ function rig() {
   return { own, run, ctx, chart };
 }
 
-test('day one marks the base, four gates and two actual vault approaches without filling in the walls', () => {
+test('day one marks the button, the base, four gates and two actual vault approaches without filling in the walls', () => {
   const { chart, own } = rig();
   const day1 = chart(1);
-  expect(day1.marks.map(m => m.id)).toEqual(['v0', 'v1', 'base', 'N', 'E', 'S', 'W']);
+  expect(day1.marks.map(m => m.id)).toEqual(['v0', 'v1', 'base', 'N', 'E', 'S', 'W', 'piece0']);
+  expect(day1.marks.at(-1)!.detail).toContain('Press the button');
   expect(day1.sealed).toBe(false);
   expect(day1.zones.map(z => z.total)).toEqual([0, 0, 0, 0, 0, 0]);
   expect(day1.vaults[0]).toContain('night 2 · 00:00–03:00');
@@ -68,12 +69,14 @@ test('six puzzles, mementos and personal sight count independently. Solving C re
   expect(chart().marks.filter(m => m.id.startsWith('memory'))).toHaveLength(6);
   const at = tpAt(2, '12:00');
   appendEntry(dev, entryAt(dev, at, 'said', 'piece.doors.predict.0', 'b'));
-  expect(chart().zones[0]).toMatchObject({ total: 1, investigated: true, secret: false });
+  expect(chart().zones[1]).toMatchObject({ total: 1, investigated: true, secret: false });
   appendEntry(dev, entryAt(dev, at, 'setpiece', 'doors', 'right'));
-  setFlag(people, 'survey.memory.0', 2);
-  own.markSeen([w.landmarks.find(l => l.zone === 0)!.cell], 0);
-  expect(chart().zones[0]!.total).toBe(4);
+  setFlag(people, 'survey.memory.1', 2);
+  own.markSeen([w.landmarks.find(l => l.zone === 1)!.cell], 0);
+  expect(chart().zones[1]!.total).toBe(4);
+  // The doors' secret names Cass, whose memory is at zone A's statue; the button's names Oren, at zone B's fountain.
   expect(chart().marks.find(m => m.id === 'memory0')!.label).toContain('Cass');
+  expect(chart().marks.find(m => m.id === 'memory1')!.label).not.toContain('Oren');
   appendEntry(dev, entryAt(dev, at, 'setpiece', 'corridor', 'lap3'));
   const known = chart();
   expect(known.marks.filter(m => m.id.startsWith('land'))).toHaveLength(w.landmarks.length - 6);
@@ -82,9 +85,10 @@ test('six puzzles, mementos and personal sight count independently. Solving C re
   expect(known.zones[3]!.total).toBe(0);
   appendEntry(dev, entryAt(dev, at, 'setpiece', 'button', 'press', 2));
   appendEntry(dev, entryAt(dev, tpAt(3, '06:00'), 'setpiece', 'button', 'press'));
-  expect(chart(3).zones[1]!.secret).toBe(false);
+  expect(chart(3).zones[0]!.secret).toBe(false);
   appendEntry(dev, entryAt(dev, tpAt(3, '07:00'), 'setpiece', 'button', 'press', 2));
-  expect(chart(3).zones[1]!.secret).toBe(true);
+  expect(chart(3).zones[0]!.secret).toBe(true);
+  expect(chart(3).marks.find(m => m.id === 'memory1')!.label).toContain('Oren');
   dev.pass++;
   expect(chart().zones[2]!.secret).toBe(false);
 });
@@ -98,4 +102,13 @@ test('pin a named destination or a custom floor tile at any zoom, ignoring the c
     expect(pinAt(250, 250, 500, view, c)?.id).toBe('base');
     expect(pinAt(PAD - 1, 250, 500, view, c)).toBeNull();
   }
+});
+
+test('in a maze with no room for the corridor every other piece keeps its own zone, and zone C asks for two things, not four', () => {
+  const lacking = createWorld(89), ctx = { dev: newDev(), pieces: newPieceRun(), people: newPeople(), story: newStory(), pink: SECTORS[1]!.name };
+  const c = surveyChart(lacking, new MapMemory(), newRun(), tpAt(2, '06:00'), ctx, YARD_CENTRE, null);
+  const pieces = c.marks.filter((m) => m.id.startsWith('piece'));
+  expect(pieces.map((m) => m.id)).toEqual(['piece0', 'piece1', 'piece3', 'piece4', 'piece5']);
+  for (const m of pieces) expect(m.id).toBe(`piece${sectorOfCell(m.cell)}`);
+  expect(c.zones.map((z) => z.of)).toEqual([4, 4, 2, 4, 4, 4]);
 });

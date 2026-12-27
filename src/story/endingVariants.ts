@@ -2,7 +2,7 @@ import type { NpcId } from '../people/cast';
 import { poolOnly, type RosterSave } from '../people/roster';
 import type { EndingsBook } from './book';
 import type { DevSave } from './devlog';
-import { dayTodos, doneOn, TODO_DAYS } from './todos';
+import { dayDone, TODO_DAYS } from './todos';
 import { CUT_DAY } from './dutyBoard';
 import { humanityOf } from './humanity';
 
@@ -33,7 +33,7 @@ export interface VariantFacts {
 
 function allTestsDone(dev: DevSave): boolean {
   for (let day = 1; day <= TODO_DAYS; day++) {
-    if (!dayTodos(day).every((id) => doneOn(dev, id, day))) return false;
+    if (!dayDone(dev, day)) return false;
   }
   return true;
 }

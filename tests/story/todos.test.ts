@@ -4,7 +4,7 @@ import { LUNCH_START, absOf, appendEntry, entryAt, newDev, type DevSave, type Lo
 import { recordBuild } from '../../src/story/patches';
 import { NOTES } from '../../src/story/script/s8';
 import { TODO_EXTRA, TODO_LINES } from '../../src/story/script/s18';
-import { GETUP_IDLES, dayTodos, devNote, doneOn, extraTodos, nextTodo, tickedAt, todayCards, todoText, todosOn } from '../../src/story/todos';
+import { GETUP_IDLES, chaseAsked, dayTodos, devNote, doneOn, extraTodos, nextTodo, tickedAt, todayCards, todoText, todosOn } from '../../src/story/todos';
 
 // Beta stage 04 (cast), task 7: the TODO lines, the extras, the ticks and the dev's note (beta spec §5.1, S8.3).
 
@@ -20,6 +20,15 @@ describe("each day's lines", () => {
     expect(todoText('todo.getup')).toBe(TODO_EXTRA.getup);
   });
 
+  test('the chase is asked for on its night alone, until it is done', () => {
+    const d = newDev();
+    log(d, day(2, 50), 'todo', 'todo.2.a');
+    const at = (n: number, phase: TimePoint['phase']) => chaseAsked(d, { day: n, phase });
+    expect([at(2, 'day'), at(2, 'dusk'), at(2, 'night'), at(3, 'night')]).toEqual([false, false, true, false]);
+    log(d, { day: 2, phase: 'night', t: 200 }, 'todo', 'todo.3.a');
+    expect(at(2, 'night')).toBe(false);
+  });
+
   test('done: a todo logged with its id that day; ticked from the next lunch', () => {
     const d = newDev();
     log(d, day(1, 50), 'todo', 'todo.1.a');
@@ -31,12 +40,12 @@ describe("each day's lines", () => {
 
   test("the Today tab: today's card on top, then two before it; ticks only once the next lunch has come", () => {
     const d = newDev();
-    log(d, day(2, 50), 'todo', 'todo.2.b');
-    log(d, day(3, 50), 'todo', 'todo.3.a');
+    log(d, day(2, 50), 'todo', 'todo.3.a');
+    log(d, day(3, 50), 'todo', 'todo.2.b');
     const cards = todayCards(d, 4, absOf(4, 0));
     expect(cards.map((c) => c.day)).toEqual([4, 3, 2]);
-    expect(cards[1].lines).toEqual([{ id: 'todo.3.a', text: TODO_LINES[3][0], done: true, ticked: false }]); // before day 4's lunch
-    expect(cards[2].lines[1]).toMatchObject({ id: 'todo.2.b', done: true, ticked: true });
+    expect(cards[1].lines).toEqual([{ id: 'todo.2.b', text: TODO_LINES[2][1], done: true, ticked: false }]); // before day 4's lunch
+    expect(cards[2].lines[1]).toMatchObject({ id: 'todo.3.a', done: true, ticked: true });
     expect(todayCards(d, 4, absOf(4, LUNCH_START))[1].lines[0].ticked).toBe(true);
     expect(todayCards(d, 9, absOf(9, 0)).map((c) => c.day)).toEqual([7]); // past the test: only day 7's, still up
     expect(todayCards(d, 10, absOf(10, 0))).toEqual([]);

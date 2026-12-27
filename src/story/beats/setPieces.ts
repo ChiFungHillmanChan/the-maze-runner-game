@@ -1,8 +1,9 @@
-import { edgeCells, cellCenter, edgeCenter } from '../../core/grid';
+import { DIRS, canPass, edgeCells, cellCenter, edgeCenter, neighbor, worldToCell } from '../../core/grid';
 import type { Beat, PropView, StoryCtx, StoryCue, StoryInput, StoryUse } from '../beat';
 import type { DevSave } from '../devlog';
+import { NOTHING_HEARD } from '../heard';
 import { humanityOf } from '../humanity';
-import { pieceLine, type PieceId } from '../pieceIds';
+import { pieceDay, pieceLine, type PieceId } from '../pieceIds';
 import { BUTTON_PRESSES } from '../patches';
 import { SECRET } from '../survey';
 import { PROMPT_ORDER, S20_NOTES, S20_SCREEN, S20_UI, type PromptStepId } from '../script/s20';
@@ -11,7 +12,7 @@ import { ON_WALL, ROOM } from './climb';
 import type { Pad } from '../tops';
 
 // The maze's set pieces in a run (S20; design docs/superpowers/specs/2026-12-05-maze-set-pieces-design.md): six places
-// where the dev predicts, prompts and patches the bot. Each runs once a day from day 2 (story/setPieces pieceOpen): its
+// where the dev predicts, prompts and patches the bot. Each runs once a day from day 2, the button from day 1 (story/setPieces pieceOpen): its
 // first line on the way in (the piece's own, or `again` on a later day this pass, or `lastTime` in a later pass, or its
 // `fixed` line once the build has patched it), then its act, logged as `setpiece` for P22–P26. The only live wall edit
 // is the Two Doors' seal of the doorway it opened, kept on the shared PieceRun until the day ends; the Desk sends you
@@ -45,6 +46,24 @@ const OOB_AFTER = 6; // the storybook "back you go" is two pages: the black come
 const MARK_R = 0.6, MARK_START = 5, NORTH_TOL = 0.35, STILL_FOR = 10, STILL_MOVE = 0.2, SPEAK_FOR = 6, NUDGE_AFTER = 30, OBEY_LEAVE = 8;
 
 const dist = (ax: number, az: number, bx: number, bz: number): number => Math.hypot(ax - bx, az - bz);
+/**
+ * Whether a piece at (x, z) is in plain sight of the player's cell: the same cell, or straight down open cells to it. The
+ * dev says nothing about, and holds nothing back for, a piece on the far side of a wall.
+ */
+function inSight(c: StoryCtx, x: number, z: number): boolean {
+  const from = c.player.cell, to = worldToCell(x, z);
+  if (from < 0 || to < 0) return false;
+  if (from === to) return true;
+  for (const d of DIRS) {
+    for (let cell = from; cell >= 0 && canPass(c.walls, cell, d);) {
+      cell = neighbor(cell, d);
+      if (cell === to) return true;
+      const p = cell >= 0 ? cellCenter(cell) : null;
+      if (!p || dist(p.x, p.z, c.player.x, c.player.z) > LEAVE) break;
+    }
+  }
+  return false;
+}
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 /** Whether a step from `from` to `to` went through `edge`. */
 const through = (edge: number, from: number, to: number): boolean => {
@@ -87,37 +106,45 @@ interface Day {
   nearFor: number;
   thanked: boolean;
   returningButton: boolean;
+  /** The button was in plain sight on this visit (inSight): from then on the piece is in play until the player is LEAVE away. */
+  buttonSeen: boolean;
   corridor: { far: boolean; laps: number };
   prompt: { i: number; at: number; nudged: boolean; obeyed: number; anchor: { x: number; z: number; since: number } };
 }
 const newDay = (): Day => ({
-  started: new Set(), done: new Set(), sealAt: -1, oobAt: -1, nearFor: 0, thanked: false, returningButton: false, corridor: { far: false, laps: 0 },
+  started: new Set(), done: new Set(), sealAt: -1, oobAt: -1, nearFor: 0, thanked: false, returningButton: false, buttonSeen: false, corridor: { far: false, laps: 0 },
   prompt: { i: -1, at: 0, nudged: false, obeyed: 0, anchor: { x: 0, z: 0, since: 0 } },
 });
 
 export function setPiecesBeat(run: PieceRun): Beat {
   let day = -1, now = 0, prevCell = -1, d = newDay();
 
-  const site = (c: StoryCtx, id: PieceId): PieceSite => pieceSites(c.world).find((s) => s.id === id)!;
+  /** The piece's place, or undefined in a maze with no room for it: then it does nothing. */
+  const site = (c: StoryCtx, id: PieceId): PieceSite | undefined => pieceSites(c.world).find((s) => s.id === id);
   const padOf = (c: StoryCtx, id: PieceId): Pad | null => (c.dev ? piecePads(c.world, c.dev).find((p) => p.id === `piece.${id}`) ?? null : null);
   const onPad = (c: StoryCtx, p: Pad | null): boolean => {
     const up = c.story.climb.up;
     return p !== null && up != null && Math.abs(up.y - p.y) < PAD_LEVEL && dist(c.player.x, c.player.z, p.x, p.z) <= p.half + 0.5;
   };
   const fixed = (c: StoryCtx, id: PieceId): boolean => c.dev !== undefined && pieceFixed(c.dev, id);
-  const shown = (c: StoryCtx): boolean => c.tp.day >= 2;
-  const passage = (s: PieceSite): void => {
-    if (s.passage !== undefined && !run.open.includes(s.passage)) run.open.push(s.passage);
+  const isOpen = (c: StoryCtx, id: PieceId): boolean => c.dev !== undefined && pieceOpen(id, c.tp, c.dev, c.story.climbKept);
+  const passage = (s: PieceSite | undefined): void => {
+    if (s?.passage !== undefined && !run.open.includes(s.passage)) run.open.push(s.passage);
   };
 
   const reveal = (out: StoryCue[], id: PieceId): void => {
     out.push({ kind: 'toast', text: SECRET[id] });
   };
 
-  function say(c: StoryCtx, out: StoryCue[], id: PieceId, slot: string): void {
+  /** Says the first of `slots` with a line not heard in this game; nothing when they were all heard. */
+  function say(c: StoryCtx, out: StoryCue[], id: PieceId, ...slots: string[]): void {
     if (!c.dev) return;
-    const l = pieceLine(c.dev, c.seed, humanityOf(c.dev).stage, id, slot);
-    out.push({ kind: 'say', who: 'dev', id: l.id, text: l.text, fills: l.fills });
+    for (const slot of slots) {
+      const l = pieceLine(c.heard ?? NOTHING_HEARD, c.seed, humanityOf(c.dev).stage, id, slot);
+      if (l === null) continue;
+      out.push({ kind: 'say', who: 'dev', id: l.id, text: l.text, fills: l.fills });
+      return;
+    }
   }
   const log = (out: StoryCue[], id: PieceId, place: string): void => void out.push({ kind: 'log', log: 'setpiece', subject: id, place });
   /** The first line of `id` today: fixed, again, last time, or `first`. */
@@ -125,11 +152,14 @@ export function setPiecesBeat(run: PieceRun): Beat {
     d.started.add(id);
     const h = c.dev ? history(c.dev, id, c.tp.day) : { before: false, lastPass: false };
     if (id === 'button') d.returningButton = h.before || h.lastPass;
-    say(c, out, id, h.before ? 'again' : h.lastPass ? 'lastTime' : first);
+    if (h.before) say(c, out, id, 'again');
+    else if (h.lastPass) say(c, out, id, 'lastTime');
+    else say(c, out, id, first, 'again'); // heard, with no log of it: a Reinstall forgot the log, not the player
   }
 
   function doors(c: StoryCtx, out: StoryCue[]): void {
     const s = site(c, 'doors'), cell = c.player.cell;
+    if (!s) return;
     if (d.sealAt >= 0 && now >= d.sealAt) {
       d.sealAt = -1;
       if (!run.closed.includes(s.edges[1]!)) run.closed.push(s.edges[1]!);
@@ -165,8 +195,12 @@ export function setPiecesBeat(run: PieceRun): Beat {
   }
 
   function button(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
-    const s = site(c, 'button'), r = dist(c.player.x, c.player.z, s.x, s.z), gone = fixed(c, 'button');
-    if (r <= APPROACH) {
+    const s = site(c, 'button');
+    if (!s) return;
+    const r = dist(c.player.x, c.player.z, s.x, s.z), gone = fixed(c, 'button');
+    if (r > LEAVE) d.buttonSeen = false;
+    else if (r <= APPROACH) d.buttonSeen ||= inSight(c, s.x, s.z);
+    if (r <= APPROACH && d.buttonSeen) {
       run.active = 'button';
       if (!d.started.has('button')) {
         if (gone) d.started.add('button');
@@ -175,6 +209,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     }
     if (inputs.some((i) => i.kind === 'use' && i.use === 'pieceButton')) {
       if (gone) {
+        out.push({ kind: 'toast', text: S20_NOTES.removedBot });
         if (!d.done.has('button')) say(c, out, 'button', 'removed');
         d.done.add('button');
       } else {
@@ -198,7 +233,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     c.dev ? c.dev.log.filter((e) => e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press' && e.p === c.dev!.pass && e.day === c.tp.day).length : 0;
 
   function corridor(c: StoryCtx, out: StoryCue[]): void {
-    const s = site(c, 'corridor'), ring = s.ring ?? [];
+    const s = site(c, 'corridor'), ring = s?.ring ?? [];
     if (d.done.has('corridor') || ring.length === 0) return;
     const i = ring.indexOf(c.player.cell);
     if (!d.started.has('corridor')) {
@@ -244,7 +279,7 @@ export function setPiecesBeat(run: PieceRun): Beat {
     if (p === null) {
       // Fixed: nothing in the sky, which the dev says once a day to anyone looking up from under it.
       const s = site(c, 'floatWall');
-      if (!d.started.has('floatWall') && fixed(c, 'floatWall') && s.pad && dist(c.player.x, c.player.z, s.pad.x, s.pad.z) <= APPROACH && !c.story.climb.up) {
+      if (!d.started.has('floatWall') && fixed(c, 'floatWall') && s?.pad && dist(c.player.x, c.player.z, s.pad.x, s.pad.z) <= APPROACH && !c.story.climb.up) {
         d.started.add('floatWall');
         say(c, out, 'floatWall', 'fixed');
       }
@@ -294,7 +329,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
 
   function promptMark(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
     if (d.done.has('promptMark')) return;
-    const s = site(c, 'promptMark'), r = dist(c.player.x, c.player.z, s.x, s.z), q = d.prompt;
+    const s = site(c, 'promptMark'), q = d.prompt;
+    if (!s) return;
+    const r = dist(c.player.x, c.player.z, s.x, s.z);
     const ask = (i: number): void => {
       q.i = i;
       q.at = now;
@@ -365,10 +402,13 @@ export function setPiecesBeat(run: PieceRun): Beat {
   return {
     id: 'setPieces',
     uses(c): readonly StoryUse[] {
-      if (!c.dev || !pieceOpen(c.tp, c.dev, c.story.climbKept)) return [];
       const out: StoryUse[] = [];
+      if (!isOpen(c, 'button')) return out; // the first out: the others are open only when it is
       const b = site(c, 'button');
-      if (dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt: S20_UI.pressVerb, verb: S20_UI.press });
+      if (b && dist(c.player.x, c.player.z, b.x, b.z) <= BUTTON_REACH) {
+        const [prompt, verb] = fixed(c, 'button') ? [S20_UI.readVerb, S20_UI.read] : [S20_UI.pressVerb, S20_UI.press]; // once taken out, only its note is left
+        out.push({ use: 'pieceButton', x: b.x, z: b.z, reach: BUTTON_REACH, priority: 0, prompt, verb });
+      }
       const w = padOf(c, 'floatWall');
       const feet = { x: c.player.x, z: c.player.z, reach: PAD_REACH, priority: PAD_USE_PRIORITY };
       if (w && onPad(c, w)) out.push({ use: 'pieceNote', ...feet, prompt: S20_UI.readVerb, verb: S20_UI.read });
@@ -385,10 +425,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
       }
       run.active = null;
       const cell = c.player.cell;
-      const go = c.dev !== undefined && pieceOpen(c.tp, c.dev, c.story.climbKept) && !c.husks.some((h) => dist(h.x, h.z, c.player.x, c.player.z) <= HUSK_NEAR);
-      if (go) {
+      const clear = !c.husks.some((h) => dist(h.x, h.z, c.player.x, c.player.z) <= HUSK_NEAR);
+      if (clear && isOpen(c, 'button')) button(c, inputs, out);
+      if (clear && isOpen(c, 'doors')) {
         doors(c, out);
-        button(c, inputs, out);
         corridor(c, out);
         floatWall(c, inputs, out);
         desk(c, inputs, out);
@@ -397,9 +437,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
       prevCell = cell;
     },
     props(c): readonly PropView[] {
-      if (!shown(c)) return [];
       const out: PropView[] = [];
       for (const s of pieceSites(c.world)) {
+        if (c.tp.day < pieceDay(s.id)) continue;
         // Existing chalk X props. The button grows a row, the loop gains another mark on each lap.
         const mark = (x: number, z: number, n: number): void => {
           out.push({ id: 'mark', key: `survey.${s.id}.${n}`, state: '*', x, z, yaw: s.yaw });

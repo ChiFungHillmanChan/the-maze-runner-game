@@ -1,13 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { tpAt } from '../../src/core/hours';
-import { DevVoice, HOLD_MAX, LINE_GAP, MOVED_LATE, QUEUE_MAX, type VoiceHost } from '../../src/game/devVoice';
+import { BEAT_REST, DevVoice, HOLD_MAX, LINE_GAP, MOVED_LATE, QUEUE_MAX, type VoiceHost } from '../../src/game/devVoice';
 import type { StepFrame } from '../../src/game/system';
 import { devHistory, type Glyph, type LogRow } from '../../src/story/devLines';
 import { appendEntry, entryAt, newDev, type LogKind, type PatchNote } from '../../src/story/devlog';
 import type { HumanityStage } from '../../src/story/humanity';
 import { S2 } from '../../src/story/script/s2';
 import { finalText, type KeyKind } from '../../src/story/typer';
+import { Heard } from '../../src/story/heard';
+import { THREAD } from '../../src/story/script/s21thread';
 
 // The dev's voice in a run (beta stage 03): the moments by the clock, the queue, the typing and its clicks, Instant text,
 // the black, the opening's line, the catch's waking, the story's dev lines and the slips.
@@ -16,6 +18,8 @@ interface RigOpts {
   stage?: HumanityStage;
   caught?: boolean;
   start?: TimePoint;
+  /** The thread is still to be told (story/thread; its own tests are tests/story/thread). Missing: told already. */
+  thread?: true;
 }
 
 function rig(o: RigOpts = {}) {
@@ -27,8 +31,11 @@ function rig(o: RigOpts = {}) {
   const shown: string[] = [];
   const clicks: KeyKind[] = [];
   const slips: PatchNote[] = [];
+  const heard = new Heard();
+  if (!o.thread) heard.add(...Object.values(THREAD));
   const host: VoiceHost = {
     seed: 11,
+    heard,
     timePoint: () => st.tp,
     log: {
       dev,
@@ -68,7 +75,7 @@ function rig(o: RigOpts = {}) {
   const said = (): string[] =>
     dev.log.filter((e) => e.kind === 'said').map((e) => e.subject!.replace(/^((?:lunch|dusk)\.(?:open|close|edit|build)|caught)\.\d+$/, '$1.#'));
   const log = (tp: TimePoint, kind: LogKind, subject?: string): void => void appendEntry(dev, entryAt(dev, tp, kind, subject));
-  return { dev, st, host, voice, step, run, said, shown, clicks, slips, log };
+  return { dev, heard, st, host, voice, step, run, said, shown, clicks, slips, log };
 }
 
 describe("day 1's lines (S2)", () => {
@@ -119,7 +126,7 @@ describe("day 1's lines (S2)", () => {
     expect(b.voice.pending).toBe(0);
   });
 
-  test("the first input: soon is open.moved, late open.moved_late, between says nothing; once a pass", () => {
+  test("the first input: soon is open.moved, late open.moved_late, between says nothing; once a game", () => {
     for (const [waited, want] of [[4, ['open.moved']], [MOVED_LATE + 5, ['open.moved_late']], [20, []]] as const) {
       const r = rig();
       r.step(tpAt(1, '12:00'));
@@ -130,10 +137,38 @@ describe("day 1's lines (S2)", () => {
       expect(r.said(), String(waited)).toEqual(want);
     }
     const again = rig();
-    appendEntry(again.dev, entryAt(again.dev, tpAt(1, '12:00'), 'said', 'open.moved', 'b'));
+    again.heard.add(S2['open.moved']);
     again.st.waited = 1;
     again.step(tpAt(1, '12:00'));
     expect(again.voice.pending).toBe(0);
+  });
+
+  test('a line is said once a game, whoever asks: heard, waiting and on show are all refused; an instruction is not', () => {
+    const r = rig();
+    r.voice.sayCue('a', 'The same words.');
+    r.voice.sayCue('b', 'The same{p} words.');
+    expect(r.voice.pending).toBe(1);
+    r.run(0.1);
+    r.voice.sayCue('c', 'The same words.');
+    expect(r.voice.pending).toBe(1);
+    r.run(20);
+    r.voice.sayCue('d', 'The same words.');
+    expect(r.voice.pending).toBe(0);
+    expect(r.heard.has('The same words.')).toBe(true);
+    for (let i = 0; i < 2; i++) {
+      r.voice.sayCue('piece.promptMark.jump.0', 'Jump.');
+      expect(r.voice.pending, String(i)).toBe(1);
+      r.run(20);
+    }
+  });
+
+  test("the machine's own line over the black is outside the rule", () => {
+    const r = rig();
+    r.heard.add(S2['open.black']);
+    r.st.captioning = true;
+    r.voice.opening();
+    r.run(4);
+    expect(r.st.system).toBe('Test #003 started.');
   });
 
   test('a jump past a moment says nothing', () => {
@@ -141,6 +176,85 @@ describe("day 1's lines (S2)", () => {
     r.step(tpAt(1, '12:00'));
     r.step(tpAt(1, '19:00'), true);
     expect(r.voice.pending).toBe(0);
+  });
+});
+
+describe('the thread, as it is told', () => {
+  test('after the waking, then a silence; with a beat to follow, lunch and dusk have one reaction and no closer', () => {
+    const r = rig({ thread: true, start: tpAt(1, '12:00') });
+    r.st.waited = 20;
+    r.step(tpAt(1, '12:00'));
+    r.voice.sayCue('open.wake', S2['open.wake']);
+    r.run(4);
+    expect(r.said()).toEqual(['open.wake']);
+    while (r.st.caption === null || r.said().at(-1) === 'open.wake') r.run(0.1);
+    expect(r.said()).toEqual(['open.wake', 'thread.1.wake']);
+    while (r.st.caption !== null) r.run(0.1);
+    expect(r.voice.pending).toBe(1); // nobody talks over the end of it
+    r.run(BEAT_REST + 0.1);
+    expect(r.voice.pending).toBe(0);
+    r.voice.noteBoard();
+    r.step(tpAt(1, '12:31'));
+    r.run(60);
+    expect(r.said().slice(2)).toEqual(['thread.1.noon']); // in place of "Back to work."
+    r.log(tpAt(1, '15:00'), 'climb', 'north');
+    r.log(tpAt(1, '15:10'), 'vault', '0');
+    r.step(tpAt(1, '18:00'));
+    r.run(60);
+    expect(r.said().slice(3)).toEqual(['open.dusk1', 'dusk.climb', 'thread.1.dusk']);
+  });
+
+  test('lying down: the night beat is said over the black, in that night, and the black waits until it is read', () => {
+    const r = rig({ thread: true, start: tpAt(4, '21:30') });
+    r.step(tpAt(4, '21:30'));
+    r.st.veiled = r.st.captioning = true;
+    expect(r.voice.goToSleep()).toBe(true);
+    r.step(tpAt(4, '05:00'), true); // the clock goes to the dawn under the black
+    r.run(2);
+    expect([r.voice.tellingOverBlack, r.st.caption]).toEqual([true, null]);
+    expect(finalText(THREAD['4.night']).startsWith(r.st.system!.trim())).toBe(true);
+    let s = 2;
+    for (; r.voice.tellingOverBlack; s += 0.5) r.run(0.5);
+    expect(s).toBeGreaterThan(5);
+    expect(r.st.system).toBe(finalText(THREAD['4.night'])); // up until the black lifts
+    r.st.veiled = r.st.captioning = false;
+    r.run(1);
+    expect(r.st.system).toBeNull();
+    expect(r.said()).toEqual(['thread.4.night']);
+    expect(r.st.rows).toMatchObject([{ day: 4, text: finalText(THREAD['4.night']) }]);
+    expect(r.voice.goToSleep()).toBe(false); // told
+  });
+
+  test('lying down in the middle of it: it goes on over the black, said once', () => {
+    const r = rig({ thread: true, start: tpAt(4, '22:29') });
+    r.step(tpAt(4, '22:29'));
+    r.step(tpAt(4, '22:31'));
+    r.run(1.5);
+    const before = r.st.caption!.text;
+    r.st.veiled = r.st.captioning = true;
+    expect(r.voice.goToSleep()).toBe(true);
+    r.run(0.1);
+    expect(r.st.caption).toBeNull();
+    expect(r.st.system!.startsWith(before)).toBe(true);
+    r.run(20);
+    expect([r.voice.tellingOverBlack, r.said()]).toEqual([false, ['thread.4.night']]);
+  });
+
+  test("night 6's is never dropped: with the build's beat still to be said, both are said over the black", () => {
+    for (const speaking of [0, 1.5]) {
+      const r = rig({ thread: true, start: tpAt(6, '20:58') });
+      r.step(tpAt(6, '20:58'));
+      r.voice.sayCue('live.x', 'The bot is at it again.');
+      r.step(tpAt(6, '20:59'));
+      r.run(speaking);
+      r.step(tpAt(6, '21:20'));
+      r.st.veiled = r.st.captioning = true;
+      expect(r.voice.goToSleep()).toBe(true);
+      r.step(tpAt(6, '05:00'), true);
+      r.run(60);
+      expect([r.voice.tellingOverBlack, r.said().filter((id) => id.startsWith('thread.'))]).toEqual([false, ['thread.6.build', 'thread.6.night']]);
+      expect(finalText(THREAD['6.night']).endsWith(r.st.system!)).toBe(true);
+    }
   });
 });
 
@@ -154,7 +268,7 @@ test("lunch on day 2 and dusk's reactions read the log; the night's lines come b
   expect(r.shown.length).toBe(3);
   r.step({ day: 2, phase: 'night', t: 57 }); // past 18:00, 20:59 and the 00:00 build in one step of play
   r.run(60);
-  expect(r.said().slice(3)).toEqual(['dusk.open.#', 'dusk.todo_none', 'dusk.edit.#', 'dusk.build.#', 'night.00']);
+  expect(r.said().slice(3)).toEqual(['dusk.open.#', 'dusk.none', 'dusk.edit.#', 'dusk.build.#', 'night.00']);
   r.step(tpAt(2, '05:01'));
   r.run(10);
   expect(r.said().at(-1)).toBe('night.dawn');

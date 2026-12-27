@@ -291,6 +291,7 @@ export class BetaLog implements RunSystem {
   /** A step from cell `from` into `to`: out of the base into the maze, into a vault, and a walk back. */
   private walked(tp: TimePoint, from: number, to: number): void {
     if (from >= 0 && isYard(from) && to >= 0 && !isYard(to)) this.logAt(tp, 'maze');
+    if (from >= 0 && to >= 0 && !isYard(to)) this.logAt(tp, 'walk');
     const v = this.host.vaultCells.indexOf(to);
     if (v >= 0) this.logAt(tp, 'vault', String(v));
     const t = this.trail;

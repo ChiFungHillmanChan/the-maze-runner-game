@@ -72,14 +72,14 @@ export const TAMSIN: Script = {
       lines: ["Oh, no. Nothing's free in my kitchen. Help me with a pot or two first, and then we'll see what I've heard."],
       replies: [
         { text: "That's fair.", next: 'end' },
-        { text: "I'll think about it.", next: 'end' },
+        { text: "I'll think about it.", next: 'end', last: "Don't think too long. It goes cold." },
       ],
     },
     supper: {
       lines: ["Whatever came out of the ground today, and whatever Sol didn't eat on the way over."],
       replies: [
         { text: 'Sounds good.', next: 'end' },
-        { text: 'Does he do that a lot?', next: 'end' },
+        { text: 'Does he do that a lot?', next: 'end', last: "Every day. I pretend I don't count." },
       ],
     },
     evening: {
@@ -258,6 +258,7 @@ export const TAMSIN: Script = {
     { text: "I can tell who's sleeping badly from what they leave in the bowl. I won't say. Yet.", when: { days: [9, Infinity] } },
     { text: "Some days I think this kitchen's the only thing holding the place together.", when: { days: [9, Infinity] } },
   ],
+  again: "I'm Tamsin. I cook. You kept your hands off the pot. Somebody taught you well.",
   storyTopics: [
     { step: 2, topic: "the dish's name" },
     { step: 3, topic: 'who she cooks for in her head' },

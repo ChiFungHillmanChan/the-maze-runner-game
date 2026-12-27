@@ -198,6 +198,15 @@ describe('the look picks a mark', () => {
 });
 
 describe('the climb', () => {
+  test("a ledge's shelf is the ledge: a look at it from the mark below is the reach up, not a slip", () => {
+    // Blind play, 2026-12-27: the shelf fills the view from under it, and four presses on it were all "Not that one".
+    for (const ledge of ROUTE.ledges) {
+      const from = perchOf(ledge - 1), shelf = perchOf(ledge);
+      const look = Math.atan2(shelf.y - (from.y + CONFIG.PLAYER.eye), from.z - routeMarks()[ledge].z);
+      expect(aimAt(ledge - 1, 0, look), `under ledge ${ledge}`).toBe('reach');
+    }
+  });
+
   test('a clean climb: twelve reaches, each a lift of under a second to the next perch, a ledge named as it is gained, and the rim the top', () => {
     const c = startClimb({ x: site.x + 0.5, z: site.z + 0.8 });
     expect([c.at, c.grip, c.left]).toEqual([0, 1, ROUTE.reach]); // the first reach is the start itself

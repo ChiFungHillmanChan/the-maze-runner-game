@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import {
-  CYCLE, DUSK_PRIORITY, LOG_KINDS, LUNCH_START, MAX_LOG, META_TRIGGERS, absOf, appendEntry, buildTime, copyDev, countKind, countsOn, ctOf, day1Dev,
+  CYCLE, DUSK_PRIORITY, JUMPS_NOTICED, LOG_KINDS, LONG_WALK, LUNCH_START, MAX_LOG, META_TRIGGERS, TALKS_ROUND, absOf, appendEntry, buildTime, copyDev, countKind, countsOn, ctOf, day1Dev,
   duskReactions, entriesBetween, entryAt, interactionsByPerson, interactionsOn, interactionsTotal, lunchReactions, metaReactions, newDev,
   pruneFrom, readDev, saidBefore, todayEvents, zeroTodoDays, type DevSave, type LogKind,
 } from '../../src/story/devlog';
@@ -208,9 +208,27 @@ describe('the dev\'s reactions', () => {
     log(d, at(2, 'day', 30), 'caught', 'bram');
     for (let i = 0; i < 10; i++) log(d, at(2, 'day', 40 + i), 'talk', 'kit');
     const r = duskReactions(d, buildTime(1, 1), absOf(2, 600));
-    expect(r.map((x) => x.id)).toEqual(['caught', 'hithusk', 'talkmany', 'todo_none']);
+    expect(r.map((x) => x.id)).toEqual(['caught', 'hithusk', 'talkmany']);
     expect(r[0]).toEqual({ id: 'caught', subject: 'bram', n: 2 });
     expect(r[2]).toEqual({ id: 'talkmany', subject: 'kit', n: 10 });
+  });
+
+  test('"it did nothing" is only for a day the player did nothing; a day off the list is named for what it went on', () => {
+    const ids = (put: (d: DevSave) => void): unknown[] => {
+      const d = newDev();
+      put(d);
+      return duskReactions(d, buildTime(1, 1), absOf(2, 600));
+    };
+    expect(ids(() => {})).toEqual([{ id: 'todo_none' }]);
+    expect(ids((d) => log(d, at(2, 'day', 5), 'ignored', 'todo.2.a'))).toEqual([{ id: 'todo_none' }]); // the dev's, not theirs
+    expect(ids((d) => log(d, at(2, 'day', 5), 'maze'))).toEqual([{ id: 'none' }]);
+    const talks = (d: DevSave, n: number): void => ['rook', 'kit', 'dace', 'mara'].slice(0, n).forEach((id, i) => log(d, at(2, 'day', 5 + i), 'talk', id));
+    expect(ids((d) => talks(d, TALKS_ROUND))).toEqual([{ id: 'talks', n: 3 }]);
+    expect(ids((d) => talks(d, TALKS_ROUND - 1))).toEqual([{ id: 'none' }]);
+    expect(ids((d) => log(d, at(2, 'day', 5), 'walk', undefined, undefined, LONG_WALK))).toEqual([{ id: 'longwalk', n: LONG_WALK }]);
+    expect(ids((d) => log(d, at(2, 'day', 5), 'jump', undefined, undefined, JUMPS_NOTICED))).toEqual([{ id: 'jumps', n: JUMPS_NOTICED }]);
+    // Something on the list done: none of them.
+    expect(ids((d) => { talks(d, 4); log(d, at(2, 'day', 20), 'todo', 'todo.2.a'); })).toEqual([{ id: 'none' }]);
   });
 
   test('nothing at all is none', () => {
@@ -228,7 +246,7 @@ describe('the dev\'s reactions', () => {
     log(d, at(2, 'day', 13), 'shortcut', 'sc.1', 'Mossdeep');
     log(d, at(2, 'day', 14), 'todo', 'todo.2');
     const ids = (from: number, to: number) => duskReactions(d, from, to).map((r) => r.id);
-    expect(ids(absOf(1, 0), absOf(1, 600))).toEqual(['cutdown_first', 'todo_none']);
+    expect(ids(absOf(1, 0), absOf(1, 600))).toEqual(['cutdown_first']);
     expect(ids(absOf(2, 0), absOf(2, 600))).toEqual(['none']);
     log(d, at(2, 'day', 15), 'stack', undefined, '1234', 10);
     log(d, at(2, 'day', 16), 'shortcut', 'sc.1', 'Mossdeep');

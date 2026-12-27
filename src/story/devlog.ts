@@ -107,6 +107,7 @@ export const LOG_KINDS = Object.freeze({
   jumpgap: kind('lines', 'Live: a jump on the tops landed on another top. n: the gaps that day.', 'daily'),
   // S3.2, the dev's lunch reactions
   maze: kind('lines', 'S3.2: went out of the base into the maze.'),
+  walk: kind('lines', 'S4.2: walked in the maze. n: the cells walked that day.', 'daily'),
   wall: kind('lines', 'S3.2: started climbing a wall (any surface). subject: the site.'),
   axe: kind('lines', 'S3.2: picked up an axe. subject: bram or cass.'),
   // S16, the meta reactions
@@ -408,6 +409,10 @@ export const TALK_MANY = 10;
 export const SHORTCUT_SEALS = 3;
 /** Items on one tile that the dev notices (P20, dusk.stack). */
 export const STACK_NOTICED = 10;
+/** A day with nothing on the list done, and what it was spent on instead (dusk.talks, .longwalk, .jumps): the people talked to, the maze's cells walked, the jumps. */
+export const TALKS_ROUND = 3;
+export const LONG_WALK = 150;
+export const JUMPS_NOTICED = 15;
 
 /** Whether `entries` hold SLEEP_SHARE of a cycle asleep in the base (P7). */
 export function sleptMost(entries: readonly LogEntry[]): boolean {
@@ -427,7 +432,7 @@ export function topSubject(entries: readonly LogEntry[], k: LogKind, atLeast: nu
 export const DUSK_PRIORITY = [
   'rescue', 'delete', 'cutdown_first', 'swap_console_seen', 'chain2', 'chain1', 'glass', 'shaft', 'door', 'gray_return', 'climb',
   'sunset', 'stack', 'callright', 'callwrong', 'caught', 'fell', 'vault', 'breakdoor', 'truck', 'hithusk', 'shortcut', 'texture',
-  'talkmany', 'room', 'walkback', 'sleep', 'todo_fast', 'todo_none', 'none',
+  'talkmany', 'room', 'walkback', 'sleep', 'todo_fast', 'talks', 'longwalk', 'jumps', 'todo_none', 'none',
 ] as const;
 export type DuskReaction = (typeof DUSK_PRIORITY)[number];
 
@@ -456,11 +461,20 @@ const DUSK_KIND: Partial<Record<DuskReaction, LogKind>> = {
   walkback: 'walkback', todo_fast: 'todo_fast',
 };
 
+const atLeast = (id: DuskReaction, n: number, least: number): Reaction<DuskReaction> | null => (n >= least ? { id, n } : null);
+
+/** What the log holds that the player did not do: the dev's own, the settings', and the day's sums. */
+const isDeed = (e: LogEntry): boolean => {
+  const { group } = LOG_KINDS[e.kind];
+  return group !== 'dev' && group !== 'meta' && e.kind !== 'ignored' && e.kind !== 'inbase' && e.kind !== 'awake';
+};
+
 /**
  * Every S4.0 reaction this pass's log from absOf `from` up to `to` supports, highest priority first, each with its
  * fills; `none` alone when nothing does. The dev's dusk plays up to two (stage 03). cutdown_first is the first time
  * ever in `_cut/` (any pass); stack wants STACK_NOTICED on a tile; shortcut the same one SHORTCUT_SEALS times; talkmany
- * TALK_MANY with one person (the most); sleep SLEEP_SHARE of a cycle asleep in the base; todo_none no TODO done.
+ * TALK_MANY with one person (the most); sleep SLEEP_SHARE of a cycle asleep in the base. With no TODO done: talks,
+ * longwalk and jumps name what the day went on, and todo_none is only for a day the player did nothing at all.
  */
 export function duskReactions(d: DevSave, from: number, to: number): Reaction<DuskReaction>[] {
   const w = entriesBetween(d, from, to);
@@ -482,7 +496,11 @@ export function duskReactions(d: DevSave, from: number, to: number): Reaction<Du
       const top = topSubject(w, 'talk', TALK_MANY);
       r = top && { id, subject: top.subject, n: top.n };
     } else if (id === 'sleep') r = sleptMost(w) ? { id } : null;
-    else if (id === 'todo_none') r = countKind(w, 'todo') === 0 ? { id } : null;
+    else if (countKind(w, 'todo') > 0) r = null;
+    else if (id === 'talks') r = atLeast(id, Object.keys(bySubject(w, 'talk')).length, TALKS_ROUND);
+    else if (id === 'longwalk') r = atLeast(id, countKind(w, 'walk'), LONG_WALK);
+    else if (id === 'jumps') r = atLeast(id, countKind(w, 'jump'), JUMPS_NOTICED);
+    else if (id === 'todo_none') r = w.some(isDeed) ? null : { id };
     if (r) out.push(r);
   }
   return out.length > 0 ? out : [{ id: 'none' }];

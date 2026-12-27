@@ -13,7 +13,8 @@ import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, spokenHusk
 import { calledBack, catchOutcome, noteCatch, p6Speed, riseBehind, rollIn } from '../story/huskRun';
 import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
-import { CALLED_REPLY, CALL_NONE, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
+import { chaseAsked } from '../story/todos';
+import { CALLED_REPLY, CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_HUSK, CALL_PROMPT_HUSK_TOUCH, CALL_PROMPT_TOUCH, CALL_RIGHT, CALL_WRONG, NAME_LEARNED, huskScript } from '../story/script/s10';
 import type { StorySave } from '../story/state';
 import { CallRing } from '../ui/callRing';
 import { HuskPlates, type PlatePose, type PlateText } from '../ui/huskPlates';
@@ -25,6 +26,9 @@ import type { RunSystem, StepFrame } from './system';
 // The run's Husks as the beta has them (beta stage 06; spec §7.3, §7.6, §8.5, §17.8): the people cut this run rolled
 // in as NPC_11+, the names learned (the run's flags and the names book), their plates and old lines, calling a name,
 // the catches toward Stand-In, and the base raid. Game builds it after the dev log; later stages reach it as Game.husks.
+
+/** Under the open ring, until a name is picked: how one is (a number pressed did nothing, and nothing said so). */
+export const pickHint = (picked: number | null, touch: boolean): string | null => (picked !== null ? null : touch ? CALL_PICK_TOUCH : CALL_PICK);
 
 /** Seconds a wrong name's pink flash stays on the plate. */
 export const FLASH_TIME = 0.9;
@@ -43,8 +47,8 @@ export interface HuskParts {
   notify(text: string): void;
   /** The dev's log (game/betaLog): calls and catches go in with the Husk's owner as subject. */
   log: { logEvent(kind: LogKind, subject?: string, place?: string, n?: number): void };
-  /** The dev's memory (BetaLog.dev): P6's fixes make each night's Husks faster. */
-  dev(): Pick<DevSave, 'notes'>;
+  /** The dev's memory (BetaLog.dev): P6's fixes make each night's Husks faster, and the day's tests done. */
+  dev(): DevSave;
   /** The run UI's root (GameUi.root, `.game-ui`): the plates and the ring build into it. */
   uiRoot: HTMLElement;
   /** Touch mode: the mouth button, and the finger steers the ring. */
@@ -52,6 +56,10 @@ export interface HuskParts {
   /** The base's pieces (game/breaks BreakSystem.smash): a raiding Husk breaks one. */
   smash(piece: string): boolean;
 }
+
+/** The hint while a name can be called: to a Husk in earshot, or at a bed. */
+const callHint = (husk: boolean, touch: boolean): string =>
+  husk ? (touch ? CALL_PROMPT_HUSK_TOUCH : CALL_PROMPT_HUSK) : touch ? CALL_PROMPT_TOUCH : CALL_PROMPT;
 
 export class HuskSystem implements RunSystem {
   /** The plates and the ring on screen: none on a root with no document (a test's stand-in for the run UI). */
@@ -82,6 +90,8 @@ export class HuskSystem implements RunSystem {
   private noneUntil = -Infinity;
   /** A Husk is near enough to hear a call (the prompt and the mouth button show). */
   private near = false;
+  /** What is near is a Husk, not a bed. */
+  private nearHusk = false;
   /**
    * The plates and the ring were put away at the last draw (a scene, a pause or talk, the journal open): Q held then is
    * not a call. The journal's own Q turns its tabs while play goes on under it.
@@ -280,7 +290,8 @@ export class HuskSystem implements RunSystem {
       if (!h || h.mode === 'called' || Math.hypot(h.x - pl.x, h.z - pl.z) > CALL_LOST) this.close();
     } else if (!held && this.ringFor !== null) this.release();
     this.wasHeld = held;
-    this.near = callTarget(views, pl.x, pl.z) !== null || bed !== null;
+    this.nearHusk = callTarget(views, pl.x, pl.z) !== null;
+    this.near = this.nearHusk || bed !== null;
   }
 
   private open(views: ReturnType<NightFlow['views']>, pl: PlayerState, bed: { husk: number } | null = null): void {
@@ -306,7 +317,10 @@ export class HuskSystem implements RunSystem {
     const id = this.ringFor, pick = this.pick(), name = pick === null ? null : this.ringOwners[pick], bed = this.atBed;
     this.close();
     if (id !== null && name && bed) this.callBed(id, name);
-    else if (id !== null && name) this.callName(id, name);
+    else if (id !== null && name) {
+      const did = this.callName(id, name);
+      if (did) this.p.notify(did === 'right' ? CALL_RIGHT : CALL_WRONG);
+    }
   }
 
   private close(): void {
@@ -366,7 +380,7 @@ export class HuskSystem implements RunSystem {
       names: this.ringOwners.map(huskName), pick: this.pick(), plate: this.textOf(this.ringFor).plate,
     });
     const none = this.noneUntil > this.now;
-    ring.hint(hidden || this.ringFor !== null ? null : none ? CALL_NONE : this.near ? (touch ? CALL_PROMPT_TOUCH : CALL_PROMPT) : null);
+    ring.hint(hidden ? null : this.ringFor !== null ? pickHint(this.pick(), touch) : none ? CALL_NONE : this.near && !(this.nearHusk && chaseAsked(this.p.dev(), this.p.timePoint())) ? callHint(this.nearHusk, touch) : null);
     ring.showMouth(!hidden && touch && (this.near || this.ringFor !== null));
   }
 

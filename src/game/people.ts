@@ -8,6 +8,7 @@ import { PLACE_IDS, PLACE_SLOTS, placeSpot, type PlaceId } from '../people/place
 import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
 import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
+import type { Heard } from '../story/heard';
 import type { NpcPose } from '../people/routine';
 import { EYE_LINE, type CharacterKit } from '../render/characters';
 import { QUIET_TIMEOUT_MS, settleWithin } from '../render/gfx/startup';
@@ -17,7 +18,7 @@ import type { StagePose } from '../story/director';
 import type { SceneId, StorySignal } from '../story/ids';
 import { rescueOutcome } from '../story/missions';
 import type { DialoguePanel } from '../ui/dialogue';
-import { talkAnchors, type Interaction, type UseAnchor } from './interact';
+import { faced, talkAnchors, type Interaction, type UseAnchor } from './interact';
 import { MAX_PITCH } from './player';
 import type { RunSystem, StepFrame } from './system';
 
@@ -78,6 +79,8 @@ export interface PeopleHost {
   chaseAt?(): Readonly<THREE.Vector3> | null;
   /** Trust, the story's flags and what the player carries (Game.people): a talk reads them and its replies change them. */
   readonly people: PeopleState;
+  /** What was heard in this game (story/heard): nobody opens a talk with words the player has had in full. */
+  readonly heard?: Heard;
   /** The talk panel (GameUi.dialogue). */
   readonly dialogue: TalkPanel;
   /** The partner murmurs under each node's lines, a phrase a line; a talk's end hushes the murmur still playing. */
@@ -353,7 +356,7 @@ export class PeopleSystem implements RunSystem {
     const ctxNow = (): TalkCtx => ({
       npc, trust: st.trust[npc], day, act: st.story.act, phase: tp.phase, flags: st.story.flags, carrying: st.hands,
       meeting: this.sim.atMeeting(npc), dutyToday: this.dutyNpc === npc,
-      name: this.storyName(), rescue: rescueOutcome(st.story.flags), stores: st.stores, at,
+      name: this.storyName(), rescue: rescueOutcome(st.story.flags), stores: st.stores, at, heard: this.host.heard,
     });
     const before = new TalkSession(script, ctxNow(), realNow());
     const own = this.beta?.own(npc) ?? null;
@@ -370,6 +373,7 @@ export class PeopleSystem implements RunSystem {
       const opened = openTalk(script, ctxNow());
       if (opened?.kind === 'silent') {
         this.host.notify(opened.line);
+        this.host.heard?.add(opened.line);
         if (!hasFlag(st, `met.${npc}`)) setFlag(st, `met.${npc}`, day);
         this.beta?.silent(npc); // Sol never answers, but going to him counts (beta stage 04)
       }
@@ -440,7 +444,7 @@ export class PeopleSystem implements RunSystem {
    * (PeopleSim.watch) from behind the base's cover. What they say is one toast.
    */
   step(f: StepFrame): void {
-    this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player);
+    this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player, faced(f.player, this.sim.poses));
     if (!this.figuresIn || this.talk) return;
     const st = this.host.people;
     const { toasts, changes } = this.sim.watch(f.player, coverOf(st.beds), st, f.tp.day, this.storyName());
@@ -508,7 +512,12 @@ export class PeopleSystem implements RunSystem {
       this.show(next);
       return;
     }
+    const { last } = t.session;
     this.end();
+    if (last !== null && !this.host.heard?.has(last)) {
+      this.host.heard?.add(last);
+      this.host.notify(`${this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name}: ${last}`);
+    }
     this.host.requestLock();
   }
 
@@ -533,6 +542,7 @@ export class PeopleSystem implements RunSystem {
     const t = this.talk!;
     t.view = view;
     t.opening = 0;
+    this.host.heard?.add(...view.lines);
     this.host.dialogue.open(this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name, view, this.host.touch());
     this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), view.lines.length);
   }

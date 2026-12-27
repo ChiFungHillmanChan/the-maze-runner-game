@@ -225,9 +225,16 @@ function on(r: Route, to: number, arm: number): number {
   return dist > arm ? -1 : (dx * LOOK.x + dy * LOOK.y + dz * LOOK.z) / dist;
 }
 
+/** Whether LOOK is on the shelf under ledge `to` (false for a mark with none): the shelf is the ledge as much as its chalk. */
+function onShelf(r: Route, to: number): boolean {
+  if (!r.marks[to].ledge) return false;
+  const dx = r.base.x - LOOK.ex, dy = perchOf(to, r).y - LOOK.ey, dz = r.base.z - LOOK.ez;
+  return (dx * LOOK.x + dy * LOOK.y + dz * LOOK.z) / Math.hypot(dx, dy, dz) > COS_AIM;
+}
+
 /**
  * What the look (`yaw`, `pitch`: 0 faces north, up is positive) is on from mark `at`'s perch. The next mark up comes
- * first (NG-1): a look within its aim is a reach, however near a wrong mark it is too; `coarse` (a thumb's look, on a
+ * first (NG-1), or the shelf under it when it is a ledge: a look within its aim is a reach, however near a wrong mark it is too; `coarse` (a thumb's look, on a
  * touch screen) widens that aim alone, from ROUTE.aim to ROUTE.wide. Then the mark below, or from the first mark the
  * ground: the way down. Then a mark two away, within ROUTE.arm of the eye: a stray, which is never offered, and a
  * reach for it a fumble. Null with none, and on the ground. At the rim there is no mark above, only the way down (beta
@@ -243,7 +250,7 @@ export function aimAt(at: number, yaw: number, pitch: number, coarse = false, ro
   LOOK.ex = p.x;
   LOOK.ey = p.y + EYE;
   LOOK.ez = p.z;
-  if (at < top && on(route, at + 1, Infinity) > (coarse ? COS_WIDE : COS_AIM)) return 'reach';
+  if (at < top && (on(route, at + 1, Infinity) > (coarse ? COS_WIDE : COS_AIM) || onShelf(route, at + 1))) return 'reach';
   if (on(route, at - 1, Infinity) > COS_AIM) return 'down';
   if (at + 2 <= top && on(route, at + 2, ROUTE.arm) > COS_AIM) return 'stray';
   if (at - 2 >= 0 && on(route, at - 2, ROUTE.arm) > COS_AIM) return 'stray';

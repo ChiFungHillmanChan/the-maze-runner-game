@@ -53,8 +53,8 @@ export const LIO: Script = {
     tired: {
       lines: ["Do I? I'm fine. I'm always fine. I just don't sleep much."],
       replies: [
-        { text: 'You should try.', next: 'end' },
-        { text: "I'm sorry.", next: 'end' },
+        { text: 'You should try.', next: 'end', last: 'I do try. Then it gets dark.' },
+        { text: "I'm sorry.", next: 'end', last: "Don't be. It's nice that you asked." },
       ],
     },
     // Before the truck (the node keeps its old id): a blank, where the one he worked for was cut (beta §7.6).
@@ -64,8 +64,8 @@ export const LIO: Script = {
         "Sometimes my hands reach for something to hold, and there's nothing there. I've stopped telling people. They look at me funny.",
       ],
       replies: [
-        { text: "That's strange.", next: 'end' },
-        { text: "Maybe it'll come back to you.", next: 'end' },
+        { text: "That's strange.", next: 'end', last: "It is, isn't it? Nobody else says so." },
+        { text: "Maybe it'll come back to you.", next: 'end', last: 'Maybe. I leave the door open, just in case.' },
       ],
     },
     cold: {
@@ -256,6 +256,7 @@ export const LIO: Script = {
     { text: 'Someone said I look tired. I said I always look like this. Which is true, sadly.', when: { days: [9, Infinity] } },
   ],
   caught: ['Oh. We were just going. Sorry.', "Can't stop, sorry. Work."],
+  again: "Oh! Hello. I'm Lio. You didn't make me jump. Everyone makes me jump.",
   storyTopics: [
     { step: 2, topic: 'what they found' },
     { step: 3, topic: 'why they hide it' },

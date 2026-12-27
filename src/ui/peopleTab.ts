@@ -8,6 +8,7 @@ import { remembers } from '../story/ids';
 import { memoryDef } from '../story/memories';
 import type { FieldReport } from '../game/fieldGuide';
 import { contactNotes } from './fieldNotes';
+import { knownByName } from './nameTags';
 import { scrub } from './scrub';
 
 // The journal's People tab (spec §12): everyone the newcomer has met, with their duty, how far they trust the
@@ -37,11 +38,11 @@ export interface PeopleRow {
 export const BAR_SEGMENTS = 5;
 
 /**
- * The tab's rows on `day` (the clock's tp.day), in CAST order: only people flagged `met.<id>` who are in the base by
+ * The tab's rows on `day` (the clock's tp.day), in CAST order: only people you know by name (ui/nameTags) who are in the base by
  * then (a newcomer from the day they were found at a gate: people/lives arrived).
  */
 export function peopleRows(s: PeopleState, day: number): PeopleRow[] {
-  return CAST.filter((d) => hasFlag(s, `met.${d.id}`) && arrived(s, d.id, day)).map((d) => {
+  return CAST.filter((d) => knownByName(s, d.id) && arrived(s, d.id, day)).map((d) => {
     const trust = s.trust[d.id];
     const sp = SPECIALS[d.id];
     return {

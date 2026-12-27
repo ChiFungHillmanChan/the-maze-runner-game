@@ -229,6 +229,7 @@ export const TOVE: Script = {
     { text: "I found my way to the healer's without asking today. It's the small things.", when: { since: { flag: CAME, days: 7 } } },
     { text: 'Rook counts us all in at dusk, out loud. I like being part of the count now.', when: { since: { flag: CAME, days: 7 } } },
   ],
+  again: "Hi. I'm Tove. It's so bright up here. You had your hand out before I tripped. Thank you.",
   storyTopics: [
     { step: 2, topic: 'what frightens her instead' },
     { step: 3, topic: 'the night the walls in the small hours wake her' },

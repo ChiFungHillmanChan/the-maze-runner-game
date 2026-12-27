@@ -21,13 +21,14 @@ import { exitSites } from '../story/exitStand';
 import { humanityOf } from '../story/humanity';
 import type { BookId } from '../story/ids';
 import {
-  NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, endsAtBuild, lastCall, lastMode, strikeReady, strikers, talkOpen,
+  NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, endsAtBuild, lastCall, lastMode, openReplies, strikeReady, strikers, talkOpen,
   type BuildPlan, type SaidLine,
 } from '../story/lastNights';
 import { NIGHT_SIX, everyoneMet, pickedChoice, questionUp, type NightSixChoice } from '../story/nightSix';
 import { S18B } from '../story/script/s18b';
 import { S18W } from '../story/script/s18w';
-import { NIGHT_TALK } from '../story/script/s7night';
+import { NIGHT_TALK, NIGHT_TALK_DONE } from '../story/script/s7night';
+import type { HeardView } from '../story/heard';
 import { tooSoonDue } from '../story/messages';
 import { worldSpots } from '../story/worldSpots';
 import { isBelow } from '../story/burrow';
@@ -54,6 +55,8 @@ export interface LastNightsHost {
   dev(): DevSave;
   logEvent(kind: LogKind, subject?: string, place?: string, n?: number): void;
   book(): EndingsBook;
+  /** What was heard in this game (story/heard): night 7's talk offers only answers not had yet. */
+  readonly heard: HeardView;
   /** The dev's caption: a line said now. */
   say(id: string, text: string): void;
   reachEnding(id: BookId, site?: SceneSite): void;
@@ -344,13 +347,17 @@ export class LastNights implements RunSystem {
     this.host.screens.set('cutbar', 'off');
   }
 
-  /** Everyone's night: each exchange's dev line said as it opens; the board has it until it is answered. */
+  /**
+   * Everyone's night: each exchange's dev line said as it opens; the board has it until it is answered. An exchange
+   * whose every answer was had on an earlier night 7 is passed over, and with all six so the dev says that, once.
+   */
   private talkOn(now: number): void {
-    const open = talkOpen(now);
+    const open = talkOpen(now), { heard } = this.host;
     while (this.talkSaid < open) {
-      this.talkSaid++;
-      const x = NIGHT_TALK[this.talkSaid]!;
-      this.host.say(`n7.talk.${x.id}`, x.dev);
+      const i = ++this.talkSaid, x = NIGHT_TALK[i]!;
+      if (i === 0 && NIGHT_TALK.every((t) => openReplies(t, heard).length === 0)) this.host.say('n7.talk.done', NIGHT_TALK_DONE);
+      if (openReplies(x, heard).length === 0) this.answered.add(i);
+      else this.host.say(`n7.talk.${x.id}`, x.dev);
     }
   }
 
@@ -376,7 +383,7 @@ export class LastNights implements RunSystem {
     }, () => {
       this.talking = false;
       this.host.relock();
-    });
+    }, openReplies(x, this.host.heard));
     return true;
   }
 

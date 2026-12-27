@@ -70,14 +70,14 @@ export const MARA: Script = {
       ],
       replies: [
         { text: 'What should I know, then?', next: 'fast' },
-        { text: 'Sounds like the worst job here.', next: 'end' },
+        { text: 'Sounds like the worst job here.', next: 'end', last: 'It is. So somebody has to be good at it.' },
       ],
     },
     short: {
       lines: ["Because I don't know you yet. I'll know you when I've seen what you do when it counts."],
       replies: [
         { text: 'Fair enough.', next: 'end' },
-        { text: "You'll see.", next: 'end' },
+        { text: "You'll see.", next: 'end', last: 'I expect I will.' },
       ],
     },
     // The question she asks everyone new, once.
@@ -96,20 +96,20 @@ export const MARA: Script = {
       lines: ["Then one day I'll find out. Until then it's just talk, and talk doesn't get anyone home."],
       replies: [
         { text: "I'll be ready.", next: 'end' },
-        { text: "We'll see who's right.", next: 'end' },
+        { text: "We'll see who's right.", next: 'end', last: 'I usually am.' },
       ],
     },
     honest: {
       lines: ["Good. That's the first honest answer I've had from someone new. Keep it."],
       replies: [
         { text: 'I will.', next: 'end' },
-        { text: 'Was that a test?', next: 'end' },
+        { text: 'Was that a test?', next: 'end', last: 'Everything is, here. You passed.' },
       ],
     },
     matters: {
       lines: ["Out there, slow is how people don't come back. That's all it ever comes down to."],
       replies: [
-        { text: 'Then I hope I never have to find out.', next: 'end' },
+        { text: 'Then I hope I never have to find out.', next: 'end', last: 'So do I.' },
         { text: "I'll remember that.", next: 'end' },
       ],
     },
@@ -355,6 +355,7 @@ export const MARA: Script = {
     { text: "You've lasted. That's the first test, and nobody has to set it.", when: { days: [9, Infinity] } },
     { text: "Some mornings I'm out the gate before I'm properly awake. That's when mistakes happen.", when: { days: [9, Infinity] } },
   ],
+  again: "Mara. Clinic. You look like someone who's heard this already. Good. Ask.",
   storyTopics: [
     { step: 2, topic: 'the one she trained who stopped' },
     { step: 3, topic: 'timing her' },

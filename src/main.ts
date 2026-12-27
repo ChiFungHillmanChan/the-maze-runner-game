@@ -10,7 +10,7 @@ import { STEP_FILES } from './audio/stepFiles';
 import { musicPlays, titleSoundAct, type TitleEvent } from './audio/titleAudio';
 import { seedFromText } from './core/rng';
 import {
-  deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveBody, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type PlayerBody,
+  clearHeard, deathSave, exportText, hasLegacySave, importSave, loadHeard, loadSettings, loadSlot, saveBody, saveHeard, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type PlayerBody,
   type SaveData,
 } from './core/save';
 import { markNoticeSeen, noticeFirst, noticeSeen } from './core/notice';
@@ -23,6 +23,8 @@ import { replay } from './game/replay';
 import { followStorage, sessionBook } from './game/endingsSession';
 import { beginTest, keepEveryoneCredits, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { day1Save, reinstallSave, rollbackSave } from './game/carry';
+import { heardFromLog } from './story/devLines';
+import { Heard, type HeardSave } from './story/heard';
 import { S2, spoken } from './story/script/s2';
 import { installGamepad } from './ui/padNavigation';
 import { Game } from './game/Game';
@@ -237,6 +239,8 @@ const quiet = characters.then(
 );
 /** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
 let slot = 1;
+/** What was heard in the run's game (story/heard): held here, so a reload keeps it even where storage refused it. */
+let heard = new Heard();
 
 /** The View setting as last saved: a switch is a meta event of the run's dev log (beta S16). */
 const viewWatch = new ViewWatch(settings.view);
@@ -278,7 +282,10 @@ const title = new TitleScreen(ui, {
     if (!got) return IMPORT_REFUSED;
     if (got.book) book.merge(got.book); // an older file has none; the browser's book never loses an ending (Review Focus 3)
     if (got.keep) mergeKeep(kv, got.keep); // nor a learned name or a keepsake (core/keep)
-    return saveSlot(kv, s, got.save, got.marks) ? null : IMPORT_NOT_STORED;
+    if (!saveSlot(kv, s, got.save, got.marks)) return IMPORT_NOT_STORED;
+    clearHeard(kv, s); // the slot's last game's; an older file has none of its own: its log says what was heard, once it is continued
+    if (got.heard) saveHeard(kv, s, got.heard);
+    return null;
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
@@ -360,7 +367,7 @@ const pause = new PauseMenu(ui, {
     // The run's last save as it holds it, so Export works even where storage refused the save or is blocked.
     if (!game) return;
     const save = game.lastSave;
-    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.refresh(), loadKeep(kv)));
+    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.refresh(), loadKeep(kv), heard.toJSON()));
   },
   quit: () => toTitle(),
 });
@@ -531,6 +538,8 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   slot = runSlot;
   // A New Game is a new test (core/keep beginTest: "the test number counts runs"); a Continue or a reload is the same one.
   if (save === null && reload === null) saveTest(kv, beginTest(loadTest(kv)));
+  // What was heard is the game's: only a New Game forgets it, and a reload goes on with it as held.
+  if (reload === null) heard = heardIn(runSlot, save);
   // Beta stage 10: a Continue closed mid-build (Disconnected), or a week since the last play (A Week Late), read first.
   const broken = brokenStart(kv, runSlot, seed, save !== null && reload === null, Date.now());
   savePlayed(kv, Date.now()); // the last time played (the egg, A Week Late, reads the gap)
@@ -561,12 +570,19 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   }
 }
 
+/** What was heard in the game `runSlot` starts or goes on with: nothing on a New Game; a save from before it was kept, by its log. */
+function heardIn(runSlot: number, save: SaveData | null): Heard {
+  if (save === null) clearHeard(kv, runSlot);
+  const was: HeardSave | null = save === null ? null : loadHeard(kv, runSlot) ?? (save.dev ? heardFromLog(save.dev) : null);
+  return new Heard(was, (h) => void saveHeard(kv, runSlot, h));
+}
+
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
 function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody, broken: Broken | null = null): void {
   book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   const test = save?.story?.test || loadTest(kv).n; // Continue can resume an earlier test, even after a new run.
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test, kv, settings, broken,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test, kv, heard, settings, broken,
     // A New Game opens on black: `Test #{n} started.` (S2 open.black). Day 1 waits for the first input (No Response) in
     // every run but a Continue, which carries on as saved (the owner, 2026-12-05: "should be continue").
     opening: save === null && reload === null ? spoken(S2['open.black'], test) : null, testStart: save === null || reload !== null, touch: touchOn(), graphics, characters, music, armMusic, speech: devSpeech,
@@ -597,6 +613,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
           marks = [];
         }
         const stored = saveSlot(kv, runSlot, next, marks);
+        heard.again(); // day 1 begins again in the same game
         startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending, roll));
       },
       // In the book with the test it was first seen in; the test record's last ending, and a first one's keepsake on the

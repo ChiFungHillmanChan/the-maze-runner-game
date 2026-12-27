@@ -39,14 +39,17 @@ export class NightTalkPanel {
     return !this.root.hidden;
   }
 
-  /** Shows exchange `x`; `onReply` hears the reply picked (0 to 2), once, as it closes; `onClose` a close unanswered. */
-  open(x: TalkExchange, onReply: (i: number) => void, onClose: () => void): void {
+  /**
+   * Shows exchange `x` with its replies `offer` (all three by default); `onReply` hears the reply picked (0 to 2), once,
+   * as it closes; `onClose` a close unanswered.
+   */
+  open(x: TalkExchange, onReply: (i: number) => void, onClose: () => void, offer: readonly number[] = [0, 1, 2]): void {
     this.onReply = onReply;
     this.onClose = onClose;
     this.box.setAttribute('aria-label', BOARD_TABS.message);
     this.said.textContent = plainLine(x.dev);
-    this.replies.replaceChildren(...x.replies.map((r, i) => {
-      const b = button(this.doc, r, () => this.reply(i), 'duty-button night-talk-reply');
+    this.replies.replaceChildren(...offer.map((i) => {
+      const b = button(this.doc, x.replies[i]!, () => this.reply(i), 'duty-button night-talk-reply');
       b.setAttribute('data-reply', String(i));
       return b;
     }));

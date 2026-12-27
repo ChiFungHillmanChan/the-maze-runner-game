@@ -5,6 +5,7 @@ import {
   CELL_COUNT, DIRS, EDGE_COUNT, SIDE_UNIT, WALL_FACE, YARD_CENTRE, cellCenter, edgeBetween, edgeCells, edgeCenter,
   edgeIsVertical, edgeOfSide, neighbor, worldToCell,
 } from '../../src/core/grid';
+import { bfsDistances } from '../../src/core/pathfind';
 import { inSealed } from '../../src/core/sealed';
 import { isYard, ringDist, sectorOfCell } from '../../src/core/sectors';
 import { allReachable, wallsForState } from '../../src/core/shiftWalls';
@@ -13,7 +14,7 @@ import { createWorld, type World } from '../../src/core/world';
 import { RAISE } from '../../src/story/climbRoute';
 import { day1Dev, newDev, type DevSave, type PatchNote } from '../../src/story/devlog';
 import { PIECE_IDS, PIECE_ZONE, type PieceId } from '../../src/story/pieceIds';
-import { fixedEdits, pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../../src/story/setPieces';
+import { fixedEdits, isRingEdge, pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../../src/story/setPieces';
 import { isShortcut } from '../../src/story/shortcuts';
 import { mementoSpots } from '../../src/story/mementos';
 import { WHITE_RING } from '../../src/story/tops';
@@ -137,6 +138,25 @@ describe('set pieces: where they stand (story/setPieces)', () => {
     expect(pieceSites(worldOf(3))).not.toEqual(pieceSites(worldOf(4)));
   }, 60_000);
 
+  test('a maze with no room for a piece goes without it: the other five stand, and no reader throws', () => {
+    // Zone C of these has no ring for the corridor. It threw, and the clock, the HUD and the sound stopped from day 2.
+    for (const seed of [89, 177, 187]) {
+      const w = createWorld(seed), sites = pieceSites(w);
+      expect(sites.map((s) => s.id), `seed ${seed}`).toEqual(PIECE_IDS.filter((id) => id !== 'corridor'));
+      for (const s of sites) expect(s.zone).toBe(PIECE_ZONE[s.id]);
+      expect(fixedEdits(w, newDev())).toEqual({ open: [...site(w, 'doors').edges], closed: [] });
+      expect(piecePads(w, newDev()).map((p) => p.id)).toEqual(['piece.floatWall', 'piece.desk']);
+      for (let e = 0; e < EDGE_COUNT; e++) if (isRingEdge(w, e)) throw new Error(`seed ${seed}: edge ${e} of no ring`);
+    }
+    // No fixed wall to stand a piece against; then no cell to stand one in either (every one a vault's): none at all.
+    const bare: World = { ...worldOf(4), fixed: new Uint8Array(EDGE_COUNT) };
+    expect(pieceSites(bare).map((s) => s.id)).toEqual(['corridor', 'floatWall', 'desk']);
+    expect(fixedEdits(bare, newDev())).toEqual({ open: [], closed: [] });
+    const full: World = { ...bare, vaults: Array.from({ length: CELL_COUNT }, (_, cell) => ({ ...bare.vaults[0]!, cell, door: -1 })) };
+    expect(pieceSites(full)).toEqual([]);
+    expect(piecePads(full, newDev())).toEqual([]);
+  }, 60_000);
+
   test('never the Yard, the sealed zone or a vault; reached from the Yard by day, locks and all', () => {
     for (const seed of SEEDS) {
       const w = worldOf(seed), reaches = dayWalls(w).map(reachFrom), vaults = vaultCells(w);
@@ -151,7 +171,7 @@ describe('set pieces: where they stand (story/setPieces)', () => {
     }
   }, 60_000);
 
-  test('doors: two fixed walls side by side, left then right as you face them, both sides of each in zone A', () => {
+  test('doors: two fixed walls side by side, left then right as you face them, both sides of each in zone B', () => {
     for (const seed of SEEDS) {
       const w = worldOf(seed), s = site(w, 'doors');
       expect(s.edges.length).toBe(2);
@@ -160,7 +180,7 @@ describe('set pieces: where they stand (story/setPieces)', () => {
       const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);
       for (const e of s.edges) {
         expect(w.fixed[e]).toBe(1);
-        for (const c of edgeCells(e)) expect(sectorOfCell(c)).toBe(0);
+        for (const c of edgeCells(e)) expect(sectorOfCell(c)).toBe(1);
         expect(joinedRound(w, ...edgeCells(e), e), `${seed} doorway ${e} has a way round`).toBe(true);
         const m = edgeCenter(e);
         expect((m.x - s.x) * fx + (m.z - s.z) * fz).toBeCloseTo(CONFIG.CELL / 2, 5); // in front, on one wall line
@@ -282,15 +302,28 @@ describe('set pieces: where they stand (story/setPieces)', () => {
     expect(pieceFixed(devWith('P23', 'P24', 'P25', 'P26'), 'promptMark')).toBe(false);
   });
 
-  test('pieceOpen: from day 2, by day, never on the flat day', () => {
+  test('the button is by the north gate: in zone A, 16 m of walking or more from it, within 100 m in 38 mazes of 40', () => {
+    let near = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const w = SEEDS.includes(seed) ? worldOf(seed) : createWorld(seed), b = site(w, 'button');
+      const gate = edgeCells(w.base.gateEdges.N).find((c) => !isYard(c))!;
+      const m = bfsDistances(dayWalls(w)[0]!, [gate])[b.cell]! * CONFIG.CELL;
+      expect(sectorOfCell(b.cell), `seed ${seed}`).toBe(0);
+      expect(m, `seed ${seed}`).toBeGreaterThanOrEqual(16);
+      if (m <= 100) near++;
+    }
+    expect(near).toBeGreaterThanOrEqual(38);
+  }, 120_000);
+
+  test('pieceOpen: the button from day 1, the others from day 2, by day, never on the flat day', () => {
     const dev = newDev();
-    expect(pieceOpen(tp(1), dev, FLAT_KEPT)).toBe(false);
-    expect(pieceOpen(tp(2), dev, FLAT_KEPT)).toBe(true);
-    expect(pieceOpen(tp(9), dev, FLAT_KEPT)).toBe(true);
-    for (const phase of ['dusk', 'night', 'dawn'] as const) expect(pieceOpen(tp(2, phase), dev, FLAT_KEPT)).toBe(false);
+    for (const id of PIECE_IDS) expect(pieceOpen(id, tp(1), dev, FLAT_KEPT), id).toBe(id === 'button');
+    expect(pieceOpen('doors', tp(2), dev, FLAT_KEPT)).toBe(true);
+    expect(pieceOpen('doors', tp(9), dev, FLAT_KEPT)).toBe(true);
+    for (const phase of ['dusk', 'night', 'dawn'] as const) expect(pieceOpen('button', tp(2, phase), dev, FLAT_KEPT)).toBe(false);
     const fifth = devWith('P1', 'P1', 'P1', 'P1', 'P1'); // the fifth fix printed on day 5: day 6 is the flat day
-    expect(pieceOpen(tp(6), fifth, FLAT_KEPT)).toBe(false);
-    expect(pieceOpen(tp(6), fifth, { nowallPass: fifth.pass })).toBe(true); // No Walls answered this pass
+    expect(pieceOpen('button', tp(6), fifth, FLAT_KEPT)).toBe(false);
+    expect(pieceOpen('button', tp(6), fifth, { nowallPass: fifth.pass })).toBe(true); // No Walls answered this pass
   });
 });
 

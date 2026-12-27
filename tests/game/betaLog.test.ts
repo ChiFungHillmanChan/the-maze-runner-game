@@ -12,6 +12,7 @@ import { CONFIG } from '../../src/config';
 import { META_TRIGGERS } from '../../src/story/devlog';
 import { duskLines, type VoiceCtx } from '../../src/story/devLines';
 import { defaultNameOf } from '../../src/story/patches';
+import { heardOf } from '../story/heardOf';
 
 // The dev log as a run system (game/betaLog), on a stand-in run: what it sees for itself, what it is told, the builds
 // at their hours and caught up after a sleep, and the memory it saves.
@@ -93,7 +94,8 @@ describe('what it sees for itself', () => {
     s.into(maze[4]);
     s.into(maze[3]);
     s.into(maze[2]);
-    expect(kinds(s.log.dev)).toEqual(['maze', 'vault', 'vault']);
+    expect(kinds(s.log.dev)).toEqual(['maze', 'walk', 'vault', 'vault']);
+    expect(s.log.dev.log.find((e) => e.kind === 'walk')?.n).toBe(7); // a cell at a time, in the day's one entry
     s.into(maze[1]);
     expect(s.log.dev.log.at(-1)).toMatchObject({ kind: 'walkback', n: WALKBACK_CELLS });
     s.into(maze[0]); // the same walk back goes on: logged once
@@ -289,7 +291,7 @@ describe('S16 end to end (beta stage 10): each meta trigger, as the game feeds i
     dev.log.push({ p: 0, day: 1, tp: 5, kind: 'room', subject: 'chair', n: 1 });
     const s = stand(dev, day(2, 0), { continued: true });
     const view = new ViewWatch('third');
-    const ctx = (): VoiceCtx => ({ dev: s.log.dev, seed: 9, stage: 'b', nameOf: defaultNameOf });
+    const ctx = (): VoiceCtx => ({ dev: s.log.dev, seed: 9, stage: 'b', nameOf: defaultNameOf, heard: heardOf(s.log.dev) });
     /** Day `d`'s dusk: the S16 lines it says, each then logged as said (game/devVoice logSaid). */
     const dusk = (d: number): string[] => {
       const metas = duskLines(ctx(), d, 'Zone').map((l) => l.id).filter((id) => id.startsWith('meta.'));

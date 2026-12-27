@@ -128,6 +128,27 @@ export function heldSunset(sky: Sky): Sky {
   return { ...sky, sunDir, sunColor: HELD_SUN.color, sunIntensity: HELD_SUN.intensity, exposure: HELD_SUN.exposure, fogFar: CONFIG.FOG_DAY, night: 0, isMoon: false, heldSun: true };
 }
 
+/** Seconds of the first build's clear air: the walls move for ten, and it closes in again after them. */
+const FIRST_BUILD = { in: 1.2, until: 10, out: 2.5 } as const;
+/** The air while it lasts: moonlit to the day's distance, so the walls stand out round the base. */
+const CLEAR: Pick<Look, 'sunIntensity' | 'ambient' | 'fogColor' | 'background' | 'fogFar' | 'exposure'> =
+  { sunIntensity: 3.6, ambient: 1.1, fogColor: 0x33456e, background: 0x1a2a4c, fogFar: CONFIG.FOG_DAY, exposure: 1.25 };
+
+/**
+ * Day 1's 21:00, the first time the walls move (design 2026-12-26, Design 3): the night's fog, which hides everything past
+ * 25 m, lifts while they do. In the maze the moving walls are seen; in the yard, whose own walls never move, the high
+ * walls and the shut gates the view turns to (game/buildLook). `sky` itself at any other time.
+ */
+export function firstBuildSky(sky: Sky, tp: TimePoint): Sky {
+  const { in: rise, until, out } = FIRST_BUILD;
+  if (tp.day !== 1 || tp.phase !== 'night' || tp.t >= until + out) return sky;
+  const u = Math.min(1, tp.t / rise, (until + out - tp.t) / out);
+  return {
+    ...sky, sunIntensity: mix(sky.sunIntensity, CLEAR.sunIntensity, u), ambient: mix(sky.ambient, CLEAR.ambient, u), fogColor: mixHex(sky.fogColor, CLEAR.fogColor, u),
+    background: mixHex(sky.background, CLEAR.background, u), fogFar: mix(sky.fogFar, CLEAR.fogFar, u), exposure: mix(sky.exposure, CLEAR.exposure, u),
+  };
+}
+
 /** The sky a frame is drawn by while scene `id` plays (null: none, or play): Sunset's is the held sunset; every other's, the hour's own. */
 export function sceneSky(id: SceneId | null, sky: Sky): Sky {
   return id === 'end.sunset' ? heldSunset(sky) : sky;

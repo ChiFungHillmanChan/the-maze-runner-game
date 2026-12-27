@@ -137,7 +137,7 @@ export function climbBeat(): Beat {
   let padsKey = '';
   let pads: readonly Pad[] = NO_PADS;
   // The uses, each kept and written in place where it moves with you.
-  const kitStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: SITE_REACH, priority: PRIORITY, ...CLIMB };
+  const kitStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: 2 * SITE_REACH, priority: PRIORITY, ...CLIMB };
   const wallStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: 1, priority: PRIORITY, ...CLIMB_UI.wall };
   const stackStart: StoryUse = { use: 'climbWall', x: 0, z: 0, reach: 1, priority: PRIORITY, ...CLIMB_UI.stack };
   const reach: StoryUse = { use: 'wallReach', x: 0, z: 0, ...ON_WALL, ...REACH_FOR };
@@ -506,9 +506,11 @@ export function climbBeat(): Beat {
       const step = stepOf(c), list: StoryUse[] = [];
       if (winded === 0) {
         const foot = routeFoot();
-        if (kitChalked(step)) {
-          kitStart.x = foot.x;
-          kitStart.z = foot.z;
+        // Offered by the foot to whoever faces the wall: its place is the face ahead of you. At the foot itself, 1.2 m
+        // out, it was behind anyone who stood at the wall and looked up at the marks (blind play, 2026-12-27).
+        if (kitChalked(step) && Math.hypot(c.player.x - foot.x, c.player.z - foot.z) <= SITE_REACH) {
+          kitStart.x = c.player.x;
+          kitStart.z = kitRoute().marks[0].z;
           list.push(kitStart);
         }
         const s = stackHere(c);
@@ -523,7 +525,8 @@ export function climbBeat(): Beat {
         }
       }
       const save = c.story.climb;
-      if (save.carry === null && c.people.stores.logs > 0) list.push(take);
+      // Not to someone at a duty's work: the log in their arms was one too many, and stood in its way (blind play, 2026-12-27).
+      if (save.carry === null && c.working !== true && c.people.stores.logs > 0) list.push(take);
       if (save.carry === 'log' && worldToCell(c.player.x, c.player.z) >= 0) {
         place.x = c.player.x;
         place.z = c.player.z;

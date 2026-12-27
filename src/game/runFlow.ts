@@ -75,9 +75,14 @@ export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolea
   return { marks, saveWarned, deathRefused: !stored, ending, ...(credits ? { credits } : {}) };
 }
 
-/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION. */
-export function reloadCaption(reload: DeathReload | null | undefined): string {
-  return reload?.ending ? endingTitle(reload.ending.id) : DEATH_CAPTION;
+/** On the black after a catch on the chase's night: what gave it away, for the next try. */
+export const CHASE_TIP = 'Caught. A Husk screams before it runs. That is your head start.';
+/** Seconds more that black holds, so the tip can be read. */
+export const TIP_HOLD = 2.4;
+
+/** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION, or the tip when the catch went back to `dusk`. */
+export function reloadCaption(reload: DeathReload | null | undefined, dusk = false): string {
+  return reload?.ending ? endingTitle(reload.ending.id) : dusk ? CHASE_TIP : DEATH_CAPTION;
 }
 
 /**
@@ -153,7 +158,7 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'vaultClosed':
       return s.playerCell === e.vaultCell && !e.god ? [{ kind: 'catch' }] : [];
     case 'caught':
-      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // no ending: a rollback to this morning (beta spec §7.1)
+      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // no ending: a rollback to this morning (beta spec §7.1), or the chase's evening
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
     case 'story':
@@ -209,8 +214,8 @@ const TOUCH = 1e-6;
 
 /**
  * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the afternoon of day 1
- * (CONFIG.FIRST_DAY_START). An old final run's save (`resume` 'dusk': nothing writes one any more) resumes at the dusk of
- * day `cycle`.
+ * (CONFIG.FIRST_DAY_START). A save with `resume` 'dusk' (the chase's evening: game/carry eveningSave; an old final run's)
+ * resumes at the dusk of day `cycle`.
  */
 export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
   if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };

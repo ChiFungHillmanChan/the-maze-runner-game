@@ -42,9 +42,9 @@ import { devNote, nextTodo, type TodoCard } from '../story/todos';
 import { isBelow } from '../story/burrow';
 import { buttonHere, lidShut } from '../story/lift';
 import { LIFT_TOAST } from '../story/script/s18lift';
-import { NO_CARD, arrowIndex, guideFor, trailLeads, undergroundGuide, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
+import { NO_CARD, apart, arrowIndex, guideFor, trailLeads, undergroundGuide, whereAlong, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
 import { NameTags } from '../ui/nameTags';
-import { guidePath, pathLength } from './guidePath';
+import { guidePath, pathLength, pointAhead } from './guidePath';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
 import type { NightFlow } from './nightFlow';
@@ -60,6 +60,8 @@ const GUIDE_TICK = 0.25;
 const PATH_EVERY = 0.5;
 /** A target that moves this many metres (someone walking) is a new one for the trail. */
 const TARGET_MOVE = 1;
+/** Metres along the trail the card's arrow looks: past a step's wobble, short of the bend after next. */
+const ARROW_AHEAD = 6;
 
 /** Between the toasts raised in one frame, shown as one. */
 const TOAST_JOIN = ' · ';
@@ -346,6 +348,8 @@ export class GameUi {
   private inMaze = false;
   /** The where line as last made, and what it was made from, so an unchanged one is not made again. */
   private readonly whereShown = { label: '', arrow: -2, metres: -2, text: null as string | null };
+  /** Where the trail leads next, for the where line's arrow: one object, written over each frame. */
+  private readonly ahead = { x: 0, z: 0 };
   /** The HUD pin as last made, and what it was made from, likewise. */
   private readonly pinShown = { id: '', label: null as string | null, arrow: -2, metres: -2, pin: null as HudPin | null };
 
@@ -381,6 +385,11 @@ export class GameUi {
     this.root.classList.toggle('touch-mode', on);
     this.journal.setTouch(on);
     this.miniMap.setTouch(on);
+  }
+
+  /** What the Today card speaks for now, or null before the first. */
+  get cardSource(): Guide['source'] | null {
+    return this.guide?.source ?? null;
   }
 
   /** The player is hidden in the vines, where the journal does not open. */
@@ -706,13 +715,15 @@ export class GameUi {
     const { player } = this.r, w = this.whereShown;
     if (isBelow(player.x, player.z) !== isBelow(t.x, t.z)) return null;
     const dx = t.x - player.x, dz = t.z - player.z;
-    const m = along ?? Math.sqrt(dx * dx + dz * dz);
-    const metres = whereMetres(m) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
+    const crow = Math.sqrt(dx * dx + dz * dz), m = whereAlong(along, crow, !this.inMaze && isYard(worldToCell(t.x, t.z)));
+    // With footprints laid the arrow says what they say: it pointed through the walls, and straight on where the way bent.
+    const toward = along !== null && this.path ? pointAhead(this.path, player, ARROW_AHEAD, this.ahead) : t;
+    const metres = whereMetres(t, m, crow, apart(t, player)) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(toward, player, player.yaw);
     if (w.text !== null && w.label === t.label && w.arrow === arrow && w.metres === metres) return w.text;
     w.label = t.label;
     w.arrow = arrow;
     w.metres = metres;
-    return (w.text = whereText(t, player, player.yaw, m));
+    return (w.text = whereText(t, player, player.yaw, m, toward));
   }
 
   /**
@@ -725,7 +736,7 @@ export class GameUi {
     if (card === null || g.mission === card.id) return null;
     const t = pinTarget(card, this.storyView.hud?.target, this.storyView.pinAt), { player } = this.r, p = this.pinShown;
     const dx = t === null ? 0 : t.x - player.x, dz = t === null ? 0 : t.z - player.z;
-    const metres = t === null ? -1 : whereMetres(Math.sqrt(dx * dx + dz * dz)) ?? -1;
+    const crow = Math.sqrt(dx * dx + dz * dz), metres = t === null ? -1 : whereMetres(t, crow, crow) ?? -1;
     const arrow = t === null || metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
     const label = t?.label ?? null, text = pinLine(card);
     if (p.pin !== null && p.id === card.id && p.pin.text === text && p.label === label && p.arrow === arrow && p.metres === metres) return p.pin;

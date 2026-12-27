@@ -5,7 +5,7 @@ import { RemySystem } from '../../src/game/remy';
 import { newRoster, REMY } from '../../src/people/roster';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { REMY_BY_FIRE } from '../../src/story/remy';
-import { NameTags, knownByName, TAG_FADE, TAG_HEIGHT, TAG_OCCLUDERS, TAG_RANGE, blocked, segmentHitsBox, tagSpot, type TagPose, type TagSpot } from '../../src/ui/nameTags';
+import { NameTags, clearTag, knownByName, TAG_FADE, TAG_HEIGHT, TAG_OCCLUDERS, TAG_RANGE, blocked, segmentHitsBox, tagSpot, type TagPose, type TagSpot } from '../../src/ui/nameTags';
 
 // The name tags over people's heads (ui/nameTags): where each goes on the view, when it fades or hides, and the layer
 // that shows them, on a stand-in DOM (Node has none).
@@ -96,7 +96,7 @@ test('measure a layer once when a label projects, using its current size even af
   const doc = { createElement: (): El => new El(doc) };
   const parent = new El(doc), tags = new NameTags(parent as unknown as HTMLElement), layer = parent.kids[0];
   const at = clearSpot(), cam = cameraAt(at.x, at.z, at.x, at.z - 10);
-  const poses: TagPose[] = [pose(at.x, at.z - 6), { ...pose(at.x, at.z - 8), id: 'bram' }];
+  const poses: TagPose[] = [pose(at.x, at.z - 6), { ...pose(at.x + 3, at.z - 8), id: 'bram' }]; // apart: their names do not meet
   tags.update(poses, cam, true, () => true);
   tags.update(poses, cam, false, () => false);
   tags.update([pose(at.x, at.z + 5)], cam, false, () => true);
@@ -169,4 +169,14 @@ test('a name is known once you have talked to them at least once (met.<id>), nev
   setFlag(people, 'met.tamsin', 1);
   expect(knownByName(people, 'tamsin')).toBe(true);
   expect(knownByName(people, 'bram')).toBe(false);
+  setFlag(people, 'named.rook', 1); // the talk at your door
+  expect(knownByName(people, 'rook')).toBe(true);
+});
+
+test('two names on one spot stand one over the other, and names apart stay where they are', () => {
+  const placed: { x: number; y: number; half: number }[] = [];
+  expect(clearTag(100, 200, 'Kit', placed)).toBe(200);
+  expect(clearTag(110, 196, 'Pell', placed)).toBe(180);
+  expect(clearTag(105, 185, 'Rook', placed)).toBe(160);
+  expect(clearTag(400, 200, 'Mara', placed)).toBe(200);
 });

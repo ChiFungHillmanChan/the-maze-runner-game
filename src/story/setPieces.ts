@@ -1,29 +1,31 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import {
-  CELL_COUNT, DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeBetween, edgeCenter, edgeCenterInto,
+  CELL_COUNT, DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, cellCenter, cellIdx, cellXY, edgeBetween, edgeCells, edgeCenter, edgeCenterInto,
   edgeIsVertical, edgeOfSide, neighbor, worldToCell, type Dir,
 } from '../core/grid';
+import { bfsDistances } from '../core/pathfind';
 import { rngFor, type Rng } from '../core/rng';
 import { inSealed } from '../core/sealed';
 import { isYard, ringDist, sectorOfCell } from '../core/sectors';
+import { wallsForState } from '../core/shiftWalls';
 import { WALL_LENGTH, shiftWallCenter } from '../core/wallBoxes';
 import type { World } from '../core/world';
 import type { ClimbKept } from './climbSave';
 import type { DevSave } from './devlog';
 import { isRaised, ladderStep } from './ladder';
 import { flatDay } from './noWalls';
-import { PIECE_IDS, PIECE_RULE, PIECE_ZONE, type PieceId } from './pieceIds';
+import { PIECE_IDS, PIECE_RULE, PIECE_ZONE, pieceDay, type PieceId } from './pieceIds';
 import { isShortcut } from './shortcuts';
 import { WHITE_RING, wallTopY, type Pad } from './tops';
 import { wallNotes } from './wallNotes';
 
 // Where the maze's six set pieces stand (S20; design docs/superpowers/specs/2026-12-05-maze-set-pieces-design.md), and
-// what was done to them this pass. One per zone, near one of its landmarks where one fits, in cells the seed picks
-// (rngFor(seed, 'piece', id)): never the Yard, the sealed zone or a vault, so every one is reached from the Yard in every
+// what was done to them this pass. One per zone, near one of its landmarks where one fits (the button: the nearest fit
+// to the north gate), in cells the seed picks (rngFor(seed, 'piece', id)): never the Yard, the sealed zone or a vault, so every one is reached from the Yard in every
 // wall state, locks and all. A wall the pieces open or shut only ever has a way round on always-open edges (no shift
-// wall, gate, door or lock: story/shortcuts' rule), so no edit cuts a cell off or opens a way past a lock. Pure;
-// memoised per world.
+// wall, gate, door or lock: story/shortcuts' rule), so no edit cuts a cell off or opens a way past a lock. A maze
+// with no room for a piece (1 seed in 100 has no ring for the corridor) goes without it. Pure; memoised per world.
 
 /** One piece's place. */
 export interface PieceSite {
@@ -187,6 +189,18 @@ function searchOrder(world: World, zone: number, rng: Rng): number[] {
   return out;
 }
 
+/** The button stands at least this many steps from the north gate: past the first corner, not in the gateway. */
+const BUTTON_MIN = 4;
+
+/** Zone A's cells by the walk from the north gate as day 1's walls stand, nearest first, from BUTTON_MIN steps on. */
+function fromNorthGate(world: World): number[] {
+  const start = edgeCells(world.base.gateEdges.N).find((c) => !isYard(c))!;
+  const walls = wallsForState(world, world.states[0], { gatesClosed: false, openVaults: [], coreDoorOpen: false, locks: [] });
+  const steps = bfsDistances(walls, [start]), out: number[] = [];
+  for (let c = 0; c < CELL_COUNT; c++) if (sectorOfCell(c) === PIECE_ZONE.button && steps[c] >= BUTTON_MIN) out.push(c);
+  return out.sort((a, b) => steps[a] - steps[b] || a - b);
+}
+
 type Fit = (g: Ground, c: number, rng: Rng) => Omit<PieceSite, 'id' | 'zone'> | null;
 
 /**
@@ -329,9 +343,9 @@ function clearance(tops: readonly Box[][], gx: number, gy: number, x: number, z:
 /**
  * A pad over nothing (the floating wall, the desk): the spot of `zone` (every metre) furthest from every wall top whose
  * cells under the pad can all hold a piece; of spots as clear, the nearest a landmark of the zone the seed picks. In
- * PAD_RINGS' first band if its clearest spot is PIECE_PAD_CLEAR m clear, else the next band's clearest.
+ * PAD_RINGS' first band if its clearest spot is PIECE_PAD_CLEAR m clear, else the next band's clearest; null with none.
  */
-function padSite(g: Ground, id: 'floatWall' | 'desk', rng: Rng): Omit<PieceSite, 'id' | 'zone'> {
+function padSite(g: Ground, id: 'floatWall' | 'desk', rng: Rng): Omit<PieceSite, 'id' | 'zone'> | null {
   const zone = PIECE_ZONE[id], tops = (g.tops ??= topIndex(g.world));
   const lm = rng.pick(g.world.landmarks.filter((l) => l.zone === zone)), at = cellCenter(lm.cell);
   const under: number[] = [], Q = PAD_GRID;
@@ -355,7 +369,7 @@ function padSite(g: Ground, id: 'floatWall' | 'desk', rng: Rng): Omit<PieceSite,
     }
     if (best && best.clear >= PIECE_PAD_CLEAR) break;
   }
-  if (!best) throw new Error(`zone ${zone} has no spot for the ${id}`);
+  if (!best) return null;
   const cell = worldToCell(best.x, best.z);
   const pad: Pad = { id: `piece.${id}`, x: best.x, z: best.z, half: PIECE_PAD_HALF, y: wallTopY(false, false), cell };
   return { cell, x: best.x, z: best.z, yaw: 0, edges: [], pad };
@@ -367,10 +381,13 @@ const FITS: Readonly<Record<Exclude<PieceId, 'floatWall' | 'desk'>, readonly Fit
   corridor: [corridorFit(RING_MAX), ...Array.from({ length: RING_FALLBACK - RING_MAX }, (_, i) => corridorFit(RING_MAX + 1 + i))],
 };
 
-function placePiece(g: Ground, id: PieceId): PieceSite {
+/** Where piece `id` stands, or null when its zone has no room for it. */
+function placePiece(g: Ground, id: PieceId): PieceSite | null {
   const rng = rngFor(g.world.seed, 'piece', id), zone = PIECE_ZONE[id];
   if (id === 'floatWall' || id === 'desk') {
-    const pad: PieceSite = { id, zone, ...padSite(g, id, rng) };
+    const at = padSite(g, id, rng);
+    if (!at) return null;
+    const pad: PieceSite = { id, zone, ...at };
     const [px, py] = cellXY(pad.cell);
     let miss = Infinity, nearest = Infinity;
     for (let y = py - 4; y <= py + 4; y++) for (let x = px - 4; x <= px + 4; x++) {
@@ -394,24 +411,24 @@ function placePiece(g: Ground, id: PieceId): PieceSite {
     }
     return pad;
   }
-  const order = searchOrder(g.world, zone, rng);
+  const order = id === 'button' ? fromNorthGate(g.world) : searchOrder(g.world, zone, rng);
   for (const fit of FITS[id]) {
     for (const c of order) {
       const s = fit(g, c, rng);
       if (s) return { id, zone, ...s };
     }
   }
-  throw new Error(`zone ${zone} has no place for the ${id}`);
+  return null;
 }
 
 const byWorld = new WeakMap<World, readonly PieceSite[]>();
 
-/** The six pieces' places for `world`, in PIECE_IDS order (one per zone, A to F). */
+/** The pieces' places for `world`, in PIECE_IDS order (one per zone, A to F), without any the maze has no room for: find one by its id or zone. */
 export function pieceSites(world: World): readonly PieceSite[] {
   let sites = byWorld.get(world);
   if (!sites) {
     const g = groundOf(world);
-    sites = Object.freeze(PIECE_IDS.map((id) => Object.freeze(placePiece(g, id))));
+    sites = Object.freeze(PIECE_IDS.map((id) => placePiece(g, id)).filter((s) => s !== null).map((s) => Object.freeze(s)));
     byWorld.set(world, sites);
   }
   return sites;
@@ -432,9 +449,9 @@ export function piecePads(world: World, dev: Dev): readonly Pad[] {
   return pieceSites(world).flatMap((s) => (s.pad && (s.id === 'desk' || !pieceFixed(dev, s.id)) ? [{ ...s.pad, y }] : []));
 }
 
-/** The pieces are out: from day 2, by day, and not on No Walls' flat day. */
-export function pieceOpen(tp: TimePoint, dev: Dev, kept: Pick<ClimbKept, 'nowallPass' | 'flatPass'>): boolean {
-  return tp.day >= 2 && tp.phase === 'day' && !flatDay(dev, tp, kept);
+/** Piece `id` is out: from its first day (pieceDay), by day, and not on No Walls' flat day. */
+export function pieceOpen(id: PieceId, tp: TimePoint, dev: Dev, kept: Pick<ClimbKept, 'nowallPass' | 'flatPass'>): boolean {
+  return tp.day >= pieceDay(id) && tp.phase === 'day' && !flatDay(dev, tp, kept);
 }
 
 /**
@@ -442,10 +459,9 @@ export function pieceOpen(tp: TimePoint, dev: Dev, kept: Pick<ClimbKept, 'nowall
  * one door"), and the corridor's seal shut once P24 fixed it. The doors' live seal of the right doorway is the beat's.
  */
 export function fixedEdits(world: World, dev: Dev): { open: number[]; closed: number[] } {
-  const sites = pieceSites(world);
-  const doors = sites[PIECE_IDS.indexOf('doors')]!;
+  const doors = pieceSites(world).find((s) => s.id === 'doors')?.edges ?? [];
   return {
-    open: pieceFixed(dev, 'doors') ? [doors.edges[0]] : [...doors.edges],
+    open: doors.slice(0, pieceFixed(dev, 'doors') ? 1 : 2),
     // The corridor's fix (P24) is a seal in the world save (game/worldSystem build), checked as P3's are.
     closed: [],
   };
@@ -453,5 +469,5 @@ export function fixedEdits(world: World, dev: Dev): { open: number[]; closed: nu
 
 /** Whether `e` is one of the corridor ring's edges: the ring is the piece's, so its crossings are no P3 shortcut. */
 export function isRingEdge(world: World, e: number): boolean {
-  return pieceSites(world)[PIECE_IDS.indexOf('corridor')]!.edges.includes(e);
+  return pieceSites(world).find((s) => s.id === 'corridor')?.edges.includes(e) ?? false;
 }
