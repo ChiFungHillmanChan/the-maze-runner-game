@@ -267,7 +267,7 @@ Once both threads are used up there are only lines still unheard, and the ending
 | 1 | The dialogue box shows a whole speech on small screens | `ui/styles/04-dialogue.css` |
 | 2 | "It did nothing on the list" only when the player did nothing; otherwise it names what they did (three new lines: jumps, talks, a long walk) | `story/devlog.ts` duskReactions |
 | 3 | A maze with no room for a set piece skips that piece. Today it throws, and the HUD and sound stop from day 2 (7 of 991 mazes) | `story/setPieces.ts`, `ui/mapSurvey.ts` |
-| 4 | An open door cannot be broken, and a person nearby is offered first | `game/breaks.ts`, `game/interact.ts` |
+| 4 | An open house door cannot be broken by someone standing, only by someone crouching at it, so it is meant (P10 stays reachable); a person nearby is offered first | `game/breaks.ts`, `game/interact.ts` |
 | 5 | The message buttons can be read | `ui/styles/27-field.css` |
 | 6 | Day 1 shows one line: what to do now | `game/guideCoach.ts` |
 | 7 | "You are here" and "you can use this" are the same distance at the gate wheel | `game/guide.ts`, `story/northGate.ts` |
