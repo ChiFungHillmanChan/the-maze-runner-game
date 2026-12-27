@@ -69,12 +69,18 @@ test('the beat is in the story', () => {
 });
 
 describe('the use', () => {
-  test('offered from day 1 by day, dusk and dawn, on a first play; never at night or in a talk', () => {
+  test('offered from day 1 at every hour, on a first play; never in a talk', () => {
     const r = rig();
-    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(r.step(day(1, phase)).uses, phase).toEqual([KEY_USE]);
-    expect(r.step(day(1, 'night')).uses).toEqual([]);
+    for (const phase of ['day', 'dusk', 'dawn', 'night'] as const) expect(r.step(day(1, phase)).uses, phase).toEqual([KEY_USE]);
     r.talking = 'mara';
     expect(r.step(day(1)).uses).toEqual([]);
+  });
+
+  test('at night it opens to nobody, and says so: E on it was met with silence (blind play, round 6)', () => {
+    const r = rig();
+    expect(r.step(day(1, 'night'), [use])).toEqual({ cues: [{ kind: 'toast', text: TOOL_UI.locked }], uses: [KEY_USE] });
+    expect(r.story.tool).toEqual(newStory().tool); // no guess was spent
+    expect(r.step(day(2), [use]).cues).toEqual([{ kind: 'keypad' }]);
   });
 
   test('the use cues the keypad, and no use is offered until it answers; stepping away costs nothing', () => {
@@ -87,8 +93,7 @@ describe('the use', () => {
     expect(r.story.tool).toEqual(newStory().tool);
   });
 
-  test('a use it does not offer, and an answer it did not ask for, do nothing', () => {
-    expect(rig().step(day(2, 'night'), [use]).cues).toEqual([]);
+  test('an answer it did not ask for does nothing', () => {
     const r = rig();
     expect(r.step(day(2), [keyed('LICO')]).cues).toEqual([]);
     expect(r.story.tool.taken).toBe(false);
@@ -106,11 +111,11 @@ describe('the codes', () => {
     expect(r.step(day(5), [use])).toEqual({ cues: [], uses: [] });
   });
 
-  test('the board\'s MICO, and any other code: the dev\'s line, and the box locked till tomorrow', () => {
+  test('the board\'s MICO, and any other code: the dev\'s line, the word that it is locked, and the box locked till tomorrow', () => {
     for (const code of ['MICO', 'ABCD']) {
       const r = rig();
       r.step(day(3), [use]);
-      expect(r.step(day(3), [keyed(code)]).cues, code).toEqual([WRONG]);
+      expect(r.step(day(3), [keyed(code)]).cues, code).toEqual([WRONG, { kind: 'toast', text: TOOL_UI.locked }]);
       expect(r.story.tool.locked).toBe(3);
       // A Use on it today only says it is locked; the keypad stays shut.
       expect(r.step(day(3)).uses).toEqual([KEY_USE]);

@@ -159,6 +159,8 @@ export const CONFIG = {
    * falloff turned that wall white on screen. With no wall that close ahead the light is where the lantern is.
    */
   LANTERN_NEAR: 2.5,
+  /** Metres it keeps from the walls beside you, in third person from every wall: less than a corridor's half less the hand. */
+  LANTERN_SIDE: 1.3,
   /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
   SIGHT_DAY: 20,
   SIGHT_DARK: 6,

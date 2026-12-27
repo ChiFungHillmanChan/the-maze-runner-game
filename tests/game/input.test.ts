@@ -53,6 +53,29 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ forward: -1, strafe: -1, sprint: false });
   });
 
+  test('the arrows walk as the letters do, but for the open journal, and for a panel that took the press', () => {
+    key('keydown', 'ArrowUp');
+    key('keydown', 'ArrowRight');
+    expect(input.poll()).toMatchObject({ forward: 1, strafe: 1 });
+    key('keydown', 'KeyW');
+    expect(input.poll()).toMatchObject({ forward: 1, strafe: 1 }); // both held is one step, not two
+    key('keyup', 'KeyW');
+    input.reading = true;
+    expect(input.poll()).toMatchObject({ forward: 0, strafe: 0 });
+    input.reading = false;
+    key('keyup', 'ArrowUp');
+    key('keyup', 'ArrowRight');
+    key('keydown', 'ArrowDown');
+    key('keydown', 'ArrowLeft');
+    expect(input.poll()).toMatchObject({ forward: -1, strafe: -1 });
+    key('keyup', 'ArrowDown');
+    key('keyup', 'ArrowLeft');
+    const took = Object.assign(new Event('keydown', { cancelable: true }), { code: 'ArrowLeft' });
+    took.preventDefault();
+    doc.dispatchEvent(took);
+    expect(input.poll()).toMatchObject({ forward: 0, strafe: 0 });
+  });
+
   test('Space is no breath key: its press is a jump (game/jump), and held, it is only the skip', () => {
     key('keydown', 'Space');
     const frame = input.poll();

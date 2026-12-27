@@ -245,6 +245,8 @@ export const MUSIC_ARM_AFTER = 3;
 const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
+/** The lantern's light keeps this far under a ceiling as it passes over your head (m). */
+const ROOF_GAP = 0.4;
 /** No wall box: the chase's arm up on a top (beta stage 05). */
 const NO_WALL_BOXES: readonly WallBox[] = Object.freeze([]);
 /** Real seconds to black for the story's `cut` (stage 6): a person shot at the exit is gone when it lifts (spec 10.6). */
@@ -2390,7 +2392,7 @@ export class Game {
       const at = third ? this.rig.hand : this.view.lanternEye(this.lanternAt);
       const look = this.view.camera.getWorldDirection(this.lanternLook), flat = Math.hypot(look.x, look.z) || 1;
       const boxes = this.boxesAt(tp, p.x, p.z);
-      const held = third ? castLantern(at, look.x / flat, look.z / flat, boxes, this.lanternAt)
+      const held = third ? castLantern(at, look.x / flat, look.z / flat, boxes, this.lanternAt, p, this.ceilingAt(p) - ROOF_GAP)
         : holdBack(at, look.x / flat, look.z / flat, boxes, CONFIG.LANTERN_NEAR, this.lanternAt);
       this.view.mountLantern(held);
       this.view.scaleLantern(held.scale);
@@ -2534,9 +2536,13 @@ export class Game {
     if (talk) return rig.talk(p, this.eye, talk.x, talk.z, boxes);
     // Inside a walk-in house (base detail part 6.7) the camera keeps under its ceiling, and the doorway's guard holds.
     // In and before your own room, open at the front, under its roof: else the first thing a New Game shows is thatch.
-    const room = lift > 0 ? -1 : roomAt(p.x, p.z);
-    const ceiling = isBelow(p.x, p.z) ? BURROW_HEADROOM : room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling;
-    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, feetY, ceiling, lift > 0 ? null : shelterRoof);
+    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, feetY, lift > 0 ? Infinity : this.ceilingAt(p), lift > 0 ? null : shelterRoof);
+  }
+
+  /** How high the ceiling is over `p` (m): the burrow's cables, a walk-in house's, or none. */
+  private ceilingAt(p: Readonly<{ x: number; z: number }>): number {
+    const room = roomAt(p.x, p.z);
+    return isBelow(p.x, p.z) ? BURROW_HEADROOM : room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling;
   }
 
   /**

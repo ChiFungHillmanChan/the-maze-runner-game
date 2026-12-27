@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Guide } from '../../src/game/guide';
-import { CARD_STEPS, GuideCard, howParts } from '../../src/ui/guideCard';
+import { CARD_STEPS, GuideCard, howParts, howShown } from '../../src/ui/guideCard';
 import { Hud, type HudState } from '../../src/ui/hud';
 import { TaskHud, type TaskPanelState } from '../../src/ui/taskHud';
 
@@ -161,6 +161,25 @@ test('no guide hides the whole card, and a guide brings it back as it was', () =
   expect(seen(root).where).toBe('↙ woodpile · 50 m');
 });
 
+test('the plain Use key is on the card only while it would do something; a task keeps its own, and so does every other key', () => {
+  // First-time players pressed E at people, boards and walls that did not answer yet, for the card said E (round 6).
+  const { card: c, root } = card();
+  const go: Guide = { ...FELL, source: 'todo', how: 'E' };
+  c.update(go, 'Rook · here', null, false, false);
+  expect(seen(root)).toMatchObject({ how: null, where: 'Rook · here' });
+  c.update(go, 'Rook · here', null, false, true); // the same guide: only the prompt came up
+  expect(seen(root).how).toBe('E');
+  writes = 0;
+  c.update(go, 'Rook · here', null, false, true);
+  expect(writes).toBe(0);
+  c.update(go, 'Rook · here', null, false, false);
+  expect(seen(root).how).toBe(null);
+  for (const how of ['Use', 'Read', 'Work']) expect(howShown({ ...go, how }, false), how).toBe(null);
+  for (const how of ['W A S D', 'J', 'Journal', 'Hold E']) expect(howShown({ ...go, how }, false), how).toBe(how);
+  expect(howShown(FELL, false)).toBe(FELL.how);
+  expect(howShown(null, true)).toBe(null);
+});
+
 test('the key splits round a standalone E; a touch verb is the cap itself', () => {
   expect(howParts('E')).toEqual({ pre: '', key: 'E', post: '' });
   expect(howParts('Hold E')).toEqual({ pre: 'Hold', key: 'E', post: '' });
@@ -185,6 +204,8 @@ test('sprinting folds routine guidance while preserving the live task, urgent di
   expect(seen(card).where).toBe('↙ woodpile · 50 m');
   hud.update(hudState({ ...route, compactGuide: false }));
   expect(card.classes.has('minimized')).toBe(false);
+  expect(seen(card).how).toBe(null); // no prompt up: E would do nothing yet
+  hud.update(hudState({ ...route, prompt: 'E  Work', compactGuide: false }));
   expect(seen(card).how).toBe('E');
   hud.update(hudState({ guide: FELL, task: PANEL, compactGuide: true }));
   expect(card.classes.has('minimized')).toBe(false);

@@ -207,6 +207,12 @@ test("a later day with only the evening's test left: the button nobody pressed c
   expect(wall).toMatchObject({ title: 'Free time', source: 'todo', how: 'E', lead: OR_PASS_TIME, target: { x: routeFoot().x, z: routeFoot().z, reach: SITE_REACH } });
   expect(wall.steps.map((s) => s.text)[0]).toBe("Climb the wall by Kit's marks.");
   expect(wall.mystery).toBeUndefined(); // not "Who drew those chalk marks?" beside it
+  // Out in the maze it is the same step (guide wayIn leads back to the gate): the card had changed to a day's chore and
+  // back each time a player crossed the gate line (blind play, round 6).
+  const inside = i.player;
+  i.player = { x: routeFoot().x, z: routeFoot().z - 6 };
+  expect(show(2, 'day', waiting()).steps[0].text).toBe("Climb the wall by Kit's marks.");
+  i.player = inside;
   appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 60 }, 'wall', 'kit'));
   // Begun, it stays the step while they are on it, and is not offered again to someone who has walked away.
   const { player } = i;

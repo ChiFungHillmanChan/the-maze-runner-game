@@ -5140,11 +5140,20 @@ describe('third person', () => {
       expect(scale / back ** 2).toBeLessThanOrEqual(1 / CONFIG.LANTERN_NEAR ** 2 + 1e-9);
       expect(Math.abs(h.x - m.x)).toBeLessThan(0.5); // straight back from the wall, not off to a side
     }
-    // Three metres off, nothing moves: the light is at the hand, at its own strength, as before.
+    // Three metres off, third person throws it down the path, short of the wall by LANTERN_SIDE.
     Object.assign(g.player, { x: m.x, z: face + 3, yaw: 0, pitch: 0 });
     r.tick();
     r.tick();
-    expect(hands.at(-1)).toMatchObject({ ...g.rig.hand, scale: 1 });
+    const far = hands.at(-1)!;
+    expect(far.z).toBeLessThan(g.rig.hand.z - 1);
+    expect(far.z - face).toBeGreaterThanOrEqual(CONFIG.LANTERN_SIDE);
+    // First person has it on the lantern itself, at its own strength, as before.
+    settings.view = 'first';
+    r.tick();
+    r.tick();
+    expect(hands.at(-1)).toMatchObject({ scale: 1 });
+    expect(hands.at(-1)!.z - face).toBeGreaterThan(CONFIG.LANTERN_NEAR);
+    settings.view = 'third';
     // Put out, first person: back on the camera once, and left there.
     g.night.lanternOn = false;
     settings.view = 'first';
