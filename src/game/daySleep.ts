@@ -4,7 +4,7 @@ import type { StoryRules } from '../story/beat';
 import { absOf, ctOf, type LogKind } from '../story/devlog';
 import { LOOP_UI } from '../story/script/s18loop';
 import type { InputFrame } from './input';
-import { REACH, type Interaction, type UseAnchor } from './interact';
+import { BED_REACH, type Interaction, type UseAnchor } from './interact';
 import type { PlayerState } from './player';
 import type { RunSystem, StepFrame } from './system';
 
@@ -66,7 +66,7 @@ export class DaySleep implements RunSystem {
     const p = this.host.player;
     if (this.asleep) return [{ x: p.x, z: p.z, reach: 1, priority: UP_PRIORITY, target: UP }];
     if ((tp.phase !== 'day' && tp.phase !== 'dusk') || !this.host.rules().sleep || !inRoom(p.x, p.z)) return NONE;
-    return [{ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, reach: REACH, priority: 0, target: LIE }];
+    return [{ x: BEDROLL_ANCHOR.x, z: BEDROLL_ANCHOR.z, reach: BED_REACH, priority: 0, target: LIE }];
   }
 
   use(t: Interaction, f: StepFrame): boolean {

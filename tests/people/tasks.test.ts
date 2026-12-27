@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { ClockEvent } from '../../src/core/clock';
 import { DUTY_WITH, FELL_ORDER, stationSpot, type StationId } from '../../src/people/duties';
-import { DutyRunner, TASKS, TaskRun, minSeconds, taskAt, type TaskDef, type TaskId } from '../../src/people/tasks';
+import { DutyRunner, TAPS_HELD, TASKS, TaskRun, minSeconds, taskAt, type TaskDef, type TaskId } from '../../src/people/tasks';
 import {
   SPECIALS, applyTrust, hasFlag, livePeople, newPeople, setFlag, trustLevel, type PeopleState, type Stores,
 } from '../../src/people/state';
@@ -620,5 +620,25 @@ describe('the remembered perks at a task\'s end (stage 5)', () => {
     expect(done('herd.feed', { 'm.memarlo': 1 }).cloth).toBe(1);
     // Someone else's memory gives nothing here.
     expect(done('cook.meal', { 'm.membram': 1 }).meals).toBe(4);
+  });
+});
+
+describe('a tap step held', () => {
+  test('E kept down sows TAPS_HELD times a second, the whole step through, and stops when it is let go', () => {
+    const t = runOf('farm.plant');
+    t.skip(1);
+    t.go({ pressed: true, held: true, at: 'store' });
+    t.go();
+    t.go({ pressed: true, held: true, at: 'bed1' });
+    expect(t.run.stepIndex).toBe(1);
+    t.go();
+    t.hold(2, { held: true, at: 'bed1' });
+    expect(t.run.progress).toBe(2 * TAPS_HELD);
+    t.hold(2, { at: 'bed1' });
+    expect(t.run.progress).toBe(2 * TAPS_HELD);
+    t.hold(2, { held: true, at: 'store' }); // held, but away from the bed
+    expect(t.run.progress).toBe(2 * TAPS_HELD);
+    t.hold(TASKS['farm.plant'].steps[1].count / TAPS_HELD, { held: true, at: 'bed1' });
+    expect(t.run.stepIndex).toBe(2);
   });
 });

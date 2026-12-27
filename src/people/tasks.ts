@@ -162,7 +162,7 @@ export function minSeconds(d: TaskDef, scale = 1, bed = 1, where: TaskWhere = {}
   for (const s of d.steps) {
     const n = scaled(s.count, scale);
     if (s.gesture === 'hold') total += n * (D.hold + D.holdRest);
-    else if (s.gesture === 'tap') total += n * 0.25;
+    else if (s.gesture === 'tap') total += n / TAPS_HELD;
     else if (s.gesture === 'rhythm') total += n * D.beat;
     else total += n * 2 * walk(spot(s.from!), spot(s.at));
   }
@@ -185,6 +185,8 @@ export type StepResult = 'none' | 'beat' | 'miss' | 'step' | 'done';
 
 /** Held within this much of `hold` counts (frame times add up with rounding). */
 const EPS = 1e-6;
+/** A tap step's taps a second while E is held: the pace minSeconds counts a tapped one at. */
+export const TAPS_HELD = 4;
 
 /**
  * One task being worked: where it stands in its steps and what counts. Presses within TALK.openGrace of `startedAt`
@@ -235,7 +237,14 @@ export class TaskRun {
         }
         break;
       case 'tap':
-        if (f.pressed && here(s.at)) r = this.count();
+        // Tapped, or held: E kept down taps TAPS_HELD times a second, so no step is a test of the finger.
+        if (!here(s.at)) { this.heldFor = 0; break; }
+        if (f.pressed) this.heldFor = 0;
+        else if (f.held) this.heldFor += f.dt;
+        if (f.pressed || this.heldFor >= 1 / TAPS_HELD - EPS) {
+          this.heldFor = 0;
+          r = this.count();
+        }
         break;
       case 'rhythm':
         if (f.pressed && here(s.at)) r = this.onBeat(f.now) ? this.count() : 'miss';

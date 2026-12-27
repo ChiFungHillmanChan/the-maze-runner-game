@@ -44,6 +44,13 @@ export type Interaction =
 export const REACH = 1.6;
 /** ...and within this angle either side of where the player faces. */
 export const VIEW_HALF_ANGLE = Math.PI / 3;
+/**
+ * ...or right at hand, this near (m), whichever way the player faces: the card says `here`, so E has to answer. Of two
+ * with one priority, the one in view comes before the one only at hand.
+ */
+export const AT_HAND = 0.9;
+/** The bedroll answers from anywhere in the shelter it is looked at from, not only from beside it. */
+export const BED_REACH = 2.4;
 
 const COS_VIEW = Math.cos(VIEW_HALF_ANGLE);
 const SHELTER_BOX = footprint(SHELTER);
@@ -97,6 +104,7 @@ export function findInteraction(
   b.fz = -Math.cos(p.yaw);
   b.priority = -Infinity;
   b.dist = Infinity;
+  b.seen = false;
   let best: Interaction | null = null;
 
   const pages = world.pages, spots = world.hideSpots;
@@ -111,7 +119,7 @@ export function findInteraction(
   }
   // The sealed door has no anchor of its own: the Husk's core opens it, at its socket (the story's use, Task 26).
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
-  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, REACH, 0)) best = { kind: 'bedroll' };
+  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, BED_REACH, 0)) best = { kind: 'bedroll' };
   // A walk-in house's walls stand between its room and the yard (part 6b): a walled anchor answers only from the same
   // room as it, or both outside, so no station indoors is used, or anyone talked to, through a wall. Someone seen through
   // the doorway answers (it stands open with either of you this near), so they are offered and not the door they stand at.
@@ -137,21 +145,23 @@ const NO_ANCHORS: readonly UseAnchor[] = Object.freeze([]);
  * findInteraction's search so far: where the player stands and faces, and the best target's priority and distance.
  * One for the module, set afresh by each call (which never runs inside itself).
  */
-const BEST = { x: 0, z: 0, fx: 0, fz: 0, priority: -Infinity, dist: Infinity };
+const BEST = { x: 0, z: 0, fx: 0, fz: 0, priority: -Infinity, dist: Infinity, seen: false };
 
 /**
- * True, and the new best priority and distance, when the anchor at (x, z) is in `reach`, in view, and above the best's
- * priority or as high and nearer.
+ * True, and the new best, when the anchor at (x, z) is in `reach`, in view or at hand (AT_HAND), and before the best so
+ * far: of a higher priority, or as high and in view where that one is not, or as high, as seen and nearer.
  */
 function better(x: number, z: number, reach = REACH, priority = 0): boolean {
   const b = BEST;
   if (priority < b.priority) return false;
   const dx = x - b.x, dz = z - b.z;
   const d = Math.hypot(dx, dz);
-  if (d > reach || (priority === b.priority && d >= b.dist)) return false;
-  // Standing on the anchor counts as facing it.
-  if (d > 1e-6 && (dx * b.fx + dz * b.fz) / d < COS_VIEW) return false;
+  if (d > reach) return false;
+  const seen = d <= 1e-6 || (dx * b.fx + dz * b.fz) / d >= COS_VIEW; // standing on the anchor counts as facing it
+  if (!seen && d > AT_HAND) return false;
+  if (priority === b.priority && (seen === b.seen ? d >= b.dist : b.seen)) return false;
   b.priority = priority;
+  b.seen = seen;
   b.dist = d;
   return true;
 }

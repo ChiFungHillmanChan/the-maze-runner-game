@@ -1,7 +1,9 @@
 import { cellCenter, edgeBetween, edgeCenter, worldToCell, type Walls } from '../core/grid';
+import { WALKIN_HOUSES, houseWalls } from '../core/baseLayout';
 import { astar } from '../core/pathfind';
 import { isYard } from '../core/sectors';
-import { wayBetween } from '../people/walkGraph';
+import { segmentEntry } from '../core/wallBoxes';
+import { nodeNear, wayBetween } from '../people/walkGraph';
 import type { GuidePoint } from '../render/guideTrail';
 
 // The guide trail's path (docs/superpowers/specs/2026-11-29-guide-design.md §5): from the player to the guide's target,
@@ -13,9 +15,37 @@ import type { GuidePoint } from '../render/guideTrail';
 /** The search through the maze gives up after this many cells (pathfind astar's maxNodes): no path, no trail. */
 export const GUIDE_MAX_NODES = 6000;
 
-/** The way through the base from `a` to `b`: the walk graph's, or a straight line when either end has no line to it. */
+/** The walk-in houses' walls, each door's gap left. */
+const HOUSE_WALLS = WALKIN_HOUSES.flatMap((p) => houseWalls(p, false));
+/** A spot with no line to the walk graph looks for one that has, this far out (m), ring by ring, `SPOKES` ways round. */
+const STEP_OUT = [0.4, 0.8, 1.2, 1.6, 2, 2.5, 3, 3.5, 4] as const, SPOKES = 12;
+
+/** Whether the flat line from `a` to `b` goes through no house's wall. */
+const throughNoWall = (a: GuidePoint, b: GuidePoint): boolean => HOUSE_WALLS.every((w) => segmentEntry(a.x, a.z, b.x, b.z, w, 0) === Infinity);
+
+/** The nearest spot to `p` with a line to the walk graph and no house's wall between: `p` itself where it has one. */
+function onGraph(p: GuidePoint): GuidePoint | null {
+  if (nodeNear(p.x, p.z) >= 0) return p;
+  for (const r of STEP_OUT) {
+    for (let k = 0; k < SPOKES; k++) {
+      const a = (k / SPOKES) * 2 * Math.PI, q = { x: p.x + r * Math.sin(a), z: p.z - r * Math.cos(a) };
+      if (throughNoWall(p, q) && nodeNear(q.x, q.z) >= 0) return q;
+    }
+  }
+  return null;
+}
+
+/**
+ * The way through the base from `a` to `b`: the walk graph's. In a corner of a room, behind a table or in a doorway there
+ * is no walkable line to the graph; from there the way first steps to the nearest spot that has one, so it goes out by
+ * the door, never through the wall. A straight line only when there is no such spot either.
+ */
 function yardWay(a: GuidePoint, b: GuidePoint): readonly GuidePoint[] {
-  return wayBetween(a, b) ?? [a, b];
+  const known = wayBetween(a, b);
+  if (known) return known;
+  const from = onGraph(a), to = onGraph(b), way = from && to && wayBetween(from, to);
+  if (!way) return [a, b];
+  return [...(from === a ? [] : [a]), ...way, ...(to === b ? [] : [b])];
 }
 
 /** Appends `pts` to `out`, less a first point that is where `out` already ends. */

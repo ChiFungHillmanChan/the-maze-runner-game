@@ -9,7 +9,7 @@ import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/b
 import { coreDoorSide } from '../../src/core/sealed';
 import type { InputFrame } from '../../src/game/input';
 import { promptText, useLabel, useText } from '../../src/game/gameUi';
-import { REACH, canSleep, faced, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
+import { AT_HAND, REACH, canSleep, faced, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
 import { PeopleSystem } from '../../src/game/people';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
@@ -374,4 +374,22 @@ test('the one walked up to is the nearest on stage in view, never one behind, to
   expect(faced(p, [who('kit', 0, 27)])).toBeNull();
   expect(faced(p, [who('kit', 0, 29, { activity: 'away' }), who('bram', 0, 29, { onStage: false })])).toBeNull();
   expect(faced({ ...p, crouched: true }, [who('kit', 0, 29)])).toBeNull();
+});
+
+describe('right at hand (AT_HAND), whichever way the player faces', () => {
+  const thing = (x: number, z: number, npc: NpcId, priority = 0): UseAnchor => ({ x, z, reach: 2, priority, target: { kind: 'talk', npc } });
+  const ask = (...extra: UseAnchor[]) => findInteraction(at(0, 0, 0), only({}), newRun(), day, extra);
+
+  test("the card says `here`, so E answers with the thing beside or behind you; a step further off it is faced first", () => {
+    expect(ask(thing(0, AT_HAND - 0.05, 'rook'))).toEqual({ kind: 'talk', npc: 'rook' });
+    expect(ask(thing(AT_HAND - 0.05, 0, 'rook'))).toEqual({ kind: 'talk', npc: 'rook' });
+    expect(ask(thing(0, AT_HAND + 0.05, 'rook'))).toBeNull();
+  });
+
+  test('what is in view comes before a nearer thing that is not, in either order; a higher priority before both', () => {
+    const seen = thing(0, -1.5, 'kit'), behind = thing(0, 0.4, 'rook');
+    expect(ask(seen, behind)).toEqual({ kind: 'talk', npc: 'kit' });
+    expect(ask(behind, seen)).toEqual({ kind: 'talk', npc: 'kit' });
+    expect(ask(seen, { ...behind, priority: 2 })).toEqual({ kind: 'talk', npc: 'rook' });
+  });
 });
