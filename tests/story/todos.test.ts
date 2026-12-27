@@ -23,7 +23,7 @@ describe("each day's lines", () => {
   test('the chase is asked for on its night alone, until it is done', () => {
     const d = newDev();
     log(d, day(2, 50), 'todo', 'todo.2.a');
-    const at = (n: number, phase: TimePoint['phase']) => chaseAsked(d, { day: n, phase, t: 100 });
+    const at = (n: number, phase: TimePoint['phase']) => chaseAsked(d, { day: n, phase });
     expect([at(2, 'day'), at(2, 'dusk'), at(2, 'night'), at(3, 'night')]).toEqual([false, false, true, false]);
     log(d, { day: 2, phase: 'night', t: 200 }, 'todo', 'todo.3.a');
     expect(at(2, 'night')).toBe(false);
