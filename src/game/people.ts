@@ -259,16 +259,31 @@ export class PeopleSystem implements RunSystem {
    * can be talked to where they stand.
    */
   stage(layer: StageLayer, poses: readonly StagePose[] | null): void {
-    this.staged[layer] = poses;
+    // An empty layer stages nobody: kept as none, so the poses' fast path (the sim's own) holds while nobody is staged.
+    this.staged[layer] = poses && poses.length > 0 ? poses : null;
+    this.stagedStamp++;
   }
 
-  /** Everyone as they are drawn and met: the sim's poses, with the staged put where they are staged (stage). */
+  /** Bumped by every stage(): with the sim's poses (a new array each step), the key the shown poses are kept on. */
+  private stagedStamp = 0;
+  private shown: { sim: readonly NpcPose[]; stamp: number; poses: readonly ShownPose[] } | null = null;
+
+  /**
+   * Everyone as they are drawn and met: the sim's poses, with the staged put where they are staged (stage). Read several
+   * times a frame (the figures, the name tags, the talk anchors, the story's context, the lead watch): the merge is made
+   * once per sim step or stage() call and kept until then (perf, 2026-12-17).
+   */
   get poses(): readonly ShownPose[] {
     const { scene, story, work, drive } = this.staged;
-    if (!scene && !story && !work && !drive) return this.sim.poses;
-    const all = new Map<NpcId, ShownPose>(this.sim.poses.map((p) => [p.id, p]));
-    for (const layer of [work, drive, story, scene]) for (const s of layer ?? []) all.set(s.id, stagedPose(s, this.sim.poses.find((p) => p.id === s.id)));
-    return [...all.values()];
+    const simPoses = this.sim.poses;
+    if (!scene && !story && !work && !drive) return simPoses;
+    const kept = this.shown;
+    if (kept && kept.sim === simPoses && kept.stamp === this.stagedStamp) return kept.poses;
+    const all = new Map<NpcId, ShownPose>(simPoses.map((p) => [p.id, p]));
+    for (const layer of [work, drive, story, scene]) for (const s of layer ?? []) all.set(s.id, stagedPose(s, simPoses.find((p) => p.id === s.id)));
+    const poses = [...all.values()];
+    this.shown = { sim: simPoses, stamp: this.stagedStamp, poses };
+    return poses;
   }
 
   /** Everyone on stage, once the figures are in and while the journal is shut: nobody answers who cannot be seen. */

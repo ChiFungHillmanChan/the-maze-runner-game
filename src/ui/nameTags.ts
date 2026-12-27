@@ -4,6 +4,7 @@ import { segmentEntry } from '../core/wallBoxes';
 import { npcDef, type NpcId } from '../people/cast';
 import { hasFlag, type PeopleSave } from '../people/state';
 import { scrub } from './scrub';
+import { layerSize } from './layerSize';
 
 // The name tags: the name of each person you have talked to floats over their head, so the player can tell who is who
 // (a stranger has none until you talk to them: knownByName). A DOM layer over the
@@ -137,8 +138,7 @@ export class NameTags {
       for (const p of poses) {
         if (!drawn(p.id) || !tagSpot(this.place(p), camera, 1, 1, this.spot)) continue;
         if (!w) {
-          w = this.root.clientWidth;
-          h = this.root.clientHeight;
+          ({ w, h } = layerSize(this.root)); // kept between frames: no layout read after the HUD's writes
           if (!(w > 0 && h > 0)) break;
         }
         const tag = this.tagFor(p.id), name = scrub(this.nameOf(p.id)); // beta stage 10: a deleted name is blank squares

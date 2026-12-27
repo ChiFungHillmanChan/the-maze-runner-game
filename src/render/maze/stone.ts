@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import '../gfx/lightSkip'; // before any shader is built: the point lights skip their lighting out of reach
 import { CONFIG } from '../../config';
 import { SECTORS } from '../../core/sectors';
 import { makeAware, type Aware } from '../gfx/aware';

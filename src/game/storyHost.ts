@@ -4,10 +4,10 @@ import type { DevSave, LogKind } from '../story/devlog';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { GameClock } from '../core/clock';
-import { worldToCell } from '../core/grid';
+import { worldToCell, type Walls } from '../core/grid';
 import type { RunState } from '../core/rules';
 import { isYard } from '../core/sectors';
-import { wallsAt } from '../core/timeline';
+import { wallsNow } from '../core/timeline';
 import type { World } from '../core/world';
 import { coverOf, seenBy } from '../people/cover';
 import type { HuskOwner } from '../people/husks';
@@ -134,7 +134,12 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
   let cover: ReturnType<typeof coverOf> | null = null;
   return {
     seed: p.seed, world: p.world, tp, dt, people, runner: p.runner, zone: zoneOf(p.runnerSys.rotaOn(tp.day), 'player'), story, run: p.run,
-    walls: wallsAt(p.world, tp, p.run), player, poses, husks: p.night.views(),
+    // Asked for when a beat reads them, and the same array until a wall, a door or a lock moves (core/timeline wallsNow):
+    // building them each step was about 48 kB of garbage a frame (perf, 2026-12-17 and 2026-12-27).
+    get walls(): Walls {
+      return wallsNow(p.world, tp, p.run);
+    },
+    player, poses, husks: p.night.views(),
     seenBy: (id) => {
       const w = poses.find((q) => q.id === id && q.onStage);
       return w !== undefined && seenBy(w, player, (cover ??= coverOf(people.beds)));

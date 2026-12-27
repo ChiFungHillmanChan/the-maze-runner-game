@@ -1,4 +1,4 @@
-import { newDev, type DevSave, type LogEntry, type LogKind } from './devlog';
+import { logRev, newDev, type DevSave, type LogEntry, type LogKind } from './devlog';
 
 // Humanity (人味, beta spec §6): a hidden number. What a bot would not do raises it; obeying like a bot lowers it. It
 // is never saved as a number: it is the dev log (story/devlog) replayed in the order it was written, from the memory's
@@ -89,6 +89,18 @@ function onceKey(rule: HumanityRule, e: LogEntry): string {
  * Knows is reached the first time n stands at 15 and is kept with its day; the day each stage was first reached too.
  */
 export function humanityOf(d: Pick<DevSave, 'base' | 'log'>): Humanity {
+  // Read several times a frame (the live narrator, the TODO watch, the last nights): the walk is kept until the log
+  // changes (devlog's logRev, bumped by every appendEntry), its length moves or the base does.
+  const rev = logRev(d.log), kept = humanityKept.get(d.log);
+  if (kept && kept.rev === rev && kept.length === d.log.length && kept.base === d.base) return kept.value;
+  const value = humanityWalk(d);
+  humanityKept.set(d.log, { rev, length: d.log.length, base: d.base, value });
+  return value;
+}
+
+const humanityKept = new WeakMap<readonly LogEntry[], { rev: number; length: number; base: number; value: Humanity }>();
+
+function humanityWalk(d: Pick<DevSave, 'base' | 'log'>): Humanity {
   let n = Math.max(0, d.base);
   const paid = new Set<string>();
   const talks = new Map<string, number>();

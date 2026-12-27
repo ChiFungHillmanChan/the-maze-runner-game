@@ -8,6 +8,7 @@ import { huskName } from '../story/huskNames';
 import { remySpot } from '../story/remy';
 import { tagSpot, type TagSpot } from '../ui/nameTags';
 import type { RunSystem, StepFrame } from './system';
+import { layerSize } from '../ui/layerSize';
 
 // Remy (NPC_10, the v0.2 protagonist) restored (beta 15e). Brought back from `_cut/` he holds a roster place like anyone
 // (the lift's `arrive` cue, people/roster); here he is seen: by day he stands in the base (story/remy remySpot: by the
@@ -61,7 +62,7 @@ export class RemySystem implements RunSystem {
     const root = this.tags, s = this.spot;
     if (!root) return;
     const projected = !hidden && s !== null && this.figure.ready && tagSpot({ x: s.x, z: s.z, onStage: true }, camera, 1, 1, this.at);
-    const w = projected ? root.clientWidth : 0, h = projected ? root.clientHeight : 0;
+    const size = projected ? layerSize(root) : null, w = size?.w ?? 0, h = size?.h ?? 0;
     const shown = w > 0 && h > 0;
     if (shown && !this.tag) {
       this.tag = root.appendChild(Object.assign(root.ownerDocument.createElement('div'), { className: 'name-tag' }));

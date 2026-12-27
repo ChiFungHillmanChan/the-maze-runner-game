@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
-import { SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
+import { DAWN_SKY_ORDER, DOME_ORDER, OVER_DOME_ORDER, SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
 import { HAZE_LOW_FROM, HAZE_LOW_TO } from '../../../src/render/gfx/placedFog';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { CLOUD_COVERAGE, fogDensity, hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
@@ -139,20 +139,22 @@ test('one dome, one shader: day, night and haze summed before tone mapping, opaq
   expect(f).toMatch(/#define SKY_MAX 64\.0/);
 });
 
-test('everything in the sky sits behind the world and Phase 4\'s dawn sky, and GTAO skips it', () => {
+test('everything in the sky draws after the opaque world (early depth rejects it under walls), before Phase 4\'s dawn sky, and GTAO skips it', () => {
   const p = parts(new SkyDome());
   expect([...p.keys()].sort()).toEqual(['skyDome', 'skyMoon', 'skyStars']);
   for (const o of p.values()) {
-    expect(o.renderOrder).toBeLessThan(-1);
+    expect(o.renderOrder).toBeGreaterThan(0);
+    expect(o.renderOrder).toBeLessThan(DAWN_SKY_ORDER);
     expect(o.frustumCulled).toBe(false);
     expect(o.userData.noAO).toBe(true);
     const m = o.material as THREE.Material;
     expect(m.depthWrite).toBe(false);
     expect((m as THREE.ShaderMaterial).fog).toBeFalsy();
   }
-  expect(p.get('skyDome')!.renderOrder).toBe(-3);
-  expect(p.get('skyStars')!.renderOrder).toBe(-2);
-  expect(p.get('skyMoon')!.renderOrder).toBe(-2);
+  expect(p.get('skyDome')!.renderOrder).toBe(DOME_ORDER);
+  expect(p.get('skyStars')!.renderOrder).toBe(OVER_DOME_ORDER);
+  expect(p.get('skyMoon')!.renderOrder).toBe(OVER_DOME_ORDER);
+  expect(DOME_ORDER).toBeLessThan(OVER_DOME_ORDER);
   expect((p.get('skyStars')!.material as THREE.Material).blending).toBe(THREE.AdditiveBlending);
   // The moon adds its light, faded by the haze (fix 1): none of it where the haze is whole.
   expect((p.get('skyMoon')!.material as THREE.Material).blending).toBe(THREE.AdditiveBlending);

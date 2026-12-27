@@ -63,11 +63,14 @@ export default defineConfig({
       // small whatever the host compresses (most hosts gzip JS but not .bin). The file keeps its name, assets/kit-<hash>.bin; the
       // asset is found by the file it came from, not by its name. The source file stays raw and the dev server serves it raw;
       // render/kitLoad inflates what starts with gzip's magic and takes anything else as it is. The config imports no game source.
+      // The hand tools' props file (src/render/baked/props.bin, 5.07 MB) is gzipped the same way since 2026-12-17: though
+      // mostly JPEG, it packs to 3.46 MB (32% less on every first visit; Cloudflare compresses no .bin), and render/propsLoad
+      // inflates it with the kit's own inflateIfGzip.
       name: 'kit-gzip',
       apply: 'build',
       generateBundle(_options, bundle) {
         for (const item of Object.values(bundle)) {
-          if (item.type !== 'asset' || !item.originalFileNames.some((f) => /(^|[\\/])src[\\/]render[\\/]baked[\\/]kit\.bin$/.test(f))) continue;
+          if (item.type !== 'asset' || !item.originalFileNames.some((f) => /(^|[\\/])src[\\/]render[\\/]baked[\\/](?:kit|props)\.bin$/.test(f))) continue;
           item.source = gzipSync(typeof item.source === 'string' ? Buffer.from(item.source) : item.source, { level: 9 });
         }
       },

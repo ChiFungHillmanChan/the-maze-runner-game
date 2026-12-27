@@ -16,8 +16,8 @@ import {
 // and gone at night, and the mockup's painted night dome, then mixes in the haze, which is the fog's own colour toward
 // the horizon (R4-4), all in linear light before tone mapping (R4-3). Over it, 2,400 stars and a moon, both faded by
 // the same haze. All of it is at infinity: a rotation-only view and depth on the far plane, so the night's 35 m far
-// plane never cuts it, and it writes no depth, takes no fog, and is drawn first (the dome at DOME_ORDER -3, the stars and
-// the moon at OVER_DOME_ORDER -2), behind the world and the ending's dawn sky (which draws at -1). Everything it shows is set from the Sky value alone (set), so a fixed moment of the day is a
+// plane never cuts it, and it writes no depth, takes no fog, and is drawn after the opaque world (the dome at DOME_ORDER, the stars
+// and the moon at OVER_DOME_ORDER), behind the world and the ending's dawn sky (DAWN_SKY_ORDER), by depth. Everything it shows is set from the Sky value alone (set), so a fixed moment of the day is a
 // still sky. envScene holds a second dome on the same uniforms with no sun disc, moon or stars, for the environment
 // light (Task 5). Low down, the haze takes the placed fog's colour (stage 3 Task 15: placedFog, set by the scene from the
 // eye's place), turning to the Sky's own fog colour by HAZE_LOW_TO; the env dome's haze is the Sky's at every height.
@@ -32,8 +32,16 @@ const MOON_COLOR: readonly [number, number, number] = [3.5, 3.4, 3.1];
 /** The moon's disc is this many degrees across. */
 const MOON_DEGREES = 1;
 
-const DOME_ORDER = -3;
-const OVER_DOME_ORDER = -2;
+// Drawn after the opaque world, never before it (perf, 2026-12-17): three sorts the opaque list by renderOrder ahead of
+// depth, so a dome drawn first shaded its Preetham sky and cloud noise under every wall pixel, then the walls painted
+// over it. On the far plane (z = w) with depth testing on, drawn last it is rejected by the early depth test wherever the
+// world already stands, and shades only the sky that shows. It writes no depth, so nothing opaque drawn after it may rely
+// on drawing over it unless it writes depth itself: the ending's dawn sky (render/beyond, no depth write) draws at
+// DAWN_SKY_ORDER, after the dome, stars and moon, as it did before. Transparent objects are a list of their own, after all of these.
+export const DOME_ORDER = 900;
+export const OVER_DOME_ORDER = 901;
+/** The ending's dawn sky (render/beyond): over the dome, stars and moon, as before. */
+export const DAWN_SKY_ORDER = 902;
 
 const glslFloat = (x: number): string => x.toFixed(8);
 

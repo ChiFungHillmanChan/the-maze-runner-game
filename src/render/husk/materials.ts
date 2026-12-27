@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import '../gfx/lightSkip'; // before any shader is built: the point lights skip their lighting out of reach
 import type { Aware } from '../gfx/aware';
 import { FOG_TAIL, STOCK_TONEMAPPING } from '../gfx/fogFirst';
 import type { HUSK_SETS } from '../gfx/paint/huskSets';
