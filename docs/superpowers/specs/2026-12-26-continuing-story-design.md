@@ -357,6 +357,26 @@ explaining the story and knowing why have not been measured on the new version: 
 - **Looks:** the herb bed grows sage, lavender, mint and chamomile in place of cones; ivy keeps its leaves when the roots
   glow; names no longer show through your room's walls or lie on each other.
 
+**After the third and fourth rounds** (five more agents, the types that had left; same day):
+
+- **The first chase can be won.** On night 2 the first Husk to see the player stands and stares for 3.5 s, a word on screen
+  says it has seen them, and footprints lead home round the corners. The card says how to light the lantern. The hint to
+  stay and call a Husk's name keeps off until that test is done.
+- **A catch on night 2 goes back to that dusk**, not to the morning: it costs the evening and not the gate, the chores and
+  the talks of the day. On every other night a catch goes back as before. The dev says one of three new lines for it
+  (`CAUGHT_DUSK`), and the black screen gives one tip. This differs from §7.1 of the beta spec, for that night only.
+- **Work takes 20 to 85 seconds.** It took 1 to 3 minutes. "The tasks feel like chores" was the first complaint of the 815
+  simulated players (26%). E held strikes every beat. Whoever a duty is with has a word for the work, once a game.
+- **Work ends at the bell** in kind words, and no work is begun at dusk.
+- **The wall is on the card.** On day 2, after the gate test and the button, free time offers Kit's marks before the chores.
+- **The card is true.** The arrow points where the footprints lead next, the distance across the base is as the crow flies,
+  and `here` for the board, a person or a station is where E answers, whichever way the player faces.
+- **The open journal has the mouse:** its tabs, pin and buttons can be clicked, the view stays still, and Esc shuts it. Its
+  map has a key.
+- **A question that ends a first meeting gets an answer:** 23 last words, said as the talk closes.
+- **The dev knows what is going on:** nobody sent out to be chased is asked why they are not in bed, nobody at work is
+  told they stand still, the glass box is only the fire axe's, and the second good night follows the first.
+
 ## Calls made here that the owner can overrule
 
 1. The owner called the plan "a very good design", so its four open questions are taken as yes: the button on day 1, three
@@ -370,3 +390,7 @@ explaining the story and knowing why have not been measured on the new version: 
    The softer choice is to start the rule on day 4.
 6. An ending seen twice plays without the lines already said, and a second night 7 talk offers only new replies.
 7. The fact that the exit was never built stays with the night 7 talk. Day 5 only leans toward it.
+8. The length of the chores, the catch on night 2 and the wall on day 2's card (above) change earlier rulings. They follow
+   from what the blind players said, and each is a number or one condition to put back.
+9. Four dev lines and thirty short lines of the camp's were written after the owner approved the words above: the three for
+   a catch on night 2, the second good night, six words of thanks, 23 last words and one line on the card.

@@ -14,7 +14,7 @@ import { heardOf } from '../story/heardOf';
 
 function rig(start = tpAt(1, '13:00')) {
   const dev = newDev();
-  const st = { tp: start, busy: false, pending: 0, piece: false, defer: false, camp: true, dry: false, todos: [] as TodoId[] };
+  const st = { tp: start, busy: false, working: false, pending: 0, piece: false, defer: false, camp: true, dry: false, todos: [] as TodoId[] };
   const heard: ((k: LogKind, s?: string, p?: string) => void)[] = [];
   const said: { id: string; text: string; person?: string | number }[] = [];
   const player = { x: 0, z: 0 };
@@ -27,7 +27,7 @@ function rig(start = tpAt(1, '13:00')) {
     onEvent: (fn) => (heard.push(fn), () => heard.splice(heard.indexOf(fn), 1)),
   };
   const n = new LiveNarrator({
-    seed: 9, log, player, busy: () => st.busy, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
+    seed: 9, log, player, busy: () => st.busy, working: () => st.working, pieceActive: () => st.piece, inCamp: () => st.camp, todos: () => st.todos, nameOf: (s) => s.toUpperCase(),
     voice: {
       get pending() { return st.pending; },
       closed: { has: (t) => (st.dry && t !== THREAD_DRY) || heardOf(dev).has(t) },
@@ -389,6 +389,42 @@ describe('the live narrator', () => {
     r.player.x += 1; // awake and moving (standing still would be its own line)
     r.run(GAP + 0.1);
     expect(r.said.at(-1)?.id).toMatch(/^nightlife\.goodnight\./);
+  });
+
+  test('two nights slept: the second good night follows the first, and is not the same joke', () => {
+    const r = rig(tpAt(1, '22:40'));
+    const wake = (day: number) => {
+      r.step(tpAt(day, '22:00'));
+      r.step(tpAt(day + 1, '06:00'), true);
+      r.step(tpAt(day + 1, '06:01'));
+      r.player.x += 1;
+      r.run(GAP + 0.1);
+      return r.said.filter((l) => l.id.startsWith('nightlife.goodnight.')).map((l) => l.id);
+    };
+    expect(wake(1)).toEqual(['nightlife.goodnight.0']);
+    expect(wake(2)).toEqual(['nightlife.goodnight.0', 'nightlife.goodnight.1']);
+    expect(wake(3)).toHaveLength(2); // and a third night has nothing new to say
+  });
+
+  test('sent out to be chased, the bot is not asked why it is not in bed, until it has been', () => {
+    const r = rig(tpAt(2, '21:30'));
+    const night = () => r.said.filter((l) => /^nightlife\.(notAsleep|stillUp)\./.test(l.id));
+    r.step(tpAt(2, '22:40'));
+    r.run(GAP + 0.1);
+    expect(night()).toEqual([]);
+    r.log.logEvent('todo', 'todo.3.a');
+    r.step(tpAt(2, '23:30'));
+    r.player.x += 1;
+    r.run(2 * GAP);
+    expect(night()).toHaveLength(1);
+  });
+
+  test('standing at work is not standing still', () => {
+    const r = rig();
+    r.st.working = true;
+    r.step(r.st.tp);
+    r.run(120);
+    expect(r.said.filter((l) => l.id.startsWith('live.still.'))).toEqual([]);
   });
 
   test('a run that starts at the dawn (a Continue, a rollback) was not up all night: no line of the night is said', () => {

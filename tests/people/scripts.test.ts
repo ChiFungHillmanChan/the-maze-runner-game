@@ -380,7 +380,7 @@ test('every talk set a beat waits on can be reached while it waits: in its act, 
 
 /** The spoken text of a script: its nodes' lines and replies, its everyday, silent and caught lines. */
 const said = (s: Script): string[] => [
-  ...Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]),
+  ...Object.values(s.nodes).flatMap((n) => [...n.lines, ...n.replies.flatMap((r) => (r.last === undefined ? [r.text] : [r.text, r.last]))]),
   ...s.everyday.map((l) => l.text),
   ...(s.silent?.lines ?? []),
   ...(s.caught ?? []),
@@ -669,7 +669,7 @@ describe('Rook', () => {
 
   test('Rook\'s lines keep clear of the films\' framing (ruling P2-R14)', () => {
     const all = [
-      ...Object.values(rook.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]),
+      ...Object.values(rook.nodes).flatMap((n) => [...n.lines, ...n.replies.flatMap((r) => (r.last === undefined ? [r.text] : [r.text, r.last]))]),
       ...rook.everyday.map((l) => l.text),
     ];
     for (const text of all) {
@@ -700,7 +700,7 @@ describe('Rook', () => {
 
   test('no line of Rook\'s speaks of rules', () => {
     const all = [
-      ...Object.values(rook.nodes).flatMap((n) => [...n.lines, ...n.replies.map((r) => r.text)]),
+      ...Object.values(rook.nodes).flatMap((n) => [...n.lines, ...n.replies.flatMap((r) => (r.last === undefined ? [r.text] : [r.text, r.last]))]),
       ...rook.everyday.map((l) => l.text), ...rook.storyTopics.map((t) => t.topic),
     ];
     for (const text of all) expect(text, text).not.toMatch(/\brules?\b/i);

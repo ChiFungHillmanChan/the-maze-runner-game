@@ -484,6 +484,13 @@ export const PROMPTS: Readonly<Partial<Record<TodoId, PromptLines>>> = {
     },
     rephrase: { b: ['Out the gate. A Husk sees it. It runs home. That is the whole task. Three steps.'] },
     lower: { b: ["OK. Just go outside. Look at the dark. Then come back. That's enough."] },
+    // Its own word for the win, late or not: the ladder's two were spent by then, and the dev was silent (blind play, 2026-12-27).
+    done: { b: [
+      "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.",
+    ] },
+    late: { b: [
+      "The bot ran home, and the developer remembered to breathe.{next}It's a chase test. I wrote it. I know how it ends.{p} Still.",
+    ] },
     request: "Don't go out tonight.{p} Or do. I'll be watching. I'll keep the lights on.",
   },
   'todo.4.a': {
@@ -591,11 +598,14 @@ export const NIGHT_LIFE = {
     s: ['It never sleeps either.{p} You never sleep either.'],
     k: ["Can't sleep? Me neither.{next}Work's in seven hours. Let's not think about that."],
   },
-  /** Said the morning after the bot slept the night (a sleep jumps the night, so it is said on waking). */
+  /**
+   * Said the morning after the bot slept the night (a sleep jumps the night, so it is said on waking). In this order, as
+   * every night's lines are: the second knows of the first (blind play, 2026-12-27: the same joke on two mornings).
+   */
   goodnight: {
     b: [
       'It went to bed last night. Like a person.{next}And I said goodnight to it. Out loud. In my flat. Alone. Normal.',
-      "Last night, the bot went to sleep, and the developer said goodnight.{next}Out loud. I'm not telling anyone that.",
+      "The bot went to bed again, and the developer said goodnight again.{next}Once was a slip. Twice is a habit. I've got a habit.",
     ],
     k: ['Morning. Did you sleep OK?{next}I did, for once. I think because you did.'],
   },

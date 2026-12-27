@@ -409,6 +409,8 @@ test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pic
   expect(h.requestLock).toHaveBeenCalledTimes(1); // inside that click or keydown
   h.panel.onChoose(0); // the talk is over: a stray pick does nothing
   expect(h.requestLock).toHaveBeenCalledTimes(1);
+  // "I'll be there." has an answer, said as the talk closes, once.
+  expect(h.notify.mock.calls.filter(([t]) => String(t).startsWith('Rook: '))).toEqual([["Rook: Good. I'll be counting."]]);
 
   // Again the same day: the talk counts once a day. × Leave (touch mode) walks away with nothing applied, and the same
   // tap takes the run back to play (ruling P2-R42).

@@ -40,6 +40,8 @@ export interface NarratorHost {
   readonly voice: { sayCue(id: string | undefined, text: string, fills?: Fills): void; readonly pending: number; readonly closed: HeardView };
   /** A talk, a scene, the black, a card or a menu is up: no live line now. */
   busy(): boolean;
+  /** Work is in hand (game/duties): whoever stands at it is not standing still. */
+  working?(): boolean;
   /** A set piece is in play (S20, beats/setPieces): its lines are the dev's, so no reaction is offered. */
   pieceActive?(): boolean;
   /** Daytime and on solid ground in camp. Only invite an answer where jumping is safe. */
@@ -155,7 +157,8 @@ export class LiveNarrator implements RunSystem {
     if (Math.hypot(pl.x - s.x, pl.z - s.z) > STILL_MOVE) {
       if (s.told) this.picker.forget('react', (w) => w.kind === 'react' && w.trigger === 'still');
       this.stillAt = { x: pl.x, z: pl.z, since: this.now, told: false };
-    } else if (!s.told && this.now - s.since >= STILL_AFTER) {
+    } else if (this.host.working?.() === true) s.since = this.now; // `Waiting for a task`, to someone picking the dev's herbs
+    else if (!s.told && this.now - s.since >= STILL_AFTER) {
       s.told = true;
       this.offer({ kind: 'react', trigger: 'still' });
     }

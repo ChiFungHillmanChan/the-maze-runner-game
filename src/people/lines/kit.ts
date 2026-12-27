@@ -72,15 +72,15 @@ export const KIT: Script = {
     watch: {
       lines: ["Anyone late. Anything wrong. Mostly nothing happens, and I watch it not happen. That's the job."],
       replies: [
-        { text: 'Sounds lonely.', next: 'end' },
-        { text: 'Somebody has to.', next: 'end' },
+        { text: 'Sounds lonely.', next: 'end', last: 'Only when nobody looks up.' },
+        { text: 'Somebody has to.', next: 'end', last: "That's what I say." },
       ],
     },
     watching: {
       lines: ["I watch everyone. Don't take it personally. Take it as being looked after."],
       replies: [
         { text: "I'll try.", next: 'end' },
-        { text: "That's a strange comfort.", next: 'end' },
+        { text: "That's a strange comfort.", next: 'end', last: "It's the only kind I've got." },
       ],
     },
     // Once, in Act 3: what she has seen from the tower, and how to hear what she cannot.

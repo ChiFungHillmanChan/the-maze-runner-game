@@ -381,7 +381,7 @@ describe('free time says what there is to do now', () => {
 
   test('by night, sleep; with no view, the plain line', () => {
     const night = free({ untalked: 3 }, { day: LATE, phase: 'night', t: 40 });
-    expect([night.steps, night.target]).toEqual([[{ text: 'Sleep on your bedroll in the shelter once the Husks have screamed', state: 'now' }], null]);
+    expect([night.steps, night.target?.label]).toEqual([[{ text: 'Sleep on your bedroll in the shelter once the Husks have screamed', state: 'now' }], 'Your room']);
     expect(guideFor(input({ flags: done })).steps).toEqual([{ text: 'Talk to people, eat, or rest', state: 'now' }]);
   });
 });

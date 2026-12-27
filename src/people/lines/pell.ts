@@ -101,14 +101,14 @@ export const PELL: Script = {
         "I've stopped asking. Nobody knows, and they look at me as though I'm the one who's forgotten.",
       ],
       replies: [
-        { text: 'Maybe it was you, on a tired day.', next: 'end' },
-        { text: 'You worry a lot, Pell.', next: 'end' },
+        { text: 'Maybe it was you, on a tired day.', next: 'end', last: "I'd know my own hand. Wouldn't I?" },
+        { text: 'You worry a lot, Pell.', next: 'end', last: 'Somebody has to. It might as well be me.' },
       ],
     },
     ifWrong: {
       lines: ["Then someone turns into a dead end at the wrong hour. So it isn't wrong. I check it. Then I check it again."],
       replies: [
-        { text: "That's a lot to carry.", next: 'end' },
+        { text: "That's a lot to carry.", next: 'end', last: "It's only paper. That's what I tell myself." },
         { text: 'Then I trust it.', next: 'end' },
       ],
     },

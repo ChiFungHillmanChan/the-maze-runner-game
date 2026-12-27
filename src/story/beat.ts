@@ -73,6 +73,8 @@ export interface StoryCtx {
   talking: NpcId | null;
   /** The figures are drawn and the dev has nothing to say: a beat may open a talk of its own. Missing in rigs: it may. */
   mayTalk?: boolean;
+  /** A duty's work is in hand (game/duties): no beat offers another load to carry. */
+  working?: boolean;
   /** The dev's memory (game/betaLog), read only: the climb ladder and the sunset read it (beta stage 05). Missing in old rigs. */
   dev?: Readonly<DevSave>;
   /** What was heard in this game (story/heard). Missing in old rigs: nothing was. */

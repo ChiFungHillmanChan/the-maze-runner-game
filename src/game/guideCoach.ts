@@ -15,7 +15,9 @@ import type { Pt, StoryHud } from '../story/beat';
 import { cutTonight, stayedBoth } from '../story/cast';
 import { interactionsByPerson, todayEvents, type DevSave } from '../story/devlog';
 import { humanityOf } from '../story/humanity';
-import { ladderStep } from '../story/ladder';
+import { routeFoot } from '../story/climbRoute';
+import { SITE_REACH } from '../story/deepSites';
+import { kitChalked, ladderStep } from '../story/ladder';
 import { axedDue, strikeReady } from '../story/lastNights';
 import { CHAIN_AT, type LiftRun } from '../story/lift';
 import { pickedChoice } from '../story/nightSix';
@@ -132,6 +134,10 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
 /** The button was pressed in this pass. */
 const pressed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
 
+/** The wall was tried in this pass, by Kit's route or any other way up. */
+const climbed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && (e.kind === 'wall' || e.kind === 'climb'));
+const CLIMB_STEP = "Climb the wall by Kit's marks.";
+
 /** One test's optional orientation. No added story flags, no lock on the player's actions. */
 export class GuideCoach {
   private journal = false;
@@ -177,6 +183,12 @@ export class GuideCoach {
     if (unpressed) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: at(unpressed, 'Button'), lead: OR_PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
+    }
+    // Then the wall: the best thing in the game was found by whoever was lost and pressed H (blind play, 2026-12-27).
+    else if (day > 1 && kitChalked(ladderStep(dev)) && !climbed(dev) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
+      const tonight = guide.steps.filter(s => s.state === 'todo');
+      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
+        steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
     }
     if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);

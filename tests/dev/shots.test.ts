@@ -1907,19 +1907,19 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     expect(() => alongPath([], 1)).toThrow(RangeError);
   });
 
-  test('woodAtCarry: the woodcutting through its chop and its first load, the second in hand, on the runner; nothing leaves or reaches the stores', () => {
+  test('woodAtCarry: the woodcutting through its chop, its load in hand, on the runner; nothing leaves or reaches the stores', () => {
     const people = livePeople(newPeople()), stores = { ...people.stores }, runner = new DutyRunner();
     const run = woodAtCarry(runner, people, 1);
     expect(runner.run).toBe(run);
     expect(run.def.id).toBe('wood.fell');
     expect({ step: run.stepIndex, progress: run.progress, target: run.target, carrying: run.carrying, done: run.done })
-      .toEqual({ step: 1, progress: 1, target: 2, carrying: true, done: false });
+      .toEqual({ step: 1, progress: 0, target: 1, carrying: true, done: false });
     expect(people.stores).toEqual(stores);
     expect(people.felled).toBe(0);
     expect(people.story.flags['task.wood.fell']).toBeUndefined();
   });
 
-  test("guide-day's card is the task's: Woodcutting (nobody's work since Bram was cut), the chop done, the carry now at 1 / 2, the split to do, the woodpile its place", () => {
+  test("guide-day's card is the task's: Woodcutting (nobody's work since Bram was cut), the chop done, the carry now, the split to do, the woodpile its place", () => {
     const people = livePeople(newPeople()), run = woodAtCarry(new DutyRunner(), people, 1), tp = GUIDE_AT['guide-day'];
     const spot = (at: StepAt) => stationSpot(at === 'bed' ? 'bed1' : at, tp.day, BENCH_SEED, people.felled);
     const { eye } = woodEye(tp.day, BENCH_SEED, people.felled);
@@ -1935,7 +1935,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     });
     expect(g.source).toBe('task');
     expect(g.title).toBe('Woodcutting');
-    expect(g.steps.map((s) => [s.state, s.count ?? null])).toEqual([['done', null], ['now', '1 / 2'], ['todo', null]]);
+    expect(g.steps.map((s) => [s.state, s.count ?? null])).toEqual([['done', null], ['now', '0 / 1'], ['todo', null]]);
     expect(g.target).toEqual({ ...stationSpot('woodpile', tp.day, BENCH_SEED, 0), label: 'woodpile', reach: CONFIG.DUTIES.reach });
   });
 

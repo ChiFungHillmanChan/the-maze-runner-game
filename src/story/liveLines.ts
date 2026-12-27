@@ -214,7 +214,7 @@ export class LivePicker {
         return null;
       }
       case 'night':
-        return this.fromPool(`nightlife.${w.id}`, NIGHT_LIFE[w.id], {}, c);
+        return this.inOrder(`nightlife.${w.id}`, NIGHT_LIFE[w.id], c);
       case 'doubt':
         return saidOnDay(c.dev, 'doubt.', day) ? null : this.fromPool('doubt', DOUBT, {}, c);
     }
@@ -260,6 +260,12 @@ export class LivePicker {
     }
     this.dry = true;
     return null;
+  }
+
+  /** The first line of `pools` not heard yet, in the order they are written: one night's follows the last one's. */
+  private inOrder(slot: string, pools: LivePools, c: VoiceCtx): DevLine | null {
+    const pool = livePool(pools, c.stage), i = pool.findIndex((t) => !c.heard.has(t));
+    return i < 0 ? null : { id: `${slot}.${i}`, text: pool[i]!, fills: {}, glyph: null, stage: c.stage };
   }
 
   /** A line of `pools` not heard yet, never `skip` (one that does not fit what was done). */

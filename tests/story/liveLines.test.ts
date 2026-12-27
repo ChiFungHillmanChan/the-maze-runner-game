@@ -146,6 +146,19 @@ describe('LivePicker', () => {
     expect(said('cass')).toContain(box);
   });
 
+  test('the chase won has its own line, at once or late, even with every other task praised already; once', () => {
+    for (const rung of ['done', 'late'] as const) {
+      const dev = newDev(), p = new LivePicker(1), win = PROMPTS['todo.3.a']!.done!.b[0]!;
+      for (const [i] of PROMPTS['todo.1.a']![rung]!.b.entries()) said(dev, `prompt.${rung}.1a.${i}`);
+      p.offer({ kind: 'prompt', todo: 'todo.3.a', rung }, 0);
+      const l = p.next(0, ctx(dev), 2, false);
+      expect(l).toMatchObject({ id: `prompt.${rung}.3a.0`, text: win });
+      said(dev, l!.id, 2);
+      p.offer({ kind: 'prompt', todo: 'todo.3.a', rung }, 200);
+      expect(p.next(200, ctx(dev), 3, false)).toBeNull();
+    }
+  });
+
   test('a stale reaction is let go; a doubt only once a day', () => {
     const dev = newDev(), p = new LivePicker(1);
     p.offer({ kind: 'react', trigger: 'axe' }, 0);

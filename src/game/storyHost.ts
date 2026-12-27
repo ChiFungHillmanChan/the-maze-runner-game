@@ -101,6 +101,8 @@ export interface StoryParts {
   dev?(): Readonly<DevSave>;
   /** What was heard in this game (story/heard). */
   heard?: HeardView;
+  /** A duty's work is in hand (game/duties). */
+  working?(): boolean;
   /** An entry for the dev's log (its `log` cue: betaLog.logEvent). */
   log?(kind: LogKind, subject?: string, place?: string, n?: number): void;
   /** A fall of more than 10 m (its `oob` cue): black at once, under the `OUT OF BOUNDS` flash. */
@@ -137,7 +139,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
       const w = poses.find((q) => q.id === id && q.onStage);
       return w !== undefined && seenBy(w, player, (cover ??= coverOf(people.beds)));
     },
-    talking: p.people.talkingTo, mayTalk: p.people.figuresReady && !p.voice?.pending,
+    talking: p.people.talkingTo, mayTalk: p.people.figuresReady && !p.voice?.pending, working: p.working?.() === true,
     book: p.book(),
     ...(p.dev ? { dev: p.dev() } : {}),
     ...(p.heard ? { heard: p.heard } : {}),

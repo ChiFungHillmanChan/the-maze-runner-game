@@ -15,6 +15,7 @@ import type { HeardView } from './heard';
 import type { HumanityStage } from './humanity';
 import type { DevLine } from './devLines';
 import { FIX_LINES } from './script/s19live';
+import { chaseAsked } from './todos';
 
 /** When each night line may come, on the night of its day (clock times). */
 export const NIGHT_AT = { rest: '21:00', notAsleep: '22:30', stillUp: '01:00', dawnUp: '05:30' } as const;
@@ -30,6 +31,8 @@ export function nightWant(tp: TimePoint, dev: DevSave): Want | null {
   const now = absOf(tp.day, ctOf(tp)), day = tp.day;
   if (now < at(day, NIGHT_AT.rest)) return null;
   const said = (id: string): boolean => saidOnDay(dev, `nightlife.${id}.`, day);
+  // Sent out to be chased, the bot is not asked why it is not in bed (blind play, 2026-12-27).
+  if (chaseAsked(dev, tp) && now >= at(day, NIGHT_AT.notAsleep)) return null;
   if (now >= at(day, NIGHT_AT.dawnUp)) return said('dawnUp') ? null : { kind: 'night', id: 'dawnUp' };
   if (now >= at(day, NIGHT_AT.stillUp)) return said('stillUp') || now >= at(day, SMALL_HOURS) ? null : { kind: 'night', id: 'stillUp' };
   if (now >= at(day, NIGHT_AT.notAsleep)) return said('notAsleep') ? null : { kind: 'night', id: 'notAsleep' };

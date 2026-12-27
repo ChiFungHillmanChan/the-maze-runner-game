@@ -130,21 +130,25 @@ Read the four diaries next to each other. What three of them trip over is a prob
 
 Each player gave the game 0 to 10 for fun, for following the story, for knowing what to do, and for wanting to come back.
 
-| | Round 1, 2026-12-26: the shipped game | Round 2, 2026-12-27: the continuing story |
-|---|---|---|
-| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 min |
-| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point |
-| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point |
-| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point |
+| | Round 1: the shipped game | Round 2: the continuing story | Round 3: three small batches of fixes | Round 4: the fair chase |
+|---|---|---|---|---|
+| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 | 4 / 5 / 5 / 3, quit at 11.8; 4 / 4 / 6 / 3, quit at 15.7; 6 / 7 / 5 / 7, no quit point by 20.3 | 6 / 7 / 7 by day and 4 at night / 7, no quit point by 22.2 |
+| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point | | |
+| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point | | |
+| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point | | 7 / 7 / 4 / 8, no quit point by 23.4 |
 
-Four agents a round is far too few for a percentage, and each round had new agents. What it shows: the story and the wish to come back went up, "knowing what to do" hardly moved, and the follower still left.
+Round 1 was on 2026-12-26, the others on 2026-12-27. Only the types that had left were sent again in rounds 3 and 4.
 
-Round 2 was played on the build of commit `6de30da4`. Its list of problems was then worked through, so **the game as it is now has not been played blind**. What to look at first in round 3:
+Four agents a round is far too few for a percentage, and each round had new agents. What it shows: the two types that left before ten minutes stayed past twenty in the end, they can tell the story, and "knowing what to do" is still the weakest.
 
-- Day 2, late morning, with the gate test done: does the card give the follower something to do until dusk?
-- The night of day 2, outside the north gate: does a Husk come, is it fair, and do they get home?
-- Do people stop when they are walked up to?
-- Still open from round 2: the map has no legend; a name called right or wrong to a Husk behind a wall shows no answer; nights other than the second are empty for someone who stays in camp; a night test that failed goes from the list without a word; the page says "little brother Kit", and Kit looks like a girl.
+What moved the follower, in order of effect: something to do on day 2 after the gate test; a first Husk that stares before it runs and a catch that costs the evening and not the day; a card whose arrow, distance and `here` are true.
+
+Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to `084b3de7`, and `102d6547`. What round 4 found was then worked through (chores of a minute, footprints home from the chase, the wall on the card, a last word to a question that ends a talk), so **the game as it is now has not been played blind**. What to look at first in round 5:
+
+- Day 2's work: it was the lowest point of both players in round 4 (60 hammer hits; a fourth load of herbs). It now takes 20 to 85 seconds, and whoever it is with says a word about it. Is it still the lowest point?
+- The night of day 2: with footprints home, does the follower win the chase the first time?
+- The wall: the lost one called it the best thing in the game, and found it by accident. Does the card bring people to it on day 2?
+- Still open: nights other than the second are empty for someone who stays in camp; H opens riddles about endings and no help with now; the camera goes into walls and your own figure dissolves by them; bodies can overlap; a log carried through a talk covers both faces; `Ashen Reach 1/4`, `KNOWN Outer wall, Sunscar` and the box code are never explained; the page says "little brother Kit", and Kit looks like a girl.
 
 ## Weak spots of the method
 

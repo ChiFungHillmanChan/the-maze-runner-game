@@ -174,6 +174,8 @@ const MEAL_NOW = 'Eat at the cookhouse: E at the serving table';
 const REST_STEP = 'Explore the base, or rest';
 /** A test that waits for the evening, and nothing else to do: the bedroll by day runs the clock fast (game/daySleep). */
 export const PASS_TIME = 'Lie down in your room to pass the time.';
+/** Where that is: six houses alike, and yours unmarked (blind play, 2026-12-27). */
+const YOUR_ROOM: GuideTarget = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
 /** The same under work to do: a choice beside it, not a second order (`contradicts it`: blind play, 2026-12-27). */
 export const OR_PASS_TIME = 'Or lie down in your room to pass the time.';
 /** The tests that can only be done from the evening on: by day the card has something else to do first. */
@@ -425,7 +427,7 @@ function freeTime(i: GuideInput): Guide {
   const f = i.duties?.free;
   const base = { title: FREE_TITLE, label: 'Today' as const, how: null, source: 'free' as const, mission: null };
   const { phase } = i.tp;
-  if (phase === 'night') return { ...base, steps: one(SLEEP_STEP), target: null };
+  if (phase === 'night') return { ...base, steps: one(SLEEP_STEP), target: { ...YOUR_ROOM } };
   if (phase === 'dawn') return { ...base, steps: one(DAWN_STEP), target: null };
   if (!f) return { ...base, steps: one(phase === 'dusk' ? FIRE_STEP : FREE_STEP), target: phase === 'dusk' ? { ...FIRE_AT } : null };
   const steps: GuideStep[] = [];
@@ -521,7 +523,7 @@ function untilEvening(i: GuideInput, todo: Guide): Guide | null {
   if (duty) return { ...duty, steps: [...duty.steps, ...later], lead: OR_PASS_TIME };
   return {
     title: FREE_TITLE, label: 'Today', steps: [...one(PASS_TIME), ...later], how: null,
-    target: { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' }, source: 'free', mission: null,
+    target: { ...YOUR_ROOM }, source: 'free', mission: null,
   };
 }
 

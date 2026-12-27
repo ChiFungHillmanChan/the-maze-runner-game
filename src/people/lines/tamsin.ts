@@ -72,14 +72,14 @@ export const TAMSIN: Script = {
       lines: ["Oh, no. Nothing's free in my kitchen. Help me with a pot or two first, and then we'll see what I've heard."],
       replies: [
         { text: "That's fair.", next: 'end' },
-        { text: "I'll think about it.", next: 'end' },
+        { text: "I'll think about it.", next: 'end', last: "Don't think too long. It goes cold." },
       ],
     },
     supper: {
       lines: ["Whatever came out of the ground today, and whatever Sol didn't eat on the way over."],
       replies: [
         { text: 'Sounds good.', next: 'end' },
-        { text: 'Does he do that a lot?', next: 'end' },
+        { text: 'Does he do that a lot?', next: 'end', last: "Every day. I pretend I don't count." },
       ],
     },
     evening: {

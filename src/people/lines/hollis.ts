@@ -50,8 +50,8 @@ export const HOLLIS: Script = {
         "Rook says I was here before him. I believe him. He keeps better track of things than I do.",
       ],
       replies: [
-        { text: 'That sounds lonely.', next: 'end' },
-        { text: "At least you've got the bench.", next: 'end' },
+        { text: 'That sounds lonely.', next: 'end', last: "It's quiet. That isn't quite the same." },
+        { text: "At least you've got the bench.", next: 'end', last: "I have. It's a good bench." },
       ],
     },
     mending: {
@@ -60,8 +60,8 @@ export const HOLLIS: Script = {
         "Most of it was broken before it got here. I don't mind. Broken things don't ask where you've been.",
       ],
       replies: [
-        { text: 'Can I watch sometime?', next: 'end' },
-        { text: 'Good luck with the clock.', next: 'end' },
+        { text: 'Can I watch sometime?', next: 'end', last: 'Any time. Bring something broken.' },
+        { text: 'Good luck with the clock.', next: 'end', last: "It's right twice a day. I can't say the same." },
       ],
     },
     evening: {

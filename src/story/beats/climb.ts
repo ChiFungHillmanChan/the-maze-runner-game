@@ -525,7 +525,8 @@ export function climbBeat(): Beat {
         }
       }
       const save = c.story.climb;
-      if (save.carry === null && c.people.stores.logs > 0) list.push(take);
+      // Not to someone at a duty's work: the log in their arms was one too many, and stood in its way (blind play, 2026-12-27).
+      if (save.carry === null && c.working !== true && c.people.stores.logs > 0) list.push(take);
       if (save.carry === 'log' && worldToCell(c.player.x, c.player.z) >= 0) {
         place.x = c.player.x;
         place.z = c.player.z;

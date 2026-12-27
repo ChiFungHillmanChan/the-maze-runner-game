@@ -11,6 +11,8 @@ import { worldSpots } from '../../src/story/worldSpots';
 import { newStory } from '../../src/story/state';
 import { CHAIN_AT, newLiftRun } from '../../src/story/lift';
 import { todoCard } from '../../src/story/todos';
+import { routeFoot } from '../../src/story/climbRoute';
+import { SITE_REACH } from '../../src/story/deepSites';
 import { wheelSpot } from '../../src/story/northGate';
 import { guideFor, NO_CARD, OR_PASS_TIME, PASS_TIME, trailLeads, whereText, type Guide } from '../../src/game/guide';
 import { GuideCoach, type CoachFrame } from '../../src/game/guideCoach';
@@ -19,7 +21,7 @@ import { newRun } from '../../src/core/rules';
 import { findInteraction, storyAnchors } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StoryCtx } from '../../src/story/beat';
-import { northGateBeat } from '../../src/story/beats/loop';
+import { GATES_UNTIL, northGateBeat } from '../../src/story/beats/loop';
 
 const world = createWorld(875);
 function start() {
@@ -133,7 +135,7 @@ test("the chase: out in the maze the card says how the lantern is lit; once seen
     const checklist = todoCard(i.dev, 2, 0, 0), l = checklist.lines.find((x) => x.id === 'todo.3.a')!;
     for (const x of checklist.lines) x.done = x.id !== 'todo.3.a';
     l.progress = progress;
-    const tp: TimePoint = { day: 2, phase: 'night', t: 200 };
+    const tp: TimePoint = { day: 2, phase: 'night', t: GATES_UNTIL - 10 };
     return new GuideCoach().run(guideFor({ tp, story: null, held: false, duties: null, player: i.player, runLine: null,
       touch: i.touch, flags: i.people.story.flags, pin: null, beta: { checklist, todo: l.text } }), tp, i, checklist);
   };
@@ -198,5 +200,10 @@ test("a later day with only the evening's test left: the button nobody pressed c
   expect(card.steps.map((s) => s.state)).toEqual(['now', 'todo']);
   expect(card.steps[0].text).toBe('Find the button.');
   appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 40 }, 'setpiece', 'button', 'press'));
+  // Then the wall, for whoever has not tried it: E answers there from the step the card says `here`.
+  const wall = show(2, 'day', waiting());
+  expect(wall).toMatchObject({ title: 'Free time', source: 'todo', how: 'E', lead: OR_PASS_TIME, target: { x: routeFoot().x, z: routeFoot().z, reach: SITE_REACH } });
+  expect(wall.steps.map((s) => s.text)[0]).toBe("Climb the wall by Kit's marks.");
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 60 }, 'wall', 'kit'));
   expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
 });

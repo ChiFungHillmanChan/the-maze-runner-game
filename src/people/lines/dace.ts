@@ -60,7 +60,7 @@ export const DACE: Script = {
       lines: ["People get bored here. They start watching each other. Don't."],
       replies: [
         { text: 'All right.', next: 'end' },
-        { text: "I wasn't going to.", next: 'end' },
+        { text: "I wasn't going to.", next: 'end', last: "Good. Then we'll get on." },
       ],
     },
     // What he listens to (the node keeps its old id): the walls, which he names at dusk (S9 dace.build).

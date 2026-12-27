@@ -55,6 +55,11 @@ export interface Reply {
   when?: Cond;
   next: string | 'end';
   effects?: Effect[];
+  /**
+   * On a reply that ends the talk: the partner's last word, said as it closes (a question, or a remark about them, was left
+   * in the air: four blind players, 2026-12-27). Once a game.
+   */
+  last?: string;
 }
 
 /** What the partner says (all of `lines`, together) and the replies on offer. */
@@ -265,11 +270,11 @@ export function openTalk(s: Script, ctx: TalkCtx): { kind: 'talk'; view: TalkVie
  * the view of its next node, seen with the reply's flags already set; null when it ends the talk. A reply `view` does
  * not show chooses nothing: the same view, no effects.
  */
-export function chooseReply(s: Script, view: TalkView, index: number, ctx: TalkCtx): { view: TalkView | null; effects: Effect[] } {
+export function chooseReply(s: Script, view: TalkView, index: number, ctx: TalkCtx): { view: TalkView | null; effects: Effect[]; last?: string } {
   if (!view.replies.some((r) => r.index === index)) return { view, effects: [] };
   const r = nodeOf(s, view.node).replies[index];
   const effects = [...(r.effects ?? [])];
-  if (r.next === 'end') return { view: null, effects };
+  if (r.next === 'end') return { view: null, effects, ...(r.last === undefined ? {} : { last: r.last }) };
   return { view: viewOf(s, r.next, afterEffects(ctx, effects), null), effects };
 }
 
@@ -351,6 +356,7 @@ export class TalkSession {
   private shown: TalkView | null;
   /** The session's own context: the caller's, plus the flags and the meal its replies have dealt with so far. */
   private ctx: TalkCtx;
+  private last_: string | null = null;
 
   constructor(private readonly script: Script, ctx: TalkCtx, private readonly openedAt: number) {
     this.ctx = { ...ctx, flags: { ...ctx.flags } };
@@ -362,6 +368,11 @@ export class TalkSession {
     return this.shown;
   }
 
+  /** The partner's last word to the reply that ended the talk (Reply.last), or null. */
+  get last(): string | null {
+    return this.last_;
+  }
+
   /**
    * The reply at position `shown` on screen (view.replies[shown]) is chosen: its effects, for the caller to apply, and
    * the next node, which sees the flags it set. Null, choosing nothing, within TALK.openGrace of opening (the press
@@ -371,7 +382,8 @@ export class TalkSession {
     if (!this.shown || now - this.openedAt < CONFIG.TALK.openGrace) return null;
     const r = this.shown.replies[shown];
     if (!r) return null;
-    const { view, effects } = chooseReply(this.script, this.shown, r.index, this.ctx);
+    const { view, effects, last } = chooseReply(this.script, this.shown, r.index, this.ctx);
+    this.last_ = last ?? null;
     this.ctx = afterEffects(this.ctx, effects);
     this.shown = view;
     return effects;

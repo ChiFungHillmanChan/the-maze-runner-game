@@ -512,7 +512,12 @@ export class PeopleSystem implements RunSystem {
       this.show(next);
       return;
     }
+    const { last } = t.session;
     this.end();
+    if (last !== null && !this.host.heard?.has(last)) {
+      this.host.heard?.add(last);
+      this.host.notify(`${this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name}: ${last}`);
+    }
     this.host.requestLock();
   }
 

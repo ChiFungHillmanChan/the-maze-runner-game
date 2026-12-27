@@ -60,6 +60,7 @@ function rig(o: { day?: number; phase?: TimePoint['phase']; t?: number; ladder?:
     tp: { day: o.day ?? Math.max(1, (o.ladder ?? 0) + 1), phase: o.phase ?? 'day', t: o.t ?? 100 } as TimePoint,
     player: { x: foot.x, z: foot.z, yaw: 0, pitch: 0, coarse: false },
     poses: [] as StoryCtx['poses'],
+    working: false,
     last: null as Out | null,
     all: [] as StoryCue[],
     step(inputs: StoryInput[] = [], dt = 0.1): Out {
@@ -71,7 +72,7 @@ function rig(o: { day?: number; phase?: TimePoint['phase']; t?: number; ladder?:
         seed: SEED, world, tp: r.tp, dt, people, runner: newRunner(), zone: null, story, run: newRun(), dev,
         walls: wallsAt(world, r.tp, { coreDoorOpen: false, gatesHeld: false }),
         player: { ...r.player, cell, crouched: false, sprinting: false, hidden: false, inBase: false },
-        poses: r.poses, husks: [], seenBy: () => false, talking: null, book: {},
+        poses: r.poses, husks: [], seenBy: () => false, talking: null, working: r.working, book: {},
       };
       const cues: StoryCue[] = [];
       beat.step(c, inputs, cues);
@@ -449,6 +450,11 @@ describe('stacking (spec §9.2)', () => {
     Object.assign(r.player, { x: workshop.x, z: workshop.z + workshop.d / 2 + 1 });
     r.step();
     expect(r.last!.uses).toContainEqual(expect.objectContaining({ use: 'stackTake', ...CLIMB_UI.take }));
+    r.working = true;
+    r.step();
+    expect(r.last!.uses.map((u) => u.use)).not.toContain('stackTake'); // at a duty's work, no second load
+    r.working = false;
+    r.step();
     const logs = r.people.stores.logs;
     r.use('stackTake');
     expect([r.story.climb.carry, r.people.stores.logs]).toEqual(['log', logs - 1]);

@@ -353,7 +353,7 @@ export class DutySystem implements RunSystem {
 
   anchors(tp: TimePoint): readonly UseAnchor[] {
     if (this.host.journalOpen() || !working(tp)) return [];
-    const out: UseAnchor[] = [{ ...DUTY_BOARD_FACE, reach: D.reach, priority: 0, target: { kind: 'board' } }];
+    const out: UseAnchor[] = [{ ...DUTY_BOARD_FACE, reach: D.reach, priority: 0, target: { kind: 'board' }, around: true }];
     const run = this.runner.run;
     // A station is used only from its own room, or both outside (walled, part 6b: the hearth, the pantry, the chopping
     // table, the healer's worktable and the workbench are inside).
@@ -367,7 +367,7 @@ export class DutySystem implements RunSystem {
       const task = taskAt(id, st, tp.day, patient !== null);
       if (task === null) continue;
       const prompt = BEGIN[task]({ patient, repair: this.repairOn(tp.day) });
-      out.push({ ...this.spot(id, tp), reach: D.reach, priority: 0, target: { kind: 'duty', station: id, prompt }, walled: true });
+      out.push({ ...this.spot(id, tp), reach: D.reach, priority: 0, target: { kind: 'duty', station: id, prompt }, walled: true, around: true });
     }
     return out;
   }

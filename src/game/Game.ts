@@ -1020,7 +1020,7 @@ export class Game {
         keypad: this.keypad,
         // Beta stage 05: the dev's memory for the climb ladder and the sunset, its log, and a fall's OUT OF BOUNDS.
         dev: () => this.betaLog.dev,
-        heard: this.heard,
+        heard: this.heard, working: () => this.duties.runner.run !== null,
         log: (kind, subject, place, n) => this.betaLog.logEvent(kind, subject, place, n),
         oob: () => {
           this.cutscene.unsay();
@@ -1076,6 +1076,7 @@ export class Game {
         seed: this.seed, log: this.betaLog, voice: this.voice, player: this.player, busy: () => this.taken(),
         todos: (day) => [...dayTodos(day), ...extraTodos(this.betaLog.dev, day, this.story.idles)],
         nameOf: (s) => this.husks.spoken(s) ?? defaultNameOf(s),
+        working: () => this.duties.runner.run !== null,
         pieceActive: () => this.pieceRun.active !== null, // S20: a set piece has the floor
         inCamp: () => !this.story.climb.up && isYard(worldToCell(this.player.x, this.player.z)),
       });

@@ -74,7 +74,7 @@ export const ROOK: Script = {
         "That's all. If there's light left, I'll walk you round the place: cookhouse, fields, the healer, the Chart House, the fire.",
       ],
       replies: [
-        { text: "I'll be there.", next: 'end', effects: counted },
+        { text: "I'll be there.", next: 'end', last: "Good. I'll be counting.", effects: counted },
         { text: 'Why count?', next: 'whyCount', effects: counted },
         { text: 'Who started it?', next: 'whoStarted', effects: counted },
         // The walk round, offered with the count and only while there is daylight for it: the tour runs in the day.
