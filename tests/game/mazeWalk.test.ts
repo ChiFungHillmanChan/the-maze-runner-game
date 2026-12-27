@@ -74,6 +74,23 @@ describe('reading a note', () => {
     expect(r.told.filter((t) => t.startsWith('note'))).toHaveLength(1);
     expect(r.told).not.toContain('nose'); // it is being read
   });
+
+  test('seen from afar and passed by, it hangs where it was seen when you come back', () => {
+    const r = rig();
+    r.at(round);
+    const id = r.w.notes.find((n) => n.cell === spot.cell)!.id;
+    r.at(front, spot.side); // looked at, not long enough to read
+    expect(r.dev.log.filter((e) => e.kind === 'note')).toEqual([]);
+    const c = cellCenter(spot.cell);
+    for (let cell = 0, n = 0; n < 60; cell += 97) {
+      if (!outer(cell) || Math.hypot(cellCenter(cell).x - c.x, cellCenter(cell).z - c.z) < 120) continue;
+      n++;
+      r.at(cell);
+      expect(r.w.notes.filter((k) => k.id === id && k.cell !== spot.cell)).toEqual([]);
+    }
+    r.at(front, back);
+    expect(r.w.notes.find((n) => n.cell === spot.cell)?.id).toBe(id);
+  });
 });
 
 describe('what the dev is told', () => {

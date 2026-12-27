@@ -125,6 +125,7 @@ import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { DevVoice, type SpeechPort } from './devVoice';
 import { LiveNarrator } from './liveNarrator';
+import { REPLIES } from '../story/script/s19live';
 import { newPieceRun, type PieceRun } from '../story/beats/setPieces';
 import { fixedEdits } from '../story/setPieces';
 
@@ -1145,7 +1146,10 @@ export class Game {
         away: () => this.taken() || this.story.climb.up != null || !!this.storySystem.rules().perch || this.truck?.seated === true
           || this.duties.runner.run !== null || isBelow(this.player.x, this.player.z) || this.airborne,
       }));
-      this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView?.hud)); // S23: Kit's chalk to the first name
+      this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView?.hud, () => { // S23: Kit's chalk to the first name
+        // "I never gave her any chalk": at her first arrow, not at the first of her words on a wall, on the way home (blind play, round 7).
+        if (!this.heard.has(REPLIES['live.kit.chalk'])) narrator.notice('note', 'kit');
+      }));
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not

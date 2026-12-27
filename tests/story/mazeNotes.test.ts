@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { DIRS, cellCenter, edgeOfSide, neighbor } from '../../src/core/grid';
+import { bfsDistances } from '../../src/core/pathfind';
 import { segmentClear } from '../../src/core/los';
 import { rngFor } from '../../src/core/rng';
 import { isYard } from '../../src/core/sectors';
@@ -94,6 +95,21 @@ describe('giving them out', () => {
     walk(W, fresh, newDev(), new Heard(), 200, 9, (_c, up) => {
       for (const n of up) expect([...read.values()]).not.toContain(n.id);
     });
+  });
+
+  test('one that was seen but not read keeps its wall however far you go, and is met on no other', () => {
+    const dev = newDev(), heard = new Heard(), trail = new NoteTrail(W, dev, heard), walls = wallsOf(W);
+    const from = W.notes[0].cell, far = bfsDistances(walls, [from]);
+    const n = trail.near(from, walls)[0];
+    trail.keep(n);
+    let away = 0;
+    for (let cell = 0; cell < far.length; cell += 7) {
+      if (far[cell] < 60) continue;
+      away++;
+      for (const k of trail.near(cell, walls)) if (k.id === n.id) expect(k.cell).toBe(n.cell);
+    }
+    expect(away).toBeGreaterThan(50);
+    expect(trail.near(from, walls).find((k) => k.cell === n.cell)?.id).toBe(n.id);
   });
 
   test('when all are read the walls are bare', () => {
