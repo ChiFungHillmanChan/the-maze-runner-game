@@ -133,6 +133,19 @@ describe('LivePicker', () => {
     expect(p.dry).toBe(true);
   });
 
+  test("the glass box is the fire axe's: Bram's, out of the stump, never brings that line", () => {
+    const box = LIVE.axe[1].b[0]!;
+    expect(box).toContain('glass box');
+    const said = (subject: string) => new Set(Array.from({ length: 40 }, (_, seed) => {
+      const p = new LivePicker(seed);
+      p.offer({ kind: 'react', trigger: 'axe', subject }, 0);
+      return p.next(0, { ...ctx(newDev()), seed }, 1, false)?.text;
+    }));
+    expect(said('bram')).not.toContain(box);
+    expect(said('bram')).toContain(LIVE.axe[1].b[1]);
+    expect(said('cass')).toContain(box);
+  });
+
   test('a stale reaction is let go; a doubt only once a day', () => {
     const dev = newDev(), p = new LivePicker(1);
     p.offer({ kind: 'react', trigger: 'axe' }, 0);

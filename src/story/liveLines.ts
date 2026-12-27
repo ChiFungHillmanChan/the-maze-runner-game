@@ -251,18 +251,21 @@ export class LivePicker {
       const t = Math.min(3, n + 1) as 1 | 2 | 3;
       return this.fromPool(`live.lastTime.${t}`, LIVE.lastTime[t], fills, c);
     }
+    // The glass box is the fire axe's: Bram's stands in a stump by the woodpile (blind play, 2026-12-27).
+    const skip = trigger === 'axe' && subject !== 'cass' ? LIVE.axe[1].b[0] : undefined;
     // A tier with nothing new left (a later test of the same game starts again at the first) gives way to the next.
     for (let t = tier; t <= 3; t++) {
-      const line = this.fromPool(`live.${trigger}.${t}`, LIVE[trigger][t as 1 | 2 | 3], fills, c);
+      const line = this.fromPool(`live.${trigger}.${t}`, LIVE[trigger][t as 1 | 2 | 3], fills, c, skip);
       if (line) return line;
     }
     this.dry = true;
     return null;
   }
 
-  private fromPool(slot: string, pools: LivePools, fills: Fills, c: VoiceCtx): DevLine | null {
-    const pool = livePool(pools, c.stage);
-    const i = pickPool(slot, pool, c.seed, c.heard);
+  /** A line of `pools` not heard yet, never `skip` (one that does not fit what was done). */
+  private fromPool(slot: string, pools: LivePools, fills: Fills, c: VoiceCtx, skip?: string): DevLine | null {
+    const pool = livePool(pools, c.stage), heard = c.heard;
+    const i = pickPool(slot, pool, c.seed, skip === undefined ? heard : { has: (t) => t === skip || heard.has(t) });
     return i === null ? null : { id: `${slot}.${i}`, text: pool[i]!, fills, glyph: null, stage: c.stage };
   }
 }

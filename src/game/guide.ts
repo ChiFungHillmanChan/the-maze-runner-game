@@ -268,14 +268,14 @@ export const apart = (a: Pt, b: Pt): boolean => roomAt(a.x, a.z) !== roomAt(b.x,
 
 /**
  * The where line: `↙ woodpile · 50 m`, the arrow from where the player faces and the distance along `pathLength` when
- * given (the trail's way), else as the crow flies; `woodpile · here` under HERE, or in the target's own reach. A use
+ * given (the trail's way), else as the crow flies; the arrow points `toward` where that way leads next, when it is told; `woodpile · here` under HERE, or in the target's own reach. A use
  * answers only to someone facing it, so with the place behind or to a side the arrow stays: `↓ woodpile · here`.
  */
-export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number): string {
+export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number, toward: Pt = target): string {
   const crow = Math.hypot(target.x - player.x, target.z - player.z), m = whereMetres(target, pathLength ?? crow, crow, apart(target, player));
   const label = tr(target.label);
+  if (m !== null) return `${ARROWS[arrowIndex(toward, player, yaw)]} ${label} · ${m} m`;
   const k = arrowIndex(target, player, yaw);
-  if (m !== null) return `${ARROWS[k]} ${label} · ${m} m`;
   const here = `${label} · here`;
   return crow > ON_IT && !facing(target, player, yaw) ? ARROWS[k] + ' ' + here : here;
 }

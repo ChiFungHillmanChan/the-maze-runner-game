@@ -11,7 +11,7 @@ import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
 import {
   ARROWS, OR_PASS_TIME, PASS_TIME, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask, HERE, whereAlong,
 } from '../../src/game/guide';
-import { guidePath, pathLength } from '../../src/game/guidePath';
+import { guidePath, pathLength, pointAhead } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
 import { mission, outcomeFlag, type MissionId } from '../../src/story/ids';
 import { MISSIONS, OBJECTIVES } from '../../src/story/missions';
@@ -600,4 +600,16 @@ test('a load just outside the wall is not `here` from inside the room, only from
   expect(roomAt(inside.x, inside.z)).toBeGreaterThanOrEqual(0);
   expect(whereText(store, inside, Math.PI / 2, 52)).toBe('↑ store · 50 m');
   expect(whereText(store, outside, -Math.PI / 2, 1.5)).toBe('store · here');
+});
+
+test('the arrow follows the footprints: the spot ahead goes round the bend, and never back to a corner already passed', () => {
+  const path = [{ x: 0, z: 0 }, { x: 4, z: 0 }, { x: 4, z: 10 }], out = { x: 0, z: 0 };
+  expect(pointAhead(path, { x: 0, z: 0 }, 3, out)).toEqual({ x: 3, z: 0 });
+  expect(pointAhead(path, { x: 0, z: 0 }, 6, out)).toEqual({ x: 4, z: 2 });
+  expect(pointAhead(path, { x: 5, z: 3 }, 6, out)).toEqual({ x: 4, z: 9 }); // past the corner, a little off the line
+  expect(pointAhead(path, { x: 4, z: 8 }, 6, out)).toEqual({ x: 4, z: 10 });
+  expect(out).toEqual({ x: 4, z: 10 });
+  // North of the player the target, east of them the way: the arrow is the way's.
+  const target = { x: 0, z: -20, label: 'gate' }, player = { x: 0, z: 0 };
+  expect(whereText(target, player, 0, 30, { x: 6, z: 0 })).toBe(whereText({ ...target, x: 6, z: 0 }, player, 0, 30));
 });

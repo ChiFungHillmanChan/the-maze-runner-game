@@ -94,6 +94,36 @@ export function guidePath(from: GuidePoint, to: GuidePoint, walls: Walls | null)
   return out;
 }
 
+/**
+ * Writes into `out` the spot `m` metres on along `path` from where it passes nearest to `p`, or its end if that is
+ * nearer, and returns it: where the footprints lead next, for an arrow that says the same as they do. From the nearest
+ * spot and not from its start, as a path is laid once a cell and the walker goes on past its first corners.
+ */
+export function pointAhead(path: readonly GuidePoint[], p: GuidePoint, m: number, out: GuidePoint): GuidePoint {
+  const end = path[path.length - 1];
+  out.x = end.x;
+  out.z = end.z;
+  let near = Infinity, seg = 1, on = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], dx = path[i].x - a.x, dz = path[i].z - a.z, len = Math.hypot(dx, dz);
+    if (len === 0) continue;
+    const t = Math.min(len, Math.max(0, ((p.x - a.x) * dx + (p.z - a.z) * dz) / len));
+    const off = Math.hypot(a.x + (dx * t) / len - p.x, a.z + (dz * t) / len - p.z);
+    if (off < near) { near = off; seg = i; on = t; }
+  }
+  let left = on + m;
+  for (let i = seg; i < path.length; i++) {
+    const a = path[i - 1], dx = path[i].x - a.x, dz = path[i].z - a.z, len = Math.hypot(dx, dz);
+    if (len > 0 && left <= len) {
+      out.x = a.x + (dx * left) / len;
+      out.z = a.z + (dz * left) / len;
+      return out;
+    }
+    left -= len;
+  }
+  return out;
+}
+
 /** Metres along `path` from its point `from` to its end. */
 export function pathLength(path: readonly GuidePoint[], from = 0): number {
   let m = 0;
