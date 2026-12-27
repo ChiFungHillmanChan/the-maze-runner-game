@@ -66,6 +66,11 @@ export const OFFSCRIPT_ODDS = 0.35;
 /** Real seconds standing still before the dev notices; the least move that counts as moving (m). */
 export const STILL_AFTER = 45;
 const STILL_MOVE = 0.5;
+/** The same out in the maze by day, where there is nobody else to notice (blind round 5: 40 s in a corner, unremarked). */
+export const STILL_IN_MAZE = 25;
+/** What the dev says of the walk itself (a dead end, a note) leaves this long since anything they said (real s). */
+export const WALK_QUIET = 25;
+const WALK: ReadonlySet<LiveTrigger> = new Set(['note', 'deadend', 'circle', 'landmark']);
 /** Real seconds with no event before the dev may doubt itself. */
 export const DOUBT_AFTER = 60;
 /** Real seconds the dev has said nothing, with something to say something of, before "I've run out of things to say". */
@@ -158,7 +163,7 @@ export class LiveNarrator implements RunSystem {
       if (s.told) this.picker.forget('react', (w) => w.kind === 'react' && w.trigger === 'still');
       this.stillAt = { x: pl.x, z: pl.z, since: this.now, told: false };
     } else if (this.host.working?.() === true) s.since = this.now; // `Waiting for a task`, to someone picking the dev's herbs
-    else if (!s.told && this.now - s.since >= STILL_AFTER) {
+    else if (!s.told && this.now - s.since >= (this.host.inCamp?.() === false ? STILL_IN_MAZE : STILL_AFTER)) {
       s.told = true;
       this.offer({ kind: 'react', trigger: 'still' });
     }
@@ -183,6 +188,17 @@ export class LiveNarrator implements RunSystem {
   dispose(): void {
     this.stop();
     this.host.log.onBuild = this.chained;
+  }
+
+  /**
+   * What the walk through the maze comes to (game/mazeWalk): `trigger` is said like a deed the log heard, but a remark on
+   * the walk itself only when the dev has been quiet a while: the maze has a dead end every half minute.
+   */
+  notice(trigger: LiveTrigger, subject?: string): void {
+    if (this.host.pieceActive?.() === true) return;
+    if (WALK.has(trigger) && this.now - this.lastSaid < WALK_QUIET) return;
+    this.lastEvent = this.now;
+    this.offer({ kind: 'react', trigger, subject });
   }
 
   private offer(w: Want): void {

@@ -109,6 +109,7 @@ export const LOG_KINDS = Object.freeze({
   maze: kind('lines', 'S3.2: went out of the base into the maze.'),
   walk: kind('lines', 'S4.2: walked in the maze. n: the cells walked that day.', 'daily'),
   wall: kind('lines', 'S3.2: started climbing a wall (any surface). subject: the site.'),
+  note: kind('lines', "S22: read a note on a wall of the maze. subject: the note's id; place: the cell it hangs in, for good."),
   axe: kind('lines', 'S3.2: picked up an axe. subject: bram or cass.'),
   // S16, the meta reactions
   pause: kind('meta', 'S16: paused the game.', true),

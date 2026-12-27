@@ -232,6 +232,7 @@ export class LivePicker {
     if (trigger === 'jump' && (heard('signal.twice') || heard('signal.many'))) return null;
     if (trigger === 'maze' && rollCall && fresh('live.maze.rollCall')) return reply(c, 'live.maze.rollCall');
     if (trigger === 'walkback' && rollCall && heard('live.maze.rollCall') && fresh('live.walkback.rollCall')) return reply(c, 'live.walkback.rollCall');
+    if (trigger === 'note' && subject === 'kit' && fresh('live.kit.chalk')) return reply(c, 'live.kit.chalk');
     if (trigger === 'talk' && subject) {
       const visits = countKind(todayEvents(c.dev, day).filter((e) => e.place !== 'duty'), 'talk', subject);
       if (rollCall && visits >= 2 && fresh('live.talk.return')) return reply(c, 'live.talk.return', fills);

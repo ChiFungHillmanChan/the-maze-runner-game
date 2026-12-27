@@ -201,6 +201,9 @@ export function setPiecesBeat(run: PieceRun): Beat {
     const s = site(c, 'button');
     if (!s) return;
     const r = dist(c.player.x, c.player.z, s.x, s.z), gone = fixed(c, 'button');
+    // In through the hole, hoping for whoever knocked back: there is only the dev's comment (story/mazeNotes behindNote).
+    // Not over the top of it while it is shut.
+    if (s.passage !== undefined && run.open.includes(s.passage) && prevCell === s.cell && through(s.passage, prevCell, c.player.cell)) say(c, out, 'button', 'through');
     if (r > LEAVE) d.buttonSeen = false;
     else if (r <= APPROACH) d.buttonSeen ||= inSight(c, s.x, s.z);
     if (r <= APPROACH && d.buttonSeen) {

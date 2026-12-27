@@ -97,9 +97,11 @@ describe("the kit's scratch (task alloc)", () => {
     // missing ring's and the white model's walls lost their curtains and the near leaves that hang on them. The near
     // rows (three cells round the centre, all stone) and the fixture's are as they were.
     // Flakes at a wall's foot have a shallower bed and height. Only the matrix hashes change.
-    expect(written(seven, KIT.far)).toEqual({ matrices: 3461022011, tints: 2295913391, placed: 1906291 });
-    expect(written(seven, KIT.medium, 3)).toEqual({ matrices: 420612429, tints: 2230060352, placed: 428490 });
-    expect(written(seven, KIT.near, 3)).toEqual({ matrices: 1542906408, tints: 238901331, placed: 163005 });
+    // Seed 7's rows re-recorded for the notes on its walls (S22): a note's wall is bare, as a page's is. The fixture's,
+    // with no notes, are as they were.
+    expect(written(seven, KIT.far)).toEqual({ matrices: 772537886, tints: 1625413849, placed: 1882736 });
+    expect(written(seven, KIT.medium, 3)).toEqual({ matrices: 210744795, tints: 3261604981, placed: 422646 });
+    expect(written(seven, KIT.near, 3)).toEqual({ matrices: 352199608, tints: 1238207644, placed: 162506 });
     expect(written(fixture, KIT.far, 1, MID - 9, MID + 9)).toEqual({ matrices: 3810359544, tints: 1537753035, placed: 13406 });
     expect(written(fixture, KIT.medium, 1, MID - 9, MID + 9)).toEqual({ matrices: 1379278318, tints: 1246087779, placed: 8868 });
     expect(written(fixture, KIT.near, 1, MID - 9, MID + 9)).toEqual({ matrices: 778038140, tints: 3677594676, placed: 4014 });

@@ -37,6 +37,8 @@ export const LIVE_TRIGGERS = [
   'climbStart', 'climbTop', 'fell', 'jump', 'jumpgap', 'maze', 'duty', 'talk', 'breakdoor', 'hithusk', 'truck', 'stack',
   'shortcut', 'sunset', 'walkback', 'still', 'map', 'journal', 'axe', 'door', 'vault', 'cutdown', 'callright', 'callwrong',
   'message', 'offscript', 'lastTime',
+  // On foot in the maze (S22, 2026-12-27; game/mazeWalk): no act of the log's, but what the walk comes to.
+  'note', 'deadend', 'circle', 'landmark', 'hide', 'nose',
 ] as const;
 export type LiveTrigger = (typeof LIVE_TRIGGERS)[number];
 
@@ -376,6 +378,53 @@ export const LIVE: Readonly<Record<LiveTrigger, Readonly<{ 1: LivePools; 2: Live
     2: { b: ["Last time too. Exactly the same. I'm keeping a list."] },
     3: { b: ["Every time. Every run. Like it's leaving a trail for someone."] },
   },
+  note: {
+    1: {
+      b: ["Oh. Those are my comments.{p} They were for me. Nobody was meant to read those."],
+      k: ["You're reading my comments.{p} Go on, then. It's nice to have them read."],
+    },
+    2: { b: ["It's reading my comments again.{p} My own colleagues have never done that."] },
+    3: { b: ["If the bot finds one that says “fix this”, it's welcome to."] },
+  },
+  deadend: {
+    1: {
+      b: [
+        "And here the path ended, as paths do when nobody finishes them.{p} Sorry. It's on the list.",
+        "A dead end.{p} I drew that one on a train. The train stopped, so I stopped.",
+      ],
+      k: ["Dead end. Take your time.{p} Nobody's marking this."],
+    },
+    2: { b: ["Another dead end.{p} There are over a thousand. I was going through something."] },
+    3: {
+      b: [
+        "You can just turn round, bot. That's all I ever do.",
+        "That one's on purpose.{p} They're all on purpose. That's what I tell people.",
+      ],
+    },
+  },
+  circle: {
+    1: { b: ["The bot passed the same corner again.{p} The corner pretended not to notice."] },
+    2: { b: ["Round again. I do this with the fridge.{p} There's nothing new in there either."] },
+    3: { b: ["I could tell it the way.{p} I'd be guessing. I'm nearly always guessing."] },
+  },
+  landmark: {
+    1: { b: ["Oh, it found one.{p} I put that there so I'd know where I was. It never worked."] },
+    2: { b: ["That one took me a week.{p} You can see all of it in four seconds. That's the job."] },
+    3: { b: ["The bot had a look at it.{p} That's all I wanted, honestly. Somebody to look."] },
+  },
+  hide: {
+    1: {
+      b: ["The bot hid.{p} Nothing was looking for it.{next}I do that at parties."],
+      k: ["You don't have to hide from me.{p} …Though I do see the appeal."],
+    },
+    2: { b: ["Hiding again. From what?{p} …Is it me?"] },
+    3: { b: ["It's in the leaves again. I'll count to ten.{p} I have a meeting in nine."] },
+  },
+  nose: {
+    1: { b: ["The bot examined the wall at very close range.{p} The wall had nothing to add."] },
+    2: { b: ["Still the wall.{p} If it's looking for the join, so was I. All of March."] },
+    3: { b: ["I've stared at that wall longer than anyone.{p} It always wins."] },
+  },
 };
 
 /** S19.2: each TODO as a prompt, the ignore ladder, and the replies. */
@@ -690,6 +739,7 @@ export const REPLIES = {
   'live.callright.name': "{person}.{p} I haven't said that name since I put the teeth in.",
   'live.callwrong.name': "Wrong name. They get faster when you do that.",
   'live.cutdown.wall': "Please don't knock twice down here.{p2} There are too many beds.",
+  'live.kit.chalk': "That one isn't mine.{p} I never gave her any chalk.",
   'live.fell.worry': "It's just a reset.{p} Why are my hands shaking?",
   'prompt.refuse.6a.0': "I put “Don't” there to test the button.{p2} Thank God it works.",
 } as const;
