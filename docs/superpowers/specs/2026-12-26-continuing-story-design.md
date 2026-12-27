@@ -255,6 +255,9 @@ Once both threads are used up there are only lines still unheard, and the ending
 6. **The first build** (six minutes on the clock, about eight of play). The view turns to the walls for a few seconds unless the player is moving. Today 28% are in the journal, a talk or their room. Three presses
    on the button bring P23, and its recorded line plays: "Deleting the button. It was asking to be pressed. That's on
    me, really."
+   *As built:* the night's fog hides everything past 25 m, so from camp the turned view showed only dark. On this one
+   night it lifts for the ten seconds the walls move (`render/sky` `firstBuildSky`). In the yard that shows the high
+   walls and the shut gate; the walls that move stand behind them, 72 m or more from the middle, and are seen only from the maze.
 7. **The second morning.** The board says `REMOVED  Button.`, the morning beat mentions it, and the button is gone.
 
 ## Design 4: the repairs
@@ -309,6 +312,29 @@ be reviewed alone. Lines are recorded after the owner has approved the words.
 | Day 3 and day 7 tasks done | 0% | 40% |
 
 The targets are a judgement, not a forecast. Five people who have never seen the game should play it as well.
+
+## As built: where it differs, and what was measured (2026-12-27)
+
+- Rook's talk at the door names Rook but does not count as the day's hello, so Rook's own introduction still comes.
+- On day 1, once one of the three hellos is said, the list's card comes before the duty board's.
+- A reaction to climbing a wall or stepping into the maze waits up to 25 seconds for the dev to finish a line.
+- When every line of one kind has been heard, a lower kind may speak instead of nothing.
+- The camera stays under the roof of your own room, so the first view is Rook and not thatch.
+- The three dusk lines about the day (`dusk.talks`, `dusk.longwalk`, `dusk.jumps`) and the nine second introductions were
+  written while building, after the owner had approved the words above.
+
+The same 40 rule-driven players (not Jev), 90 minutes each, before and after:
+
+| | Before | After |
+|---|---|---|
+| Dev lines said again in the same game | 2,748 of 6,826 (40%) | 0 of 5,265 |
+| First step into the maze, median | 5.3 min | 2.7 min |
+| Pressed the button | 0 | 11 |
+| Said the three hellos of day 1 | 0 | 6 |
+| On day 7 at the end | 7 | 15 |
+
+These players follow rules and understand nothing, so this measures repeats and progress only. The rows above on
+explaining the story and knowing why have not been measured on the new version: that needs the Jev players or people.
 
 ## Calls made here that the owner can overrule
 

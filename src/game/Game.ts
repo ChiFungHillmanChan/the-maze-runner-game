@@ -52,7 +52,7 @@ import type { Props } from '../render/propsFile';
 import { onProps, type PropsAtlas } from '../render/propsLoad';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
-import { applySky, sceneSky, skyAt } from '../render/sky';
+import { applySky, firstBuildSky, sceneSky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { LiftHand } from '../render/liftHand';
 import { LiftActions } from './liftActions';
@@ -2229,7 +2229,9 @@ export class Game {
     // Beta stage 09: out in the grey zone, its flat grey whatever the hour: no sky dome, the fog the Sky's own grey.
     const inGrey = isGray(eye.x, eye.z);
     // Beta 15c: Sunset's scene holds the sun on the horizon, the haze lifted (render/sky sceneSky).
-    const sky = inGrey ? GREY_SKY : sceneSky(shot ? this.cutscene.playingId : null, skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp))), look = inGrey ? GREY_VIEW : skyView(sky);
+    // Day 1's 21:00 lifts the night's fog while the walls first move (render/sky firstBuildSky).
+    const lit = lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp);
+    const sky = inGrey ? GREY_SKY : sceneSky(shot ? this.cutscene.playingId : null, firstBuildSky(skyAt(lit), lit)), look = inGrey ? GREY_VIEW : skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     this.view.keepSkyFog(this.beyondShown || inGrey); // and the ending's fog the Sky's with its light, not the exit door's placed colour
