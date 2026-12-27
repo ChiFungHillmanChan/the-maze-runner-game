@@ -19,6 +19,11 @@ import { doorSteps } from './lift';
 
 /** On the run once the morning's word was said. */
 const TOLD = 'lost.back';
+/**
+ * Seconds between two looks at whether a wall now stands across the chalk: the first to ask for the walls in a step has
+ * the whole maze's built (game/storyHost buildCtx), and by day a wall takes longer than this to slide shut.
+ */
+export const CHALK_LOOK = 1;
 /** Seconds into a day before that word: after the waking. */
 export const BACK_AFTER = 6;
 
@@ -28,7 +33,7 @@ export function lostNameBeat(): Beat {
   let taken = 0;
   /** Whether they were at the car's rim on the last step: gone from there, the lift has them. */
   let atLift = false;
-  let chalk: Chalk | null = null, chalkDay = 0;
+  let chalk: Chalk | null = null, chalkDay = 0, look = 0;
   let hud: LostHud | null = null;
 
   /**
@@ -39,7 +44,11 @@ export function lostNameBeat(): Beat {
     const { phase, day } = c.tp;
     const first = firstLost(c.world), today = stage === 'call' && c.people.story.flags[learnedFlag(first.owner)] === day;
     if ((stage !== 'seek' && !today) || (phase !== 'day' && phase !== 'dusk')) return null;
-    if (chalk && chalkDay === day && stillOpen(chalk.cells, c.walls)) return chalk;
+    if (chalk && chalkDay === day) {
+      if ((look -= c.dt) > 0) return chalk;
+      look = CHALK_LOOK;
+      if (stillOpen(chalk.cells, c.walls)) return chalk;
+    }
     const cells = chalkRoute(c.world, c.walls, first);
     if (cells.length === 0 && chalk && chalkDay === day) return chalk; // shut in for now: what is drawn stays drawn
     chalkDay = day;

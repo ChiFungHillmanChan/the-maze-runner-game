@@ -9,7 +9,7 @@ import { rescuedFlag } from '../../src/people/husks';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryHud } from '../../src/story/beat';
 import { GATES_UNTIL, MEET_AFTER, MEET_EVERY, chaseMeetBeat } from '../../src/story/beats/loop';
-import { BACK_AFTER, lostNameBeat } from '../../src/story/beats/lostName';
+import { BACK_AFTER, CHALK_LOOK, lostNameBeat } from '../../src/story/beats/lostName';
 import { newDev } from '../../src/story/devlog';
 import { learnedFlag } from '../../src/story/huskNames';
 import { newLift } from '../../src/story/lift';
@@ -149,10 +149,27 @@ describe('the beat', () => {
     const cells = a.chalk!.cells, cut = r.c.walls.slice();
     cut[edgeBetween(cells[1], cells[2])] = 1;
     r.c.walls = cut;
-    r.step();
+    for (let s = 0; s <= CHALK_LOOK; s += r.c.dt) r.step(); // seen within a second
     const b = r.lost();
     if (b?.stage !== 'seek') throw new Error('not seek');
-    expect(b.chalk === a.chalk || stillOpen(b.chalk!.cells, cut)).toBe(true);
+    const round = chalkRoute(r.world, cut).length > 0;
+    expect([b.chalk === a.chalk, stillOpen(b.chalk!.cells, cut)]).toEqual([!round, round]);
+  });
+
+  test('it does not ask for the walls at every step: the first to ask has the whole maze built', () => {
+    const r = rig(), walls = r.c.walls;
+    let asked = 0;
+    Object.defineProperty(r.c, 'walls', { get: () => (asked++, walls) });
+    r.step(); // drawn
+    asked = 0;
+    r.c.dt = 1 / 60;
+    for (let i = 0; i < 600; i++) r.step();
+    expect(asked).toBeGreaterThanOrEqual(9);
+    expect(asked).toBeLessThanOrEqual(11);
+    r.step(night(3, 20));
+    asked = 0;
+    for (let i = 0; i < 600; i++) r.step(night(3, 20 + i / 60));
+    expect(asked).toBe(0);
   });
 
   test('the chalk stays to the evening of the day it led to the name, the way back; not the next day', () => {
