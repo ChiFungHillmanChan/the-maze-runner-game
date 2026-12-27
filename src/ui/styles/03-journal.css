@@ -105,8 +105,9 @@
   outline-offset: 1px;
 }
 
-/* The other tabs while the pen is on the map. */
+/* The other tabs while the pen is on the map: no ink under the cursor, which promised a click that did nothing. */
 .journal-tab:disabled {
+  color: var(--c-journal-idle);
   cursor: default;
   opacity: 0.4;
 }
