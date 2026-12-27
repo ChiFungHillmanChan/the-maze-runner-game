@@ -556,6 +556,14 @@
 .journal-survey button:hover, .journal-survey button.active { color: var(--c-pen); border-color: currentColor; }
 .journal-survey-text { white-space: pre-line; overflow-wrap: anywhere; }
 .journal-survey-text::first-line { color: var(--c-pencil); font-weight: 600; }
+.journal-key { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--c-journal-edge); font-size: 13px; line-height: 1.25; }
+.journal-key-line { display: grid; grid-template-columns: 18px 1fr; gap: 7px; align-items: center; }
+.journal-key-mark { width: 16px; height: 16px; display: grid; place-items: center; font: bold 10px/1 sans-serif; }
+.journal-key-mark.you { color: var(--c-map-red); font-size: 12px; }
+.journal-key-mark.dot { border-radius: 50%; background: var(--c-ink); color: var(--c-paper-2); }
+.journal-key-mark.bar::before { content: ''; width: 4px; height: 13px; border-radius: 2px; background: var(--c-map-red); }
+.journal-key-mark.cross { color: var(--c-map-red); font-size: 17px; }
+.journal-key-mark.old { opacity: 0.55; background: repeating-linear-gradient(135deg, var(--c-ink) 0 1px, transparent 1px 5px); }
 .journal .journal-map-wrap.picking .journal-map { cursor: crosshair; }
 @media (min-height: 501px) {
   .journal-map-pane.survey {

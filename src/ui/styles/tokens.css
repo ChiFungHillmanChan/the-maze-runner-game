@@ -28,6 +28,7 @@
   --c-ink: #2a1d12;
   --c-pencil: #a33a2c;
   --c-pen: #2a4d9c;
+  --c-map-red: #a33a2c; /* the map's red pencil (glyphs.ts PAPER_INKS.pencil), for its key */
 
   /* The day's phases on the clock dial */
   --c-day: #e8c860;

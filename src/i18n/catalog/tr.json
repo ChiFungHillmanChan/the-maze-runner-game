@@ -5134,5 +5134,14 @@
  "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "Yakalandı. Onu alacakaranlığa geri alıyorum.{p} Bütün günü bir daha yaşatmayacağım.",
  "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "Yine. Alacakaranlığa dönüş.{p} Koşmadan önce çığlık atarlar. Onlara verdiğim tek nezaket bu.",
  "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "Yine alacakaranlık.{p} Onları yavaşlatabilirim. Yapabilirim.{p} Hayır. Devam et.",
- "When night falls, go out the north gate. It stays open until 01:00.": "Gece çökünce kuzey kapısından çık. 01:00'e kadar açık kalır."
+ "When night falls, go out the north gate. It stays open until 01:00.": "Gece çökünce kuzey kapısından çık. 01:00'e kadar açık kalır.",
+ "A vault. It opens at night.": "Bir kasa. Gece açılır.",
+ "Something odd. Go and look.": "Tuhaf bir şey. Git bak.",
+ "A lost thing belongs here.": "Kayıp bir eşyanın yeri burası.",
+ "Locked now": "Şu an kilitli",
+ "Locks tonight": "Bu gece kilitlenir",
+ "Seen before. It may have changed.": "Daha önce görüldü. Değişmiş olabilir.",
+ "That is its name. It walks with you now.": "Adı bu. Artık seninle yürüyor.",
+ "That is not its name. It is running at you!": "Adı bu değil. Sana doğru koşuyor!",
+ "The gates are shut. The chase test was not done.": "Kapılar kapandı. Kovalamaca testi yapılmadı."
 }

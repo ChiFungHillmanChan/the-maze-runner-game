@@ -11,7 +11,7 @@ import { rosterPeople, type RosterSave } from '../people/roster';
 import type { StoryHud } from '../story/beat';
 import { mss } from '../ui/clockText';
 import { PHASE_START, absOf, buildTime, ctOf, interactionsByPerson, type DevSave, type LogKind } from '../story/devlog';
-import { CHASE_ALARM, CHASE_HOME, CHASE_NOW, CHASE_SEEN, GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
+import { CHASE_ALARM, CHASE_HOME, CHASE_NOW, CHASE_OVER, CHASE_SEEN, GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
 import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT, CHASE_NIGHT, DOOR_DAY, HELLOS, devNote, doneOn, extraTodos, todoCard, type TodoCard, type TodoId } from '../story/todos';
 import type { RunSystem, StepFrame } from './system';
 
@@ -73,7 +73,7 @@ export class TodoWatch implements RunSystem {
   /** absOf seconds the player has stood still in the base centre since, or null. */
   private centreSince: number | null = null;
   /** The chase: out of the base, seen by a Husk, stood still out there. */
-  private chase = { out: false, seen: false, stopped: false };
+  private chase = { out: false, seen: false, stopped: false, over: false };
   /** Day 7's walk to the sealed door: whether they stood still since they last left the base. */
   private rested = false;
   private trip: Trip | null = null;
@@ -119,6 +119,7 @@ export class TodoWatch implements RunSystem {
         const open = tp.t < GATES_UNTIL;
         if (this.chase.seen) l.hint = open ? CHASE_SEEN : 'Get back inside before dawn. Look for a climb or a gap.';
         else if (open) l.hint = CHASE_NOW;
+        else if (this.chase.over) l.expired = true;
         l.progress = `${this.chase.seen ? 2 : this.chase.out ? 1 : 0} / 3`;
       } else if (l.id === 'todo.7.a' && tp.phase !== 'night') {
         l.hint = 'Be at the sealed door from 20:00. It is about five minutes on foot.';
@@ -168,6 +169,10 @@ export class TodoWatch implements RunSystem {
         if (undone) this.host.notify?.(CHASE_HOME);
         this.routeDone('todo.3.a', n.stopped);
       }
+      if (!n.over && !n.seen && yard && tp.t >= GATES_UNTIL) {
+        n.over = true;
+        if (undone && !f.jumped) this.host.notify?.(CHASE_OVER);
+      }
     } else if (day === 5) {
       this.vaultTrip(player.x, player.z, yard);
     } else if (day === 6) {
@@ -194,7 +199,7 @@ export class TodoWatch implements RunSystem {
   private newDay(day: number): void {
     this.day = day;
     this.centreSince = null;
-    this.chase = { out: false, seen: false, stopped: false };
+    this.chase = { out: false, seen: false, stopped: false, over: false };
     this.rested = false;
     this.trip = null;
     this.atBoardFor = 0;

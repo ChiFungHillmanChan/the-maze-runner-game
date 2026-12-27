@@ -43,6 +43,17 @@ export const TAB_NAMES: Record<JournalTab, string> = {
   map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People', missions: 'Missions', log: S18V['log.tab'], endings: 'Endings',
 };
 
+/** The map's key: a mark as it is drawn, what it means, and how the key draws it (03-journal.css). */
+export const MAP_KEY: readonly (readonly [mark: string, text: string, how: string])[] = [
+  ['▲', 'You', 'you'],
+  ['1', 'A vault. It opens at night.', 'dot'],
+  ['?', 'Something odd. Go and look.', 'dot'],
+  ['◇', 'A lost thing belongs here.', 'dot'],
+  ['', 'Locked now', 'bar'],
+  ['×', 'Locks tonight', 'cross'],
+  ['', 'Seen before. It may have changed.', 'old'],
+];
+
 const NO_TABS: ReadonlySet<JournalTab> = new Set();
 const NO_MAP: ReadonlySet<JournalTab> = new Set(['map', 'schedule']);
 
@@ -536,6 +547,14 @@ export class Journal {
     this.chartText.translate = false;
     this.chartPick = button(panel, 'Pin on map', () => { this.mapPick = !this.mapPick; this.draw(); });
     this.chartClear = button(panel, 'Clear pin', () => this.choose(null));
+    const key = panel.appendChild(div(doc, 'journal-key'));
+    for (const [mark, text, how] of MAP_KEY) {
+      const line = key.appendChild(div(doc, 'journal-key-line'));
+      const m = line.appendChild(div(doc, `journal-key-mark ${how}`, mark));
+      m.translate = false;
+      m.setAttribute('aria-hidden', 'true');
+      line.append(div(doc, 'journal-key-text', text));
+    }
   }
 
   private choose(point?: MapPin | null): void {

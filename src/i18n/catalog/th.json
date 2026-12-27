@@ -5134,5 +5134,14 @@
  "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "โดนจับ ย้อนมันกลับไปตอนพลบค่ำ{p} ไม่ให้มันต้องใช้ทั้งวันซ้ำอีกหรอก",
  "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "อีกแล้ว กลับไปพลบค่ำ{p} พวกมันกรีดร้องก่อนวิ่ง นั่นคือมารยาทเดียวที่ใส่ไว้ให้",
  "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "พลบค่ำอีกแล้ว{p} จะทำให้พวกมันช้าลงก็ได้ ทำได้{p} ไม่ ไปต่อ",
- "When night falls, go out the north gate. It stays open until 01:00.": "เมื่อฟ้ามืด ออกไปทางประตูเหนือ ประตูเปิดถึง 01:00"
+ "When night falls, go out the north gate. It stays open until 01:00.": "เมื่อฟ้ามืด ออกไปทางประตูเหนือ ประตูเปิดถึง 01:00",
+ "A vault. It opens at night.": "ห้องนิรภัย เปิดตอนกลางคืน",
+ "Something odd. Go and look.": "มีอะไรแปลก ๆ ไปดูสิ",
+ "A lost thing belongs here.": "ของที่หายต้องคืนที่นี่",
+ "Locked now": "ล็อกอยู่ตอนนี้",
+ "Locks tonight": "จะล็อกคืนนี้",
+ "Seen before. It may have changed.": "เคยเห็นแล้ว อาจเปลี่ยนไป",
+ "That is its name. It walks with you now.": "นั่นคือชื่อของมัน ตอนนี้มันเดินไปกับคุณ",
+ "That is not its name. It is running at you!": "นั่นไม่ใช่ชื่อของมัน มันกำลังวิ่งเข้าหาคุณ!",
+ "The gates are shut. The chase test was not done.": "ประตูปิดแล้ว การทดสอบไล่ล่ายังไม่ได้ทำ"
 }

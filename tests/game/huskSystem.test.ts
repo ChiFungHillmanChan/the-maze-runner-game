@@ -18,6 +18,7 @@ import type { StepFrame } from '../../src/game/system';
 import { HUSK_LOOKS } from '../../src/people/husks';
 import { newPeople, setFlag } from '../../src/people/state';
 import { newDev, type DevSave } from '../../src/story/devlog';
+import { CALL_RIGHT, CALL_WRONG } from '../../src/story/script/s10';
 import { newStory } from '../../src/story/state';
 
 export const mem = (): KV => {
@@ -156,6 +157,19 @@ describe('calling a name (§7.6, §17.8)', () => {
     expect(r.flow.husks[0].mode).toBe('called');
     expect(r.sys.following()).toEqual([0]);
     expect(r.logEvent).toHaveBeenCalledWith('callright', 'ivo');
+    expect(r.notify).toHaveBeenLastCalledWith(CALL_RIGHT); // a wall can hide the plate that answers
+  });
+
+  test('a wrong name on the ring is told in words too', () => {
+    const r = nightRig();
+    r.sys.learn('cass.statue');
+    r.sys.step(frame(r.player));
+    r.sys.step(frame(r.player, { callHeld: true }));
+    r.sys.steal(frame(r.player, { callHeld: true, lookDX: 0, lookDY: -60 }).input);
+    r.sys.step(frame(r.player, { callHeld: true }));
+    r.sys.step(frame(r.player));
+    expect(r.flow.husks[0].mode).toBe('chase');
+    expect(r.notify).toHaveBeenLastCalledWith(CALL_WRONG);
   });
 
   test('the open ring says how a name is picked, until one is', () => {

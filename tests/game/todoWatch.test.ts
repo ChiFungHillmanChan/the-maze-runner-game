@@ -6,7 +6,7 @@ import type { HuskMode } from '../../src/core/husk';
 import { tpAt } from '../../src/core/hours';
 import { DOOR_R } from '../../src/core/sealed';
 import { createWorld } from '../../src/core/world';
-import { CHASE_ALARM, CHASE_HOME, CHASE_NOW, CHASE_SEEN, GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
+import { CHASE_ALARM, CHASE_HOME, CHASE_NOW, CHASE_OVER, CHASE_SEEN, GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
 import type { NpcId } from '../../src/people/cast';
 import { newRoster, type RosterSave } from '../../src/people/roster';
 import type { StepFrame } from '../../src/game/system';
@@ -151,6 +151,11 @@ describe('day 2: out at night, seen by a Husk, back', () => {
     calm.step(n(2), 0, 4);
     expect(calm.todos()).toEqual([]);
     expect(calm.w.checklist({ day: 2, phase: 'dusk', t: 5 })?.lines.find((l) => l.id === 'todo.3.a')?.hint).toBe(GATES_OPEN);
+    // 01:00, nobody seen, the player inside: over, said once, and off the card's work.
+    calm.step(n(GATES_UNTIL + 1), 0, 4);
+    calm.step(n(GATES_UNTIL + 2), 0, 4);
+    expect(calm.words).toEqual([CHASE_OVER]);
+    expect(calm.w.checklist(n(GATES_UNTIL + 2))?.lines.find((l) => l.id === 'todo.3.a')?.expired).toBe(true);
   });
 });
 

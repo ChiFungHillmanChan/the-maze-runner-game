@@ -13,7 +13,7 @@ import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, spokenHusk
 import { calledBack, catchOutcome, noteCatch, p6Speed, riseBehind, rollIn } from '../story/huskRun';
 import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
-import { CALLED_REPLY, CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_HUSK, CALL_PROMPT_HUSK_TOUCH, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
+import { CALLED_REPLY, CALL_NONE, CALL_PICK, CALL_PICK_TOUCH, CALL_PROMPT, CALL_PROMPT_HUSK, CALL_PROMPT_HUSK_TOUCH, CALL_PROMPT_TOUCH, CALL_RIGHT, CALL_WRONG, NAME_LEARNED, huskScript } from '../story/script/s10';
 import type { StorySave } from '../story/state';
 import { CallRing } from '../ui/callRing';
 import { HuskPlates, type PlatePose, type PlateText } from '../ui/huskPlates';
@@ -316,7 +316,10 @@ export class HuskSystem implements RunSystem {
     const id = this.ringFor, pick = this.pick(), name = pick === null ? null : this.ringOwners[pick], bed = this.atBed;
     this.close();
     if (id !== null && name && bed) this.callBed(id, name);
-    else if (id !== null && name) this.callName(id, name);
+    else if (id !== null && name) {
+      const did = this.callName(id, name);
+      if (did) this.p.notify(did === 'right' ? CALL_RIGHT : CALL_WRONG);
+    }
   }
 
   private close(): void {

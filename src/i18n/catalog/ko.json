@@ -5134,5 +5134,14 @@
  "Caught. I'm putting it back at dusk.{p} I'm not making it live the whole day again.": "잡혔다. 해 질 녘으로 되돌릴게.{p} 하루를 통째로 다시 살게 하진 않을 거야.",
  "Again. Back to dusk.{p} They scream before they run. It's the only polite thing I gave them.": "또야. 해 질 녘으로.{p} 걔들은 뛰기 전에 비명을 질러. 내가 준 유일한 예의지.",
  "Dusk again.{p} I could make them slower. I could.{p} No. Go on.": "또 해 질 녘.{p} 더 느리게 만들 수도 있어. 있지.{p} 아니. 계속해.",
- "When night falls, go out the north gate. It stays open until 01:00.": "밤이 되면 북문으로 나가기. 01:00까지 열려 있다."
+ "When night falls, go out the north gate. It stays open until 01:00.": "밤이 되면 북문으로 나가기. 01:00까지 열려 있다.",
+ "A vault. It opens at night.": "금고. 밤에 열린다.",
+ "Something odd. Go and look.": "뭔가 이상하다. 가서 보자.",
+ "A lost thing belongs here.": "잃어버린 물건의 제자리.",
+ "Locked now": "지금 잠겨 있음",
+ "Locks tonight": "오늘 밤 잠긴다",
+ "Seen before. It may have changed.": "전에 본 곳. 바뀌었을 수 있다.",
+ "That is its name. It walks with you now.": "그 이름이 맞다. 이제 함께 걷는다.",
+ "That is not its name. It is running at you!": "그 이름이 아니다. 너에게 달려온다!",
+ "The gates are shut. The chase test was not done.": "문이 닫혔다. 추격 테스트는 하지 못했다."
 }
