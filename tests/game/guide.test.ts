@@ -452,6 +452,14 @@ describe('a beta run (15b): the missions graph is gone, and the night is for sta
     expect(g.target?.label).toBe('Your room');
   });
 
+  test("day 1's hellos, once one is said, precede a board not yet read; before the first, and with them done, the board", () => {
+    const card = (progress: string, done = false): GuideInput['beta'] => ({ todo: 'Say hello', checklist: { day: 1, lines: [
+      { id: 'todo.1.a', text: 'Say hello', done, ticked: false, progress }, { id: 'todo.1.b', text: 'Be home', done: false, ticked: false, progress: '4:00' },
+    ] } });
+    const source = (b: GuideInput['beta']): string => guideFor(input({ tp: { day: 1, phase: 'day', t: 400 }, duties: duties(), beta: b })).source;
+    expect([source(card('0 / 3')), source(card('1 / 3')), source(card('2 / 3')), source(card('3 / 3', true))]).toEqual(['duty', 'todo', 'todo', 'duty']);
+  });
+
   test('after reading the board the dev test precedes a duty that has not started', () => {
     const d = duties({ known: true, start: { ...BOARD, station: 'bed1', prompt: 'Dig' } });
     expect(beta(TODO, { tp: day3, duties: d }).source).toBe('todo');

@@ -456,6 +456,12 @@ export function undergroundGuide(view: UndergroundView, tp: TimePoint, flags: Gu
   return card;
 }
 
+/** Day 1 with some of its three hellos said and some not: that list comes before the day's duty (design 2026-12-26). */
+function greeting(i: GuideInput): boolean {
+  const line = i.beta?.checklist?.lines.find((l) => l.id === 'todo.1.a');
+  return line !== undefined && !line.done && !line.expired && !line.progress?.startsWith('0');
+}
+
 /**
  * What the Today card says now: the first of §4's sources that applies. While the story holds the gates or the night
  * (GuideInput.held: the exit night from its dusk through the walk and the stand, the stolen gun's line, below the
@@ -468,7 +474,7 @@ export function guideFor(i: GuideInput): Guide {
   if (urgent) return urgent;
   const todo = fromTodo(i);
   if (i.held) return fromMission(i) ?? (i.tp.day === CHASE_NIGHT || i.tp.day === DOOR_DAY ? todo : null) ?? NO_CARD;
-  const work = fromTask(i) ?? (i.duties?.known ? todo : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
+  const work = fromTask(i) ?? (i.duties?.known || greeting(i) ? todo : null) ?? fromDuty(i) ?? fromMission(i) ?? todo;
   if (work) return work;
   // A beta night with the TODO done: no card, never the old bedroll line.
   return i.beta && i.tp.phase === 'night' ? NO_CARD : freeTime(i);

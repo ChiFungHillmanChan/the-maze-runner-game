@@ -949,6 +949,14 @@ function player(S) {
       }
       throw new Error(`the use "${want}" is not offered there: it is ${use}`);
     },
+    /** At the Button (S20), 1.3 m out and 0.7 m aside, turned to it: the figure (third person) does not stand in front of it. */
+    atButton: async () => {
+      await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'); const s = p.pieceSites(game.world).find((x) => x.id === 'button');
+        const x = s.x + Math.sin(s.yaw) * 1.3 + Math.cos(s.yaw) * 0.7, z = s.z - Math.cos(s.yaw) * 1.3 + Math.sin(s.yaw) * 0.7;
+        Object.assign(game.player, { x, z, yaw: Math.atan2(s.x - x, -(s.z - z)), pitch: -0.35 }); })()`);
+      await S.wait(`game.ui.use && game.ui.use.use === 'pieceButton'`, 8, 'Press the button');
+      await sleep(1500);
+    },
     person: (id) => S.eval(`game.peopleSystem.poses.find((p) => p.id === ${q(id)} && p.onStage) ?? null`),
     /** Next to a person, facing them, and E: their talk. */
     talkTo: async (id) => {
@@ -1210,16 +1218,19 @@ function steps(S, G) {
     },
 
     /**
-     * Rook at your door (day 1): W out of the room, he speaks first, "Where's the button?" ends the talk, the dev answers
+     * Rook at your door (day 1): he speaks first once you are near and the dev has finished, "Where's the button?" ends the talk, the dev answers
      * it, and the card leads to the button by the north gate, where a press counts and is not said twice.
      */
     door: async () => {
       await S.load('', fresh());
       await G.start();
-      await S.keyDown('KeyW');
-      const spoke = await S.maybe(`!!__smoke.find('.dialogue')`, 40);
-      await S.keyUp('KeyW');
-      if (!G.check(spoke, 'W out of your room: Rook speaks first')) return;
+      await G.begin();
+      const rook = await G.person('rook'), here = await G.state();
+      G.check(!!rook && Math.hypot(rook.x - here.x, rook.z - here.z) < 12, `Rook waits by your door, ${rook ? Math.hypot(rook.x - here.x, rook.z - here.z).toFixed(1) : '?'} m from where you woke`);
+      await G.stand(rook.x, rook.z, 1.8, 0, -Math.PI / 2);
+      await G.shot('door-rook');
+      // The dev's opening first (about half a minute), then Rook: never over him.
+      if (!G.check(await S.maybe(`!!__smoke.find('.dialogue')`, 60), 'once the dev has finished, Rook speaks first')) return;
       const day = await S.eval(`(async () => { const s = (await import('/src/story/script/s9.ts')).S9; const d = (await import('/src/story/script/s2.ts')).S2; return { lines: [s['rook.door1'], s['rook.door2']], people: s['rook.door_people'], button: s['rook.door_button'], answer: d['open.button'] }; })()`);
       await S.wait(`__smoke.find('.dialogue')?.innerText.includes(${q(day.button)})`, 10, 'his two answers');
       const t = await G.talk();
@@ -1234,15 +1245,18 @@ function steps(S, G) {
       const site = await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'), b = p.pieceSites(game.world).find((x) => x.id === 'button'); return b ? { ...b } : null; })()`);
       if (!G.check(!!site, 'the button has a place in this maze')) return;
       G.check(await S.eval(`(async () => (await import('/src/core/sectors.ts')).sectorOfCell(${site.cell}) === 0)()`), 'the button stands in zone A, past the north gate');
-      const verb = await S.eval(`(async () => (await import('/src/story/script/s20.ts')).S20_UI.pressVerb)()`);
-      await G.reach(async () => ({ x: site.x, z: site.z }), verb, 1.1, -0.25);
+      G.shortcut('the player is put next to a person or a thing instead of walking there');
+      await G.atButton();
       await G.both('door-button');
       const pressed = `game.betaLog.dev.log.some((e) => e.kind === 'setpiece' && e.subject === 'button')`;
       G.check(!(await S.eval(pressed)), 'and it is not pressed yet');
       await S.key('KeyE');
       G.check(await S.maybe(pressed, 5), 'E presses it, and the log has it');
       await S.maybe(`!/find the button/i.test(__smoke.find('.hud-objective')?.innerText ?? '')`, 10);
-      G.check(!/find the button/i.test(await G.card()), `the card moves on: ${await G.card()}`);
+      await S.maybe(`/say hello/i.test(__smoke.find('.hud-objective')?.innerText ?? '')`, 10);
+      const next = await G.card();
+      G.check(/Say hello to Rook, Kit and Dace/.test(next) && /1 ?\/ ?3/.test(next), `then the card has the day's list, Rook's hello counted: ${next}`);
+      await G.both('door-list');
     },
 
     /** 3. The duty board: walked up to and read, Close, and the Today card shows both tests, with the live contact count. */
@@ -1345,18 +1359,14 @@ function steps(S, G) {
       await G.both('signal-window');
     },
     pieces: async () => {
-      // S20 (the spoken dev's test branch): day 2, the Button in zone B: walked up to, pressed three times, each press
+      // S20 (the spoken dev's test branch): day 2, the Button in zone A: walked up to, pressed three times, each press
       // logged. Let the first joke land, then hurry through the last two.
       await S.load('', fresh());
       await G.start();
       await G.begin();
       await G.jump(2, '10:00');
-      await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'); const s = p.pieceSites(game.world).find((x) => x.id === 'button');
-        // 1.3 m out and 0.7 m aside, turned to it: the figure (third person) does not stand in front of the button.
-        const x = s.x + Math.sin(s.yaw) * 1.3 + Math.cos(s.yaw) * 0.7, z = s.z - Math.cos(s.yaw) * 1.3 + Math.sin(s.yaw) * 0.7;
-        Object.assign(game.player, { x, z, yaw: Math.atan2(s.x - x, -(s.z - z)), pitch: -0.35 }); })()`);
-      await S.wait(`game.ui.use && game.ui.use.use === 'pieceButton'`, 8, 'Press the button');
-      G.did('at the Button in zone B the use is Press');
+      await G.atButton();
+      G.did('at the Button in zone A the use is Press');
       await G.both('piece-button');
       await S.key('KeyE');
       await S.wait(`game.betaLog.dev.log.some(e => e.kind === 'said' && e.subject?.startsWith('piece.button.press1.'))`, 40, 'the first press');
