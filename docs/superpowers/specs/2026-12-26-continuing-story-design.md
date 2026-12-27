@@ -336,6 +336,27 @@ The same 40 rule-driven players (not Jev), 90 minutes each, before and after:
 These players follow rules and understand nothing, so this measures repeats and progress only. The rows above on
 explaining the story and knowing why have not been measured on the new version: that needs the Jev players or people.
 
+**After the second round of blind play-throughs** (four agents on the version above; scores in
+`docs/testing/first-time-players.md`) these were changed as well:
+
+- **The chase night was empty.** On 20 mazes the nearest Husk was 224 to 836 m of walk from the north gate, and the gates
+  stay open about 80 s. Now, 2 s after it could rise, one patrolling Husk is met 9 to 14 cells from a player who is out of
+  the camp, out of sight, and drawn toward them; again every 20 s until one gives chase (`game/nightFlow.ts` `meet`,
+  `story/beats/loop.ts` `chaseMeetBeat`). Only on this night. For a player standing still 3 to 9 cells outside, a chase
+  began within 23 s in all 144 cases tried (24 mazes, lantern on and off).
+- **The card always has a next step.** With only an evening's test left, the day's duty comes first and the test stands
+  under it. On a free night it says `Sleep in your room, or stay up.`
+- **A duty is kept** for 25 s after walking away from it, with a word of warning first.
+- **People stop** for up to 3 s for somebody upright who walks up to them from any side, at most twice on one walk
+  (`people/sim.ts` `heeds`). A player who crouches is still creeping, and nobody stops.
+- **The north gate** turns in 1.6 s and takes a press only when it stands still.
+- **Calling a name:** the open ring now says how one is picked. A player had pressed 1, which does nothing.
+- **Kit's route** starts for whoever faces the wall by its foot. Its shelves are no longer black from below.
+- **A talk is never filmed** from inside or behind furniture as high as a face.
+- **Captions and notices** keep off the journal's tabs and the duty board, whose tabs no longer move.
+- **Looks:** the herb bed grows sage, lavender, mint and chamomile in place of cones; ivy keeps its leaves when the roots
+  glow; names no longer show through your room's walls or lie on each other.
+
 ## Calls made here that the owner can overrule
 
 1. The owner called the plan "a very good design", so its four open questions are taken as yes: the button on day 1, three

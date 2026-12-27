@@ -124,7 +124,27 @@ With an agent, the same, and also:
 - Freeze the game between its commands, or a day goes by while it thinks. The tool used on 2026-12-26 did this and is not part of this folder. `page-clock.js` shows how it can be done.
 - Stop after 100 to 125 commands, which was 13 to 21 minutes of play.
 
-Read the four diaries next to each other. What three of them trip over is a problem of the game. On 2026-12-26 two of the four had a quit point, both at about 9.6 minutes, on the first night, when nothing told them what to do.
+Read the four diaries next to each other. What three of them trip over is a problem of the game.
+
+### Results so far
+
+Each player gave the game 0 to 10 for fun, for following the story, for knowing what to do, and for wanting to come back.
+
+| | Round 1, 2026-12-26: the shipped game | Round 2, 2026-12-27: the continuing story |
+|---|---|---|
+| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 min |
+| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point |
+| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point |
+| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point |
+
+Four agents a round is far too few for a percentage, and each round had new agents. What it shows: the story and the wish to come back went up, "knowing what to do" hardly moved, and the follower still left.
+
+Round 2 was played on the build of commit `6de30da4`. Its list of problems was then worked through, so **the game as it is now has not been played blind**. What to look at first in round 3:
+
+- Day 2, late morning, with the gate test done: does the card give the follower something to do until dusk?
+- The night of day 2, outside the north gate: does a Husk come, is it fair, and do they get home?
+- Do people stop when they are walked up to?
+- Still open from round 2: the map has no legend; a name called right or wrong to a Husk behind a wall shows no answer; nights other than the second are empty for someone who stays in camp; a night test that failed goes from the list without a word; the page says "little brother Kit", and Kit looks like a girl.
 
 ## Weak spots of the method
 
