@@ -217,7 +217,7 @@ test('a step hears game seconds: the frame\'s real dt times the time scale', () 
   const spy = vi.spyOn(people.sim, 'step');
   h.timeScale = 10;
   people.step(frame(h.tp, 0.05));
-  expect(spy).toHaveBeenCalledWith(h.tp, 0.5, expect.objectContaining({ x: 1e6 }));
+  expect(spy).toHaveBeenCalledWith(h.tp, 0.5, expect.objectContaining({ x: 1e6 }), null);
   expect(CONFIG.PEOPLE.yieldDist).toBe(0.9);
 });
 

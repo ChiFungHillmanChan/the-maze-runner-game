@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
 import type { Dir } from './grid';
 import { HOUSE_FORMS, isWalkIn, roomBox, wallBoxes, type LocalBox, type WalkInKind } from './houseForm';
-import { furnitureBoxes } from './houseRooms';
+import { TALL, furnitureBoxes } from './houseRooms';
 import { hashKey, mulberry32, rngFor } from './rng';
 
 // The base (spec §5.3): what stands in it and where, in world metres from its centre, where the cage hatch is. North is
@@ -37,6 +37,8 @@ export interface BaseBox {
   wall?: true;
   /** A walk-in house's furniture: it stops a body, but a camera or a look passes over it. */
   furniture?: true;
+  /** Furniture as high as a face (houseRooms TALL: a hearth, a shelf of jars): a talk's camera is not put behind it. */
+  tall?: true;
 }
 
 export interface Tree {
@@ -314,7 +316,7 @@ export const BASE_SOLIDS: readonly BaseBox[] = [
   ...BASE_PROPS.flatMap((p): BaseBox[] => {
     if (isWalkIn(p.kind)) {
       const h = p as BaseProp & { kind: WalkInKind };
-      return [...houseWalls(h, false), ...furnitureBoxes(p.id, h.kind).map((b) => ({ ...worldBox(p, b), furniture: true as const }))];
+      return [...houseWalls(h, false), ...furnitureBoxes(p.id, h.kind).map((b) => ({ ...worldBox(p, b), furniture: true as const, ...(b.h >= TALL ? { tall: true as const } : {}) }))];
     }
     return p.solid ? [footprint(p)] : p.kind === 'shelter' ? shelterWalls(p) : [];
   }),

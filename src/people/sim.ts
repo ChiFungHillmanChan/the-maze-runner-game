@@ -95,6 +95,8 @@ export class PeopleSim {
   private readonly cuts = new Map<NpcId, { day: number; at: number }>();
   private last: TimePoint | null = null;
   private home = false;
+  /** The last step's `heeds`. */
+  private heeds: NpcId | null = null;
   private current: NpcPose[] = [];
 
   constructor(readonly seed: number) {}
@@ -143,10 +145,13 @@ export class PeopleSim {
    * moved, so steps that bring none (time held still) leave the waiter where they stand. When the 0.3 m of route ahead
    * of a walker passes within yieldDist of the player ahead of them, the walker stops and faces the player, idle, for
    * up to yieldMax s, then walks through them for 2 m; one walk is held 2 × yieldMax s at most, the spare the routine
-   * leaves, so it still ends before the next stop. A runner on the run out to the maze stops for nobody: they are due
+   * leaves, so it still ends before the next stop. `heeds`, the one the player has walked up to and faces from any side
+   * (game/interact faced), waits for them by the same rule: the offer to talk was gone before a hand reached the key
+   * (blind play, 2026-12-27). A runner on the run out to the maze stops for nobody: they are due
    * past their gate as the maze takes them (RUNNERS.leave), with no time to spare.
    */
-  step(tp: TimePoint, dt: number, player: Pt): void {
+  step(tp: TimePoint, dt: number, player: Pt, heeds: NpcId | null = null): void {
+    this.heeds = heeds;
     const cs = cycleSeconds(tp), last = this.last;
     const newDay = last === null || last.day !== tp.day;
     const moved = newDay ? 0 : cs - cycleSeconds(last);
@@ -274,7 +279,7 @@ export class PeopleSim {
       // Held where they stood at the last step: is the player still in the way there?
       const held = this.routine(def, tp, w.delay + moved);
       const room = Math.min(CONFIG.PEOPLE.yieldMax - w.waited, HELD_MAX - w.delay);
-      if (room > 0 && this.inWay(def, tp, w.delay + moved, held, speed, player)) {
+      if (room > 0 && (def.id === this.heeds || this.inWay(def, tp, w.delay + moved, held, speed, player))) {
         const hold = Math.min(moved, room);
         w.delay += hold;
         w.waited += hold;
@@ -285,7 +290,7 @@ export class PeopleSim {
       w.waiting = false;
       return this.routine(def, tp, w.delay);
     }
-    if (cs - w.delay >= w.through && w.delay < HELD_MAX && this.inWay(def, tp, w.delay, pose, speed, player)) {
+    if (cs - w.delay >= w.through && w.delay < HELD_MAX && (def.id === this.heeds || this.inWay(def, tp, w.delay, pose, speed, player))) {
       w.waiting = true;
       w.waited = 0;
       return facing(pose, player);

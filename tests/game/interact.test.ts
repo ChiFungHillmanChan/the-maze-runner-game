@@ -9,7 +9,7 @@ import { BASE_PROPS, BEDROLL_ANCHOR, footprint, toWorld } from '../../src/core/b
 import { coreDoorSide } from '../../src/core/sealed';
 import type { InputFrame } from '../../src/game/input';
 import { promptText, useLabel, useText } from '../../src/game/gameUi';
-import { REACH, canSleep, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
+import { REACH, canSleep, faced, findInteraction, storyAnchors, talkAnchors, type UseAnchor } from '../../src/game/interact';
 import { PeopleSystem } from '../../src/game/people';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
@@ -364,4 +364,14 @@ describe('extra use anchors (run systems)', () => {
     expect(promptText(anchor.target, [false, false, false, false, false, false], false)).toBe('E  Settle Ivo in the cache');
     expect(useLabel(anchor.target, [false, false, false, false, false, false])).toBe('Settle');
   });
+});
+
+test('the one walked up to is the nearest on stage in view, never one behind, too far, away, or for a player crouched', () => {
+  const p = { x: 0, z: 30, yaw: 0, crouched: false }; // in the open, looking north
+  const who = (id: string, x: number, z: number, more: Partial<NpcPose> = {}): NpcPose => ({ id, x, z, onStage: true, activity: 'work', ...more }) as NpcPose;
+  expect(faced(p, [who('bram', 0, 28.4), who('kit', 0.2, 28.8)])).toBe('kit');
+  expect(faced(p, [who('kit', 0, 31)])).toBeNull();
+  expect(faced(p, [who('kit', 0, 27)])).toBeNull();
+  expect(faced(p, [who('kit', 0, 29, { activity: 'away' }), who('bram', 0, 29, { onStage: false })])).toBeNull();
+  expect(faced({ ...p, crouched: true }, [who('kit', 0, 29)])).toBeNull();
 });

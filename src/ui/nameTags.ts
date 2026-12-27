@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HOUSE_SIGHT_WALLS, type BaseBox } from '../core/baseLayout';
+import { HOUSE_SIGHT_WALLS, SHELTER, shelterWalls, type BaseBox } from '../core/baseLayout';
 import { segmentEntry } from '../core/wallBoxes';
 import { npcDef, type NpcId } from '../people/cast';
 import { hasFlag, type PeopleSave } from '../people/state';
@@ -28,10 +28,9 @@ const NEAR_PLANE = 0.2;
 
 /**
  * The walls a name never shows through: the walk-in houses' (base detail part 6.7), less their doors and windows, so a
- * name shows through a doorway or a window and never through a wall. The shelter is left out: it is open walls, and you
- * sleep inside it.
+ * name shows through a doorway or a window and never through a wall; and your own room's three walls.
  */
-export const TAG_OCCLUDERS: readonly BaseBox[] = HOUSE_SIGHT_WALLS;
+export const TAG_OCCLUDERS: readonly BaseBox[] = [...HOUSE_SIGHT_WALLS, ...shelterWalls(SHELTER)];
 
 /** Whether the ground segment from (ax, az) to (bx, bz) crosses box `b` (a slab test). */
 export function segmentHitsBox(ax: number, az: number, bx: number, bz: number, b: BaseBox): boolean {
@@ -56,6 +55,25 @@ export interface TagSpot {
   x: number;
   y: number;
   alpha: number;
+}
+
+/** A tag's row on screen, and about half its width for a name's each letter and its ends (CSS px, .name-tag). */
+const TAG_ROW = 20, HALF_LETTER = 4, HALF_ENDS = 8;
+
+/**
+ * The height for a tag at (x, y) of a `name` clear of those already in `placed` this frame: lifted a row at a time over
+ * any it would lie on ("Kit" over "Ell" read as Kitell). Adds it to `placed`.
+ */
+export function clearTag(x: number, y: number, name: string, placed: { x: number; y: number; half: number }[]): number {
+  const half = name.length * HALF_LETTER + HALF_ENDS;
+  for (let i = 0; i < placed.length; i++) {
+    const q = placed[i];
+    if (Math.abs(q.x - x) >= q.half + half || Math.abs(q.y - y) >= TAG_ROW) continue;
+    y = q.y - TAG_ROW;
+    i = -1; // over that one: is another there?
+  }
+  placed.push({ x, y, half });
+  return y;
 }
 
 const point = new THREE.Vector3();
@@ -85,6 +103,8 @@ export class NameTags {
   readonly root: HTMLElement;
   private readonly tags = new Map<NpcId, { el: HTMLElement; shown: boolean }>();
   private readonly spot: TagSpot = { x: 0, y: 0, alpha: 0 };
+  /** This frame's tags so far (clearTag). */
+  private readonly placed: { x: number; y: number; half: number }[] = [];
   /** The name a person goes by (beta stage 04: the unnamed character's "Unnamed"). */
   nameOf: (id: NpcId) => string = (id) => npcDef(id).name;
 
@@ -100,6 +120,7 @@ export class NameTags {
    */
   update(poses: readonly TagPose[], camera: THREE.Camera, hidden: boolean, drawn: (id: NpcId) => boolean): void {
     for (const tag of this.tags.values()) tag.shown = false;
+    this.placed.length = 0;
     if (!hidden) {
       // Project into a unit square first. A frame with no label in sight needn't force layout after HUD updates.
       let w = 0, h = 0;
@@ -113,7 +134,8 @@ export class NameTags {
         const tag = this.tagFor(p.id), name = scrub(this.nameOf(p.id)); // beta stage 10: a deleted name is blank squares
         if (tag.el.textContent !== name) tag.el.textContent = name; // a cut slot's new face goes by "Unnamed"
         tag.shown = true;
-        tag.el.style.transform = `translate(${(this.spot.x * w).toFixed(1)}px, ${(this.spot.y * h).toFixed(1)}px) translate(-50%, -100%)`;
+        const x = this.spot.x * w, y = clearTag(x, this.spot.y * h, name, this.placed);
+        tag.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
         tag.el.style.opacity = this.spot.alpha.toFixed(2);
       }
     }

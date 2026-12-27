@@ -929,3 +929,12 @@ test('the doorway guard: indoors, a frame turned first person stays so until the
   // Out of the house (the pivot outdoors), the hold lets go at once.
   expect(r.follow(P0, CONFIG.PLAYER.eye, [roomy], dt)).toBe(true);
 });
+
+test('a talk is never filmed from behind furniture as high as a face; over low furniture it is', () => {
+  // Blind play, 2026-12-27: beside the cookhouse's hearth the camera stood inside it, and half the picture was black.
+  const rig = fresh(), box = { minX: 0.5, maxX: 3, minZ: -3, maxZ: 1, line: 'x' as const, moving: false, furniture: true as const };
+  expect(rig.talk(P0, 1.7, 0, -2, [box])).toBe(true);
+  expect(rig.cam.x).toBeGreaterThan(0.5); // over a table, on your right
+  expect(rig.talk(P0, 1.7, 0, -2, [{ ...box, tall: true }])).toBe(true);
+  expect(rig.cam.x).toBeLessThan(0); // past a hearth, on your left
+});

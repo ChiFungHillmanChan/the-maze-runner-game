@@ -18,7 +18,7 @@ import type { StagePose } from '../story/director';
 import type { SceneId, StorySignal } from '../story/ids';
 import { rescueOutcome } from '../story/missions';
 import type { DialoguePanel } from '../ui/dialogue';
-import { talkAnchors, type Interaction, type UseAnchor } from './interact';
+import { faced, talkAnchors, type Interaction, type UseAnchor } from './interact';
 import { MAX_PITCH } from './player';
 import type { RunSystem, StepFrame } from './system';
 
@@ -444,7 +444,7 @@ export class PeopleSystem implements RunSystem {
    * (PeopleSim.watch) from behind the base's cover. What they say is one toast.
    */
   step(f: StepFrame): void {
-    this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player);
+    this.sim.step(f.tp, f.dt * this.host.timeScale(), f.player, faced(f.player, this.sim.poses));
     if (!this.figuresIn || this.talk) return;
     const st = this.host.people;
     const { toasts, changes } = this.sim.watch(f.player, coverOf(st.beds), st, f.tp.day, this.storyName());

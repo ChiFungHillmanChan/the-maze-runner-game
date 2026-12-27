@@ -179,7 +179,8 @@ export class ChaseRig {
    * the camera stands `talk.dist` m from M, `talk.angle`° off the line through you both on the side behind you, at
    * `eye`, and looks at M `talk.lookUp` m up; the body turns to the partner. Your right first; if walls stand in it (the
    * flat line from M to the camera, grown by `clear`, meets a box, or the camera's line to your head or to the partner's
-   * meets one as it stands, a thin one too: nothing may stand between the camera and a face) your left; if both, it
+   * meets one as it stands, a thin one too, and furniture as high as a face: nothing may stand between the camera and a
+   * face) your left; if both, it
    * answers false and the talk is drawn first person. A talk framing is never cut short. The chase arm is left as it was. A hand-back blend still
    * running ends (R14): the talk is on screen now, so after it the chase is placed plainly, never blended from a
    * scene's stale camera.
@@ -402,14 +403,14 @@ function blendClear(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: number,
 }
 
 /** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */
-export function talkClear(mx: number, mz: number, x: number, z: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'furniture'>[]): boolean {
-  for (let i = 0; i < boxes.length; i++) if (!boxes[i].furniture && segmentEntry(mx, mz, x, z, boxes[i], C.clear) !== Infinity) return false;
+export function talkClear(mx: number, mz: number, x: number, z: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'furniture' | 'tall'>[]): boolean {
+  for (let i = 0; i < boxes.length; i++) if ((!boxes[i].furniture || boxes[i].tall) && segmentEntry(mx, mz, x, z, boxes[i], C.clear) !== Infinity) return false;
   return true;
 }
 
 /** Whether the flat line from (x, z) to (tx, tz) meets none of `boxes` as they stand (no margin): a face seen from a camera. */
-export function sightClear(x: number, z: number, tx: number, tz: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'furniture'>[]): boolean {
-  for (let i = 0; i < boxes.length; i++) if (!boxes[i].furniture && segmentEntry(x, z, tx, tz, boxes[i], 0) !== Infinity) return false;
+export function sightClear(x: number, z: number, tx: number, tz: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'furniture' | 'tall'>[]): boolean {
+  for (let i = 0; i < boxes.length; i++) if ((!boxes[i].furniture || boxes[i].tall) && segmentEntry(x, z, tx, tz, boxes[i], 0) !== Infinity) return false;
   return true;
 }
 

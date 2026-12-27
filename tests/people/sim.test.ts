@@ -185,6 +185,24 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     expect(madeUp).toBeGreaterThan(0);
   });
 
+  test('one the player has walked up to and faces waits from any side, two waits a walk at most, and is still on time', () => {
+    const stops = stopsFor(BRAM, DAY, SEED), spot = placeSpot(stops[0].place, stops[0].slot);
+    const sim = new PeopleSim(SEED), DT = 0.05, trace: { cs: number; pose: NpcPose }[] = [];
+    let last: NpcPose | null = null;
+    for (let cs = 0; cs < stops[1].from; cs += DT) {
+      // Hard on his heels all the way, looking at him.
+      const p = last ? { x: last.x - Math.sin(last.yaw), z: last.z + Math.cos(last.yaw) } : AWAY;
+      sim.step(at(DAY, cs), cs === 0 ? 0 : DT, p, last ? 'bram' : null);
+      last = sim.poses.find((q) => q.id === 'bram')!;
+      trace.push({ cs, pose: last });
+    }
+    const arrived = trace.find((s) => dist(s.pose, spot) < 1e-6 && s.pose.gait === 'still')!;
+    expect(arrived).toBeDefined();
+    const held = trace.filter((s) => s.cs < arrived.cs && s.pose.gait === 'still' && s.pose.activity === 'idle').length * DT;
+    expect(held).toBeGreaterThan(YIELD_MAX - 2 * DT);
+    expect(held).toBeLessThan(2 * YIELD_MAX + 4 * DT);
+  });
+
   test('nobody waits for a player beside or behind them', () => {
     const route = routeBetween({ place: BRAM.hut, slot: BRAM.hutSlot }, stopsFor(BRAM, DAY, SEED)[0]);
     // Along the route's longest leg, a metre clear of its corners (where a turn can bring a player beside into the way).

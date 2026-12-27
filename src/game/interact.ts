@@ -176,6 +176,25 @@ export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
 }
 
 /**
+ * The nearest person E would talk to from where `p` stands, upright: they stop for it (people/sim `heeds`). Null for a
+ * player crouched, who is creeping after them. Every step: no garbage.
+ */
+export function faced(p: Pick<PlayerState, 'x' | 'z' | 'yaw' | 'crouched'>, poses: readonly NpcPose[]): NpcId | null {
+  if (p.crouched) return null;
+  const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw), room = roomAt(p.x, p.z);
+  let id: NpcId | null = null, near: number = CONFIG.PEOPLE.talkReach;
+  for (let i = 0; i < poses.length; i++) {
+    const q = poses[i];
+    if (!q.onStage || q.activity === 'away') continue;
+    const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+    if (d > near || (d > 1e-6 && (dx * fx + dz * fz) / d < COS_VIEW) || roomAt(q.x, q.z) !== room) continue;
+    near = d;
+    id = q.id;
+  }
+  return id;
+}
+
+/**
  * The story's uses (Beat.uses) as use targets: each where the story puts it, within its own reach and at its own
  * priority, so a use the story ranks above a talk (priority 0) wins at the same spot.
  */
