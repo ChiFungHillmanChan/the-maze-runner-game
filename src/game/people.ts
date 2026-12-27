@@ -7,7 +7,7 @@ import { scriptFor } from '../people/lines';
 import { PLACE_IDS, PLACE_SLOTS, placeSpot, type PlaceId } from '../people/places';
 import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
-import { TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
+import { NOTHING_NEW, TalkSession, applyEffects, openTalk, type TalkCtx, type TalkView } from '../people/talk';
 import type { Heard } from '../story/heard';
 import type { NpcPose } from '../people/routine';
 import { EYE_LINE, type CharacterKit } from '../render/characters';
@@ -542,9 +542,10 @@ export class PeopleSystem implements RunSystem {
     const t = this.talk!;
     t.view = view;
     t.opening = 0;
-    this.host.heard?.add(...view.lines);
+    const said = view.lines.filter((l) => l !== NOTHING_NEW);
+    this.host.heard?.add(...said);
     this.host.dialogue.open(this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name, view, this.host.touch());
-    this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), view.lines.length);
+    if (said.length > 0) this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), said.length);
   }
 
   /**

@@ -3,7 +3,7 @@ import type { Phase } from '../core/clock';
 import type { NpcId } from '../people/cast';
 import { zoneLetter } from '../people/runnerTypes';
 import { ROSTER_START, type RosterSave } from '../people/roster';
-import type { TalkView } from '../people/talk';
+import { NOTHING_NEW, type TalkView } from '../people/talk';
 import { LUNCH_START, countKind, interactionsOn, todayEvents, type DevSave, type LogKind } from './devlog';
 import { fill } from './patches';
 import { learnedFlag, type NameSource } from './huskNames';
@@ -166,7 +166,7 @@ export const ASK_NODE = 'cast.ask';
  * session never sees them (castPick takes them first).
  */
 export function decorateOpening(view: TalkView, lead: string | null, strike: boolean, name: string | null = null, ask: string | null = null): TalkView {
-  const lines = lead === null ? view.lines : [plainLine(lead), ...view.lines];
+  const lines = lead === null ? view.lines : [plainLine(lead), ...view.lines.filter((l) => l !== NOTHING_NEW)];
   let replies = strike && view.replies.length < 4 ? [...view.replies, { text: S9['any.strike_opt'], index: -1 }] : view.replies;
   if (name !== null && replies.length < 4) replies = [...replies, { text: name, index: NAME_INDEX }];
   if (ask !== null && replies.length < 4) replies = [...replies, { text: ask, index: ASK_INDEX }];
