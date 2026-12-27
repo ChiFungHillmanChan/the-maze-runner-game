@@ -394,6 +394,29 @@ describe('on a top (spec §9.4)', () => {
     expect(r.logs()).toContain(`climb e${edgeOfSide(worldToCell(r.player.x, r.player.z), 'S')}`);
   });
 
+  test('wherever on the top the way down is offered, it is climbed: at a wall end over the open gate too', () => {
+    // A top reaches 0.3 m past its last cell, over the gate's: the wall at the foot there is none, and one press put a
+    // player on the ground 30 m below in a blink (blind play, round 6).
+    let offered = 0;
+    for (const dir of [-1, 1]) for (const yaw of [0, Math.PI]) {
+      const walk = upTop();
+      for (let i = 0; i < 90; i++) {
+        walk.player.x += dir * 0.1;
+        walk.step();
+        const r = upTop();
+        Object.assign(r.player, { x: walk.player.x, z: walk.player.z, yaw, pitch: -0.35 });
+        r.step();
+        if (!r.last!.uses.some((u) => u.use === 'wallDown')) continue;
+        offered++;
+        r.use('wallDown');
+        r.step();
+        r.step();
+        expect(r.last!.rules.perch?.y, `${walk.player.x.toFixed(1)} ${yaw.toFixed(1)}`).toBeGreaterThan(25);
+      }
+    }
+    expect(offered).toBeGreaterThan(200);
+  });
+
   test('the save is the truth: a top taken out of it from outside lets go of you, no fall, no log', () => {
     const r = upTop();
     r.step();

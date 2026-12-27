@@ -7,8 +7,9 @@ import { TOOL_UI } from '../script/s18tools';
 // password into it (the keypad, four letters). The board says MICO; the box opens to LICO (Mara was Lena in v0.1): the
 // tool is taken with its twenty shots, and the lid stays up on the empty box (beats/box draws it from the tool). Any
 // other code, MICO too, plays the build's caught line as the dev's (S18 box.wrong) and locks the box till tomorrow; a
-// Use on it then only says so. Not at night (the base's own rule of the box), nor in a talk. The tool is the story
-// block's (story/deleteTool), which a rollback keeps.
+// Use on it then only says so, and so it does at night (the base's own rule: it opens by day). The word on the screen
+// comes with every wrong code: the dev's line is said once a game, and a second code got no answer at all, as did every
+// E at night (blind play, round 6). Not in a talk. The tool is the story block's (story/deleteTool), which a rollback keeps.
 
 const PRIORITY = 2;
 
@@ -17,14 +18,14 @@ export function gunBoxBeat(): Beat {
   let asked = false;
 
   const offered = (c: StoryCtx): boolean =>
-    !asked && c.tp.phase !== 'night' && c.talking === null && boxState(c.story.tool, c.tp.day) !== 'taken';
+    !asked && c.talking === null && boxState(c.story.tool, c.tp.day) !== 'taken';
 
   function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
     const tool = c.story.tool, day = c.tp.day;
     for (const input of inputs) {
       if (input.kind === 'use' && input.use === 'keyBox') {
         if (!offered(c)) continue;
-        if (boxState(tool, day) === 'locked') {
+        if (c.tp.phase === 'night' || boxState(tool, day) === 'locked') {
           out.push({ kind: 'toast', text: TOOL_UI.locked });
           continue;
         }
@@ -39,7 +40,7 @@ export function gunBoxBeat(): Beat {
           out.push({ kind: 'sound', id: 'chains', at: boxSite().at });
         } else {
           lockBox(tool, day);
-          out.push({ kind: 'say', who: 'dev', id: 'box.wrong', text: TOOL_UI.wrong });
+          out.push({ kind: 'say', who: 'dev', id: 'box.wrong', text: TOOL_UI.wrong }, { kind: 'toast', text: TOOL_UI.locked });
         }
       }
     }

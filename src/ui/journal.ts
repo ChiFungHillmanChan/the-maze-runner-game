@@ -979,7 +979,7 @@ export class Journal {
    * and back (stepMark's own rule, as the wheel has it); on the Endings tab, and in touch mode where there is no mark,
    * it scrolls a step. A held key repeats. True when the key was the journal's: not on another tab, nor with Alt, Ctrl
    * or the command key held, nor pressed in another layer of the UI (a menu's slider takes its own arrows), nor with
-   * nothing to step to or scroll. The arrows are free: the game moves on W A S D.
+   * nothing to step to or scroll. The arrows are free: with the journal open they walk nobody (game/input).
    */
   private arrowKey(e: KeyboardEvent): boolean {
     const dir = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0;

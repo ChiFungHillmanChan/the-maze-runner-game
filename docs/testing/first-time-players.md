@@ -130,20 +130,20 @@ Read the four diaries next to each other. What three of them trip over is a prob
 
 Each player gave the game 0 to 10 for fun, for following the story, for knowing what to do, and for wanting to come back.
 
-| | Round 1: the shipped game | Round 2: the continuing story | Round 3: three small batches of fixes | Round 4: the fair chase | Round 5: the story as shipped |
-|---|---|---|---|---|---|
-| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 | 4 / 5 / 5 / 3, quit at 11.8; 4 / 4 / 6 / 3, quit at 15.7; 6 / 7 / 5 / 7, no quit point by 20.3 | 6 / 7 / 7 by day and 4 at night / 7, no quit point by 22.2 | 7 / 6 / 5 / 8, no quit point by 18.5 |
-| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point | | | 7 / 6 / 5 / 7, quit at 19.7 min: stuck on the wall, a bug |
-| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point | | | 8 / 6 / 5 / 8, no quit point by 15.9 |
-| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point | | 7 / 7 / 4 / 8, no quit point by 23.4 | 6 / 5 / 3 / 6, quit at 21.3 min: lost in the maze |
+| | Round 1: the shipped game | Round 2: the continuing story | Round 3: three small batches of fixes | Round 4: the fair chase | Round 5: the story as shipped | Round 6: three branches of fixes |
+|---|---|---|---|---|---|---|
+| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 | 4 / 5 / 5 / 3, quit at 11.8; 4 / 4 / 6 / 3, quit at 15.7; 6 / 7 / 5 / 7, no quit point by 20.3 | 6 / 7 / 7 by day and 4 at night / 7, no quit point by 22.2 | 7 / 6 / 5 / 8, no quit point by 18.5 | |
+| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point | | | 7 / 6 / 5 / 7, quit at 19.7 min: stuck on the wall, a bug | 8 / 7 / 6 / 8, no quit point by 22.7 |
+| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point | | | 8 / 6 / 5 / 8, no quit point by 15.9 | |
+| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point | | 7 / 7 / 4 / 8, no quit point by 23.4 | 6 / 5 / 3 / 6, quit at 21.3 min: lost in the maze | 6 / 6 / 5 / 7, no quit point by 21.0 |
 
-Round 1 was on 2026-12-26, the others on 2026-12-27. Only the types that had left were sent again in rounds 3 and 4; round 5 sent all four.
+Round 1 was on 2026-12-26, the others on 2026-12-27. Only the types that had left were sent again in rounds 3, 4 and 6; round 5 sent all four.
 
 Four agents a round is far too few for a percentage, and each round had new agents. What it shows: the two types that left before ten minutes now stay for about twenty, they can tell the story, and "knowing what to do" is still the weakest.
 
 What moved the follower, in order of effect: something to do on day 2 after the gate test; a first Husk that stares before it runs and a catch that costs the evening and not the day; a card whose arrow, distance and `here` are true.
 
-Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to `084b3de7`, and `102d6547`; round 5 on `199eb92b`, the game that is live since 2026-12-27.
+Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to `084b3de7`, and `102d6547`; round 5 on `199eb92b`, the game that is live since 2026-12-27; round 6 on `2392c84f`.
 
 **What round 5 answered**
 
@@ -181,13 +181,32 @@ Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to
 | `H · Hints` opens riddles about endings | It says `H · Endings` |
 | "It's at the wall again", said to someone at the board | At the first stage only, it needs a wall in the hour before lunch |
 
-**What to look at first in round 6**
+**What round 6 answered**
 
-- The maze by day, with nothing asked for: is it still a minute of the same stone in silence? Are the notes read, and are they still funny at the tenth?
-- Does the dev now talk too much on foot? The walk's own remarks leave 25 s after any other.
-- The first Husk: does the player see it before it runs?
-- The marks: does anybody still take them for something else?
-- Heard from one or two, and still open: the camera beside a chimney or a cupboard fills half the view with it; people walk through the player (they are not solid, on purpose), so somebody can stand in your body at a shared work place; there is no way to sit down at the fire; locks and vaults are explained only by the map's key.
+- The two types that had left in round 5 both stayed: the messer to 22.7 minutes, the lost one to 21.0. The lost one came nearest to leaving in minutes 12 and 13 (urge 5 of 10), at the same corners in the maze.
+- The maze by day is still not a place to go. "The place where the dev hides jokes and monsters, not something to solve"; "I never had a reason to go deep". Of the forty notes the messer wrote of two, and followed Kit's "Not this way. I checked." into its dead end; the lost one wrote of one, smiled, and could not say whether it was a joke or a mistake.
+- Nobody found that the dev talks too much on foot. Hiding from nobody, the third time at one corner, and "more maze" behind the button's wall were all heard; that the dev notices hiding is on the messer's list of things to keep.
+- The marks: both called them X marks, and nobody took them for anything else.
+- The first Husk: the messer was caught once without seeing it come, and once with it between them and the gate, and then had the same evening for the third time (their lowest point).
+
+**What they tripped over, and what was done** (branch `fix/round-6-small-snags`)
+
+| Found | Done |
+|---|---|
+| The lantern burns half the screen white beside a wall, and your own back with it (both) | The light stands 1.3 m off every wall in view, and in third person passes over your head and not through you |
+| E at the chest at night, and a second wrong word, got no answer (both; among the lowest moments of each) | It says "Locked. Try again tomorrow." every time. The dev's line is still said once |
+| The card says `E … here` where E does nothing (lost one, four places) | The key is on the card only while the game has a prompt up |
+| The arrow keys do nothing, and nothing says so (lost one) | They walk |
+| The day's task changes to a door and back at every crossing of the gate line (lost one) | It stays, and out in the maze the card leads back by the gate |
+| "Look down over the edge to climb down", and E sits down (lost one) | Looking a little down is enough |
+| "Climb down" at the wall's end was on the ground in a blink (lost one) | A bug of `fix/blind-round-5`: the wall end over the open gate was taken for a wall that had failed. It is climbed |
+
+**What to look at first in round 7**
+
+- Night with the lantern lit, close to walls and in dead ends: is anything still white, or now too dark?
+- A reason to go deep into the maze. Notes alone are not one.
+- The evening of the first Husk for someone caught twice: is the third time still the same evening?
+- Heard from one or two, and still open: captions come and go in 1 to 3 s and two at once; the night's patch note is up for 8 s in a corner while the dev talks; a log put down beside the workbench does not count for "Fetch wood"; there is no way to sit down at the fire; the camera beside a chimney or inside a roof; what a Husk, a vault and "Face west. Stay still for 30 seconds" are; the `air` counter while hidden in ivy.
 
 **Two traps in the seat itself.** They cost round 5 two false reports, so look for them first when a key "does nothing":
 

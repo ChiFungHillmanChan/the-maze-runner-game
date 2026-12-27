@@ -20,6 +20,17 @@ export function howParts(how: string): { pre: string; key: string; post: string 
   return { pre: words.slice(0, k).join(' '), key: 'E', post: words.slice(k + 1).join(' ') };
 }
 
+/** The hows that are the Use key and nothing more, as its keycap or as the touch button's verb. */
+const USE_KEYS: ReadonlySet<string> = new Set(['E', 'Use', 'Read', 'Work']);
+
+/**
+ * The how line `g` shows: its own, but the plain Use key only while the key would do something (`usable`: the HUD has a
+ * prompt up). It stood on the card from the far side of the Yard, and first-time players pressed E at people, boards and
+ * walls that did not answer yet (blind play, round 6). A task's stays: how its work is done is told on the way there.
+ */
+export const howShown = (g: Guide | null, usable: boolean): string | null =>
+  g === null || (!usable && g.source !== 'task' && g.how !== null && USE_KEYS.has(g.how)) ? null : g.how;
+
 /** One step's row and what it shows. */
 interface Row {
   root: HTMLElement;
@@ -91,9 +102,9 @@ export class GuideCard {
 
   /**
    * The card for `guide` (null hides it), its where line (`↙ woodpile · 50 m`, or null), and while it shows a task the
-   * task panel's state (its bar, beat and flash, live every frame). Cheap every frame.
+   * task panel's state (its bar, beat and flash, live every frame). `usable` as howShown has it. Cheap every frame.
    */
-  update(guide: Guide | null, where: string | null, task: TaskPanelState | null, compact = false): void {
+  update(guide: Guide | null, where: string | null, task: TaskPanelState | null, compact = false, usable = true): void {
     const shown = this.shown;
     // An urgent "Now" and a task with its live progress never fold, even mid-sprint.
     const minimized = compact && guide?.label === 'Today' && guide.source !== 'task';
@@ -107,6 +118,7 @@ export class GuideCard {
       this.guide = guide;
       this.draw(guide);
     }
+    if (guide) this.drawHow(howShown(guide, usable));
     const w = guide ? where : null;
     if (w !== shown.where) {
       if ((w === null) !== (shown.where === null)) this.whereEl.hidden = w === null;
@@ -139,18 +151,20 @@ export class GuideCard {
       if (step?.state === 'now') this.nowRow = i;
       this.drawRow(row, step);
     });
-    if (g.how !== shown.how) {
-      if ((g.how === null) !== (shown.how === null)) this.howEl.hidden = g.how === null;
-      shown.how = g.how;
-      if (g.how !== null) {
-        const { pre, key, post } = howParts(g.how);
-        this.howPre.textContent = pre;
-        this.howPre.hidden = pre === '';
-        this.howKey.textContent = key;
-        this.howPost.textContent = post;
-        this.howPost.hidden = post === '';
-      }
-    }
+  }
+
+  private drawHow(how: string | null): void {
+    const shown = this.shown;
+    if (how === shown.how) return;
+    if ((how === null) !== (shown.how === null)) this.howEl.hidden = how === null;
+    shown.how = how;
+    if (how === null) return;
+    const { pre, key, post } = howParts(how);
+    this.howPre.textContent = pre;
+    this.howPre.hidden = pre === '';
+    this.howKey.textContent = key;
+    this.howPost.textContent = post;
+    this.howPost.hidden = post === '';
   }
 
   private drawRow(row: Row, step: GuideStep | undefined): void {

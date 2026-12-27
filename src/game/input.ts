@@ -153,12 +153,20 @@ export class Input {
     this.flush();
   }
 
+  /**
+   * 1 while a walking key is held, the letter or its arrow. The arrows did nothing, and a first-time player who tried
+   * them stood there and was told nothing (blind play, round 6). Over the open journal they are the map's.
+   */
+  private down(letter: string, arrow: string): 0 | 1 {
+    return this.held.has(letter) || (!this.reading && this.held.has(arrow)) ? 1 : 0;
+  }
+
   /** This frame's input. Mouse deltas and edge-triggered keys are consumed. */
   poll(): InputFrame {
     const k = this.held;
     const frame: InputFrame = {
-      forward: (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0),
-      strafe: (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
+      forward: this.down('KeyW', 'ArrowUp') - this.down('KeyS', 'ArrowDown'),
+      strafe: this.down('KeyD', 'ArrowRight') - this.down('KeyA', 'ArrowLeft'),
       sprint: k.has('ShiftLeft') || k.has('ShiftRight'),
       lookDX: this.dx,
       lookDY: this.dy,
@@ -200,7 +208,7 @@ export class Input {
     if (e.code === 'Tab' && (this.locked || this.reading || this.touch?.engaged)) e.preventDefault();
     if (e.code === 'Space') this.onSpace(e);
     if (isEdgeKey(e.code) && (e.code !== 'KeyH' || !(typesText(e.target) || e.altKey || e.metaKey || e.ctrlKey)) && !e.repeat && !this.held.has(e.code)) this.pressed.add(e.code);
-    this.held.add(e.code);
+    if (!(e.defaultPrevented && e.code.startsWith('Arrow'))) this.held.add(e.code); // an arrow a panel took (the board's tabs) walks nobody
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {

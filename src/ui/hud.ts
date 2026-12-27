@@ -422,7 +422,7 @@ export class Hud {
       this.dutyEl.hidden = s.duty === null;
     }
 
-    this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null, s.compactGuide);
+    this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null, s.compactGuide, s.prompt !== null);
 
     const pin = s.pin ? (s.pin.where === null ? s.pin.text : `${s.pin.text} · ${s.pin.where}`) : null;
     if (pin !== shown.pin) {

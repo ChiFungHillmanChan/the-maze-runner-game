@@ -60,8 +60,11 @@ export const FALL_OOB = 10;
 export const WALK_LOG = 1.5;
 /** Kit says her step's line within this of her route's foot. */
 const KIT_HEARD = 6;
-/** A look this far below level over a top's side offers the way down. */
-const LOOK_DOWN = -0.6;
+/**
+ * A look this far below level over a top's side offers the way down. At 0.6 it was `Sit` still with the ground in view
+ * under the chase camera, which looks 13° lower than you do, and the card says to look down (blind play, round 6).
+ */
+const LOOK_DOWN = -0.3;
 /** The pace on a top: a balance beam. */
 const TOP_PACE = 0.6;
 /** Within this of Mara she can be asked for gloves; within this of the workshop a log can be taken. */
@@ -99,6 +102,8 @@ interface Site {
   /** The way up's side and whether its walk was logged: a way down on the other side of a finished top is P1. */
   upN: { x: number; z: number } | null;
   logged: boolean;
+  /** The wall held on to, as the climb began on it, or -1: none there to fail (a stack, a wall end past its last cell). */
+  edge?: number;
 }
 
 /** On a top: how high, sitting, the walk so far, and what Game reads (`rule`, written in place). */
@@ -312,13 +317,19 @@ export function climbBeat(): Beat {
     if (run >= SUNSET.days && c.tp.day >= SUNSET.days) out.push({ kind: 'ending', id: 'sunset' });
   };
 
-  /** Whether the wall climbed is still there: a stretch can fail at 03:00, and a shift wall slide off. */
+  /**
+   * Whether the wall climbed is still there: a stretch can fail at 03:00, and a shift wall slide off. Only one that stood
+   * as the climb began can: a top reaches past its last cell, and at its end the cell at the foot has no wall at all.
+   */
   const standing = (c: StoryCtx, cl: Climb, s: Site): boolean => {
     if (!c.walls || s.kind === 'stack') return true;
-    const cell = worldToCell(cl.route.foot.x, cl.route.foot.z);
-    const side = DIRS.find((d) => SIDE_UNIT[d][0] === -s.nx && SIDE_UNIT[d][1] === -s.nz);
-    const edge = cell < 0 || side === undefined ? -1 : edgeOfSide(cell, side);
-    return edge < 0 || c.walls[edge] === 1;
+    if (s.edge === undefined) {
+      const cell = worldToCell(cl.route.foot.x, cl.route.foot.z);
+      const side = DIRS.find((d) => SIDE_UNIT[d][0] === -s.nx && SIDE_UNIT[d][1] === -s.nz);
+      const edge = cell < 0 || side === undefined ? -1 : edgeOfSide(cell, side);
+      s.edge = edge >= 0 && c.walls[edge] === 1 ? edge : -1;
+    }
+    return s.edge < 0 || c.walls[s.edge] === 1;
   };
 
   /** The route up the face as it stands now: the ladder's first fix raises the finished walls, with whoever is on one. */

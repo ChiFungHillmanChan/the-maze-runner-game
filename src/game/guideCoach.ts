@@ -207,7 +207,9 @@ export class GuideCoach {
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(unpressed, 'Button'), reach: BUTTON_REACH }, lead: OR_PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
     }
     // Then the wall: the best thing in the game was found by whoever was lost and pressed H (blind play, 2026-12-27).
-    else if (day > 1 && (yard || i.wall) && kitChalked(ladderStep(dev)) && (!climbed(dev) || dist(player, routeFoot()) < ON_THE_WALL) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
+    // Out in the maze too, where the card leads back by the gate (guide wayIn): offered in the Yard alone, the day's task
+    // changed to a door and back each time the player crossed the gate line (blind play, round 6).
+    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || ((yard || i.wall) && dist(player, routeFoot()) < ON_THE_WALL)) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
         steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
