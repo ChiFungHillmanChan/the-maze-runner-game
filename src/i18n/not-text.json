@@ -387,6 +387,7 @@
  "smoothstep(0.0, 0.08, diffuseColor.g - diffuseColor.r)",
  "spawn a Husk",
  "stoneKeepNm( {tex} )",
+ "slip {day}.{build} {join}",
  "stores {join}",
  "texColor *= skyDim; // a scene's dark (dimLights, R4-A3): sky and haze alike, so the haze stays the fog's",
  "texture2D( aoMap, vAoMapUv )",

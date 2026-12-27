@@ -3,10 +3,10 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { HuskMode } from '../../src/core/husk';
 import { huskPose, newPose, P, STATES, type MotionState } from '../../src/render/husk/pure/motion';
-import { FIRST_STARE } from '../../src/game/nightFlow';
+import { FIRST_STARE, STARE_MAX } from '../../src/game/nightFlow';
 import { DROP_GAME, HuskMotion, SPOT_GAME, stateLength } from '../../src/render/husk/pure/motionDriver';
 import {
-  FLUSH_RATE, RISE_RATE, SINK_BURIED, STATE_FOR, motionFor, newMemo, newPlay, resetMemo, type MotionCue, type MotionMemo, type MotionPlay,
+  FLUSH_RATE, REAR_MAX, RISE_RATE, SINK_BURIED, STATE_FOR, motionFor, newMemo, newPlay, resetMemo, type MotionCue, type MotionMemo, type MotionPlay,
 } from '../../src/render/husk/pure/motionFor';
 
 const MODES: readonly HuskMode[] = ['patrol', 'investigate', 'chase', 'search', 'sniff', 'flush', 'stunned', 'flee'];
@@ -108,8 +108,20 @@ describe('the spot hold', () => {
     for (let s = CONFIG.HUSK.spotHold + 0.02; s < 2.4; s += 0.05) expect(stateAt(steps, lead + s), `${s}`).toBe('chase');
   });
 
-  test('a longer hold (the first sight on the chase night) rears slower and drops as it ends', () => {
-    const lead = 0.5, long = FIRST_STARE;
+  test('the first sight on the chase night: it stands and looks at you, rears over the last REAR_MAX s and drops as the hold ends', () => {
+    const lead = 0.5;
+    for (const long of [FIRST_STARE, STARE_MAX]) {
+      const steps = run((t) => (t < lead - 1e-9 ? { mode: 'patrol' } : { mode: 'chase', hold: Math.max(0, long - (t - lead)) }), long + 2);
+      expect(plays(steps).map((p) => p.state)).toEqual(['investigate', 'spot']);
+      for (let s = 0.05; s < long - REAR_MAX - 0.05; s += 0.1) expect(stateAt(steps, lead + s), `${s}`).toBe('investigate');
+      for (let s = long - REAR_MAX + 0.05; s < long - DROP_GAME - 0.05; s += 0.1) expect(stateAt(steps, lead + s), `${s}`).toBe('spot');
+      for (let s = long - DROP_GAME + 0.05; s < long - 0.05; s += 0.05) expect(stateAt(steps, lead + s), `${s}`).toBe('drop');
+      expect(stateAt(steps, lead + long + 0.1)).toBe('chase');
+    }
+  });
+
+  test('a longer hold rears slower and drops as it ends', () => {
+    const lead = 0.5, long = REAR_MAX;
     const steps = run((t) => (t < lead - 1e-9 ? { mode: 'patrol' } : { mode: 'chase', hold: Math.max(0, long - (t - lead)) }), 6);
     expect(plays(steps)).toEqual([{ t: expect.closeTo(lead, 9), state: 'spot', hard: false, rate: expect.any(Number) }]);
     for (let s = 0.05; s < long - DROP_GAME - 0.05; s += 0.1) expect(stateAt(steps, lead + s), `${s}`).toBe('spot');
@@ -187,7 +199,7 @@ test('a jump cuts hard: whatever it plays, or a loop to itself; a running one-sh
 test('the memo becomes the frame\'s cue; resetMemo makes it new, in place', () => {
   const m = memo('patrol');
   ask(cue({ mode: 'chase', hold: 1, burning: true, caught: true, rising: true, sinking: true }), m, 'patrol');
-  expect(m).toEqual({ mode: 'chase', holding: true, rising: true, sinking: true, caught: true, burning: true });
+  expect(m).toEqual({ mode: 'chase', holding: true, staring: false, rising: true, sinking: true, caught: true, burning: true });
   expect(resetMemo(m, 'search')).toBe(m);
   expect(m).toEqual(newMemo('search'));
 });

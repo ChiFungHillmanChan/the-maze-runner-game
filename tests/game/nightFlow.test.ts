@@ -16,7 +16,7 @@ import { createWorld } from '../../src/core/world';
 import { HuskMesh, SINK_SECONDS } from '../../src/render/husk';
 import { NO_RAG } from '../../src/render/husk/herd';
 import { liveBoxSource } from '../../src/game/collision';
-import { FIRST_STARE, HUNT, HUSK_POOL, MEET, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
+import { FIRST_STARE, HUNT, HUSK_POOL, MEET, NightFlow, STARE_MAX, STARE_MORE, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
 import type { NpcId } from '../../src/people/cast';
 import { HUSK_COUNT, HUSK_LOOKS, MAX_HUSKS, NO_LOOK, OWN_HUSK, huskHomes, huskIdsOut, huskLook } from '../../src/people/husks';
@@ -1268,6 +1268,12 @@ test('once a meeting is called, the first Husk to see the player stands FIRST_ST
   expect(spot()).toBe(FIRST_STARE);
   expect(FIRST_STARE).toBeGreaterThan(2 * CONFIG.HUSK.spotHold);
   expect(spot()).toBe(CONFIG.HUSK.spotHold);
+  // Caught already tonight: longer each time, to a limit.
+  for (const [catches, secs] of [[1, FIRST_STARE + STARE_MORE], [2, STARE_MAX], [9, STARE_MAX]] as const) {
+    flow.catches = catches;
+    expect(flow.meet(p)).toBe(true);
+    expect(spot()).toBe(secs);
+  }
 });
 
 test('the hunt leaves a player in the Yard, or hidden in a spot, alone', () => {

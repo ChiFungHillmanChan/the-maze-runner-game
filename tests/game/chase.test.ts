@@ -39,6 +39,51 @@ beforeEach(() => {
   rig = fresh();
 });
 
+test('out in the maze a wall close behind sends the camera up it, looking down over your head: never first person', () => {
+  const O = CONFIG.CHASE.over, eye = CONFIG.PLAYER.eye;
+  const follow = (r: ChaseRig, boxes: WallBox[], p = P0): boolean => r.follow(p, eye, boxes, dt, 0, Infinity, null, true);
+  for (const z of [0.36, 0.5, 0.75]) {
+    const r = fresh();
+    let last = { ...r.cam }, first = true;
+    for (let i = 0; i < 60; i++) {
+      expect(follow(r, [wallAt(z)]), `wall ${z}, frame ${i}`).toBe(true);
+      if (!first) expect(Math.abs(r.cam.y - last.y), 'it climbs, never jumps').toBeLessThanOrEqual(O.speed * dt + 1e-9);
+      first = false;
+      last = { ...r.cam };
+    }
+    expect(r.cam.y).toBeCloseTo(PIVOT_Y + Math.sin(chaseDown(0)) * r.arm + O.lift, 6);
+    expect(r.cam.z).toBeLessThanOrEqual(z - CONFIG.CHASE.clear + 1e-9); // this side of the wall
+    expect(downOf(r.cam) / DEG).toBeCloseTo(O.down, 6);
+    expect(yawOf(r.cam)).toBeCloseTo(0, 6);
+    expect(r.bodyShown).toBe(true);
+    expect(r.reach, 'far enough that the body is drawn whole').toBeGreaterThan(CONFIG.CHASE.bodyArm + 0.8);
+    // Its head and the ground from its feet to 9 m ahead are in a 70° frame.
+    for (const [y, ahead] of [[1.75, 0], [0, 0], [0, 9]] as const) {
+      const off = Math.atan2(r.cam.y - y, ahead + r.cam.z) - downOf(r.cam);
+      expect(Math.abs(off) / DEG, `y ${y}, ${ahead} m ahead`).toBeLessThan(35);
+    }
+    // Room again: back to the plain chase, exactly.
+    for (let i = 0; i < 120; i++) follow(r, []);
+    const plain = fresh();
+    plain.follow(P0, eye, [], dt);
+    for (const f of FIELDS) expect(r.cam[f], f).toBeCloseTo(plain.cam[f], 9);
+  }
+  // Across a corridor from its middle there is room enough: the plain chase.
+  const mid = fresh(), old = fresh();
+  follow(mid, [wallAt(1.7)]);
+  old.follow(P0, eye, [wallAt(1.7)], dt);
+  expect(mid.cam).toEqual(old.cam);
+  // Looking up lowers the tilt, looking down never passes straight down.
+  const a = fresh(), b = fresh();
+  for (let i = 0; i < 60; i++) {
+    follow(a, [wallAt(0.4)], { ...P0, pitch: 20 * DEG });
+    follow(b, [wallAt(0.4)], { ...P0, pitch: -1.2 });
+  }
+  expect(downOf(a.cam) / DEG).toBeCloseTo(O.down - 20, 6);
+  expect(downOf(b.cam) / DEG).toBeLessThanOrEqual(80 + 1e-6);
+  expect(yawOf(b.cam)).toBeCloseTo(0, 6);
+});
+
 test('bendYaw: a body bending to the ground faces the way wanted unless its head would go into something solid, and then the nearest way either side that clears it', () => {
   const box = (minX: number, maxX: number, minZ: number, maxZ: number): WallBox => ({ minX, maxX, minZ, maxZ, line: 'x', moving: false });
   // As far ahead as a bent body's head goes: people/work's REACH.foot, measured on the bodies (Game passes it).

@@ -62,6 +62,12 @@ export function eveningSave(live: SaveData): SaveData {
   return { ...live, pos: { ...ROOM_WAKE }, resume: 'dusk' };
 }
 
+/** How many times the player was caught on the night `save` resumes before, in this pass. */
+export function catchesOn(save: Pick<SaveData, 'cycle' | 'dev'>): number {
+  const d = save.dev;
+  return d ? d.log.reduce((n, e) => (e.kind === 'caught' && e.p === d.pass && e.day === save.cycle ? n + e.n : n), 0) : 0;
+}
+
 /**
  * A rollback after ending `ending` (null: a catch): `last`, the run's own latest dawn save (what the ordinary reload
  * resumes), with DAY1_CARRY carried from `live`, the run as it stood when the ending came, and the opener set.

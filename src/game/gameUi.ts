@@ -301,6 +301,8 @@ export class GameUi {
   private readonly fade: Fade;
   /** The toasts raised since the last HUD update, in order, each once: it shows them as one, so none hides another. */
   private readonly toasts: string[] = [];
+  /** One of them is something a person says. */
+  private toastWords = false;
   /** Real seconds to the next map update. */
   private readonly mapTick = new WallTick(MAP_TICK);
   private lastEdits: RunState['edits'];
@@ -400,6 +402,17 @@ export class GameUi {
   /** A toast on the next HUD update, with any others raised before it (TOAST_JOIN). */
   notify(text: string): void {
     if (!this.toasts.includes(text)) this.toasts.push(text);
+  }
+
+  /** A toast of what a person says, up long enough to be read as speech (ui/hud WORDS_MS). */
+  notifyWords(text: string): void {
+    this.notify(text);
+    this.toastWords = true;
+  }
+
+  /** A person's words are up as a toast, or come up with the next HUD update: the dev waits for them (DevVoice). */
+  get wordsUp(): boolean {
+    return this.toastWords || this.hud.wordsUp;
   }
 
   /**
@@ -589,7 +602,7 @@ export class GameUi {
       pages: run.pages.filter(Boolean).length + (seven ? 1 : 0),
       pagesOf: seven ? CONFIG.PAGES + 1 : CONFIG.PAGES,
       prompt: blocked ?? (this.use && this.promptFor(this.use)),
-      toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null,
+      toast: this.toasts.length > 0 ? this.toasts.join(TOAST_JOIN) : null, toastWords: this.toastWords,
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
@@ -604,6 +617,7 @@ export class GameUi {
       glow: (this.glow?.level ?? 0) > 0,
     });
     this.toasts.length = 0;
+    this.toastWords = false;
     this.touchSource.setUse(blocked ? null : useLabel(this.use, run.pages));
     this.touchSource.setCrouched(player.crouched);
   }

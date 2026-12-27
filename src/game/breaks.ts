@@ -4,7 +4,7 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { cellCenter } from '../core/grid';
 import type { World } from '../core/world';
-import { BASE_BREAKABLES, BREAK_RULES, lookOf, setBroken, type BreakKind, type Breakable, type Breaker } from '../people/breakables';
+import { BASE_BREAKABLES, BREAK_RULES, clearBroken, lookOf, setBroken, type BreakKind, type Breakable, type Breaker } from '../people/breakables';
 import {
   MEND_LOGS, MENDER, STRIKE_FORGET, axeFor, breakToast, chargeBreak, mendAtDawn, mendDue, mendToast, newStrikes, ramHits, strike, witnesses,
 } from '../people/breakRules';
@@ -104,6 +104,8 @@ export interface BreakHost {
   toolStroke?(): void;
   /** Beta 15d, P10's patch ("Doors too weak"): how many times as many strikes a piece of `kind` takes now. None: 1. */
   strikesScale?(kind: BreakKind): number;
+  /** Whether a build of day `day`'s night fixed the doors (P10): the ones broken are whole at its dawn. None: never. */
+  doorsFixed?(day: number): boolean;
 }
 
 type Pt = { x: number; z: number };
@@ -252,9 +254,14 @@ export class BreakSystem implements RunSystem {
     this.show(day);
   }
 
-  /** Every burn still going ends now, as fire; then Ewan mends one piece, if he can (and is in the base: a Husk mends nothing). */
+  /**
+   * Every burn still going ends now, as fire; then the house doors are whole again if the night's build fixed them
+   * ("FIXED Doors" over a door still in pieces read as a bug: blind round 6), and Ewan mends one piece, if he can (and is
+   * in the base: a Husk mends nothing).
+   */
   onDawn(cycle: number): void {
     for (const id of [...this.burns.keys()]) this.burnOut(id, cycle);
+    if (this.host.doorsFixed?.(cycle)) for (const b of BASE_BREAKABLES) if (b.kind === 'house') clearBroken(this.host.people, b.id);
     const mended = this.host.inBase?.(MENDER) === false ? null : mendAtDawn(this.host.people, cycle);
     if (mended) this.host.notify(mendToast(mended));
     this.changed++;

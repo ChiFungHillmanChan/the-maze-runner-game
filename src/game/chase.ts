@@ -11,6 +11,8 @@ import { segmentEntry, type WallBox } from '../core/wallBoxes';
 
 const C = CONFIG.CHASE;
 const DEG = Math.PI / 180;
+/** Up the wall: see ChaseRig.follow's `open`. */
+const OVER = C.over, OVER_TURN = (OVER.down - C.down) * DEG, OVER_MAX = 80 * DEG;
 const DOWN = C.down * DEG, DOWN_MIN = C.pitchMin * DEG, DOWN_MAX = C.pitchMax * DEG;
 
 /** The pivot's height over the feet at the standing eye: `overHead` over the head top, less the drop along the 13° line. */
@@ -64,6 +66,8 @@ export class ChaseRig {
   bodyYaw = 0;
   /** The chase arm, eased: in at once, out at `outSpeed`. Talks and scenes leave it as it is. */
   arm = ARM;
+  /** How far the camera has gone up the wall behind you (m), eased: 0 in the plain chase. */
+  private lift = 0;
   private readonly fov: number;
   /** The arm of the last placing call (the full arm for a film); under `bodyArm` the body is hidden. */
   private shownArm = 0;
@@ -92,6 +96,11 @@ export class ChaseRig {
   /** Whether the body is drawn: the last placing call's arm reached `bodyArm` (under it the camera is in your head). */
   get bodyShown(): boolean {
     return this.shownArm >= C.bodyArm;
+  }
+
+  /** How far the camera is from you, for the body's fade: the arm, or from up the wall the whole way down to you. */
+  get reach(): number {
+    return this.lift > 0 ? this.shownArm : this.arm;
   }
 
   /**
@@ -130,8 +139,11 @@ export class ChaseRig {
    * Infinity outdoors: indoors the camera keeps INDOOR.under beneath it, and a frame turned first person stays so until
    * the arm has had INDOOR.room m of room for INDOOR.hold s, so a doorway's edge does not flicker the view. `roof` gives
    * the height of an open room's roof over the camera's own spot (core/baseLayout shelterRoof): it keeps as far beneath that.
+   * `open` (out in the maze, nothing but sky over you): with a wall close behind you the camera goes up it and looks down
+   * over your head, `over.lift` m at an arm of `over.full` or less, so such a frame is never first person. (Blind rounds 3
+   * to 6: with your back to a wall the body went and the screen was one stone of the wall across.)
    */
-  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0, ceiling = Infinity, roof: RoofOver | null = null): boolean {
+  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0, ceiling = Infinity, roof: RoofOver | null = null, open = false): boolean {
     this.stepOrbit(dt);
     const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
     const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
@@ -139,7 +151,10 @@ export class ChaseRig {
     this.arm = ARM * marginStop(p.x, p.z, dirX, dirZ, reach, easeArm(this.arm, ARM * cut, dt) / ARM, cut, boxes);
     this.shownArm = this.arm;
     const indoors = ceiling < Infinity;
-    if (this.arm < C.minArm) {
+    const up = open ? OVER.lift * smooth01((OVER.from - this.arm) / (OVER.from - OVER.full)) : 0;
+    this.lift += Math.min(OVER.speed * dt, Math.max(-OVER.speed * dt, up - this.lift));
+    if (this.arm < C.minArm && !open) {
+      this.lift = 0;
       this.blendT = -1;
       this.indoorHeld = indoors;
       this.roomFor = 0;
@@ -158,6 +173,10 @@ export class ChaseRig {
       }
     }
     this.pose(p.x, feetY + pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov);
+    if (this.lift > 0) {
+      this.raise(dirX, dirZ, down);
+      this.shownArm = fromPivot(this.cam, p.x, feetY + pivotHeight(eye), p.z);
+    }
     const top = roof === null ? ceiling : Math.min(ceiling, roof(this.cam.x, this.cam.z));
     if (this.cam.y > top - INDOOR.under) this.cam.y = top - INDOOR.under;
     if (this.blendT >= 0) {
@@ -259,9 +278,19 @@ export class ChaseRig {
     this.blendT = -1;
   }
 
+  /** The camera as posed, `lift` m up the wall and tilted down by as much of OVER_TURN; it keeps the way it faces. */
+  private raise(dirX: number, dirZ: number, down: number): void {
+    const c = this.cam, d = Math.min(OVER_MAX, down + (OVER_TURN * this.lift) / OVER.lift), flat = Math.cos(d) * ARM;
+    c.y += this.lift;
+    c.lookX = c.x - dirX * flat;
+    c.lookY = c.y - Math.sin(d) * ARM;
+    c.lookZ = c.z - dirZ * flat;
+  }
+
   /** The chase as new: the arm out full, no orbit and no blend, the body facing `bodyYaw`. */
   reset(bodyYaw: number): void {
     this.arm = ARM;
+    this.lift = 0;
     this.held = false;
     this.orbitYaw = 0;
     this.orbitPitch = 0;

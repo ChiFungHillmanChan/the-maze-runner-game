@@ -25,7 +25,7 @@ import type { InputFrame } from '../../src/game/input';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from '../../src/game/people';
 import { LOOK_RATE, MAX_PITCH } from '../../src/game/player';
 import { RunnerSystem } from '../../src/game/runner';
-import { CHASE_TIP, DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { CHASE_TIPS, DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
 import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
@@ -112,7 +112,7 @@ import { WallDust } from '../../src/render/maze';
 import { endingCardView } from '../../src/ui/endingView';
 import { Blackout as RealBlackout } from '../../src/ui/overlays';
 import { hudDay } from '../../src/ui/hud';
-import { HUSK_POOL } from '../../src/game/nightFlow';
+import { HUSK_POOL, firstStare } from '../../src/game/nightFlow';
 import { HUSK_H } from '../../src/render/husk/pure/frame';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { huskMaterials } from '../../src/render/husk/materials';
@@ -130,7 +130,7 @@ import { buildGrass, type GrassUniforms } from '../../src/render/base/grass';
 import { Surfaces } from '../../src/render/gfx/surfaces';
 import { fakeRenderer } from '../render/fakeRenderer';
 import { RIG_BONES, synthBody } from '../render/synthBody';
-import { day1Save } from '../../src/game/carry';
+import { day1Save, rollbackSave } from '../../src/game/carry';
 import { TODO_EXTRA } from '../../src/story/script/s18';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
@@ -692,6 +692,8 @@ function rig(over: {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: the save each death handed it to reload. */
   const deaths: SaveData[] = [];
+  /** The run as it stood at each of `deaths`: what main carries over with rollbackSave. */
+  const lives: SaveData[] = [];
   /**
    * Each ending the run told the session of (onEnding answers `over.first`, true by default), and the ending each reload
    * (a death, a rollback) or restart (Back to day 1, Reinstall: game/carry) came after.
@@ -737,8 +739,9 @@ function rig(over: {
     music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
     hooks: {
       menuOpen: () => false, onPause() {},
-      onDeath: (last: SaveData, _marks: unknown, ending: ReachedEnding | null) => {
+      onDeath: (last: SaveData, _marks: unknown, ending: ReachedEnding | null, live: SaveData) => {
         deaths.push(last);
+        lives.push(live);
         deathEndings.push(ending);
       },
       onRestart: (after: 'day1' | 'reinstall', live: SaveData, _marks: unknown, ending: ReachedEnding | null) => {
@@ -763,7 +766,7 @@ function rig(over: {
   };
   game.start();
   return {
-    game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, deaths, endings, deathEndings,
+    game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, deaths, lives, endings, deathEndings,
     book, freed, restarts,
   };
 }
@@ -3962,9 +3965,9 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
   });
 
   test("a catch on the chase's night goes back to that evening, with the day's work done, again and again; the next night's to its morning", () => {
-    const evening = (r: ReturnType<typeof rig>): void => {
+    const evening = (r: ReturnType<typeof rig>, tip: string): void => {
       const g = r.game;
-      expect([r.ui.blackout.active, r.ui.blackout.caption]).toEqual([true, CHASE_TIP]);
+      expect([r.ui.blackout.active, r.ui.blackout.caption]).toEqual([true, tip]);
       r.ui.blackout.finish();
       const back = r.deaths.at(-1)!;
       expect(back).toMatchObject({ cycle: 2, resume: 'dusk', pos: { ...ROOM_WAKE } });
@@ -3986,17 +3989,18 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     g.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
     r.tick();
     caught(r);
-    evening(r);
+    evening(r, CHASE_TIPS[0]);
     g.stop();
     // The run it starts wakes at that dusk under the tip, and a second catch goes to the same evening.
-    const again = rig({ save: r.deaths.at(-1)!, kv: r.kv, reload: { marks: [], saveWarned: false, deathRefused: false, ending: null } });
+    const again = rig({ save: rollbackSave(r.deaths.at(-1)!, r.lives.at(-1)!, null), kv: r.kv, reload: { marks: [], saveWarned: false, deathRefused: false, ending: null } });
     expect(again.game.clock.timePoint()).toEqual({ day: 2, phase: 'dusk', t: 0 });
-    expect(again.ui.blackout.caption).toBe(CHASE_TIP);
+    expect([again.game.night.catches, firstStare(1) > firstStare(0)]).toEqual([1, true]); // the next Husk stares longer
+    expect(again.ui.blackout.caption).toBe(CHASE_TIPS[0]);
     again.ui.blackout.finish();
     again.game.clock.jumpTo(night(2, CONFIG.NIGHTS.riseAt + 1));
     again.tick();
     caught(again);
-    evening(again);
+    evening(again, CHASE_TIPS[1]); // a tip is given once
     again.game.stop();
     // Night 3 is no chase: the morning's save, and the plain caption.
     const later = caughtRig();
