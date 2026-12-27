@@ -33,6 +33,10 @@ export const GAP = 40;
 export const REACT_GAP = 9;
 /** How long a want waits to be said (real s): a reaction goes stale fast; the rest wait. */
 export const STALE: Readonly<Record<Want['kind'], number>> = { prompt: 120, react: 6, night: 90, doubt: 20 };
+/** You are still up there, or still in it, when the dev has finished what they were telling: these reactions wait longer. */
+const LINGERS: ReadonlySet<LiveTrigger> = new Set(['climbTop', 'maze']);
+export const LINGER = 25;
+const staleAfter = (w: Want): number => (w.kind === 'react' && LINGERS.has(w.trigger) ? LINGER : STALE[w.kind]);
 /** The odds a reaction is said, by tier. */
 export const TIER_ODDS: Readonly<Record<1 | 2 | 3, number>> = { 1: 1, 2: 0.7, 3: 0.4 };
 /** The odds a trigger's first time in a later pass is said as "you did this last time". */
@@ -152,7 +156,7 @@ export class LivePicker {
    * go, and the next one is tried.
    */
   next(now: number, c: VoiceCtx, day: number, busy: boolean, inCamp = true): DevLine | null {
-    if (this.wants.length) this.wants = this.wants.filter((x) => now - x.at <= STALE[x.w.kind]);
+    if (this.wants.length) this.wants = this.wants.filter((x) => now - x.at <= staleAfter(x.w));
     if (this.listening && (!inCamp || now > this.listening.until + STALE.react)) this.listening = null;
     if (this.listening) {
       if (busy || now < this.listening.until) return null;
@@ -245,9 +249,13 @@ export class LivePicker {
       const t = Math.min(3, n + 1) as 1 | 2 | 3;
       return this.fromPool(`live.lastTime.${t}`, LIVE.lastTime[t], fills, c);
     }
-    const line = this.fromPool(`live.${trigger}.${tier}`, LIVE[trigger][tier], fills, c);
-    if (!line) this.dry = true;
-    return line;
+    // A tier with nothing new left (a later test of the same game starts again at the first) gives way to the next.
+    for (let t = tier; t <= 3; t++) {
+      const line = this.fromPool(`live.${trigger}.${t}`, LIVE[trigger][t as 1 | 2 | 3], fills, c);
+      if (line) return line;
+    }
+    this.dry = true;
+    return null;
   }
 
   private fromPool(slot: string, pools: LivePools, fills: Fills, c: VoiceCtx): DevLine | null {

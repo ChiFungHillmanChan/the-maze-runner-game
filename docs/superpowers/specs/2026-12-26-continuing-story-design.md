@@ -276,7 +276,8 @@ Once both threads are used up there are only lines still unheard, and the ending
 271 s at the median. So:
 - It is asked at 06:30 and once more at 18:00. It counts from 20:00: standing within 4 m of the sealed door, or inside.
 - For a player in camp when the gates shut, Release comes at 148 s as it does today.
-- For a player out in the maze by then, Release comes 10 s after they reach the door, or at 420 s if they do not. The
+- For a player out in the maze by then, Release comes 10 s after they reach the door, or at 420 s if they do not. One who comes
+  back to camp is no longer waited for. The
   clock already stands still on that night; only `deadlineBeat`'s moment changes.
 - At stage k the choice pinned on night 6 decides the night, and this task is not asked.
 

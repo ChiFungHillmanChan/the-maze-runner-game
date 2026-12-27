@@ -35,6 +35,9 @@ export function stayedBoth(s: PeopleSave, id: NpcId, day: number): boolean {
 const talksByDusk = (d: DevSave, id: string, day: number): number =>
   countKind(todayEvents(d, day).filter((e) => e.tp < PHASE_START.dusk), 'talk', id);
 
+/** `id`'s interactions this pass up to the dusk of `day`, the last day played. */
+const totalByDusk = (d: DevSave, id: string, day: number): number => interactionsTotal(d, id) - interactionsOn(d, id, day) + talksByDusk(d, id, day);
+
 /**
  * Who rule P5 cuts at day `day`'s 21:00 build, or null: of the named people on `r` who were in the base both days
  * (`stayed`), those with no interaction on `day` − 1 nor on `day`; of them the one with the fewest interactions this
@@ -48,7 +51,7 @@ export function cutTonight(d: DevSave, r: RosterSave, day: number, stayed: (id: 
   for (const id of rosterPeople(r)) {
     if (!stayed(id) || talksByDusk(d, id, day) > 0 || interactionsOn(d, id, day - 1) > 0) continue;
     if (r.slots.some((s) => s.who === id && s.since >= day)) continue; // back from `_cut/` today: not two days in yet (beta 15d)
-    const n = interactionsTotal(d, id);
+    const n = totalByDusk(d, id, day);
     if (n < fewest) {
       best = id;
       fewest = n;

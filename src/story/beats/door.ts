@@ -12,8 +12,8 @@ import { S9 } from '../script/s9';
 // Day 1's first talk (design docs/superpowers/specs/2026-12-26-continuing-story-design.md, Design 3): Rook waits a few
 // steps from your door, says two lines and asks which you want first, the people or the button. He speaks first, once,
 // when you come near and the dev has nothing to say; Use opens it sooner. The dev answers the choice, and the first
-// steps card leads there (game/guideCoach). Once a game: with the lines heard, or later than day 1's daytime, Rook is met
-// by his own script as ever (people/lines/rook). The talk's words and picks are the cast's (game/cast).
+// steps card leads there (game/guideCoach). Once a game. After it, or later than day 1's daytime, Rook is met by his own
+// script as ever (people/lines/rook): the talk here tells you nothing of the place. The talk's words and picks are the cast's (game/cast).
 
 /** What you asked Rook for. */
 export type DoorChoice = 'people' | 'button';
@@ -34,7 +34,7 @@ export const DOOR_REACH = 2.8;
 
 /** Whether Rook's first talk is the one at the door. */
 export function doorDue(tp: TimePoint, people: PeopleState, heard: HeardView = NOTHING_HEARD): boolean {
-  return tp.day === 1 && tp.phase === 'day' && !hasFlag(people, 'met.rook') && !heard.has(S9['rook.door2']);
+  return tp.day === 1 && tp.phase === 'day' && !hasFlag(people, 'met.rook') && doorChoice(people, 1) === null && !heard.has(S9['rook.door2']);
 }
 
 /** The talk: his two lines, your two answers. */

@@ -239,6 +239,23 @@ describe('the thread, as it is told', () => {
     r.run(20);
     expect([r.voice.tellingOverBlack, r.said()]).toEqual([false, ['thread.4.night']]);
   });
+
+  test("night 6's is never dropped: with the build's beat still to be said, both are said over the black", () => {
+    for (const speaking of [0, 1.5]) {
+      const r = rig({ thread: true, start: tpAt(6, '20:58') });
+      r.step(tpAt(6, '20:58'));
+      r.voice.sayCue('live.x', 'The bot is at it again.');
+      r.step(tpAt(6, '20:59'));
+      r.run(speaking);
+      r.step(tpAt(6, '21:20'));
+      r.st.veiled = r.st.captioning = true;
+      expect(r.voice.goToSleep()).toBe(true);
+      r.step(tpAt(6, '05:00'), true);
+      r.run(60);
+      expect([r.voice.tellingOverBlack, r.said().filter((id) => id.startsWith('thread.'))]).toEqual([false, ['thread.6.build', 'thread.6.night']]);
+      expect(finalText(THREAD['6.night']).endsWith(r.st.system!)).toBe(true);
+    }
+  });
 });
 
 test("lunch on day 2 and dusk's reactions read the log; the night's lines come by stage", () => {

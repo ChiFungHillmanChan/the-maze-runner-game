@@ -12,10 +12,10 @@ import { scrub } from './scrub';
 // building, and none at all while a scene films, a talk or a menu holds the game, or the journal is open.
 
 /**
- * Whether the player knows `id` by name: they have talked at least once (their first talk sets `met.<id>`). Only
- * those get a name tag; a stranger's head stays bare until you go and talk to them.
+ * Whether the player knows `id` by name: they have talked at least once (their first talk sets `met.<id>`; Rook's at your
+ * door only `named.rook`, story/beats/door). Only those get a name tag; a stranger's head stays bare until you go and talk to them.
  */
-export const knownByName = (people: PeopleSave, id: NpcId): boolean => hasFlag(people, `met.${id}`);
+export const knownByName = (people: PeopleSave, id: NpcId): boolean => hasFlag(people, `met.${id}`) || hasFlag(people, `named.${id}`);
 
 /** Metres from the camera within which a name shows. */
 export const TAG_RANGE = 18;

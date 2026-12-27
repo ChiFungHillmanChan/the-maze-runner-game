@@ -189,6 +189,17 @@ describe('the live narrator', () => {
     expect(r.said[0]?.person).toBeUndefined();
     expect(r.said[1]).toMatchObject({ id: 'live.callright.name', person: 'IVO' });
   });
+  test('a walk on through the maze is no event: the dev may still doubt itself', () => {
+    const r = rig();
+    r.step(r.st.tp);
+    for (let i = 0; i < 80 && r.said.length === 0; i++) {
+      r.player.x += 3;
+      r.log.logEvent('walk');
+      r.run(1);
+    }
+    expect(r.said[0]?.id).toMatch(/^doubt\./);
+  });
+
   test('climbing gets a live line at once', () => {
     const r = rig();
     r.step(tpAt(1, '13:00'));

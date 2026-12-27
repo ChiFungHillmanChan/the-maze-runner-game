@@ -74,10 +74,21 @@ export function todoText(id: TodoId): string {
   return TODO_LINES[Number(day) as TodoDay][part === 'a' ? 0 : 1];
 }
 
-/** Whether `id` was done on `day` (this pass). */
+/**
+ * Whether this pass played day 2 in the old order (a save from before 2026-12-26): the centre test that night, the chase
+ * on night 3.
+ */
+const oldOrder = (d: DevSave): boolean => todayEvents(d, 2).some((e) => (e.kind === 'todo' || e.kind === 'ignored') && e.subject === 'todo.2.b');
+
+/** Whether `id` was done on `day` (this pass). In the old order's saves the centre test counts on either night, and night 2's chase, never asked for, as done. */
 export function doneOn(d: DevSave, id: TodoId, day: number): boolean {
-  return todayEvents(d, day).some((e) => e.kind === 'todo' && e.subject === id);
+  if (todayEvents(d, day).some((e) => e.kind === 'todo' && e.subject === id)) return true;
+  if (!((id === 'todo.2.b' && day === CENTRE_NIGHT) || (id === 'todo.3.a' && day === CHASE_NIGHT)) || !oldOrder(d)) return false;
+  return id === 'todo.3.a' || todayEvents(d, 2).some((e) => e.kind === 'todo' && e.subject === id);
 }
+
+/** Whether every one of `day`'s own TODOs was done that day. */
+export const dayDone = (d: DevSave, day: number): boolean => dayTodos(day).every((id) => doneOn(d, id, day));
 
 /** Whether `id` was ever done this pass, on a day before `before`. */
 function doneBefore(d: DevSave, id: TodoId, before: number): boolean {

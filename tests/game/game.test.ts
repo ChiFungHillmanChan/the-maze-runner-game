@@ -1324,6 +1324,30 @@ describe("day 1's start (beta stage 01, task 8)", () => {
     expect(f.clock.timePoint().t).toBeGreaterThan(f0);
   });
 
+  test('on day 1 the clock waits while the journal or the Chart House board is read, not while you walk with the journal up, and on no other day', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const passes = (): boolean => {
+      const t = g.clock.timePoint().t;
+      for (let i = 0; i < 3; i++) r.tick(100);
+      return g.clock.timePoint().t > t;
+    };
+    expect(passes()).toBe(true);
+    r.ui.journal.isOpen = true;
+    expect(passes()).toBe(false);
+    r.input.next = { forward: 1 };
+    expect(passes()).toBe(true);
+    r.input.next = {};
+    r.ui.journal.isOpen = false;
+    r.ui.board.open(['No new locks.']);
+    expect(passes()).toBe(false);
+    r.ui.board.close();
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    r.ui.journal.isOpen = true;
+    expect(passes()).toBe(true);
+  });
+
   test('two still minutes on day 1 reach No Response, whose after is Back to day 1', () => {
     const r = rig({ testStart: true }), g = r.game; // No Response in the book already: no scene, its fade
     r.tick(0);

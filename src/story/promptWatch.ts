@@ -10,7 +10,8 @@ import { tpAt } from '../core/hours';
 import type { TimePoint } from '../core/clock';
 import { absOf, ctOf, type DevSave } from './devlog';
 import { humanityOf, type HumanityStage } from './humanity';
-import { todoKey, type Rung } from './liveIds';
+import { NOTHING_HEARD, type HeardView } from './heard';
+import { livePool, todoKey, type Rung } from './liveIds';
 import { REMINDERS, saidOnDay, type Want } from './liveLines';
 import { PROMPTS } from './script/s19live';
 import { CENTRE_HOLD_SECONDS, doneOn, type TodoId } from './todos';
@@ -57,9 +58,9 @@ export function remindAt(from: number, until: number): number | null {
 /**
  * Today's prompts at `tp`: for each TODO of `todos` with lines, the prompt once its window is open (and the run has been
  * going `settled` s, so day 1's wake has had its say), its one reminder, the reply once it is done, and at the window's
- * end the give-up and its `ignored`.
+ * end the give-up and its `ignored`. `heard`: what was heard in this game.
  */
-export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, todos: readonly TodoId[], settledFrom: number): PromptStep {
+export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, todos: readonly TodoId[], settledFrom: number, heard: HeardView = NOTHING_HEARD): PromptStep {
   const now = absOf(tp.day, ctOf(tp));
   const out: PromptStep = { wants: [], ignored: [] };
   for (const id of todos) {
@@ -81,7 +82,9 @@ export function promptStep(tp: TimePoint, dev: DevSave, stage: HumanityStage, to
       if (!done && !said('request') && now < until) out.wants.push({ kind: 'prompt', todo: id, rung: 'request' });
       continue;
     }
-    const asked = said('ask'), reminded = REMINDERS.some(said);
+    // A Continue takes the day back to its dawn, and the ask, once heard, is not said again: it was asked all the same.
+    const askedBefore = dev.pass === 0 && livePool(PROMPTS[id].ask, stage).every((t) => heard.has(t));
+    const asked = said('ask') || askedBefore, reminded = REMINDERS.some(said);
     if (done) {
       if (asked && !said('done') && !said('late') && !said('giveUp')) out.wants.push({ kind: 'prompt', todo: id, rung: reminded ? 'late' : 'done' });
     } else if (now >= until) {

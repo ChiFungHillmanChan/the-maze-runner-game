@@ -4,7 +4,7 @@ import { lineTemplate, type VoiceCtx } from '../../src/story/devLines';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import type { HumanityStage } from '../../src/story/humanity';
 import { liveTemplate } from '../../src/story/liveIds';
-import { GAP, LivePicker, REACT_GAP } from '../../src/story/liveLines';
+import { GAP, LINGER, LivePicker, REACT_GAP } from '../../src/story/liveLines';
 import { fixLines, nightWant } from '../../src/story/nightLife';
 import { promptStep, remindAt, windowOf } from '../../src/story/promptWatch';
 import { DOUBT, FIX_LINES, LIVE, LIVE_TRIGGERS, NIGHT_LIFE, PROMPTS, REPLIES } from '../../src/story/script/s19live';
@@ -122,10 +122,27 @@ describe('LivePicker', () => {
     expect(id).toMatch(/^live\.(climbStart|lastTime)\.1\./);
   });
 
+  test("in a later test of the same game, a tier whose lines were all heard gives way to the next", () => {
+    const dev = newDev(), p = new LivePicker(3), heard = new Set(LIVE.climbTop[1].b);
+    p.offer({ kind: 'react', trigger: 'climbTop' }, 0);
+    expect(p.next(0, { ...ctx(dev), heard }, 1, false)?.id).toMatch(/^live\.climbTop\.2\./);
+    expect(p.dry).toBe(false);
+    for (const t of [2, 3] as const) for (const l of LIVE.climbTop[t].b) heard.add(l);
+    p.offer({ kind: 'react', trigger: 'climbTop' }, 100);
+    expect(p.next(100, { ...ctx(dev), heard }, 1, false)).toBeNull();
+    expect(p.dry).toBe(true);
+  });
+
   test('a stale reaction is let go; a doubt only once a day', () => {
     const dev = newDev(), p = new LivePicker(1);
-    p.offer({ kind: 'react', trigger: 'maze' }, 0);
-    expect(p.next(30, ctx(dev), 1, false)).toBeNull();
+    p.offer({ kind: 'react', trigger: 'axe' }, 0);
+    expect(p.next(7, ctx(dev), 1, false)).toBeNull();
+    // Up on the wall, or in the maze: it is still so when the dev has finished what they were telling.
+    p.offer({ kind: 'react', trigger: 'climbTop' }, 10);
+    expect(p.next(20, ctx(dev), 1, true)).toBeNull();
+    expect(p.next(30, ctx(dev), 1, false)?.id).toMatch(/^live\.climbTop\.1\./);
+    p.offer({ kind: 'react', trigger: 'maze' }, 50);
+    expect(p.next(50 + LINGER + 1, ctx(dev), 1, false)).toBeNull();
     p.offer({ kind: 'doubt' }, 100);
     const d = p.next(100, ctx(dev), 1, false);
     expect(d?.id).toMatch(/^doubt\.\d$/);
@@ -165,6 +182,21 @@ describe('promptStep', () => {
     const at = (hhmm: string) => promptStep(tpAt(3, hhmm), dev, 'b', ['todo.3.a'], 0).ignored;
     expect(at('04:59')).toEqual([]);
     expect(at('05:00')).toEqual(['todo.3.a']);
+  });
+
+  test("a save from before the two nights changed places: night 2's chase was never asked for, and the centre test is done", () => {
+    const dev = newDev(), rungs = (day: number, hhmm: string, id: TodoId) => promptStep(tpAt(day, hhmm), dev, 'b', [id], 0);
+    for (const id of ['todo.2.a', 'todo.2.b']) appendEntry(dev, entryAt(dev, tpAt(2, '19:00'), 'todo', id));
+    expect(rungs(2, '05:10', 'todo.3.a')).toEqual({ wants: [], ignored: [] });
+    expect(rungs(3, '20:40', 'todo.2.b')).toEqual({ wants: [], ignored: [] });
+  });
+
+  test("after a Continue the day's ask, heard already, counts as asked: its reminder still comes", () => {
+    const at = (heard: Set<string>, pass = 0) => promptStep(tpAt(7, '18:10'), { ...newDev(), pass }, 'b', ['todo.7.a'], 0, heard).wants;
+    const asks = new Set(PROMPTS['todo.7.a']!.ask.b);
+    expect(at(new Set())).toEqual([{ kind: 'prompt', todo: 'todo.7.a', rung: 'ask' }]);
+    expect(at(asks)).toEqual([{ kind: 'prompt', todo: 'todo.7.a', rung: 'rephrase' }]);
+    expect(at(asks, 1)).toEqual([{ kind: 'prompt', todo: 'todo.7.a', rung: 'ask' }]); // heard in an earlier test, not today
   });
 
   test('prompted when doable, not before', () => {

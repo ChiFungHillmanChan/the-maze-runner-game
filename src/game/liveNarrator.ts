@@ -132,7 +132,7 @@ export class LiveNarrator implements RunSystem {
       for (const l of fixLines(note, stage, this.host.voice.closed)) this.say(l);
     }
     if (f.jumped) return;
-    const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom);
+    const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom, this.host.voice.closed);
     for (const id of p.ignored) log.logEvent('ignored', id);
     if (this.host.pieceActive?.()) return;
     for (const w of p.wants) this.offer(w);
@@ -196,7 +196,7 @@ export class LiveNarrator implements RunSystem {
       if (subject === 'live.jump.listen') this.picker.listen(this.now);
       return;
     }
-    this.lastEvent = this.now;
+    if (kind !== 'walk') this.lastEvent = this.now; // a step on through the maze is no event: the dev may still doubt itself
     if (this.host.pieceActive?.() === true) return;
     let trigger = TRIGGER_OF[kind];
     if (!trigger) return;

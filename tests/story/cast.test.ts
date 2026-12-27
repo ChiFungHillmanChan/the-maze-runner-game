@@ -65,6 +65,15 @@ describe('who is cut', () => {
     expect(cutTonight(d, rosterOf(s), 4, (id) => stayedBoth(s, id, 4))).toBe('kit');
   });
 
+  test('fixed at 18:00: a talk after it moves the cut to nobody else', () => {
+    const s = base(), d = newDev();
+    talkAllBut(d, [1, 2, 3], 'pell', 'kit');
+    const tonight = (): NpcId | null => cutTonight(d, rosterOf(s), 3, (id) => stayedBoth(s, id, 3));
+    expect(tonight()).toBe('pell');
+    talk(d, { day: 3, phase: 'dusk', t: 10 }, 'pell');
+    expect([tonight(), markedCut(d, s, 3, buildTime(3, 1) - 5)]).toEqual(['pell', 'pell']);
+  });
+
   test('Tove is not cut before she has been in two days; the dead never', () => {
     const s = base(), d = newDev();
     talkAllBut(d, [2, 3], 'tove');

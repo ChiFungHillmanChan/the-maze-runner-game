@@ -66,7 +66,6 @@ describe('the talk at the door (story/beats/door)', () => {
   test('a save with the choice made is not answered again', () => {
     const r = rig();
     setFlag(r.people, DOOR_FLAG.button, 1);
-    setFlag(r.people, 'met.rook', 1);
     r.near();
     expect([r.step(), r.step()]).toEqual([[], []]);
     expect(r.beat.stage!(r.ctx())).toEqual([]);

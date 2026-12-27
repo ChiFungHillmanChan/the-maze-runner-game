@@ -13,7 +13,7 @@ import { CYCLE, LUNCH_START, PHASE_START, absOf, buildTime, ctOf, type DevSave, 
 import type { HumanityStage } from '../story/humanity';
 import { defaultNameOf } from '../story/patches';
 import type { S2Id } from '../story/script/s2';
-import { ThreadClock, beatFacts, closedNow, isBeat, threadLine, type BeatMoment, type ThreadLine } from '../story/thread';
+import { ThreadClock, beatFacts, closedNow, isBeat, isFixed, threadLine, type BeatMoment, type ThreadLine } from '../story/thread';
 import { CHASE_NIGHT, doneOn } from '../story/todos';
 import { tr } from '../core/i18n';
 import { CHAR_MS, columns, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
@@ -174,6 +174,8 @@ export class DevVoice implements RunSystem {
   private gap = 0;
   /** The line over the black: the opening's, or the night's beat as the player goes to sleep (`beat`, kept till read). */
   private system: { plan: TypePlan; ms: number; done?: boolean; speech: Utterance | null; beat?: Saying } | null = null;
+  /** The beats to follow it over the black, in order. */
+  private overBlack: Saying[] = [];
   private readonly thread = new ThreadClock((day, at) => this.beatLine(day, at));
   /** Real seconds drawn, and until when the silence after a beat lasts. */
   private real = 0;
@@ -234,26 +236,39 @@ export class DevVoice implements RunSystem {
   }
 
   /**
-   * The player lies down for the night: the night's beat, if it is still to come or is being said, is said over the black.
-   * Returns whether the black has a line to wait for (tellingOverBlack).
+   * The player lies down for the night: a beat being said or waiting its turn is said over the black, else the night's own
+   * if it is still to come; one that is never dropped (night 6's) follows whatever was being said. Returns whether the
+   * black has a line to wait for (tellingOverBlack).
    */
   goToSleep(): boolean {
-    const waiting = this.queue.findIndex((s) => isBeat(s.line.id));
-    let s: Saying | null = null;
+    const beats: Saying[] = [], { day } = this.host.timePoint();
     if (this.current && isBeat(this.current.line.id)) {
-      s = this.current;
-      s.speech = null; // being spoken already
+      this.current.speech = null; // being spoken already
+      beats.push(this.current);
       this.current = null;
       this.host.caption.hide();
-    } else {
-      const l = waiting >= 0 ? null : this.beatLine(this.host.timePoint().day, 'night');
-      s = waiting >= 0 ? this.queue.splice(waiting, 1)[0]! : l && this.saying(this.devLine(l));
-      if (s) this.logSaid(s.line); // now, while it is still that night
     }
+    // Logged now, while it is still that night.
+    const add = (s: Saying): void => {
+      beats.push(s);
+      this.logSaid(s.line);
+    };
+    for (let i = 0; i < this.queue.length;) {
+      if (isBeat(this.queue[i]!.line.id)) add(this.queue.splice(i, 1)[0]!);
+      else i++;
+    }
+    const l = beats.length === 0 || isFixed(day, 'night') ? this.beatLine(day, 'night') : null;
+    if (l && !beats.some((s) => s.line.id === l.id)) add(this.saying(this.devLine(l)));
     this.thread.endNight();
-    if (!s) return false;
-    this.system = { plan: s.plan, ms: 0, speech: null, beat: s };
-    return true;
+    this.overBlack = beats;
+    return this.nextOverBlack();
+  }
+
+  /** Starts the next beat over the black; false when none is left. */
+  private nextOverBlack(): boolean {
+    const s = this.overBlack.shift();
+    if (s) this.system = { plan: s.plan, ms: 0, speech: null, beat: s };
+    return s !== undefined;
   }
 
   /** The beat over the black is not yet read: the sleep's black waits for it. */
@@ -480,7 +495,7 @@ export class DevVoice implements RunSystem {
     }
     const done = this.type(s, realDt, instant);
     this.host.caption.showSystem(typedAt(s.plan, s.ms).text, s.held !== null);
-    if (done) this.system = { plan: s.plan, ms: s.plan.length, speech: null, done: true }; // up until the black's caption time ends
+    if (done && !this.nextOverBlack()) this.system = { plan: s.plan, ms: s.plan.length, speech: null, done: true }; // up until the black's caption time ends
   }
 
   /** Types `s` on by `realDt`; true once it has been whole for its reading time and its voice has ended. */

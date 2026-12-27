@@ -12,7 +12,7 @@ import { CYCLE, PHASE_START, type DevSave } from './devlog';
 import { lineKey, type HeardView } from './heard';
 import type { HumanityStage } from './humanity';
 import { BUTTON_PRESSES } from './patches';
-import { dayTodos, doneOn } from './todos';
+import { dayDone, doneOn } from './todos';
 
 /** A day's moments, in order: 12:00 on day 1, 06:30, 12:30, 18:00, 20:59, and 22:30 or lying down. */
 export type BeatMoment = 'wake' | 'morning' | 'noon' | 'dusk' | 'build' | 'night';
@@ -81,12 +81,14 @@ export function threadLine(day: number, at: BeatMoment, f: BeatFacts, heard: Hea
 /** The facts as the dev log has them. `cutTonight`: whether the rule cuts somebody at tonight's build. */
 export function beatFacts(dev: DevSave, stage: HumanityStage, starts: number, cutTonight: boolean): BeatFacts {
   const presses = dev.log.filter((e) => e.p === dev.pass && e.day === 1 && e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
-  const allDone = [1, 2, 3, 4, 5, 6].every((day) => dayTodos(day).every((id) => doneOn(dev, id, day)));
+  const allDone = [1, 2, 3, 4, 5, 6].every((day) => dayDone(dev, day));
   return { stage, starts, pressed: presses.reduce((n, e) => n + e.n, 0) >= BUTTON_PRESSES, allDone, cutTonight: cutTonight || doneOn(dev, 'todo.6.a', 6) };
 }
 
 /** The beats never dropped, for whoever sleeps, runs or talks through their moment. */
 const FIXED: ReadonlySet<string> = new Set(['1.wake', '3.noon', '5.dusk', '6.night', '7.dusk']);
+/** Whether `day`'s beat at `at` is never dropped. */
+export const isFixed = (day: number, at: BeatMoment): boolean => FIXED.has(`${day}.${at}`);
 /** Real seconds of quiet between two beats. */
 export const BEAT_GAP = 40;
 
@@ -111,12 +113,12 @@ export class ThreadClock {
 
   /** The clock jumped over `day`'s moment `at`: only a fixed beat is still told. */
   miss(day: number, at: BeatMoment): void {
-    if (FIXED.has(`${day}.${at}`) && at !== 'night' && this.line(day, at) !== null && !this.waits(day, at)) this.due.push({ day, at });
+    if (isFixed(day, at) && at !== 'night' && this.line(day, at) !== null && !this.waits(day, at)) this.due.push({ day, at });
   }
 
   /** The fixed beats still waiting, to be said now; the rest are dropped. */
   flush(): ThreadLine[] {
-    const lines = this.due.flatMap((d) => (FIXED.has(`${d.day}.${d.at}`) ? this.line(d.day, d.at) ?? [] : []));
+    const lines = this.due.flatMap((d) => (isFixed(d.day, d.at) ? this.line(d.day, d.at) ?? [] : []));
     this.due = [];
     return lines;
   }

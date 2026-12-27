@@ -1284,14 +1284,14 @@ function steps(S, G) {
     },
 
     /**
-     * 4. The dev's captions by the clock on day 1 (S2): "Back to work." at 12:30 beside the fork and bowl, and "OK. I'm
-     * home. Let me read the log…" at 18:00 beside the editor; each typed out in full.
+     * 4. The dev's captions by the clock on day 1: the story's lunch line at 12:30 beside the fork and bowl (story/thread
+     * 1.noon), and S2's "OK. I'm home. Let me read the log…" at 18:00 beside the editor; each typed out in full.
      */
     captions: async () => {
       await S.load('', fresh());
       await G.start();
       await G.begin();
-      const said = await S.eval(`(async () => { const s = (await import('/src/story/script/s2.ts')).S2; return { noon: s['open.backtowork'], dusk: s['open.dusk1'] }; })()`);
+      const said = await S.eval(`(async () => { const s = (await import('/src/story/script/s2.ts')).S2; const t = (await import('/src/story/script/s21thread.ts')).THREAD, f = (await import('/src/story/typer.ts')).finalText; return { template: t['1.noon'], noon: f(t['1.noon']), dusk: f(s['open.dusk1']) }; })()`);
       /** The caption with `line` typed out in full beside `kind`'s glyph (and not the other's): the clock's label then, or null. */
       const caption = (line, kind) => `(() => { const c = document.querySelector('.dev-caption'); if (!c || !__smoke.shown(c)) return null;
         const g = (k) => { const e = c.querySelector('.dev-glyph-' + k); return !!e && __smoke.shown(e); };
@@ -1301,10 +1301,11 @@ function steps(S, G) {
       // clock run fast past them would leave them behind it.
       const past = (min) => `import('/src/core/hours.ts').then((h) => h.hourOf(game.clock.timePoint()) >= ${min})`;
       await G.clock(past(12 * 60 + 10), 20, 60); // before 12:15's board hint, which then types out before lunch as in play
-      const noon = await S.wait(caption(said.noon, 'lunch'), 60, `"${said.noon}" beside the bowl`);
-      G.check(/^12:3\d$/.test(noon), `at ${noon} the dev's lunch caption types out "${said.noon}" beside the fork and bowl`);
+      // It waits for a quiet moment, forty seconds after what the dev told on waking.
+      const noon = await S.wait(caption(said.noon, 'lunch'), 120, `"${said.noon}" beside the bowl`);
+      G.check(/^1[23]:\d\d$/.test(noon), `at ${noon} the dev's lunch caption types out "${said.noon}" beside the fork and bowl`);
       // The dev voice (a test branch): George says it as it types; the clips come from public/voice/dev.
-      const spoke = await S.wait(`(window.__devVoice?.said ?? []).includes(${q(said.noon)}) || null`, 10, `"${said.noon}" said aloud`);
+      const spoke = await S.wait(`(window.__devVoice?.said ?? []).includes(${q(said.template)}) || null`, 10, `"${said.noon}" said aloud`);
       G.check(spoke === true, `and the dev says "${said.noon}" aloud (dev voice; said so far: ${JSON.stringify(await S.eval('window.__devVoice?.said ?? []'))})`);
       await G.both('caption-lunch');
       await G.clock(past(17 * 60 + 58), 40, 120);
@@ -1414,8 +1415,8 @@ function steps(S, G) {
       await G.walk(1500);
       G.check(await S.eval(`game.betaLog.dev.log.some((e) => e.kind === 'climb')`), "a walk on the top is in the dev's log (climb)");
       // The live narrator (S19, test branch): the dev says something about the climb as it happens.
-      const live = await S.wait(`game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^live\\./.test(e.subject ?? '')).map((e) => e.subject).join(', ') || null`, 45, 'a live line on the climb');
-      G.check(/live\.(climbStart|climbTop|offscript)\./.test(live), `the dev reacts to the climb live: ${live}`);
+      const live = await S.wait(`game.betaLog.dev.log.filter((e) => e.kind === 'said' && /^live\\.(climbStart|climbTop|offscript)\\./.test(e.subject ?? '')).map((e) => e.subject).join(', ') || null`, 60, 'a live line on the climb');
+      G.did(`the dev reacts to the climb live: ${live}`);
       // Space on the top jumps (in place, standing): up and down again on the same top, logged as a jump.
       await S.key('Space');
       const flew = await S.wait('game.airborne || null', 3, 'the jump');
@@ -1616,9 +1617,11 @@ function steps(S, G) {
     book: async () => {
       await S.load('', fresh(bookOf('ship', 'idle', 'crash')));
       await S.press('button', 'Endings', true);
+      await S.wait(`!!__smoke.find('button', 'The map', true)`, 6, 'the endings book');
+      await S.press('button', 'The map', true);
       await S.wait(`!!__smoke.find('.book-map')`, 6, "the book's map page");
       const found = await S.eval(`(__smoke.find('.book-found')?.textContent ?? '').trim()`);
-      G.check(/\b3 \/ 20\b/.test(found), `the title's Endings opens the book on its map page: ${found}`);
+      G.check(/\b3 \/ 20\b/.test(found), `the title's Endings opens the book, and The map its map page: ${found}`);
       await G.both('book-map');
       const at = await S.eval(`(() => { const n = [...document.querySelectorAll('.book-node.found[data-page]')].find(__smoke.shown); if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, page: n.getAttribute('data-page') }; })()`);
       if (!at) throw new Error('no found ending on the map');

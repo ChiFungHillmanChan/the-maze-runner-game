@@ -113,7 +113,8 @@ test("Release waits for whoever is out on the way to the sealed door: ten second
   expect(comes(() => door)).toBe(DOOR_WAIT); // waiting there as the wall goes up
   expect(comes((s) => (s < 300 ? away : door))).toBe(300 + DOOR_WAIT);
   expect(comes(() => away)).toBe(OUT_WAIT);
-  expect(comes((s) => (s < 60 ? away : HOME))).toBe(OUT_WAIT); // gave up and went home
+  expect(comes((s) => (s < 60 ? away : HOME))).toBe(CONFIG.FINAL.holdAt); // gave up and went home: as for anyone there
+  expect(comes((s) => (s < 300 ? away : HOME))).toBe(300); // nobody stands at home before a stopped clock
   expect(comes((s) => (s < 60 ? HOME : away))).toBe(CONFIG.FINAL.holdAt); // in the base at nine: as always
 });
 

@@ -53,6 +53,13 @@ describe('the view at the first build (game/buildLook)', () => {
     }
   });
 
+  test('an orbit of the camera ends it, though the player has not the view then', () => {
+    const r = rig(1, { x: 0, z: 40, yaw: 0 });
+    r.step({ secs: 2.5, free: false, input: { orbitHeld: true, lookDX: 5 } });
+    r.step({ secs: 3 });
+    expect(r.player.yaw).toBe(0);
+  });
+
   test('waits while a page is up, and gives up once the walls have nearly stopped', () => {
     const soon = rig(1, { x: 0, z: 40, yaw: 0 }), late = rig(1, { x: 0, z: 40, yaw: 0 });
     soon.step({ secs: 1 + LATE_SECS - 2, free: false });

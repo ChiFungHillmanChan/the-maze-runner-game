@@ -202,8 +202,9 @@ test("Rook's first talk on day 1 is the one at the door: it counts, and the pick
   expect(hasFlag(people, 'met.rook')).toBe(false);
   expect(cast.talk.own('kit')).toBeNull();
   expect(cast.talk.pick('rook', v, 1)).toBeNull(); // the talk ends
-  expect(people.story.flags).toMatchObject({ 'day1.button': 1, 'met.rook': 1 });
-  expect(cast.talk.own('rook')).toBeNull(); // his own script from here on
+  expect(people.story.flags).toMatchObject({ 'day1.button': 1, 'named.rook': 1 });
+  expect(cast.talk.own('rook')).toBeNull(); // his own script from here on,
+  expect(hasFlag(people, 'met.rook')).toBe(false); // from its first meeting: where this is, and who they are
 });
 
 describe("the cast in talks (task 6)", () => {

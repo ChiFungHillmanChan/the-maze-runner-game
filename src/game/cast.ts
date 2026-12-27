@@ -131,7 +131,7 @@ export class CastSystem implements RunSystem {
       if (door) {
         const { day } = this.host.timePoint();
         setFlag(this.host.people, DOOR_FLAG[door], day);
-        setFlag(this.host.people, `met.${id}`, day);
+        setFlag(this.host.people, `named.${id}`, day); // not met: his own first talk (who we are, where this is) is still to come
         applyTrust(this.host.people, id, 'intro', day);
         return null;
       }

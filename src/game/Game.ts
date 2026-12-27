@@ -1560,8 +1560,10 @@ export class Game {
     // Continue left still would reach it in the same second and Disconnected or A Week Late never could.
     const start = this.loadWindow.active ? 'wait' : this.testStart.step(this.clock.timePoint().day, dt, touched(input));
     if (start === 'idle') return this.reachEnding('idle');
-    // On day 1 it stands still while the journal or the Chart House board is read, as it does in a talk and at the duty board.
-    const reading = this.clock.timePoint().day === 1 && (this.ui.journal.isOpen || this.ui.board.isOpen);
+    // On day 1 it stands still while the journal or the Chart House board is read, as it does in a talk and at the duty
+    // board; not while you walk with the journal up.
+    const walks = input.forward !== 0 || input.strafe !== 0;
+    const reading = this.clock.timePoint().day === 1 && (this.ui.board.isOpen || (this.ui.journal.isOpen && !walks));
     const passed = this.doors.escaping || start === 'wait' || this.loadWindow.active || reading ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
     else for (const e of this.clock.advance(passed)) this.onClockEvent(e);

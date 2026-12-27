@@ -36,6 +36,10 @@ test('the facts of a run: all lines of all seven days, the board cut on day 6, t
   expect(variantFacts(d, r, {}, false)).toEqual(F);
   expect(variantFacts(d, r, { first: { count: 1, firstTest: 1, lastTest: 1 } } as never, true)).toMatchObject({ firstSeen: true, letGo: true });
   expect(variantFacts(d, { cuts: [{ id: 'pell', day: 5, how: 'rule' }] }, null, false).cutObeyed).toBe(false);
+  // A save from before 2026-12-26: the centre test on night 2, the chase on night 3.
+  const old = newDev();
+  for (const [day, id] of [[1, '1.a'], [1, '1.b'], [2, '2.a'], [2, '2.b'], [3, '3.a'], [4, '4.a'], [5, '5.a'], [6, '6.a'], [7, '7.a']] as const) log(old, day, 'todo', `todo.${id}`);
+  expect(variantFacts(old, r, null, false).todosAll).toBe(true);
   const lazy = newDev();
   log(lazy, 1, 'todo', 'todo.1.a');
   expect(variantFacts(lazy, r, null, false).todosAll).toBe(false);

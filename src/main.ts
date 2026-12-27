@@ -283,8 +283,8 @@ const title = new TitleScreen(ui, {
     if (got.book) book.merge(got.book); // an older file has none; the browser's book never loses an ending (Review Focus 3)
     if (got.keep) mergeKeep(kv, got.keep); // nor a learned name or a keepsake (core/keep)
     if (!saveSlot(kv, s, got.save, got.marks)) return IMPORT_NOT_STORED;
+    clearHeard(kv, s); // the slot's last game's; an older file has none of its own: its log says what was heard, once it is continued
     if (got.heard) saveHeard(kv, s, got.heard);
-    else clearHeard(kv, s); // an older file: its log says what was heard, once it is continued
     return null;
   },
   slots: () => slotSummaries(kv),

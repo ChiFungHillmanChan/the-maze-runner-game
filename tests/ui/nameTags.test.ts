@@ -169,4 +169,6 @@ test('a name is known once you have talked to them at least once (met.<id>), nev
   setFlag(people, 'met.tamsin', 1);
   expect(knownByName(people, 'tamsin')).toBe(true);
   expect(knownByName(people, 'bram')).toBe(false);
+  setFlag(people, 'named.rook', 1); // the talk at your door
+  expect(knownByName(people, 'rook')).toBe(true);
 });

@@ -8,8 +8,8 @@ import type { InputFrame } from './input';
 
 // The first build (design 2026-12-26, Design 3): at 21:00 on day 1 the walls move for the first time, and more than a
 // quarter of the players tested were looking at a page, a person or their own floor. The view turns to the nearest gate
-// and the walls round it (from your room, out of its open front). It stays the player's: a step or a look of theirs ends
-// it. With a page up it waits, for as long as the walls still move. Pure over the player's look.
+// and the walls round it (from your room, out of its open front). It stays the player's: a step, a look or an orbit of
+// theirs ends it. With a page up it waits, for as long as the walls still move. Pure over the player's look.
 
 /** Seconds the turn takes. */
 export const TURN_SECS = 1.6;
@@ -48,7 +48,7 @@ export class BuildLook {
     else if (from !== null && from < first && now >= first) this.due = LATE_SECS;
     if (this.due === null && this.turn === null) return;
     const theirs = input.forward !== 0 || input.strafe !== 0 || input.lookDX !== 0 || input.lookDY !== 0;
-    if (theirs && free) {
+    if (input.orbitHeld === true || (theirs && free)) {
       this.due = this.turn = null;
       return;
     }
