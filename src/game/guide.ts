@@ -1,7 +1,7 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, ROOM_WAKE, roomAt } from '../core/baseLayout';
+import { BASE_PROPS, ROOM_WAKE, SHELTER, footprint, roomAt, type BaseBox } from '../core/baseLayout';
 import { tr } from '../core/i18n';
-import type { TimePoint } from '../core/clock';
+import type { Phase, TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import type { NpcId } from '../people/cast';
@@ -48,6 +48,8 @@ export interface GuideTarget {
   x: number;
   z: number;
   label: string;
+  /** The room it is in, where only being inside is `here` (your own room, which is no walk-in house: baseLayout roomAt). */
+  room?: Pick<BaseBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>;
   /** How near (m) its use answers, for a place the where line must not call `here` any sooner. Unset: HERE. */
   reach?: number;
 }
@@ -61,6 +63,8 @@ export interface Guide {
   tip?: string;
   /** An explicit map destination also permits a trail back into the Yard. */
   mapPin?: boolean;
+  /** `target` is the gate on the way to a place in the Yard (wayIn), not the now step's own place. */
+  viaGate?: boolean;
   steps: GuideStep[];
   /** The now step's key (`E`, `Hold E`; on touch the Use button's verb), or null. */
   how: string | null;
@@ -176,6 +180,10 @@ const REST_STEP = 'Explore the base, or rest';
 export const PASS_TIME = 'Lie down in your room to pass the time.';
 /** Where that is: six houses alike, and yours unmarked (blind play, 2026-12-27). */
 const YOUR_ROOM: GuideTarget = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
+/** The walls it is between, as the bell counts it (game/todoWatch inRoom). */
+const ROOM = footprint(SHELTER);
+/** Within this of the bedroll (m), and between its room's walls, you are in it. */
+const IN_ROOM = 6;
 /** The same under work to do: a choice beside it, not a second order (`contradicts it`: blind play, 2026-12-27). */
 export const OR_PASS_TIME = 'Or lie down in your room to pass the time.';
 /** The tests that can only be done from the evening on: by day the card has something else to do first. */
@@ -265,8 +273,9 @@ export function whereMetres(target: Pick<GuideTarget, 'label' | 'reach'>, m: num
  */
 export const whereAlong = (along: number | null, crow: number, inBase: boolean): number => (inBase && crow >= HERE ? crow : along ?? crow);
 
-/** Whether `a` and `b` are in two rooms, or one in a house and the other outside: near each other, but not at hand. */
-export const apart = (a: Pt, b: Pt): boolean => roomAt(a.x, a.z) !== roomAt(b.x, b.z);
+/** Whether `a` and `b` are in two rooms, or one in a house or its own room and the other outside: near each other, but not at hand. */
+export const apart = (a: Pt & Pick<GuideTarget, 'room'>, b: Pt): boolean =>
+  roomAt(a.x, a.z) !== roomAt(b.x, b.z) || (a.room !== undefined && !(b.x > a.room.minX && b.x < a.room.maxX && b.z > a.room.minZ && b.z < a.room.maxZ));
 
 /**
  * The where line: `↙ woodpile · 50 m`, the arrow from where the player faces and the distance along `pathLength` when
@@ -406,7 +415,7 @@ function fromTodo(i: GuideInput): Guide | null {
   const room = bellSoon(i);
   const now = (room && lines.find((l) => l.id === 'todo.1.b' && !l.done)) || first;
   let target: GuideTarget | null = null;
-  if (now.id === 'todo.1.b') target = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
+  if (now.id === 'todo.1.b') target = { ...YOUR_ROOM, reach: IN_ROOM, room: ROOM }; // `here` only inside, where the bell counts it (game/todoWatch inRoom)
   if (now.id === 'todo.2.b') target = { x: 0, z: 0, label: 'Base centre' };
   const steps = lines.map((l): GuideStep => ({
     text: l.hint ?? l.text, state: l.done ? 'done' : l === now ? 'now' : 'todo',
@@ -454,7 +463,18 @@ function freeTime(i: GuideInput): Guide {
  * Ewan): out in the maze the trail leads only to places out there, and home to the gates (guide review 2, M5).
  */
 export const trailLeads = (g: Guide, inMaze: boolean): boolean =>
-  !inMaze || g.source === 'home' || g.mapPin === true || ((g.source === 'story' || g.source === 'mission' || g.source === 'todo') && g.target !== null && !inYard(g.target));
+  !inMaze || g.source === 'home' || g.mapPin === true || g.viaGate === true || ((g.source === 'story' || g.source === 'mission' || g.source === 'todo') && g.target !== null && !inYard(g.target));
+
+/**
+ * `g` for a player at `cell` out in the maze by day, whose now step is done in the Yard: its target is the nearest gate,
+ * as at dusk (fromHome), so the footprints lead out. The arrow to the place itself pointed through the stone, and whoever
+ * was lost followed it from corner to corner and gave up (blind play, round 5). Else `g` itself: in the Yard, by night
+ * with the gates shut, for a place out there, and for the player's own pin.
+ */
+export function wayIn(g: Guide, cell: number, phase: Phase): Guide {
+  if (phase !== 'day' || cell < 0 || isYard(cell) || g.target === null || g.source === 'home' || g.mapPin === true || !inYard(g.target)) return g;
+  return { ...g, how: null, target: homeTarget(cell), viaGate: true };
+}
 
 /** Whether a point stands in the Yard's cells (off the grid is not). */
 function inYard(p: { readonly x: number; readonly z: number }): boolean {

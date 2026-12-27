@@ -41,8 +41,8 @@ export const ROUTE = Object.freeze({
    * on a phone has time for; a climber who stops to look about the yard anywhere but on a ledge does not.
    */
   grip: 20,
-  /** A ledge fills an empty grip in this long. */
-  rest: 3,
+  /** A ledge fills an empty grip in this long: two breaths on it are a rest (three seconds were missed, and it read as a trap: blind play, round 5). */
+  rest: 1,
   /** A mark is looked at when the look is within this of it: 17 degrees. */
   aim: 0.3,
   /**
@@ -300,6 +300,19 @@ export function startClimb(from: Pt, route: Route = kitRoute()): Climb {
 export function startAtRim(route: Route): Climb {
   const top = topOf(route), p = perchOf(top, route);
   return { at: top, from: { ...p }, left: 0, span: 0, move: null, grip: 1, perch: { ...p }, route };
+}
+
+/**
+ * The wall changed height under a climber: the same climb on `route`, held by its highest mark no higher than where you
+ * hang, the move there a reach long, the grip full again. On the ground only the route changes.
+ */
+export function regrip(c: Climb, route: Route): void {
+  c.route = route;
+  if (c.at === FOOT) return;
+  let at = 0;
+  while (at + 1 < topOf(route) && perchOf(at + 1, route).y <= c.perch.y) at++;
+  moveTo(c, at, 'down');
+  c.grip = 1;
 }
 
 /** The reach for the next mark up. False, and nothing done, in a move, on the ground or at the rim. */

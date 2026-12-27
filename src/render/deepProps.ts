@@ -306,23 +306,25 @@ function sapParts(): Part[] {
 /** The chalk: the pale of the course's start line (render/runnerProps). */
 const CHALK = 0xe4ddc8;
 const SHELF_STONE = 0x6e685e;
+/** A hold's stone, a little paler than a shelf's: the chalk of many hands. */
+const HOLD_STONE = 0x857e71;
 /**
- * A hold: a block jutting `out` from what it is on, crossed out in chalk by hand: two strokes `len` long and `w` broad, each
- * tilted `tilt` the other way. (A pale square behind it was taken for a box in the wall: two blind players, 2026-12-27.)
+ * A hold: a stone `w` wide and `h` high jutting `out` of what it is on, crossed out in chalk by hand on its face and,
+ * for whoever climbs up from under it, on its underside; the strokes `chalk` broad. The cross was on the wall round a
+ * chalk-white block, in strokes proud enough to clear the ivy, and all four blind players of round 5 took it for a bird, a
+ * propeller or a toy aeroplane; flat on the wall the leaves hid it.
  */
-const HOLD = { w: 0.24, h: 0.09, out: 0.14 } as const;
-const CROSS = { len: 0.58, w: 0.065, out: 0.012, tilt: 0.66 } as const;
+const HOLD = { w: 0.46, h: 0.32, out: 0.18, chalk: 0.06 } as const;
 /** No two crosses alike: how much more, or less, a mark's strokes tilt. */
 const HAND = [0, 0.05, -0.06, 0.03, -0.03] as const;
 /**
- * The lit mark (NG-1), the one to reach for next: its hold and its cross larger, prouder and whiter than the rest, so two
- * marks near the look are never taken for each other. The rim's are flatter, to stay on the coping's face.
+ * The lit mark (NG-1), the one to reach for next: larger, prouder and whiter than the rest, so two marks near the look are
+ * never taken for each other. The rim's are flatter, to stay on the coping's face.
  */
-const CHALK_LIT = 0xfffdf2;
-const HOLD_LIT = { w: 0.52, h: 0.14, out: 0.2 } as const;
-const CROSS_LIT = { len: 1.12, w: 0.13, out: 0.015, tilt: 0.6 } as const;
-const CROSS_RIM = { len: 0.58, w: 0.065, out: 0.012, tilt: Math.asin((CAP_H - 0.16) / 0.58) } as const;
-const CROSS_LIT_RIM = { len: 1.2, w: 0.12, out: 0.015, tilt: Math.asin((CAP_H - 0.18) / 1.2) } as const;
+const CHALK_LIT = 0xfffdf2, HOLD_STONE_LIT = 0xa59d8d;
+const HOLD_LIT = { w: 0.7, h: 0.46, out: 0.24, chalk: 0.11 } as const;
+const HOLD_RIM = { ...HOLD, h: CAP_H - 0.08 } as const;
+const HOLD_LIT_RIM = { ...HOLD_LIT, h: CAP_H - 0.04 } as const;
 /** A ledge: a stone shelf on the route's line, its top where you stand to rest. */
 const SHELF = { w: 0.7, h: 0.14, out: 0.5 } as const;
 /** Every part is let this far into the stone, so no face of it lies in the wall's plane (it would shimmer). */
@@ -334,9 +336,20 @@ const COPING_OUT = (CAP_W - CONFIG.WALL_T) / 2;
 const onFace = (w: number, h: number, out: number, color: number, x: number, y: number, face = 0): Part =>
   part(box(w, h, out + LET_IN), color, [x, y, face + (out - LET_IN) / 2]);
 
-/** Two strokes of chalk crossed at (x, y), let into the stone as every part is. */
-const cross = (c: { len: number; w: number; out: number; tilt: number }, color: number, x: number, y: number, face: number, hand: number): Part[] =>
-  [1, -1].map((way) => part(box(c.len, c.w, c.out + LET_IN), color, [x, y, face + (c.out - LET_IN) / 2], [0, 0, way * c.tilt + hand]));
+/** A hold at (x, y) on `face` and its two crosses: the stone's face, and its underside, a hair off each. */
+function holdParts(s: { w: number; h: number; out: number; chalk: number }, lit: boolean, x: number, y: number, face: number, hand: number): Part[] {
+  const color = lit ? CHALK_LIT : CHALK, out = [onFace(s.w, s.h, s.out, lit ? HOLD_STONE_LIT : HOLD_STONE, x, y, face)];
+  const a = s.w - 1.6 * s.chalk, long = (b: number): number => Math.hypot(a, b), tilt = (b: number): number => Math.atan2(b, a);
+  // Thinner on the underside, which is not deep: two broad strokes ran together there into an hourglass.
+  const up = s.h - 1.6 * s.chalk, thin = Math.min(s.chalk, s.out / 5), deep = s.out - 1.6 * thin;
+  for (const way of [1, -1]) {
+    out.push(
+      part(new THREE.PlaneGeometry(long(up), s.chalk), color, [x, y, face + s.out + 0.004], [0, 0, way * tilt(up) + hand]),
+      part(new THREE.PlaneGeometry(long(deep), thin), color, [x, y - s.h / 2 - 0.004, face + s.out / 2], [Math.PI / 2, 0, way * tilt(deep)]),
+    );
+  }
+  return out;
+}
 
 /** `p` with its underside lit as its front is: a climber sees the route from under it, where a true underside is a black slab. */
 function bounced(p: Part): Part {
@@ -348,19 +361,16 @@ function bounced(p: Part): Part {
 /**
  * Kit's route (story/climbRoute): a hold crossed in chalk at each mark and at the rim, and a shelf under each ledge's perch,
  * with mark `lit` the lit one (none when it is no mark's number). Its frame: the origin on the ground under the route's
- * line, at the wall's face, +z out into the yard (yaw 0 on the north wall). Three boxes a mark and two a ledge: 40
- * boxes, 480 triangles, in one draw that casts no shadow, whichever mark is lit.
+ * line, at the wall's face, +z out into the yard (yaw 0 on the north wall). A box and four strokes a mark and two boxes a
+ * ledge: 288 triangles, in one draw that casts no shadow, whichever mark is lit.
  */
 function routeParts(lit: number, raised = false): Part[] {
   const site = climbSite(), route = kitRoute(raised), marks = route.marks, parts: Part[] = [];
   marks.forEach((m, i) => {
     const rim = i === marks.length - 1, x = m.x - site.x;
     const y = rim ? route.rim - CAP_H / 2 : m.y, face = rim ? COPING_OUT : 0;
-    const strokes = i === lit ? (rim ? CROSS_LIT_RIM : CROSS_LIT) : rim ? CROSS_RIM : CROSS, hold = i === lit ? HOLD_LIT : HOLD;
-    parts.push(
-      ...cross(strokes, CHALK, x, y, face, rim ? 0 : HAND[i % HAND.length]!),
-      onFace(hold.w, hold.h, hold.out, i === lit ? CHALK_LIT : CHALK, x, y, face),
-    );
+    const hold = i === lit ? (rim ? HOLD_LIT_RIM : HOLD_LIT) : rim ? HOLD_RIM : HOLD;
+    parts.push(...holdParts(hold, i === lit, x, y, face, rim ? 0 : HAND[i % HAND.length]!));
     if (!m.ledge) return;
     const top = perchOf(i, route).y;
     parts.push(

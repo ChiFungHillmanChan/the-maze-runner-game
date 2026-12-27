@@ -205,13 +205,18 @@ function everydayLine(s: Script, ctx: TalkCtx): string | null {
   return own.length > 0 ? inTurn(own, ctx.day).text : fresh[0]?.text ?? null;
 }
 
+/** What stands before the replies of someone who walks up and has nothing new to be told: a look, no words. */
+export const NOTHING_NEW = '…';
+
 /**
  * Node `node` as a talk shows it, after `lead` when there is one. A node heard in full is not said again: its lead alone
- * stands before the replies, or, with none, its last line.
+ * stands before the replies, or, with none, NOTHING_NEW when they open the talk with it (`opens`). An answer asked for
+ * again keeps its last line: the player asked.
  */
-function viewOf(s: Script, node: string, ctx: TalkCtx, lead: string | null): TalkView {
+function viewOf(s: Script, node: string, ctx: TalkCtx, lead: string | null, opens = false): TalkView {
   const n = nodeOf(s, node);
-  const own = n.lines.every((l) => wasHeard(l, ctx)) ? (lead === null ? n.lines.slice(-1) : []) : n.lines;
+  const again = opens ? [NOTHING_NEW] : n.lines.slice(-1);
+  const own = n.lines.every((l) => wasHeard(l, ctx)) ? (lead === null ? again : []) : n.lines;
   return {
     npc: s.npc,
     node,
@@ -262,7 +267,7 @@ export function openTalk(s: Script, ctx: TalkCtx): { kind: 'talk'; view: TalkVie
   const { node, everyday } = o.opener;
   // A first meeting the player has had in this game: their second words for it, once.
   const again = s.again !== undefined && !Object.hasOwn(ctx.flags, `met.${s.npc}`) && !wasHeard(s.again, ctx) && nodeOf(s, node).lines.every((l) => wasHeard(l, ctx));
-  return { kind: 'talk', view: viewOf(s, node, ctx, again ? s.again! : everyday ? everydayLine(s, ctx) : null) };
+  return { kind: 'talk', view: viewOf(s, node, ctx, again ? s.again! : everyday ? everydayLine(s, ctx) : null, true) };
 }
 
 /**

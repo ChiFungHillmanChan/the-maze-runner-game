@@ -29,13 +29,14 @@ import type { ZoneProgress } from '../story/survey';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
 import { doorChoice } from '../story/beats/door';
 import { GATES_UNTIL } from '../story/beats/loop';
+import { BUTTON_REACH } from '../story/beats/setPieces';
 import { pieceFixed, pieceSites } from '../story/setPieces';
 import { HELLOS, doneOn, type TodoCard } from '../story/todos';
 import { worldSpots } from '../story/worldSpots';
 import { BOARD_READ } from './cast';
 import { inRoom } from './todoWatch';
 import { nextLesson, vaultApproach } from './fieldGuide';
-import { HOME_WARN, OR_PASS_TIME, PASS_TIME, type Guide, type GuideTarget } from './guide';
+import { HOME_WARN, OR_PASS_TIME, PASS_TIME, type Guide, type GuideStep, type GuideTarget } from './guide';
 
 export interface CoachFrame {
   world: World;
@@ -55,6 +56,8 @@ export interface CoachFrame {
   replay: boolean;
   touch: boolean;
   below: boolean;
+  /** On a wall's face, holding on, or up on its top; absent or null on the ground. */
+  wall?: 'face' | 'top' | null;
   zone?: Pick<ZoneProgress, 'total' | 'of'>;
 }
 const dist = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.z - q.z);
@@ -123,7 +126,7 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   const sunset = todayEvents(dev, day).find(e => e.kind === 'sunset' && e.place === 'top');
   if (sunset?.subject) return `Sunset · ${sunsetRun(dev, day, sunset.subject)} / 7`;
   if (cell >= 0 && !isYard(cell) && i.zone) return [tr(SECTORS[sectorOfCell(cell)].name), i.zone.total + ' / ' + i.zone.of].join(' · ');
-  if (dist(i.player, north) <= 10 && ladderStep(dev) < 4) return 'Who drew those chalk marks by the north gate?';
+  if (dist(i.player, north) <= 10 && ladderStep(dev) < 4 && !dev.log.some(e => e.kind === 'wall' && e.subject === 'kit')) return 'Who drew those chalk marks by the north gate?';
   if (phase === 'dusk') return 'Face west. Stay still for 30 seconds.';
   if (day === 2 || day === 4 || day === 6) return 'Vaults open at midnight. Check the map.';
   if (day === 3) return 'Why do the Husks speak?';
@@ -134,11 +137,24 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
 /** The button was pressed in this pass. */
 const pressed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && e.kind === 'setpiece' && e.subject === 'button' && e.place === 'press');
 
-/** Within this of the marks' foot (m) whoever began the climb is still at it. */
+/** Within this of the marks' foot (m), in the Yard or on the wall, whoever began the climb is still at it. */
 const ON_THE_WALL = 12;
 /** The wall was tried in this pass, by Kit's route or any other way up. */
 const climbed = (dev: DevSave): boolean => dev.log.some(e => e.p === dev.pass && (e.kind === 'wall' || e.kind === 'climb'));
 const CLIMB_STEP = "Climb the wall by Kit's marks.";
+
+/** What the hands do on a face, the key with it: three of four blind players hung there trying keys (round 5). */
+const HANG = 'Look up or down, then press E.', HANG_TOUCH = 'Look up or down, then tap the button.';
+/** The way down is offered only to someone looking over the edge, and `Sit` was all the top ever said. */
+const TOP = 'Look down over the edge to climb down.';
+
+/** `g` for someone on a wall: no arrow, no other work's lead, and the climb done once they are up. */
+function onWall(g: Guide, i: CoachFrame): Guide {
+  if (!i.wall || g.source === 'none') return g;
+  const climb = g.steps[0]?.text === CLIMB_STEP, up = i.wall === 'top';
+  const steps = climb && up ? g.steps.map((s, k): GuideStep => (k === 0 ? { ...s, state: 'done' } : s)) : g.steps;
+  return { ...g, steps, lead: up ? TOP : i.touch ? HANG_TOUCH : HANG, ...(climb || !up ? { target: null, how: null } : {}) };
+}
 
 /** One test's optional orientation. No added story flags, no lock on the player's actions. */
 export class GuideCoach {
@@ -148,6 +164,10 @@ export class GuideCoach {
   private left = false;
 
   run(g: Guide, tp: TimePoint, i: CoachFrame, card: TodoCard | null): Guide {
+    return onWall(this.card(g, tp, i, card), i);
+  }
+
+  private card(g: Guide, tp: TimePoint, i: CoachFrame, card: TodoCard | null): Guide {
     const { player, poses, people, dev, touch } = i;
     if (i.below) {
       if (g.source === 'none' || i.hud?.meter?.label === 'Stirring') return g;
@@ -178,16 +198,16 @@ export class GuideCoach {
     if (lesson) guide = { ...guide, title: 'First steps' };
     const button = day === 1 && phase === 'day' && guide.source !== 'home' && doorChoice(people, day) === 'button' && !pressed(dev)
       ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
-    if (button) guide = { ...once('Find the button.', at(button, 'Button'), use), title: 'First steps' };
+    if (button) guide = { ...once('Find the button.', { ...at(button, 'Button'), reach: BUTTON_REACH }, use), title: 'First steps' };
     // A later day whose only test left waits for the evening: the button nobody pressed yet comes before a day of chores.
     // The day's test stays under it, and the duty is still there to take up.
     const unpressed = day > 1 && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME) && !pressed(dev) && !pieceFixed(dev, 'button') ? pieceSites(i.world).find(s => s.id === 'button') : undefined;
     if (unpressed) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
-      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: at(unpressed, 'Button'), lead: OR_PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
+      guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(unpressed, 'Button'), reach: BUTTON_REACH }, lead: OR_PASS_TIME, steps: [{ text: 'Find the button.', state: 'now' }, ...tonight] };
     }
     // Then the wall: the best thing in the game was found by whoever was lost and pressed H (blind play, 2026-12-27).
-    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || dist(player, routeFoot()) < ON_THE_WALL) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
+    else if (day > 1 && (yard || i.wall) && kitChalked(ladderStep(dev)) && (!climbed(dev) || dist(player, routeFoot()) < ON_THE_WALL) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
         steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };

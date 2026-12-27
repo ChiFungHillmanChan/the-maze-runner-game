@@ -348,6 +348,22 @@ test('E rewards a deliberate jump during the stillness prompt, never accidental 
   }
 });
 
+test('the button\'s sign and the mark\'s screen face into their cell on every wall, not only the north and south ones', () => {
+  const turned = new Set<number>();
+  for (let seed = 1; seed <= 12; seed++) {
+    const world = createWorld(seed), r = rig(newDev(), 2, world);
+    for (const [id, piece] of [['button', 'button'], ['screen', 'promptMark']] as const) {
+      const s = pieceSites(world).find((q) => q.id === piece);
+      if (!s) continue;
+      const p = r.beat.props!(r.ctx(0)).find((q) => q.id === id)!;
+      // The view turns a prop by rotation.y = yaw, which takes the look's front, -z, to (-sin yaw, -cos yaw).
+      expect([-Math.sin(p.yaw), -Math.cos(p.yaw)], `${seed} ${id}`).toEqual([expect.closeTo(Math.sin(s.yaw), 6), expect.closeTo(-Math.cos(s.yaw), 6)]);
+      turned.add(Math.round((Math.sin(s.yaw))));
+    }
+  }
+  expect([...turned].sort()).toEqual([-1, 0, 1].sort()); // the seeds hold walls of each kind
+});
+
 test('in a maze with no room for a piece the day runs on: its place is bare, and the others play', () => {
   const noRing = createWorld(89), doors = pieceSites(noRing).find((s) => s.id === 'doors')!;
   const r = rig(newDev(), 2, noRing);

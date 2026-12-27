@@ -369,32 +369,31 @@ function trailUi() {
 /** The story's lines with an objective and its place `at`, named `label`. */
 const storyAt = (at: { x: number; z: number }, label: string): StoryHud => ({ objective: 'Find Mara at her gate.', meter: null, items: null, target: { x: at.x, z: at.z, label } });
 
-test("out in the maze a Yard target gets the card's arrow and its distance as the crow flies, and no trail; the story's place gets one (guide review M5)", () => {
+test("out in the maze by day the way to a Yard target is the nearest gate's, with a trail to it, and the story's place gets its own (blind play, round 5)", () => {
   const { ui, hud, paths, player, out, inside, board } = trailUi();
   ui.stepMap(0.3, TP); // the day's walls: the gates open, a way in for the trail
   ui.updateHud(TP, 0.6);
   const guide = hud.state.guide as Guide;
-  expect([guide.source, guide.target?.label]).toEqual(['duty', 'duty board']);
-  expect(guidePath(player, board, wallsAt(WORLD, TP, newRun()))).not.toBeNull(); // a way there there would be
-  expect(paths).toEqual([]); // but none is laid
-  expect(hud.state.where).toBe(whereText(guide.target!, player, player.yaw)); // as the crow flies
+  expect([guide.source, guide.target?.label]).toEqual(['duty', 'north gate']); // the arrow to the board itself went through the stone
+  expect(paths).toHaveLength(1);
+  expect(paths[0]!.at(-1)).toEqual({ x: guide.target!.x, z: guide.target!.z });
+  paths.length = 0;
   // Back in the Yard, the same place: the trail leads, along the walk graph.
   Object.assign(player, inside);
   ui.updateHud(TP, 0.6);
   expect(paths).toHaveLength(1);
   expect(paths[0]!.at(-1)).toEqual({ x: board.x, z: board.z });
-  // Out again: put away, the card's place still shown.
+  // Out again: back to the gate.
   Object.assign(player, out);
   ui.updateHud(TP, 0.6);
-  expect(paths.at(-1)).toBeNull();
-  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] duty board · \d+ m$/);
-  // A place the story names that stands in the Yard (someone just inside the gate): from the maze, no trail either, for
-  // the route to it would show unexplored cells (guide review 2, M5); the card still points there.
+  expect((hud.state.guide as Guide).target?.label).toBe('north gate');
+  expect(paths).toHaveLength(2);
+  // A place the story names that stands in the Yard (someone just inside the gate): the gate too.
   ui.storyView = { hud: storyAt(inside, 'Mara'), board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
   ui.updateHud(TP, 0.6);
   expect((hud.state.guide as Guide).source).toBe('story');
-  expect(paths).toHaveLength(2);
-  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] Mara · (\d+ m|here)$/);
+  expect(hud.state.where).toMatch(/north gate · (\d+ m|here)$/);
+  paths.length = 2;
   // A place the story names out in the maze: the trail leads there from the maze.
   const there = { x: out.x + 1.5, z: out.z };
   ui.storyView = { hud: storyAt(there, 'Ivo'), board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };

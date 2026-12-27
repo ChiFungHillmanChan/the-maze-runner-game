@@ -20,7 +20,7 @@ import type { NpcId } from '../people/cast';
 import type { HuskStand, SceneSite, StoryCtx, StoryCue, StoryInput } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { NameSource } from '../story/huskNames';
-import type { HeardView } from '../story/heard';
+import type { Heard } from '../story/heard';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import type { LiftEvent } from '../story/lift';
@@ -100,7 +100,7 @@ export interface StoryParts {
   /** The dev's memory (game/betaLog), read by the beats as StoryCtx.dev (beta stage 05). */
   dev?(): Readonly<DevSave>;
   /** What was heard in this game (story/heard). */
-  heard?: HeardView;
+  heard?: Pick<Heard, 'has' | 'add'>;
   /** A duty's work is in hand (game/duties). */
   working?(): boolean;
   /** An entry for the dev's log (its `log` cue: betaLog.logEvent). */
@@ -170,7 +170,10 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       if (cue.who === 'dev') {
         if (p.voice) p.voice.sayCue(cue.id, cue.text, cue.fills);
         else p.cutscene.say(null, finalText(tr(cue.text), cue.fills));
-      } else p.cutscene.say(cue.who, cue.text);
+      } else if (p.heard?.has(cue.text) !== true) { // once a game, like the dev's: Kit's calls from the foot came at every climb
+        p.heard?.add(cue.text);
+        p.cutscene.say(cue.who, cue.text);
+      }
       return;
     case 'toast':
       p.ui.notify(cue.text);

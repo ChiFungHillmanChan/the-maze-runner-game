@@ -42,7 +42,7 @@ import { devNote, nextTodo, type TodoCard } from '../story/todos';
 import { isBelow } from '../story/burrow';
 import { buttonHere, lidShut } from '../story/lift';
 import { LIFT_TOAST } from '../story/script/s18lift';
-import { NO_CARD, apart, arrowIndex, guideFor, trailLeads, undergroundGuide, whereAlong, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
+import { NO_CARD, apart, arrowIndex, guideFor, trailLeads, undergroundGuide, wayIn, whereAlong, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget, type UndergroundView } from './guide';
 import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength, pointAhead } from './guidePath';
 import type { InputFrame } from './input';
@@ -652,7 +652,7 @@ export class GameUi {
       runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
       beta: this.beta ? { todo: this.beta.todo(tp.day), checklist } : null,
     });
-    return (this.guide = this.beta?.coach?.(g, tp, this.touch, false, checklist) ?? g);
+    return (this.guide = wayIn(this.beta?.coach?.(g, tp, this.touch, false, checklist) ?? g, worldToCell(player.x, player.z), tp.phase));
   }
 
   /** The story holds the night or the gates: the exit night from its dusk, the stolen gun's line, below the roots. The day's routine is over. */

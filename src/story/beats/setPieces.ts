@@ -8,6 +8,7 @@ import { BUTTON_PRESSES } from '../patches';
 import { SECRET } from '../survey';
 import { PROMPT_ORDER, S20_NOTES, S20_SCREEN, S20_UI, type PromptStepId } from '../script/s20';
 import { pieceFixed, pieceOpen, piecePads, pieceSites, type PieceSite } from '../setPieces';
+import { propYawFromScene } from '../scene';
 import { ON_WALL, ROOM } from './climb';
 import type { Pad } from '../tops';
 
@@ -37,7 +38,9 @@ const LEAVE = 12;
 export const SEAL_AFTER = 3;
 /** A Husk this near (m) holds every piece. */
 const HUSK_NEAR = 10;
-const BUTTON_REACH = 1.5, THANKS_R = 4, THANKS_AFTER = 20;
+/** How near (m) the button is pressed, and the card calls it `here`. */
+export const BUTTON_REACH = 1.5;
+const THANKS_R = 4, THANKS_AFTER = 20;
 const PAD_REACH = 2.5, PAD_LEVEL = 0.15;
 /** A pad's Use outranks the wall top's own (Sit, Stand, Climb down: the climb's ON_WALL), at your feet as theirs are. */
 const PAD_USE_PRIORITY = ON_WALL.priority + 1;
@@ -463,10 +466,10 @@ export function setPiecesBeat(run: PieceRun): Beat {
           const right = edgeCenter(s.edges[1]!);
           mark(right.x - Math.sin(s.yaw), right.z + Math.cos(s.yaw), 0);
         }
-        if (s.id === 'button') out.push({ id: 'button', state: fixed(c, 'button') ? 'removed' : 'whole', x: s.x, z: s.z, yaw: s.yaw });
+        if (s.id === 'button') out.push({ id: 'button', state: fixed(c, 'button') ? 'removed' : 'whole', x: s.x, z: s.z, yaw: propYawFromScene(s.yaw) }); // its sign to the cell
         if (s.id === 'promptMark') {
           out.push({ id: 'mark', state: '*', x: s.x, z: s.z, yaw: s.yaw });
-          out.push({ id: 'screen', state: '*', x: s.x - Math.sin(s.yaw) * 0.85, z: s.z + Math.cos(s.yaw) * 0.85, yaw: s.yaw }); // on the wall behind the mark
+          out.push({ id: 'screen', state: '*', x: s.x - Math.sin(s.yaw) * 0.85, z: s.z + Math.cos(s.yaw) * 0.85, yaw: propYawFromScene(s.yaw) }); // on the wall behind the mark
         }
         const p = s.id === 'floatWall' || s.id === 'desk' ? padOf(c, s.id) : null;
         if (p && s.id === 'floatWall') out.push({ id: 'floatWall', state: '*', x: p.x, z: p.z, y: p.y, yaw: s.yaw });

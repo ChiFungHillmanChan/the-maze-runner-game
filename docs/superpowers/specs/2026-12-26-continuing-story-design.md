@@ -133,7 +133,9 @@ due, once per game: "I've run out of things to say.{p} I'll just sit here, if th
 **The people.** `TalkCtx` gets the same memory.
 - The everyday line is the first unheard one of the group that holds, then an unheard one of any other group that holds.
 - A node whose lines were all heard shows only its last line, with its replies, so a question can still be asked.
-- With nothing unheard, no everyday line is added.
+- With nothing unheard, no everyday line is added. If the talk opens with no words at all, it opens on `…` and goes
+  straight to its replies. A line said in passing (over the shoulder, on the wall) is held to the same rule, and is
+  marked as heard. (Since 2026-12-27: blind round 5 heard Kit's lines on the wall again.)
 - After a Reinstall the people do not know you, but the player knows them. Each has one short second introduction in
   place of the first (text only), and the talk goes straight to the questions.
 

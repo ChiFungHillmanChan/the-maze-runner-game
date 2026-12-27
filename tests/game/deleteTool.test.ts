@@ -12,6 +12,7 @@ import { hasFlag, newPeople } from '../../src/people/state';
 import type { HuskView } from '../../src/story/beat';
 import { NOBODY_LEFT, TOOL_SHOTS, deleteName, newTool, takeTool } from '../../src/story/deleteTool';
 import type { BookId } from '../../src/story/ids';
+import { TOOL_UI } from '../../src/story/script/s18tools';
 import { deletedNow, scrub, setDeleted } from '../../src/ui/scrub';
 
 // The delete tool in hand (beta stage 10, game/deleteTool): raised and lowered, aimed, fired, and what a hit deletes.
@@ -30,6 +31,7 @@ interface Rig {
   logged: [string, string][];
   endings: BookId[];
   sounds: number;
+  told: string[];
   refreshed: number;
   blocked: boolean;
   step(input?: Partial<InputFrame>, day?: number): void;
@@ -40,7 +42,7 @@ function rig(taken = true): Rig {
   if (taken) takeTool(tool);
   const owners = new Map<number, HuskOwner>([[1, 'cass'], [10, 'you']]);
   const r: Rig = {
-    husks: [], poses: [], sunk: [], logged: [], endings: [], sounds: 0, refreshed: 0, blocked: false,
+    husks: [], poses: [], sunk: [], logged: [], endings: [], sounds: 0, told: [], refreshed: 0, blocked: false,
     host: undefined as unknown as ToolHost, sys: undefined as unknown as ToolSystem, step: () => {},
   };
   r.host = {
@@ -54,7 +56,7 @@ function rig(taken = true): Rig {
     ownerOf: (id) => owners.get(id) ?? null, poses: () => r.poses, isUnnamed: (id) => id === 'ewan',
     log: (kind, subject) => void r.logged.push([kind, subject]), rosterChanged: () => void r.refreshed++,
     sound: () => void r.sounds++, reachEnding: (id) => void r.endings.push(id), blocked: () => r.blocked,
-    uiRoot: {} as HTMLElement, touch: () => false,
+    uiRoot: {} as HTMLElement, touch: () => false, notify: (text) => void r.told.push(text),
   };
   r.sys = new ToolSystem(r.host);
   r.step = (input = {}, day = 2) => {
@@ -93,9 +95,10 @@ describe('carrying it', () => {
     r.step({ tool: true });
     r.step({ fire: true });
     expect([r.host.tool.shots, r.sounds, r.logged]).toEqual([TOOL_SHOTS - 1, 1, []]);
+    expect(r.told).toEqual([TOOL_UI.miss]); // and says why nothing happened (blind play, round 5)
     r.host.tool.shots = 0;
     r.step({ fire: true });
-    expect([r.host.tool.shots, r.sounds]).toEqual([0, 1]); // empty: no shot, no sound
+    expect([r.host.tool.shots, r.sounds, r.told.length]).toEqual([0, 1, 1]); // empty: no shot, no sound, no word
   });
 });
 

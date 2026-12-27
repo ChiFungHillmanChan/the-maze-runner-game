@@ -651,6 +651,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | tool.raise | `X · raise` · touch `Raise` (added by tools) |
 | tool.lower | `X · lower` · touch `Lower` (added by tools) |
 | tool.fire | `Click to delete` · touch `Delete` (added by tools) |
+| tool.miss | `Nothing here has a name to delete.` (a shot that meets nobody; it is spent all the same. Since 2026-12-27) |
 | tool.keys | `Raise or lower the delete tool` · `Delete what the ring is on` (the Settings key table's rows; added by tools) |
 | deleted.name | `□` for each letter of a deleted name, wherever the name is shown (blank squares; added by tools) |
 | sign.cut | `/assets/characters/_cut/` |

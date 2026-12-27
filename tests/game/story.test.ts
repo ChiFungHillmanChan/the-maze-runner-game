@@ -20,6 +20,7 @@ import { newPlayer } from '../../src/game/player';
 import { StorySystem, burnHideAt, mergeProps } from '../../src/game/story';
 import type { StoryView } from '../../src/game/gameUi';
 import { buildCtx, runCue, type StoryParts } from '../../src/game/storyHost';
+import { Heard } from '../../src/story/heard';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
 import { setBroken } from '../../src/people/breakables';
@@ -1477,4 +1478,17 @@ test("beta stage 05: the beats read the dev's memory, and the climb's log and OU
   runCue(parts, { kind: 'oob' });
   expect([logged, oob]).toEqual([[['stack', undefined, '9', 3]], 1]);
   expect(() => runCue({} as unknown as StoryParts, { kind: 'oob' })).not.toThrow();
+});
+
+test("a person's line out of a scene is said once a game, like the dev's (blind play, round 5: Kit's calls at every climb)", () => {
+  const say = vi.fn(), heard = new Heard(), parts = { cutscene: { say }, heard } as unknown as StoryParts;
+  runCue(parts, { kind: 'say', who: 'kit', text: 'Not that one. The next mark up.' });
+  runCue(parts, { kind: 'say', who: 'kit', text: 'Not that one. The next mark up.' });
+  runCue(parts, { kind: 'say', who: null, text: 'Not that one. The next mark up.' });
+  expect(say.mock.calls).toEqual([['kit', 'Not that one. The next mark up.']]);
+  heard.again(); // a Reinstall keeps the memory; only New Game empties it
+  runCue(parts, { kind: 'say', who: 'kit', text: 'Not that one. The next mark up.' });
+  expect(say).toHaveBeenCalledTimes(1);
+  runCue({ cutscene: { say }, heard: new Heard() } as unknown as StoryParts, { kind: 'say', who: 'kit', text: 'Not that one. The next mark up.' });
+  expect(say).toHaveBeenCalledTimes(2);
 });

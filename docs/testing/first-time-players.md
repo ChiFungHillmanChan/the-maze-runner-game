@@ -130,25 +130,50 @@ Read the four diaries next to each other. What three of them trip over is a prob
 
 Each player gave the game 0 to 10 for fun, for following the story, for knowing what to do, and for wanting to come back.
 
-| | Round 1: the shipped game | Round 2: the continuing story | Round 3: three small batches of fixes | Round 4: the fair chase |
-|---|---|---|---|---|
-| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 | 4 / 5 / 5 / 3, quit at 11.8; 4 / 4 / 6 / 3, quit at 15.7; 6 / 7 / 5 / 7, no quit point by 20.3 | 6 / 7 / 7 by day and 4 at night / 7, no quit point by 22.2 |
-| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point | | |
-| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point | | |
-| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point | | 7 / 7 / 4 / 8, no quit point by 23.4 |
+| | Round 1: the shipped game | Round 2: the continuing story | Round 3: three small batches of fixes | Round 4: the fair chase | Round 5: the story as shipped |
+|---|---|---|---|---|---|
+| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 | 4 / 5 / 5 / 3, quit at 11.8; 4 / 4 / 6 / 3, quit at 15.7; 6 / 7 / 5 / 7, no quit point by 20.3 | 6 / 7 / 7 by day and 4 at night / 7, no quit point by 22.2 | 7 / 6 / 5 / 8, no quit point by 18.5 |
+| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point | | | 7 / 6 / 5 / 7, quit at 19.7 min: stuck on the wall, a bug |
+| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point | | | 8 / 6 / 5 / 8, no quit point by 15.9 |
+| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point | | 7 / 7 / 4 / 8, no quit point by 23.4 | 6 / 5 / 3 / 6, quit at 21.3 min: lost in the maze |
 
-Round 1 was on 2026-12-26, the others on 2026-12-27. Only the types that had left were sent again in rounds 3 and 4.
+Round 1 was on 2026-12-26, the others on 2026-12-27. Only the types that had left were sent again in rounds 3 and 4; round 5 sent all four.
 
-Four agents a round is far too few for a percentage, and each round had new agents. What it shows: the two types that left before ten minutes stayed past twenty in the end, they can tell the story, and "knowing what to do" is still the weakest.
+Four agents a round is far too few for a percentage, and each round had new agents. What it shows: the two types that left before ten minutes now stay for about twenty, they can tell the story, and "knowing what to do" is still the weakest.
 
 What moved the follower, in order of effect: something to do on day 2 after the gate test; a first Husk that stares before it runs and a catch that costs the evening and not the day; a card whose arrow, distance and `here` are true.
 
-Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to `084b3de7`, and `102d6547`. What round 4 found was then worked through (chores of a minute, footprints home from the chase, the wall on the card, a last word to a question that ends a talk), so **the game as it is now has not been played blind**. What to look at first in round 5:
+Rounds 2, 3 and 4 were played on the builds of commits `6de30da4`, `c82d06c2` to `084b3de7`, and `102d6547`; round 5 on `199eb92b`, the game that is live since 2026-12-27.
 
-- Day 2's work: it was the lowest point of both players in round 4 (60 hammer hits; a fourth load of herbs). It now takes 20 to 85 seconds, and whoever it is with says a word about it. Is it still the lowest point?
-- The night of day 2: with footprints home, does the follower win the chase the first time?
-- The wall: the lost one called it the best thing in the game, and found it by accident. Does the card bring people to it on day 2?
-- Still open: nights other than the second are empty for someone who stays in camp; H opens riddles about endings and no help with now; the camera goes into walls and your own figure dissolves by them; bodies can overlap; a log carried through a talk covers both faces; `Ashen Reach 1/4`, `KNOWN Outer wall, Sunscar` and the box code are never explained. (The page said "little brother Kit" of a girl; since 2026-12-27 it says "little sister".)
+**What round 5 answered**
+
+- Day 2's work is no longer the lowest point. The gate test took the follower half a minute, the hut door a minute and a half, and both were liked. The lowest point is now the maze on foot: the messer (fun 2 to 3, minutes 12 to 14) and the lost one (fun 3, the quit) each walked a minute or two of the same stone with nothing to find and the voice silent.
+- The follower met the Husk of night 2 by walking into it during one long command, so the chase was not tested. The lost one was caught by one they never saw.
+- The wall is the best place in the game for three of the four, with the button's five knocks and the jump that is answered. The card does bring people to it, but it sent the follower into the ivy on the wrong side first.
+
+**What three or four of them tripped over, and what was done** (branch `fix/blind-round-5`)
+
+| Found | Done |
+|---|---|
+| Kit's marks were a bird, a propeller, bricks or a toy aeroplane (4 of 4) | Each is a stone crossed out in chalk, on its face and its underside |
+| The first reach: which key, and what is the grip line? (3) | The card says it while you hang, and on the top it says how to get down |
+| The delete tool did nothing that could be seen (3) | A miss says there is nothing here with a name |
+| "Mind the bench", with no bench near (3) | Hollis and Tamsin greet with lines that are true anywhere |
+| An arrow into stone, and no footprints from the maze to a task in the camp (2, one quit) | By day the card leads to the nearest gate first, with footprints |
+| Held on the wall for good when the 21:00 build raised it (1, the messer's quit) | The hold is found again on the raised wall, and the reach works |
+| The button "says not to press it", and had no words (1) | It has its sign |
+
+**What to look at first in round 6**
+
+- The maze by day, with nothing asked for: is it still a minute of the same stone in silence?
+- The first Husk: does the player see it before it runs?
+- The marks: does anybody still take them for something else?
+- Heard from one or two, and still open: the camera goes into walls and bodies; name tags float beside the wrong head; the campfire task is gone after six seconds; Dace says "ask me at dusk" and has no such question then; `Ashen Reach 2/4`, zones, locks, vaults and the names in the patch notes are never explained; H opens riddles about endings; "It's at the wall again" can be said while you stand at the board.
+
+**Two traps in the seat itself.** They cost round 5 two false reports, so look for them first when a key "does nothing":
+
+- Letters must go in as key presses. `Input.insertText` types into a field but sends no key, and the box's keypad listens for keys.
+- The stand-in for the mouse lock must answer in a task of its own (`setTimeout`), as the browser does. Answered in a microtask, it comes in the middle of the very key press that asked for it: M then closed the map and opened it again, and three players wrote that M does not work.
 
 ## Weak spots of the method
 

@@ -28,7 +28,7 @@ describe('Hollis, the mender', () => {
   test('his intro, word for word', () => {
     const intro = HOLLIS.nodes.intro;
     expect(intro.lines).toEqual([
-      'Mind the bench. Everything on it is broken, and all of it is mine to mend.',
+      'If you find my bench, mind it. Everything on it is broken, and all of it is mine to mend.',
       "Hollis. I've been here longer than anyone. Longer than I can count, if I'm honest.",
       "If it creaks, leaks or won't shut, bring it to me.",
     ]);
