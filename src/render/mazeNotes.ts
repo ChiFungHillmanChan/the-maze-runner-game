@@ -33,15 +33,17 @@ export class MazeNotesView {
   readonly group = new THREE.Group();
   private readonly sheets: Sheet[] = [];
   private shown: readonly HungNote[] | null = null;
-  private readonly offLang: () => void;
+  private offLang: () => void = () => {};
 
   constructor(scene: THREE.Object3D, makeCanvas: MakeCanvas | null = domCanvas) {
     this.group.name = 'mazeNotes';
     scene.add(this.group);
+    if (!makeCanvas) return;
+    // Only with something to repaint: the listener holds this view, its scene and so the whole run until it is disposed,
+    // and a test file that builds hundreds of runs with no canvas, and disposes few, ran a hosted runner out of memory.
     this.offLang = onLangChange(() => {
       for (const s of this.sheets) if (s.note) this.paint(s, s.note);
     });
-    if (!makeCanvas) return;
     const geo = new THREE.PlaneGeometry(NOTE_W, NOTE_H);
     for (let i = 0; i < MAX_UP; i++) {
       const canvas = makeCanvas(W, H), tex = new THREE.CanvasTexture(canvas);
