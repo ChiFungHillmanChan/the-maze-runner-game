@@ -86,16 +86,43 @@
   top: 30%;
 }
 
-/* A name can arrive while Missions is open. Keep the live rows clear. With no room under
-   the book use the compact journal behaviour, with the remembered name still in the log. */
+/* Reading the journal, the caption takes the compass's place over the book: under it, it covered the tabs' names. */
+@media (min-height: 501px) {
+  .game-ui:has(> .journal:not([hidden])) > .dev-caption {
+    top: calc(var(--hud-top) + var(--safe-top));
+    padding-block: 3px 4px;
+    line-height: 1.3;
+  }
+
+  .game-ui:has(> .journal:not([hidden])):has(> .dev-caption:not([hidden])) .hud-compass {
+    visibility: hidden;
+  }
+}
+
+/* The duty board holds the clock and with it the dev's line, half typed: it steps aside until play goes on. */
+.game-ui:has(> .mission-board:not([hidden])) > .dev-caption {
+  visibility: hidden;
+}
+
+/* A toast over the duty board stands in the strip above its sheet, as over the Chart House board (02-hud.css): lower
+   down it lay on the tabs and the replies. */
+@media (min-height: 501px) {
+  .game-ui:has(> .mission-board:not([hidden])) > .toast {
+    top: calc(56px + var(--safe-top));
+    transform: translateX(-50%);
+  }
+}
+
+/* A name can arrive while the journal is open: the very page that tells it, or Missions' live rows. Keep the words
+   clear. With no room under the book use the compact journal behaviour, with the remembered name still in the log. */
 @media (min-height: 501px) and (max-height: 849px) {
-  .game-ui:has(> .journal:not([hidden]) .journal-missions:not([hidden])) > .toast {
+  .game-ui:has(> .journal:not([hidden]) :is(.journal-missions, .journal-pages):not([hidden])) > .toast {
     visibility: hidden;
   }
 }
 
 @media (min-height: 850px) {
-  .game-ui:has(> .journal:not([hidden]) .journal-missions:not([hidden])) > .toast {
+  .game-ui:has(> .journal:not([hidden]) :is(.journal-missions, .journal-pages):not([hidden])) > .toast {
     top: auto;
     bottom: calc(8px + var(--safe-bottom));
     transform: translateX(-50%);

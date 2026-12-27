@@ -10,10 +10,29 @@ const { depth } = cssDepth(css);
 const COMPACT = '@media (max-height: 500px)';
 
 test('a remembered name cannot cover the journal’s timed mission or contact count', () => {
-  const selector = '.game-ui:has(> .journal:not([hidden]) .journal-missions:not([hidden])) > .toast';
+  // Nor the page that tells it (blind play, 2026-12-27: "A name, remembered: Remy" over Remy's own page).
+  const selector = '.game-ui:has(> .journal:not([hidden]) :is(.journal-missions, .journal-pages):not([hidden])) > .toast';
   expect(rule(selector, '@media (min-height: 501px) and (max-height: 849px)').visibility).toBe('hidden');
   const at = rule(selector, '@media (min-height: 850px)');
   expect([at.top, at.bottom, at.transform]).toEqual(['auto', 'calc(8px + var(--safe-bottom))', 'translateX(-50%)']);
+});
+
+test("the dev's caption leaves the journal's tabs and the duty board alone", () => {
+  // Blind play, 2026-12-27: it stood over the tabs' names, and on the board's held clock it hung at `dev ▸ T`.
+  const tall = '@media (min-height: 501px)';
+  expect(rule('.game-ui:has(> .journal:not([hidden])) > .dev-caption', tall).top).toBe('calc(var(--hud-top) + var(--safe-top))');
+  expect(rule('.game-ui:has(> .journal:not([hidden])):has(> .dev-caption:not([hidden])) .hud-compass', tall).visibility).toBe('hidden');
+  expect(rule('.game-ui:has(> .mission-board:not([hidden])) > .dev-caption').visibility).toBe('hidden');
+});
+
+test("a toast stands above the duty board's sheet, never on its tabs or replies", () => {
+  const tall = '@media (min-height: 501px)';
+  expect(rule('.game-ui:has(> .mission-board:not([hidden])) > .toast', tall)).toMatchObject({ top: 'calc(56px + var(--safe-top))', transform: 'translateX(-50%)' });
+  expect(rule('.mission-board.duty-board', tall)['padding-top']).toContain('128px'); // the strip it stands in
+});
+
+test("the duty board's tabs stay where they are when its paper changes size", () => {
+  expect(rule('.mission-board.duty-board', '@media (min-height: 501px)')['align-items']).toBe('flex-start');
 });
 
 /** The declarations of every rule with exactly `selector` in the block `media` (null: the top level), merged in order. */
