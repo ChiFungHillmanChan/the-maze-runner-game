@@ -15,6 +15,7 @@ import { STRIKE_TRUST } from '../../src/story/castLines';
 import { BOTTOM, bedsOf } from '../../src/story/cutBeds';
 import { BOX_CODE, NOBODY_LEFT } from '../../src/story/deleteTool';
 import { interactionsOn } from '../../src/story/devlog';
+import { DOOR_WAIT, OUT_WAIT } from '../../src/story/beats/deadline';
 import { endingTitle } from '../../src/story/endings';
 import { NAME_SOURCES, huskName } from '../../src/story/huskNames';
 import { NIGHT_SEVEN, STRIKE_NEED } from '../../src/story/lastNights';
@@ -90,7 +91,7 @@ function meetAll(r: Rig): void {
 function toTheHold(r: Rig): void {
   r.to(night(NIGHT_SEVEN, CONFIG.FINAL.holdAt - 0.5));
   r.at(ROOM_WAKE.x, ROOM_WAKE.z + 3);
-  r.until(() => r.ids.length > 0, 60);
+  r.until(() => r.ids.length > 0, OUT_WAIT * 10); // out in the maze at 21:00, Release waits for the sealed door or OUT_WAIT
 }
 
 /** Days 1 to 5 each with a sunset in the base (+2 each); on day 5, at Humanity 10, "I'm human." on the board (+5). */
@@ -132,6 +133,19 @@ describe('Release (`ship`, §12.4): a week that ends with no other ending', () =
     expect(r.ids).toEqual(['ship']);
     expect(r.black()).toBe(endingTitle('ship'));
     expect(r.restarts.map((x) => x.after)).toEqual(['reinstall']);
+  });
+
+  test('out in the maze at 21:00, it waits past the hold, and comes soon after the sealed door is reached', () => {
+    const r = start();
+    week(r);
+    r.to(night(NIGHT_SEVEN, CONFIG.FINAL.holdAt - 0.5));
+    r.run(200); // 20 s: `run` counts frames of a tenth
+    expect(r.ids).toEqual([]);
+    r.atCell(r.game.world.base.sealed.outside);
+    r.run((DOOR_WAIT - 2) * 10);
+    expect(r.ids).toEqual([]);
+    r.run(40);
+    expect(r.ids).toEqual(['ship']);
   });
 
   test('or, after night 7\'s 21:00, Walk out at the // TODO cell is Release at once', () => {

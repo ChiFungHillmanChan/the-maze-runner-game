@@ -12,7 +12,8 @@
 //
 // The steps (--only takes any of them; each loads the page itself, so each runs alone): boot (the content notice, the
 // title, and its look after four tests: `Test #004` and Release's sticker), newgame (the first-start card, Who are
-// you?, `Test #001 started.` on black, the 12:00 wake in your room, the HUD), board (the duty board read, and the Today
+// you?, `Test #001 started.` on black, the 12:00 wake in your room, the HUD), door (Rook by your door, his two answers, the
+// card to the button), board (the duty board read, and the Today
 // card after it), captions (the dev's lunch caption at 12:30 and dusk caption at 18:00, each with its glyph), build (a
 // day that earns a patch, and the 21:00 build's patch slip), climb (Kit's route up, a walk on the top, down again, and
 // the ladder's first fix), lift (Bram's axe, the chain cut, the ride down), cut (a walk in `_cut/`, a bed's plate and
@@ -42,7 +43,7 @@
 // <dir>/i18n-misses.json too: the text a dev build met in English with no translation (src/core/i18n misses).
 //
 // --built (after `npm run build`): the boot check of the production build. It serves dist with `vite preview` on the
-// port and plays one step, `built`, in place of the twelve: a first visit's notice and title, New Game in slot 3 (the
+// port and plays one step, `built`, in place of the thirteen: a first visit's notice and title, New Game in slot 3 (the
 // first-start card, Who are you?), the black's first line, 12:00 on day 1, a walk, the journal, and an Export. A build
 // has no `window.game`, so that step plays and reads by the page alone (its DOM, keys, the mouse). Every request is kept
 // too: the step fails on one that failed, and names the script files the page fetched.
@@ -1208,6 +1209,42 @@ function steps(S, G) {
       await G.both('hud');
     },
 
+    /**
+     * Rook at your door (day 1): W out of the room, he speaks first, "Where's the button?" ends the talk, the dev answers
+     * it, and the card leads to the button by the north gate, where a press counts and is not said twice.
+     */
+    door: async () => {
+      await S.load('', fresh());
+      await G.start();
+      await S.keyDown('KeyW');
+      const spoke = await S.maybe(`!!__smoke.find('.dialogue')`, 40);
+      await S.keyUp('KeyW');
+      if (!G.check(spoke, 'W out of your room: Rook speaks first')) return;
+      const day = await S.eval(`(async () => { const s = (await import('/src/story/script/s9.ts')).S9; const d = (await import('/src/story/script/s2.ts')).S2; return { lines: [s['rook.door1'], s['rook.door2']], people: s['rook.door_people'], button: s['rook.door_button'], answer: d['open.button'] }; })()`);
+      await S.wait(`__smoke.find('.dialogue')?.innerText.includes(${q(day.button)})`, 10, 'his two answers');
+      const t = await G.talk();
+      G.check(day.lines.every((l) => t.lines.join(' ').includes(l)) && [day.people, day.button].every((r) => t.replies.some((x) => x.includes(r))), `his two lines and your two answers: ${q(t)}`);
+      await G.both('door-talk');
+      await G.reply(day.button);
+      await S.wait(PLAYING, 10, 'play after the pick');
+      G.check(await S.maybe(`game.betaLog.dev.log.some((e) => e.kind === 'said' && e.subject === 'open.button')`, 30), 'the dev answers the choice');
+      const card = await S.wait(`(() => { const c = (__smoke.find('.hud-objective')?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' / '); return /button/i.test(c) ? c : null; })()`, 10, 'the card for the button');
+      G.did(`the card leads there: ${card}`);
+      await G.both('door-card');
+      const site = await S.eval(`(async () => { const p = await import('/src/story/setPieces.ts'), b = p.pieceSites(game.world).find((x) => x.id === 'button'); return b ? { ...b } : null; })()`);
+      if (!G.check(!!site, 'the button has a place in this maze')) return;
+      G.check(await S.eval(`(async () => (await import('/src/core/sectors.ts')).sectorOfCell(${site.cell}) === 0)()`), 'the button stands in zone A, past the north gate');
+      const verb = await S.eval(`(async () => (await import('/src/story/script/s20.ts')).S20_UI.pressVerb)()`);
+      await G.reach(async () => ({ x: site.x, z: site.z }), verb, 1.1, -0.25);
+      await G.both('door-button');
+      const pressed = `game.betaLog.dev.log.some((e) => e.kind === 'setpiece' && e.subject === 'button')`;
+      G.check(!(await S.eval(pressed)), 'and it is not pressed yet');
+      await S.key('KeyE');
+      G.check(await S.maybe(pressed, 5), 'E presses it, and the log has it');
+      await S.maybe(`!/find the button/i.test(__smoke.find('.hud-objective')?.innerText ?? '')`, 10);
+      G.check(!/find the button/i.test(await G.card()), `the card moves on: ${await G.card()}`);
+    },
+
     /** 3. The duty board: walked up to and read, Close, and the Today card shows both tests, with the live contact count. */
     board: async () => {
       G.shortcut('the book has one ending and quick replay is on, so the daily checklist is visible without the orientation');
@@ -1228,7 +1265,7 @@ function steps(S, G) {
       await S.wait(PLAYING, 10, 'play after the board');
       await S.wait(`!__smoke.find('.hud-objective')?.innerText.includes('Read the duty board')`, 5, 'the guide refresh');
       const after = await G.card();
-      G.check(after !== before && /Talk to every character/.test(after) && /18:00/.test(after) && /0 ?\/ ?9/.test(after), `the Today card moves on from "${before}" to "${after}"`);
+      G.check(after !== before && /Say hello to Rook, Kit and Dace/.test(after) && /18:00/.test(after) && /0 ?\/ ?3/.test(after), `the Today card moves on from "${before}" to "${after}"`);
       await G.both('today-card');
     },
 
@@ -1718,7 +1755,7 @@ const BANNED = [
 ];
 
 /** The steps in the order they are played: what a first player meets first, then the late game. */
-const ORDER = ['boot', 'newgame', 'board', 'captions', 'build', 'climb', 'lift', 'cut', 'call', 'grey', 'endings', 'book'];
+const ORDER = ['boot', 'newgame', 'door', 'board', 'captions', 'build', 'climb', 'lift', 'cut', 'call', 'grey', 'endings', 'book'];
 /** A step's longest play: `endings` plays five runs, one of them a week and one two still minutes. */
 const LIMIT = { endings: 40 };
 
