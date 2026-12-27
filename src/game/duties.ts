@@ -296,6 +296,8 @@ export class DutySystem implements RunSystem {
   private readonly carryWays: { run: TaskRun | null; day: number; felled: number; ways: (readonly Pt[] | null)[] } = { run: null, day: 0, felled: 0, ways: [] };
   /** The time at the last step: the duty line's. */
   private last: TimePoint | null = null;
+  /** The running task was left behind at the last step: too far off, called off it or not (away). */
+  private left = false;
   /** The day whose duty `duty` is (0 before the first step). */
   private day = 0;
   private duty: DutyId | null = null;
@@ -407,7 +409,8 @@ export class DutySystem implements RunSystem {
     }
     // Too far from it, the task waits a while and says so once: a run back for a load not in hand is not giving up.
     // Not while the card itself calls you off it (day 1's bell): then it neither warns nor drops.
-    if (this.away(run, f) && !(this.host.calledOff?.() ?? false)) {
+    this.left = this.away(run, f);
+    if (this.left && !(this.host.calledOff?.() ?? false)) {
       if (this.awayFor === 0) {
         this.host.notify('The work is waiting. Go back to it.');
         this.awayAt = Infinity;
@@ -536,9 +539,18 @@ export class DutySystem implements RunSystem {
     this.workUntil = this.now + (how === 'carry' ? TASK_SECONDS.gather : how === 'rhythm' ? WORK_BEATS * D.beat : WORK_TAIL);
   }
 
-  /** Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. */
+  /**
+   * Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. So does the bell at dusk, of work left
+   * behind for the evening: day 1 calls you to your room for it, and the card then sent you 70 m back out in the dark
+   * (blind play, 2026-12-27, two of two). At the work, you may finish it through dusk.
+   */
   onClock(e: ClockEvent): void {
     if (!this.runner.run) return;
+    if (e.type === 'phase' && e.phase === 'dusk' && (this.left || (this.host.calledOff?.() ?? false))) {
+      this.drop();
+      this.host.notify('The bell. The work can wait until tomorrow.');
+      return;
+    }
     this.runner.onClock(e);
     if (this.runner.run) return;
     this.drop();

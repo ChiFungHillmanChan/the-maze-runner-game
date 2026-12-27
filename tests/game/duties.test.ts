@@ -491,6 +491,32 @@ describe('DutySystem (game/duties)', () => {
     expect(r.sys.runner.run).toBeNull();
   });
 
+  test('the bell at dusk ends work left behind, in kind words; work you stand at goes on into the dusk', () => {
+    const begin = (): ReturnType<typeof rig> => {
+      const r = rig();
+      r.stand('bed4');
+      r.frame({ interact: true }, 'duty', 'bed4');
+      return r;
+    };
+    const dusk = { type: 'phase', phase: 'dusk', day: 1 } as const, word = 'The bell. The work can wait until tomorrow.';
+    const at = begin();
+    at.frame();
+    at.sys.onClock(dusk);
+    expect(at.sys.runner.run).not.toBeNull();
+    expect(at.toasts).not.toContain(word);
+    const off = begin();
+    off.stand('bed4', D.leave + 1, 0);
+    off.frame({}, null);
+    off.sys.onClock(dusk);
+    expect(off.sys.runner.run).toBeNull();
+    expect(off.toasts.at(-1)).toBe(word);
+    const called = begin(); // day 1: the card called you to your room, which can stand on a carry's way
+    called.frame();
+    called.host.calledOff = () => true;
+    called.sys.onClock(dusk);
+    expect([called.sys.runner.run, called.toasts.at(-1)]).toEqual([null, word]);
+  });
+
   test('walking away, a clock jump or nightfall drops the task, consuming nothing; a carry may cross the base', () => {
     const r = rig();
     const seeds = r.people.stores.seeds;
