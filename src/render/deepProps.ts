@@ -329,6 +329,13 @@ const COPING_OUT = (CAP_W - CONFIG.WALL_T) / 2;
 const onFace = (w: number, h: number, out: number, color: number, x: number, y: number, face = 0): Part =>
   part(box(w, h, out + LET_IN), color, [x, y, face + (out - LET_IN) / 2]);
 
+/** `p` with its underside lit as its front is: a climber sees the route from under it, where a true underside is a black slab. */
+function bounced(p: Part): Part {
+  const n = p.geo.getAttribute('normal');
+  for (let i = 0; i < n.count; i++) if (n.getY(i) < -0.5) n.setXYZ(i, 0, -0.2, Math.sqrt(0.96));
+  return p;
+}
+
 /**
  * Kit's route (story/climbRoute): a chalked hold at each mark and at the rim, and a shelf under each ledge's perch,
  * with mark `lit` the lit one (none when it is no mark's number). Its frame: the origin on the ground under the route's
@@ -352,7 +359,7 @@ function routeParts(lit: number, raised = false): Part[] {
       part(box(SHELF.w, 0.03, 0.03), CHALK, [0, top - 0.035, SHELF.out + 0.015]), // a chalk line along its lip
     );
   });
-  return parts;
+  return parts.map(bounced);
 }
 
 /** The deep props' looks, by state. None has a light; the burrow, the garden and the route cast no shadow. */

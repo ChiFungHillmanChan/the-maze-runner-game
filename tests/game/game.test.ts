@@ -4754,6 +4754,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     Object.assign(g.view, { placeEye: (_p: unknown, _shake: number, _seconds: number, eye: number) => void eyes.push(eye) });
     Object.assign(g.player, { x: site.x, z: site.z, yaw: 0, pitch: 0 });
     r.tick(100);
+    r.tick(100); // the story sees you by the foot in one step, and Use offers its start in the next
     const press = (): void => {
       r.input.next = { interact: true };
       r.tick(100);
