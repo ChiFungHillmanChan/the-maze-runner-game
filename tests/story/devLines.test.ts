@@ -75,6 +75,18 @@ describe('lunch (S3)', () => {
     expect(finalText(ls[2]!.text, ls[2]!.fills)).toBe("Kit, 4 times. Bots don't have favourites.");
   });
 
+  // "It's at the wall again", said to a player who had climbed at nine and stood at the duty board (blind round 5).
+  test('the bare "It\'s at the wall again" waits for a climb within the last hour; the later stages say it of the morning', () => {
+    const at = (time: string, stage: 'b' | 'o' | 's' | 'k'): string[] => {
+      const d = newDev();
+      log(d, tpAt(2, time), 'climb', 'north');
+      return ids(lunchLines(ctx(d, stage), 2));
+    };
+    expect(at('09:00', 'b')).toEqual(['lunch.open.#', 'lunch.base', 'lunch.close.#']);
+    expect(at('11:45', 'b')).toEqual(['lunch.open.#', 'lunch.wall', 'lunch.base', 'lunch.close.#']);
+    for (const s of ['o', 's', 'k'] as const) expect(at('09:00', s), s).toContain('lunch.wall');
+  });
+
   test('an empty morning says lunch.none; an S16 line due takes a free reaction slot, once a run', () => {
     const d = newDev();
     expect(ids(lunchLines(ctx(d), 2))).toEqual(['lunch.open.#', 'lunch.none', 'lunch.close.#']);

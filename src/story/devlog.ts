@@ -527,7 +527,7 @@ export function lunchReactions(d: DevSave, day: number): Reaction<LunchReaction>
   if (has('cutdown')) out.push({ id: 'cut' });
   const axe = lastOf(w, 'axe', 'axe' as const);
   if (axe) out.push(axe);
-  if (has('wall', 'climb', 'texture', 'shaft') || w.some((e) => e.kind === 'sunset' && e.place === 'top')) out.push({ id: 'wall' });
+  if (w.some(onWall)) out.push({ id: 'wall' });
   const talk = topSubject(w, 'talk', TALK_MORNING);
   if (talk) out.push({ id: 'talk', subject: talk.subject, n: talk.n });
   if (has('room')) out.push({ id: 'room' });
@@ -535,6 +535,13 @@ export function lunchReactions(d: DevSave, day: number): Reaction<LunchReaction>
   out.push(has('maze') ? { id: 'out' } : { id: 'base' });
   return out;
 }
+
+/** An entry made at a wall or on top of one. */
+const onWall = (e: LogEntry): boolean => e.kind === 'wall' || e.kind === 'climb' || e.kind === 'texture' || e.kind === 'shaft' || (e.kind === 'sunset' && e.place === 'top');
+/** An hour of the day on the clock, in seconds. */
+const HOUR = CONFIG.DAY / 12;
+/** Whether the player was at a wall in the hour before lunch: only then is "It's at the wall again" so (lunchLines). */
+export const wallAtLunch = (d: DevSave, day: number): boolean => entriesBetween(d, absOf(day, LUNCH_START - HOUR), absOf(day, LUNCH_START)).some(onWall);
 
 /** How a meta reaction is counted: on the day, or over the pass. */
 export interface MetaTrigger {

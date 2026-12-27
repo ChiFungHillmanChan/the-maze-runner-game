@@ -92,8 +92,8 @@ test('day 1 says one thing, what to do now: no riddle, no tip, no lead, wherever
   }
   const day2 = show(2);
   expect(day2.lead).toBeDefined();
-  expect(day2.tip).toContain('H');
-  expect(day2.mystery).toContain('0 / 4');
+  expect(day2.tip).toBe('H · Endings'); // what H opens: it says nothing of the task in hand
+  expect(day2.mystery).toMatch(/^[A-Z][a-z]+( [A-Z][a-z]+)? · 0 of 4 found$/);
   // What the player pinned themselves stays, on day 1 too.
   i.clue = 'Find the last empty bed.';
   expect(show(1).mystery).toBe(i.clue);

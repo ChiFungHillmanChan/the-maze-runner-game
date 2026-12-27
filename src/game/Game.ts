@@ -1171,6 +1171,7 @@ export class Game {
       this.ui.journal.onPin = pin;
       this.cast.wireBoard(this.ui.missionBoard); // beta stage 04: the duty board's cuts, messages and night-6 pick
       this.ui.nameTags.nameOf = (id) => this.cast.nameOf(id); // the unnamed character's "Unnamed"
+      this.ui.nameTags.headOf = (id, out) => this.peopleSystem.view.headAt(id, out);
       this.ui.missionBoard.onClose = () => this.control.requestLock();
 
       // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
@@ -1620,10 +1621,12 @@ export class Game {
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated && perch === null;
-    const look = LOOK_RATE * this.opts.settings.sensitivity;
     // GM-3: no shot under what hides the world, as no Use is offered there (`covered`, below). The journal keeps the
     // pointer lock, so a click on it is Fire.
     const sees = !(this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen);
+    // Nor does the mouse that reads a page turn the view behind it (four blind players shut the journal on the ground at
+    // their feet), but for whoever walks with the journal up.
+    const look = sees || input.forward !== 0 || input.strafe !== 0 ? LOOK_RATE * this.opts.settings.sensitivity : 0;
     // Right held in third person (never on touch, which has no right button): you stand, and the look orbits the camera
     // round you instead of turning you (ChaseRig.look), its pitch as first person's (invertY applied above). Never with
     // the gun up, on a perch or in the truck's seat: those frames are first person's or the truck's (chaseWanted).

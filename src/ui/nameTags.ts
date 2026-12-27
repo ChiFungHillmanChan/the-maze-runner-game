@@ -23,6 +23,8 @@ export const TAG_RANGE = 18;
 export const TAG_FADE = 4;
 /** How high over the ground a name stands, in metres: just over a head. */
 export const TAG_HEIGHT = 1.95;
+/** How high over the head bone of a figure that sits or lies: as TAG_HEIGHT is over a standing one's. */
+export const TAG_OVER_HEAD = 0.5;
 /** A point nearer the camera's plane than this (m, or behind it) gets no tag. */
 const NEAR_PLANE = 0.2;
 
@@ -76,18 +78,21 @@ export function clearTag(x: number, y: number, name: string, placed: { x: number
   return y;
 }
 
-const point = new THREE.Vector3();
+const point = new THREE.Vector3(), head = new THREE.Vector3();
+/** A seated figure's tag, in place of its pose (written in place). */
+const seated = { x: 0, y: 0, z: 0, onStage: true };
 
 /**
  * Where `p`'s name goes on a `w` × `h` view from `camera` (its matrices as last rendered), written into `out`: false,
  * and `out` untouched, when it gets none (off stage, out of range, behind the camera, off the view, or behind a building).
+ * `p.y` is its height when it is not a standing figure's.
  */
-export function tagSpot(p: Pick<TagPose, 'x' | 'z' | 'onStage'>, camera: THREE.Camera, w: number, h: number, out: TagSpot): boolean {
+export function tagSpot(p: Pick<TagPose, 'x' | 'z' | 'onStage'> & { readonly y?: number }, camera: THREE.Camera, w: number, h: number, out: TagSpot): boolean {
   if (!p.onStage) return false;
   const m = camera.matrixWorld.elements, cx = m[12], cz = m[14];
   const dist = Math.hypot(p.x - cx, p.z - cz);
   if (dist > TAG_RANGE) return false;
-  point.set(p.x, TAG_HEIGHT, p.z).applyMatrix4(camera.matrixWorldInverse);
+  point.set(p.x, p.y ?? TAG_HEIGHT, p.z).applyMatrix4(camera.matrixWorldInverse);
   if (point.z > -NEAR_PLANE) return false;
   point.applyMatrix4(camera.projectionMatrix);
   if (point.x < -1 || point.x > 1 || point.y < -1 || point.y > 1) return false;
@@ -107,6 +112,11 @@ export class NameTags {
   private readonly placed: { x: number; y: number; half: number }[] = [];
   /** The name a person goes by (beta stage 04: the unnamed character's "Unnamed"). */
   nameOf: (id: NpcId) => string = (id) => npcDef(id).name;
+  /**
+   * Where the head of a figure that sits or lies is drawn, written into `out`; false for one on their feet. A sitter's
+   * is 0.4 m behind their feet: a name over the feet stood over the next head round the fire (blind round 5).
+   */
+  headOf: (id: NpcId, out: THREE.Vector3) => boolean = () => false;
 
   constructor(parent: HTMLElement) {
     const doc = parent.ownerDocument;
@@ -125,7 +135,7 @@ export class NameTags {
       // Project into a unit square first. A frame with no label in sight needn't force layout after HUD updates.
       let w = 0, h = 0;
       for (const p of poses) {
-        if (!drawn(p.id) || !tagSpot(p, camera, 1, 1, this.spot)) continue;
+        if (!drawn(p.id) || !tagSpot(this.place(p), camera, 1, 1, this.spot)) continue;
         if (!w) {
           w = this.root.clientWidth;
           h = this.root.clientHeight;
@@ -140,6 +150,15 @@ export class NameTags {
       }
     }
     for (const tag of this.tags.values()) if (tag.el.hidden === tag.shown) tag.el.hidden = !tag.shown;
+  }
+
+  /** `p`, or over the head of whoever sits or lies. */
+  private place(p: TagPose): Pick<TagPose, 'x' | 'z' | 'onStage'> & { readonly y?: number } {
+    if (!p.onStage || !this.headOf(p.id, head)) return p;
+    seated.x = head.x;
+    seated.y = head.y + TAG_OVER_HEAD;
+    seated.z = head.z;
+    return seated;
   }
 
   private tagFor(id: NpcId): { el: HTMLElement; shown: boolean } {

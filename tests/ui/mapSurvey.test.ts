@@ -9,7 +9,7 @@ import { newPeople, setFlag } from '../../src/people/state';
 import { newPieceRun } from '../../src/story/beats/setPieces';
 import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
 import { newStory } from '../../src/story/state';
-import { pinAt, surveyChart, vaultTimer } from '../../src/ui/mapSurvey';
+import { pinAt, surveyChart, vaultTimer, zoneCount, zoneLines } from '../../src/ui/mapSurvey';
 import { gridToCanvas, MAP_SPANS, PAD } from '../../src/ui/pen';
 
 const w = createWorld(4);
@@ -111,4 +111,16 @@ test('in a maze with no room for the corridor every other piece keeps its own zo
   expect(pieces.map((m) => m.id)).toEqual(['piece0', 'piece1', 'piece3', 'piece4', 'piece5']);
   for (const m of pieces) expect(m.id).toBe(`piece${sectorOfCell(m.cell)}`);
   expect(c.zones.map((z) => z.of)).toEqual([4, 4, 2, 4, 4, 4]);
+});
+
+// "Ashen Reach 2/4": a blind player could not say two of what, nor which letter on the map was Ashen Reach (round 5).
+test('a zone says its name with its count, and the four things the count counts, in words the map uses', () => {
+  const z = { landmarks: 2, memory: false, investigated: true, secret: false, total: 2, of: 4 };
+  expect(zoneCount(SECTORS[0]!, z)).toBe('Ashen Reach 2/4');
+  expect(zoneLines(SECTORS[0]!, z)).toEqual([
+    'Ashen Reach 2/4', '✓ Landmarks 2/3', '○ Put the memento back', '✓ Visit the ? mark', '○ Learn its secret',
+  ]);
+  expect(zoneLines(SECTORS[3]!, { ...z, landmarks: 0, investigated: false, total: 0, of: 2 })).toEqual([
+    'Chalkfield 0/2', '○ Landmarks 0/3', '○ Put the memento back',
+  ]);
 });

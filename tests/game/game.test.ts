@@ -1303,6 +1303,26 @@ describe("day 1's start (beta stage 01, task 8)", () => {
     expect(rig().ui.blackout.active).toBe(false); // a run with no opening starts as ever
   });
 
+  // Four blind players shut the journal and found themselves looking at the ground or the top of their own head: the mouse
+  // that read the page had turned the view behind it (rounds 3 to 5).
+  test('reading the journal, the look stands still; walking with it up, it turns as ever', () => {
+    const r = rig(), g = r.game, p = g.player;
+    r.tick(0);
+    r.tick();
+    const turn = (over: Partial<InputFrame> = {}): [number, number] => {
+      const { yaw, pitch } = p;
+      r.input.next = { lookDX: 40, lookDY: 30, ...over };
+      r.tick();
+      return [Math.abs(p.yaw - yaw), Math.abs(p.pitch - pitch)];
+    };
+    expect(turn()[0]).toBeGreaterThan(0.01);
+    r.ui.journal.isOpen = true;
+    expect(turn()).toEqual([0, 0]);
+    expect(turn({ forward: 1 })[0]).toBeGreaterThan(0.01);
+    r.ui.journal.isOpen = false;
+    expect(turn()[0]).toBeGreaterThan(0.01);
+  });
+
   test("day 1's clock stands until the first input, then runs; a rig that never waits runs at once", () => {
     const r = rig({ testStart: true }), g = r.game;
     r.tick(0);
@@ -4323,11 +4343,11 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       r.ui.board.close();
       expect(press()).toBeCloseTo(GUN_RECOIL);
       expect(fire).toHaveBeenCalledTimes(1);
-      r.ui.journal.isOpen = true; // the look still turns under it, as the walk does on any day
+      r.ui.journal.isOpen = true; // nor does the look turn under it (below)
       const yaw = p.yaw;
       r.input.next = { lookDX: 50 };
       r.tick();
-      expect(p.yaw).toBeCloseTo(yaw + 50 * LOOK_RATE * SETTINGS.sensitivity);
+      expect(p.yaw).toBeCloseTo(yaw);
     });
   });
 

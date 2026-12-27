@@ -4,7 +4,7 @@ import type { Phase, TimePoint } from '../core/clock';
 import { clockLabel } from '../core/hours';
 import { rngFor } from '../core/rng';
 import {
-  CYCLE, DUSK_PRIORITY, PHASE_START, absOf, duskReactions, lunchReactions, metaReactions, type DevSave, type LogEntry,
+  CYCLE, DUSK_PRIORITY, PHASE_START, absOf, duskReactions, lunchReactions, metaReactions, wallAtLunch, type DevSave, type LogEntry,
 } from './devlog';
 import type { HumanityStage } from './humanity';
 import { ENDING_IDS, type BookId, type EndingId } from './ids';
@@ -137,6 +137,7 @@ const reactions = (c: VoiceCtx, lines: readonly DevLine[], beat: boolean): DevLi
 export function lunchLines(c: VoiceCtx, day: number, beat = false): DevLine[] {
   if (day <= 1) return beat ? [] : unheard(c, [openLine(c, 'open.backtowork')]);
   const found = lunchReactions(c.dev, day).flatMap((r) => {
+    if (r.id === 'wall' && c.stage === 'b' && !wallAtLunch(c.dev, day)) return []; // it stands at the board by now
     const t = stageLine(LUNCH_REACTIONS[`lunch.${r.id}`], c.stage);
     return t === null ? [] : [line(c, `lunch.${r.id}`, t, 'lunch', reactionFills(c, r.subject, r.n))];
   });

@@ -6,7 +6,7 @@ import { tr, trf } from '../core/i18n';
 import type { MapMemory } from '../core/mapMemory';
 import { vaultOpensOn, type RunState } from '../core/rules';
 import { inSealed } from '../core/sealed';
-import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
+import { SECTORS, isYard, sectorOfCell, type SectorDef } from '../core/sectors';
 import { DOOR_BLOCKS_ABOVE, vaultDoorPoseAt } from '../core/timeline';
 import { vaultStart, type Vault } from '../core/vaults';
 import type { World } from '../core/world';
@@ -78,6 +78,17 @@ const TASK = [
 const GATES = ['north gate', 'east gate', 'south gate', 'west gate'];
 const PAGE = (page: number): string => trf('Page {page}', { page });
 const join = (...a: string[]): string => a.filter(Boolean).join(' · ');
+
+/** A zone by its name, as people and the patch notes call it, with what is found there: `Ashen Reach 2/4`. */
+export const zoneCount = (s: Pick<SectorDef, 'name'>, z: Pick<ZoneProgress, 'total' | 'of'>): string => tr(s.name) + ' ' + z.total + '/' + z.of;
+
+/** What that count counts, a line each, ticked once found, under the zone's name. */
+export function zoneLines(s: Pick<SectorDef, 'name'>, z: ZoneProgress): string[] {
+  const tick = (v: boolean): string => v ? '✓ ' : '○ ';
+  const out = [zoneCount(s, z), tick(z.landmarks > 0) + tr('Landmarks') + ' ' + z.landmarks + '/3', tick(z.memory) + tr('Put the memento back')];
+  if (z.of === 4) out.push(tick(z.investigated) + tr('Visit the ? mark'), tick(z.secret) + tr('Learn its secret'));
+  return out;
+}
 
 /** The pencil chart knows destinations, never the walls between them. It only credits personal observations. */
 export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoint, ctx: SurveyInput, here: number, pin: MapPin | null): SurveyChart {

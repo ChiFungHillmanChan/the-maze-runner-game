@@ -2,11 +2,12 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { toGrid } from '../core/grid';
 import { tr } from '../core/i18n';
-import { pinAt, type MapPin, type SurveyChart, type SurveyInput } from './mapSurvey';
+import { pinAt, zoneLines, type MapPin, type SurveyChart, type SurveyInput } from './mapSurvey';
 import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
 import type { MapMemory } from '../core/mapMemory';
 import type { RunState } from '../core/rules';
+import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { BoardView } from '../people/board';
@@ -583,13 +584,8 @@ export class Journal {
     const chart = this.chart, f = chart?.focus;
     if (!chart || !f || !this.chartText) return;
     const z = chart.zones[f.zone];
-    const tick = (v: boolean): string => v ? '✓ ' : '○ ';
     const lines = [f.symbol + '  ' + f.label, f.detail];
-    if (z) {
-      lines.push(tick(z.landmarks > 0) + tr('Landmarks') + ' ' + z.landmarks + '/3',
-        tick(z.memory) + tr('Put the memento back'));
-      if (z.of === 4) lines.push(tick(z.investigated) + tr('Anomaly'), tick(z.secret) + tr('Developer secret'));
-    }
+    if (z) lines.push(...zoneLines(SECTORS[f.zone]!, z));
     if (this.mapPin) lines.push('◆ ' + this.mapPin.label);
     if (!this.touch) lines.push(['← →', 'T', tr('Pin')].join('  '));
     const text = lines.filter(Boolean).join('\n');
