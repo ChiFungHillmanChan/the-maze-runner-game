@@ -1,10 +1,24 @@
 import * as THREE from 'three';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { setCatalog, useLang } from '../../src/core/i18n';
 import { MazeNotesView, NOTE_Y } from '../../src/render/mazeNotes';
 import { hang, MAX_UP } from '../../src/story/mazeNotes';
 
 // The maze's notes, drawn: rows that fit, one sheet a note, facing out of its wall.
+
+const listening = vi.hoisted(() => ({ n: 0 }));
+vi.mock('../../src/core/i18n', async (original) => {
+  const real = await original<typeof import('../../src/core/i18n')>();
+  const onLangChange: typeof real.onLangChange = (fn) => {
+    const off = real.onLangChange(fn);
+    listening.n++;
+    return () => {
+      listening.n--;
+      off();
+    };
+  };
+  return { ...real, onLangChange };
+});
 
 afterEach(() => useLang('en'));
 
@@ -51,4 +65,16 @@ test('without a page nothing is made', () => {
   const v = new MazeNotesView(new THREE.Group(), null);
   v.update([hang('maze.todo', 4000, 'N')], 1);
   expect(v.group.children).toHaveLength(0);
+});
+
+// The listener holds the view, its scene and so the whole run: 10 GB of runs by the end of tests/game/game.test.ts, which
+// makes no canvas and disposes few, and the hosted runner went down (2026-12-27).
+test('a view listens for the language only while it has sheets to repaint', () => {
+  const before = listening.n;
+  new MazeNotesView(new THREE.Group(), null);
+  expect(listening.n).toBe(before);
+  const { v } = view();
+  expect(listening.n).toBe(before + 1);
+  v.dispose();
+  expect(listening.n).toBe(before);
 });
