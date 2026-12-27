@@ -42,6 +42,8 @@ export const INDOOR = Object.freeze({ under: 0.3, room: 0.9, hold: 0.25 });
 export interface ChaseCam { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number }
 /** A point in the world. */
 export interface Spot3 { x: number; y: number; z: number }
+/** The height of a roof over (x, z); Infinity under the open sky. */
+export type RoofOver = (x: number, z: number) => number;
 /** What the chase follows: a Player is one. */
 export interface ChaseFrom { x: number; z: number; yaw: number; pitch: number }
 /** You in a scene: `y` is the feet, `yaw` the way you face. */
@@ -126,9 +128,10 @@ export class ChaseRig {
    * body's facing. A blend frame whose camera would stand in a box's margin ends the blend there: that frame and the rest
    * are the chase's own (A). `ceiling` is the room's while the pivot is inside a walk-in house (core/baseLayout roomAt),
    * Infinity outdoors: indoors the camera keeps INDOOR.under beneath it, and a frame turned first person stays so until
-   * the arm has had INDOOR.room m of room for INDOOR.hold s, so a doorway's edge does not flicker the view.
+   * the arm has had INDOOR.room m of room for INDOOR.hold s, so a doorway's edge does not flicker the view. `roof` gives
+   * the height of an open room's roof over the camera's own spot (core/baseLayout shelterRoof): it keeps as far beneath that.
    */
-  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0, ceiling = Infinity): boolean {
+  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0, ceiling = Infinity, roof: RoofOver | null = null): boolean {
     this.stepOrbit(dt);
     const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
     const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
@@ -155,7 +158,8 @@ export class ChaseRig {
       }
     }
     this.pose(p.x, feetY + pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov);
-    if (this.cam.y > ceiling - INDOOR.under) this.cam.y = ceiling - INDOOR.under;
+    const top = roof === null ? ceiling : Math.min(ceiling, roof(this.cam.x, this.cam.z));
+    if (this.cam.y > top - INDOOR.under) this.cam.y = top - INDOOR.under;
     if (this.blendT >= 0) {
       this.blendT += dt;
       const u = this.blendT / C.sceneBlend;

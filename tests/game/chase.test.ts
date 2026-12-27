@@ -3,9 +3,11 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
+  INDOOR,
   ARM, ChaseRig, PIVOT_Y, armCut, bendYaw, blendCam, chaseDown, easeArm, handPoint, isThin, lookNear, lookNearChase, pivotHeight, sightClear, stepYaw, talkClear, marginStop, wideFov,
   type ChaseCam, type ChaseFrom, type Spot3,
 } from '../../src/game/chase';
+import { ROOM_WAKE, SHELTER, SHELTER_ROOF, shelterRoof, shelterWalls } from '../../src/core/baseLayout';
 import { liveBoxSource } from '../../src/game/collision';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 import { N, cellCenter, cellIdx } from '../../src/core/grid';
@@ -869,6 +871,24 @@ test("a walk-in house's wall always cuts the arm, however short a piece; its fur
   expect(sightClear(0, 0, 0, 3, [bed])).toBe(true);
   expect(talkClear(0, 0, 0, 3, [bed])).toBe(true);
   expect(sightClear(0, 0, 0, 3, [{ ...bed, furniture: undefined }])).toBe(false);
+});
+
+test("in your room, and out of its open front, the camera keeps under the roof; it rises clear of it without a jump", () => {
+  const wake: ChaseFrom = { ...ROOM_WAKE, pitch: 0 }, ahead = { x: Math.sin(ROOM_WAKE.yaw), z: -Math.cos(ROOM_WAKE.yaw) };
+  const r = fresh(), walls = shelterWalls(SHELTER).map((b): WallBox => ({ ...b, line: 'x', moving: false }));
+  let last: number | null = null;
+  for (let m = 0; m <= 8; m += 0.05) { // walking out, at 3 m/s
+    const p = { ...wake, x: wake.x + ahead.x * m, z: wake.z + ahead.z * m };
+    expect(r.follow(p, CONFIG.PLAYER.eye, walls, dt, 0, Infinity, shelterRoof)).toBe(true);
+    expect(r.cam.y).toBeLessThanOrEqual(shelterRoof(r.cam.x, r.cam.z) - INDOOR.under + 1e-9);
+    if (last !== null) expect(Math.abs(r.cam.y - last)).toBeLessThan(0.12);
+    last = r.cam.y;
+  }
+  const plain = fresh();
+  plain.follow(wake, CONFIG.PLAYER.eye, [], dt);
+  expect(last).toBeCloseTo(plain.cam.y, 6); // the plain chase's again
+  expect(shelterRoof(SHELTER.x, SHELTER.z)).toBeCloseTo((SHELTER_ROOF.back + SHELTER_ROOF.front) / 2, 9);
+  expect(shelterRoof(SHELTER.x + SHELTER.w, SHELTER.z)).toBe(Infinity);
 });
 
 test('indoors the camera keeps 0.3 m under the ceiling; outdoors it is not held down', () => {

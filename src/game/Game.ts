@@ -3,7 +3,7 @@ import type { AudioEngine } from '../audio/audio';
 import type { MusicDirector, MusicFrame } from '../audio/musicDirector';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
-import { HOUSE_ROOMS, ROOM_WAKE, roomAt } from '../core/baseLayout';
+import { HOUSE_ROOMS, ROOM_WAKE, roomAt, shelterRoof } from '../core/baseLayout';
 import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { tr } from '../core/i18n';
@@ -2497,9 +2497,10 @@ export class Game {
     const rules = this.storySystem.rules(), lift = liftOf(rules);
     if (talk) return rig.talk(p, this.eye, talk.x, talk.z, boxes);
     // Inside a walk-in house (base detail part 6.7) the camera keeps under its ceiling, and the doorway's guard holds.
+    // In and before your own room, open at the front, under its roof: else the first thing a New Game shows is thatch.
     const room = lift > 0 ? -1 : roomAt(p.x, p.z);
     const ceiling = isBelow(p.x, p.z) ? BURROW_HEADROOM : room < 0 ? Infinity : HOUSE_ROOMS[room].ceiling;
-    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, feetY, ceiling);
+    return rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, feetY, ceiling, lift > 0 ? null : shelterRoof);
   }
 
   /**
