@@ -4,6 +4,7 @@ import { clockJumped, type TimePoint } from '../core/clock';
 import { npcDef, type NpcId } from '../people/cast';
 import { coverOf } from '../people/cover';
 import { scriptFor } from '../people/lines';
+import { homeScript } from '../people/lines/home';
 import { PLACE_IDS, PLACE_SLOTS, placeSpot, type PlaceId } from '../people/places';
 import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
@@ -368,7 +369,7 @@ export class PeopleSystem implements RunSystem {
       this.host.notify(gunToast(npcDef(npc).name));
       return false;
     }
-    const st = this.host.people, script = scriptFor(npc), day = tp.day, at = placeAt(pose);
+    const st = this.host.people, script = homeScript(npc, st.story.flags) ?? scriptFor(npc), day = tp.day, at = placeAt(pose);
     /** The talk's context, read from the people state as it stands when called. */
     const ctxNow = (): TalkCtx => ({
       npc, trust: st.trust[npc], day, act: st.story.act, phase: tp.phase, flags: st.story.flags, carrying: st.hands,
