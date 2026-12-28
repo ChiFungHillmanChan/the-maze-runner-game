@@ -8,3 +8,7 @@ dist
 assets/props/raw/
 # The runs of the first-time-player test (scripts/first-time-players).
 output/first-time-players/
+# Claude Code, on one computer only.
+.claude/settings.local.json
+.claude/worktrees/
+__pycache__/
