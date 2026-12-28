@@ -58,10 +58,11 @@ test('out in the maze a wall close behind sends the camera up it, looking down o
     expect(yawOf(r.cam)).toBeCloseTo(0, 6);
     expect(r.bodyShown).toBe(true);
     expect(r.reach, 'far enough that the body is drawn whole').toBeGreaterThan(CONFIG.CHASE.bodyArm + 0.8);
-    // Its head and the ground from its feet to 9 m ahead are in a 70° frame.
-    for (const [y, ahead] of [[1.75, 0], [0, 0], [0, 9]] as const) {
-      const off = Math.atan2(r.cam.y - y, ahead + r.cam.z) - downOf(r.cam);
-      expect(Math.abs(off) / DEG, `y ${y}, ${ahead} m ahead`).toBeLessThan(35);
+    expect(r.cam.fov, 'the view opens with it').toBeCloseTo(70 + O.wide, 6);
+    // The ground from a metre before you to 9 m ahead is in the frame.
+    for (const ahead of [1, 9]) {
+      const off = Math.atan2(r.cam.y, ahead + r.cam.z) - downOf(r.cam);
+      expect(Math.abs(off) / DEG, `${ahead} m ahead`).toBeLessThan(r.cam.fov / 2 - 2);
     }
     // Room again: back to the plain chase, exactly.
     for (let i = 0; i < 120; i++) follow(r, []);
@@ -69,12 +70,12 @@ test('out in the maze a wall close behind sends the camera up it, looking down o
     plain.follow(P0, eye, [], dt);
     for (const f of FIELDS) expect(r.cam[f], f).toBeCloseTo(plain.cam[f], 9);
   }
-  // Your head is in the frame at every arm it climbs for, and a wall brushed past does not throw it up and back
-  // (blind play, round 7: three of three called it a jump).
-  for (let z = 0.36; z < 1.5; z += 0.05) {
+  // Your head is in the frame unless your back is flat to the wall, and a wall brushed past does not throw the camera up
+  // and back (blind play, round 7: four of four called it a jump).
+  for (let z = 0.7; z < 1.5; z += 0.05) {
     const r = fresh();
     for (let i = 0; i < 90; i++) follow(r, [wallAt(z)]);
-    expect((Math.atan2(r.cam.y - 1.75, r.cam.z) - downOf(r.cam)) / DEG, `wall ${z}`).toBeLessThan(29);
+    expect((Math.atan2(r.cam.y - 1.75, r.cam.z) - downOf(r.cam)) / DEG, `wall ${z}`).toBeLessThan(r.cam.fov / 2);
   }
   const brush = fresh();
   let highest = 0;
@@ -89,6 +90,12 @@ test('out in the maze a wall close behind sends the camera up it, looking down o
   follow(mid, [wallAt(1.7)]);
   old.follow(P0, eye, [wallAt(1.7)], dt);
   expect(mid.cam).toEqual(old.cam);
+  // A new run starts with the plain view.
+  const again = fresh();
+  for (let i = 0; i < 60; i++) follow(again, [wallAt(0.4)]);
+  again.reset(0);
+  follow(again, []);
+  expect(again.cam.fov).toBe(70);
   // Looking up lowers the tilt, looking down never passes straight down.
   const a = fresh(), b = fresh(), level = fresh();
   for (let i = 0; i < 60; i++) {

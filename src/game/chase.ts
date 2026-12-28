@@ -68,6 +68,8 @@ export class ChaseRig {
   arm = ARM;
   /** How far the camera has gone up the wall behind you (m), eased: 0 in the plain chase. */
   private lift = 0;
+  /** How much wider than its own the view is up there (degrees), eased. */
+  private wide = 0;
   private readonly fov: number;
   /** The arm of the last placing call (the full arm for a film); under `bodyArm` the body is hidden. */
   private shownArm = 0;
@@ -140,8 +142,9 @@ export class ChaseRig {
    * the arm has had INDOOR.room m of room for INDOOR.hold s, so a doorway's edge does not flicker the view. `roof` gives
    * the height of an open room's roof over the camera's own spot (core/baseLayout shelterRoof): it keeps as far beneath that.
    * `open` (out in the maze, nothing but sky over you): with a wall close behind you the camera goes up it and looks down
-   * over your head, `over.lift` m at an arm of `over.full` or less, so such a frame is never first person. (Blind rounds 3
-   * to 6: with your back to a wall the body went and the screen was one stone of the wall across.)
+   * over your head, `over.lift` m at an arm of `over.full` or less, and opens its view, so such a frame is never first
+   * person. (Blind rounds 3 to 6: with your back to a wall the screen was one stone of the wall across. Round 7: at 2.8 m
+   * it was a jump onto the roof.)
    */
   follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0, ceiling = Infinity, roof: RoofOver | null = null, open = false): boolean {
     this.stepOrbit(dt);
@@ -151,10 +154,12 @@ export class ChaseRig {
     this.arm = ARM * marginStop(p.x, p.z, dirX, dirZ, reach, easeArm(this.arm, ARM * cut, dt) / ARM, cut, boxes);
     this.shownArm = this.arm;
     const indoors = ceiling < Infinity;
-    const up = open ? OVER.lift * smooth01((OVER.from - this.arm) / (OVER.from - OVER.full)) : 0;
-    this.lift += Math.min(OVER.speed * dt, Math.max(-OVER.fall * dt, up - this.lift));
+    const near = open ? smooth01((OVER.from - this.arm) / (OVER.from - OVER.full)) : 0;
+    this.lift += Math.min(OVER.speed * dt, Math.max(-OVER.fall * dt, OVER.lift * near - this.lift));
+    this.wide += Math.min(OVER.open * dt, Math.max(-OVER.close * dt, OVER.wide * near - this.wide));
     if (this.arm < C.minArm && !open) {
       this.lift = 0;
+      this.wide = 0;
       this.blendT = -1;
       this.indoorHeld = indoors;
       this.roomFor = 0;
@@ -172,7 +177,7 @@ export class ChaseRig {
         return false;
       }
     }
-    this.pose(p.x, feetY + pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov);
+    this.pose(p.x, feetY + pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov + this.wide);
     if (this.lift > 0) {
       this.raise(p, feetY, dirX, dirZ, down);
       this.shownArm = fromPivot(this.cam, p.x, feetY + pivotHeight(eye), p.z);
@@ -298,6 +303,7 @@ export class ChaseRig {
   reset(bodyYaw: number): void {
     this.arm = ARM;
     this.lift = 0;
+    this.wide = 0;
     this.held = false;
     this.orbitYaw = 0;
     this.orbitPitch = 0;

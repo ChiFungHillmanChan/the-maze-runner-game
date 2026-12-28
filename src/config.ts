@@ -110,13 +110,15 @@ export const CONFIG = {
    * (R32): the camera is never moved for it. Out in the maze a wall behind you that cuts the arm under `over.from` m sends
    * the camera up it, `over.lift` m at `over.full` or less, at `over.speed` m/s, and down again at `over.fall`; tilted by
    * as much as keeps your head `over.head`° under the middle of the frame, to `over.down`° at most, all of it from
-   * `over.ease` m up.
+   * `over.ease` m up. The view opens by up to `over.wide`° with it, at `over.open`° a second, and closes at `over.close`.
+   * The owner's pick of five on 2026-12-28, after four of four blind players disliked 2.8 m and 60° ("a wall upside and
+   * the top of my hair"). With your back flat to the wall you are just under the frame; the floor before you is in it.
    */
   CHASE: {
     back: 3.2, overHead: 0.9, headTop: 1.75, down: 13, pitchMin: -10, pitchMax: 65, clear: 0.3, minArm: 0.5,
     bodyArm: 0.7, outSpeed: 4, orbitBack: 0.35, sceneBlend: 0.6, sceneNear: 1.0, sceneTurn: 45, turnRate: 12,
     lantern: { right: 0.25, up: 1.0, ahead: 0.15 }, talk: { dist: 2.0, angle: 55, lookUp: 1.2 },
-    hidePeople: 0.6, thin: 0.8, see: { past: 0.4, band: 1.0 }, over: { from: 1.1, full: 0.45, lift: 2.8, down: 60, head: 22, ease: 0.6, speed: 5, fall: 2 },
+    hidePeople: 0.6, thin: 0.8, see: { past: 0.4, band: 1.0 }, over: { from: 1.1, full: 0.45, lift: 1.9, down: 42, head: 26, ease: 0.6, speed: 5, fall: 2, wide: 10, open: 40, close: 20 },
   },
 
   HUSK: {
