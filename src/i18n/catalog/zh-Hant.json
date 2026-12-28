@@ -1961,7 +1961,6 @@
  "standing with him at the council": "在議事會上站在他身邊",
  "I'll come by tomorrow.": "我明天再來。",
  "Sol looks straight through you, and says nothing.": "Sol的視線直接穿過你，什麼也沒說。",
- "Sol keeps his eyes on the ashes. Not a word.": "Sol盯著灰燼。一個字也沒有。",
  "Sol turns his shoulder to you before you can speak.": "你還沒開口，Sol就側過身去背對你。",
  "You went out after him, {name}. I didn't think anyone here still would.": "你出去找他了，{name}。我以為這裡已經沒人會這麼做了。",
  "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.": "我很久沒說話了。不是說不了。有一次我把看到的事告訴了一個人，一點用也沒有，所以我就不說了。",
@@ -5211,7 +5210,6 @@
  "Seen before. It may have changed.": "以前看過，可能已經變了。",
  "That is its name. It walks with you now.": "這就是它的名字。它現在跟著你走。",
  "That is not its name. It is running at you!": "那不是它的名字。它正衝向你！",
- "The gates are shut. The chase test was not done.": "閘門關了。追逐測試沒有完成。",
  "The bell. The work can wait until tomorrow.": "鐘響了。工作可以留到明天。",
  "Or lie down in your room to pass the time.": "或者在你的房間躺下，讓時間過得快些。",
  "F lights your lantern. A Husk sees it from far away.": "按 F 點亮提燈。空殼很遠就看得見它。",
@@ -5262,5 +5260,11 @@
  "Follow the chalk from the north gate.": "從北閘門開始，沿著粉筆記號走。",
  "Follow the chalk from the east gate.": "從東閘門開始，沿著粉筆記號走。",
  "Follow the chalk from the south gate.": "從南閘門開始，沿著粉筆記號走。",
- "Follow the chalk from the west gate.": "從西閘門開始，沿著粉筆記號走。"
+ "Follow the chalk from the west gate.": "從西閘門開始，沿著粉筆記號走。",
+ "The gates are closing. The chase test was not done.": "閘門正在關上。追逐測試沒有完成。",
+ "Sol keeps his eyes on the ground. Not a word.": "Sol盯著地面。一個字也沒有。",
+ "{name} is deleted.": "{name}已刪除。",
+ "Pick a place on the map": "在地圖上選一個地方",
+ "Back where it belongs.": "回到了它該在的地方。",
+ "It won't start. It needs a wheel and a battery.": "發動不了。它需要一個車輪和一顆電池。"
 }

@@ -821,7 +821,7 @@ export class Game {
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.husks = new HuskSystem({
         seed: this.seed, kv, story: this.story, people: this.people, night: this.night, player: this.player, timePoint: () => this.clock.timePoint(),
-        notify: (text) => this.ui.notify(text), log: this.betaLog, dev: () => this.betaLog.dev, uiRoot: this.ui.root, touch: () => this.control.touch,
+        notify: (text) => this.ui.notify(text), notifyWords: (text) => this.ui.notifyWords(text), log: this.betaLog, dev: () => this.betaLog.dev, uiRoot: this.ui.root, touch: () => this.control.touch,
         smash: (piece) => this.breaks.smash(piece),
       });
       this.systems.push(this.husks);

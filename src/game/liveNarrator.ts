@@ -139,6 +139,7 @@ export class LiveNarrator implements RunSystem {
     if (note && !f.jumped && abs - buildTime(note.day, note.build) <= FIX_FRESH) {
       for (const l of fixLines(note, stage, this.host.voice.closed)) this.say(l);
     }
+    if (f.input.interact || f.input.useHeld) this.stillAt.since = this.now; // slamming the gate twenty times is not standing about (blind play, round 7)
     if (f.jumped) return;
     const p = promptStep(tp, log.dev, stage, this.host.todos(tp.day), this.settledFrom, this.host.voice.closed);
     for (const id of p.ignored) log.logEvent('ignored', id);

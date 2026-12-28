@@ -76,7 +76,7 @@ export const CHASE_ALARM = 'A Husk saw you. Run back to the gate!';
 /** On screen as you come home from it. */
 export const CHASE_HOME = 'You made it back. The chase test is done.';
 /** ...and at 01:00 with nobody seen: the test is over, and says so. */
-export const CHASE_OVER = 'The gates are shut. The chase test was not done.';
+export const CHASE_OVER = 'The gates are closing. The chase test was not done.';
 /** Metres from every gate at which it may shut behind the player: it shuts at once, so never where they would see it. */
 export const GATE_CLEAR = 14;
 /** The player is that near one. */

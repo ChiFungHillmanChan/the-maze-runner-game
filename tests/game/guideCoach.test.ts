@@ -157,6 +157,17 @@ test('map pins yield to work and the dusk warning, and can guide back into the y
   const work: Guide = { ...NO_CARD, source: 'task' };
   expect(show(4, 'day', work)).toBe(work);
 });
+
+test("a pin takes the arrow, not the day's words: two of them stay under it, but none to lie down and wait", () => {
+  const { i, show } = start();
+  i.player = cellCenter(world.vaults[0].cell);
+  i.pin = { x: 0, z: 0, label: 'Lift' };
+  const day: Guide = { ...NO_CARD, title: 'Day 4', label: 'Today', source: 'todo', steps: [
+    { text: 'one', state: 'done' }, { text: PASS_TIME, state: 'now' }, { text: 'two', state: 'now' }, { text: 'three', state: 'todo' }, { text: 'four', state: 'todo' }] };
+  const card = show(4, 'day', day);
+  expect(card.steps).toEqual([{ text: 'Map pin', state: 'now' }, { text: 'two', state: 'todo' }, { text: 'three', state: 'todo' }]);
+  expect([card.target, card.mapPin]).toEqual([i.pin, true]);
+});
 test('an ending pin and a below-ground follower both stay legible without covering the wake meter', () => {
   const { i, show } = start();
   i.clue = 'Find the last empty bed.';

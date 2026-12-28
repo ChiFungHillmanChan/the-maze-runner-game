@@ -161,6 +161,7 @@ export class ToolSystem implements RunSystem {
     applyDeletions(h.people, h.tool);
     setDeleted(deletedNames(h.tool));
     h.log('delete', who);
+    h.notify(TOOL_UI.gone.replace('{name}', huskName(who))); // it went without a word (blind play, round 7)
     h.rosterChanged();
     this.onDelete?.(who);
     if (nobodyLeft(h.tool)) h.reachEnding('clear');

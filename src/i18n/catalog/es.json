@@ -1961,7 +1961,6 @@
  "standing with him at the council": "estar a su lado en el consejo",
  "I'll come by tomorrow.": "Vendré mañana.",
  "Sol looks straight through you, and says nothing.": "Sol mira a través de ti, y no dice nada.",
- "Sol keeps his eyes on the ashes. Not a word.": "Sol no aparta la vista de las cenizas. Ni una palabra.",
  "Sol turns his shoulder to you before you can speak.": "Sol te da la espalda antes de que puedas hablar.",
  "You went out after him, {name}. I didn't think anyone here still would.": "Saliste a por él, {name}. No creía que aquí quedara nadie capaz de hacerlo.",
  "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.": "Hace mucho que no hablo. No es que no pueda. Una vez le conté a alguien lo que había visto, y no sirvió de nada, así que dejé de hacerlo.",
@@ -5211,7 +5210,6 @@
  "Seen before. It may have changed.": "Visto antes. Puede haber cambiado.",
  "That is its name. It walks with you now.": "Ese es su nombre. Ahora camina contigo.",
  "That is not its name. It is running at you!": "Ese no es su nombre. ¡Corre hacia ti!",
- "The gates are shut. The chase test was not done.": "Los portones están cerrados. La prueba de persecución no se hizo.",
  "The bell. The work can wait until tomorrow.": "La campana. El trabajo puede esperar hasta mañana.",
  "Or lie down in your room to pass the time.": "O túmbate en tu habitación para que pase el tiempo.",
  "F lights your lantern. A Husk sees it from far away.": "F enciende tu farol. Un Cascarón lo ve desde muy lejos.",
@@ -5262,5 +5260,11 @@
  "Follow the chalk from the north gate.": "Sigue la tiza desde el portón norte.",
  "Follow the chalk from the east gate.": "Sigue la tiza desde el portón este.",
  "Follow the chalk from the south gate.": "Sigue la tiza desde el portón sur.",
- "Follow the chalk from the west gate.": "Sigue la tiza desde el portón oeste."
+ "Follow the chalk from the west gate.": "Sigue la tiza desde el portón oeste.",
+ "The gates are closing. The chase test was not done.": "Los portones se están cerrando. La prueba de persecución no se hizo.",
+ "Sol keeps his eyes on the ground. Not a word.": "Sol no aparta la vista del suelo. Ni una palabra.",
+ "{name} is deleted.": "{name} se ha borrado.",
+ "Pick a place on the map": "Elige un lugar en el mapa",
+ "Back where it belongs.": "De vuelta en su sitio.",
+ "It won't start. It needs a wheel and a battery.": "No arranca. Le faltan una rueda y una batería."
 }

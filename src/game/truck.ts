@@ -12,6 +12,7 @@ import {
 import type { World } from '../core/world';
 import { npcDef, type NpcId } from '../people/cast';
 import { isAlive } from '../people/lives';
+import { mission } from '../story/ids';
 import type { NpcPose } from '../people/routine';
 import { applyTrust, setFlag, type PeopleState } from '../people/state';
 import type { StagePose } from '../story/director';
@@ -55,6 +56,8 @@ export const STOP_SHORT = (name: string): string => `You stop short of ${name}.`
 export const LIO_BRAKES = (name: string): string => `Lio brakes for ${name}.`;
 export const LOOK_NIGHT = "Lio won't drive at night.";
 export const LOOK_DAY = 'Only Lio drives the truck. Find him by day and ask.';
+/** A look at her before the parts are in: she had nothing to press, and looked like a bug (blind play, round 7). */
+export const LOOK_BROKEN = "It won't start. It needs a wheel and a battery.";
 export const HAUL_LOADED_TOAST = "The wreck's crates are on the truck. Take them to the store by the cookhouse.";
 /** What setting the crates down says; `glad` names whoever of the two it pleased is alive to be. */
 export const HAUL_DONE_TOAST = (glad: readonly string[]): string => {
@@ -70,6 +73,8 @@ const SEAT_REACH = 1.0;
 const SEAT_PRIORITY = 10;
 /** The cab's use, when parked. */
 const CAB_PRIORITY = 1;
+/** Under anything else to use there: the workshop's work, the parts brought to her. */
+const BROKEN_PRIORITY = -0.5;
 /** The haul's use from a seat: as far as her centre may stand from the crates or the store, and the seat from her centre. */
 const HAUL_SEAT_REACH = HAUL_NEAR + Math.hypot(SEAT_ALONG, SEAT_SIDE);
 /** Lio steers by the view's heading off hers over this many radians, held to ±1. */
@@ -196,7 +201,8 @@ export class TruckSystem implements RunSystem {
   /** The act the parked truck's use offers now (Review Focus 2's order), or null for no use at all. */
   private offer(tp: TimePoint): Exclude<TruckAct, 'out'> | null {
     const flags = this.host.people.story.flags;
-    if (this.jammed !== null || !runs(flags, tp.day)) return null;
+    if (this.jammed !== null) return null;
+    if (!runs(flags, tp.day)) return Object.hasOwn(flags, mission('truck')) ? null : 'broken'; // the parts in, she runs in the morning
     if (canDrive(flags)) return 'drive';
     const day = tp.phase === 'day';
     if (day && missionStatus('drivelesson', flags, tp.day) === 'open' && this.lioReady()) return 'lesson';
@@ -207,8 +213,8 @@ export class TruckSystem implements RunSystem {
   anchors(tp: TimePoint): readonly UseAnchor[] {
     if (this.host.journalOpen()) return [];
     const flags = this.host.people.story.flags;
-    if (!runs(flags, tp.day) || this.jammed !== null) return [];
-    const job = this.haulAnchor(tp);
+    if (this.jammed !== null) return [];
+    const job = runs(flags, tp.day) ? this.haulAnchor(tp) : [];
     if (this.seated) {
       const s = seatOf(this.pose, this.seat);
       return [{ x: s.x, z: s.z, reach: SEAT_REACH, priority: SEAT_PRIORITY, target: { kind: 'truck', act: 'out', prompt: 'Get out', verb: 'Get out' } }, ...job];
@@ -216,7 +222,7 @@ export class TruckSystem implements RunSystem {
     const act = this.offer(tp);
     if (act === null) return job;
     const at = truckPoint(this.pose, SEAT_ALONG);
-    return [{ x: at.x, z: at.z, reach: TRUCK_REACH, priority: CAB_PRIORITY, target: { kind: 'truck', act, ...ACT_TEXT[act] } }, ...job];
+    return [{ x: at.x, z: at.z, reach: TRUCK_REACH, priority: act === 'broken' ? BROKEN_PRIORITY : CAB_PRIORITY, target: { kind: 'truck', act, ...ACT_TEXT[act] } }, ...job];
   }
 
   /**
@@ -250,6 +256,10 @@ export class TruckSystem implements RunSystem {
     const act = this.offer(f.tp);
     if (act === null || act !== t.act) return true;
     const h = this.host;
+    if (act === 'broken') {
+      h.notify(LOOK_BROKEN);
+      return true;
+    }
     if (act === 'look') {
       h.notify(f.tp.phase === 'day' ? LOOK_DAY : LOOK_NIGHT);
       return true;
@@ -622,6 +632,7 @@ const ACT_TEXT: Readonly<Record<Exclude<TruckAct, 'out'>, { prompt: string; verb
   lesson: { prompt: 'Ask Lio for a driving lesson', verb: 'Ask' },
   ride: { prompt: 'Ask Lio to drive', verb: 'Ride' },
   look: { prompt: 'The truck', verb: 'Look' },
+  broken: { prompt: 'The truck', verb: 'Look' },
   load: { prompt: "Load the wreck's crates onto the truck", verb: 'Load' },
   unload: { prompt: 'Unload the crates at the store', verb: 'Unload' },
 };

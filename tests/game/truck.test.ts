@@ -11,7 +11,7 @@ import { newPlayer, stepPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import {
   BARRED, CLOSING, CLOSING_OUT, HAUL_DONE_TOAST, HAUL_LOADED_TOAST, JAMMED, LIO_AGAIN, LIO_DUSK, LIO_GATE, LIO_LESSON, LIO_PASS, LIO_RIDE,
-  NO_ROOM, POST_DONE, TruckSystem, YOU_DRIVE, type TruckHost,
+  LOOK_BROKEN, NO_ROOM, POST_DONE, TruckSystem, YOU_DRIVE, type TruckHost,
 } from '../../src/game/truck';
 import { chaseCam, type TruckState } from '../../src/game/truckDrive';
 import { npcDef, type NpcId } from '../../src/people/cast';
@@ -136,8 +136,16 @@ const said = (r: Rig, text: string): number => (r.host.say as ReturnType<typeof 
 const toasts = (r: Rig, text: string): number => (r.host.notify as ReturnType<typeof vi.fn>).mock.calls.filter((c) => c[0] === text).length;
 
 describe('anchors (Review Focus 2)', () => {
-  test('none with no flags, none the day of the fix, look from the next morning', () => {
-    expect(rig().sys.anchors(at(3, 'day', 100))).toEqual([]);
+  test('before the parts are in, a look says what she needs, under any other use there', () => {
+    const r = rig();
+    const a = r.sys.anchors(at(3, 'day', 100));
+    expect(a.map((k) => k.target)).toEqual([{ kind: 'truck', act: 'broken', prompt: 'The truck', verb: 'Look' }]);
+    expect(a[0]!.priority).toBeLessThan(0);
+    expect(r.sys.use(a[0]!.target, r.frame())).toBe(true);
+    expect(toasts(r, LOOK_BROKEN)).toBe(1);
+  });
+
+  test('none the day of the fix, look from the next morning', () => {
     expect(rig({ flags: { 'm.truck': 3 } }).sys.anchors(at(3, 'day', 100))).toEqual([]);
     const a = rig({ flags: { 'm.truck': 3 } }).sys.anchors(at(4, 'day', 100));
     expect(a).toHaveLength(1);

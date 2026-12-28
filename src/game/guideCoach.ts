@@ -66,6 +66,8 @@ const fire = at(BASE_PROPS.find(p => p.id === 'campfire')!, 'Campfire');
 const board: GuideTarget = { ...at(DUTY_BOARD_FACE, 'the duty board'), reach: CONFIG.DUTIES.reach }; // `here` only where E reads it
 const north = gateTarget(gateLines().find(g => g.gate === 'N')!);
 const lift = at(CHAIN_AT, 'Lift');
+/** The day's steps that stay under the player's own pin. */
+const PIN_STEPS = 2;
 const once = (text: string, target: GuideTarget | null = null, how: string | null = null): Guide =>
   ({ title: '', label: 'Now', source: 'story', steps: [{ text, state: 'now' }], how, target, mission: null });
 
@@ -214,7 +216,12 @@ export class GuideCoach {
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
         steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
     }
-    if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
+    if (i.pin && (guide.source !== 'home' || phase === 'night')) {
+      // The arrow is the pin's, the words under it still the day's: a pin of day 1 hid all of day 2's (blind play, round 7).
+      const day = guide.steps.filter((s) => s.state !== 'done' && s.text !== PASS_TIME).slice(0, PIN_STEPS).map((s) => ({ text: s.text, state: 'todo' as const }));
+      const pin = once('Map pin', i.pin);
+      guide = { ...pin, steps: [...pin.steps, ...day], mapPin: true };
+    }
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);
     if (day === 7 && choice === 'coop') guide = once('Use the desk in your room after 21:00.', at(ROOM_WAKE, 'Your room'), phase === 'night' ? use : null);
     if (day === 7 && choice === 'all') guide = once('Keep everyone safe until dawn.', board);

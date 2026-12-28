@@ -1961,7 +1961,6 @@
  "standing with him at the council": "u jego boku na naradzie",
  "I'll come by tomorrow.": "Przyjdę jutro.",
  "Sol looks straight through you, and says nothing.": "Sol patrzy przez ciebie na wylot i nic nie mówi.",
- "Sol keeps his eyes on the ashes. Not a word.": "Sol nie odrywa wzroku od popiołu. Ani słowa.",
  "Sol turns his shoulder to you before you can speak.": "Sol odwraca się do ciebie plecami, zanim zdążysz się odezwać.",
  "You went out after him, {name}. I didn't think anyone here still would.": "Twoja wyprawa po niego, {name}. Nie myślałem, że ktoś tu jeszcze się na to zdobędzie.",
  "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.": "Dawno nie rozmawiałem. Nie że nie umiem. Raz powiedziałem komuś, co widziałem, i nic to nie dało, więc przestałem.",
@@ -5211,7 +5210,6 @@
  "Seen before. It may have changed.": "Widziane wcześniej. Mogło się zmienić.",
  "That is its name. It walks with you now.": "To jest jej imię. Teraz idzie z tobą.",
  "That is not its name. It is running at you!": "To nie jej imię. Biegnie na ciebie!",
- "The gates are shut. The chase test was not done.": "Bramy są zamknięte. Test pościgu się nie odbył.",
  "The bell. The work can wait until tomorrow.": "Dzwon. Praca może poczekać do jutra.",
  "Or lie down in your room to pass the time.": "Albo połóż się w swoim pokoju, żeby czas szybciej minął.",
  "F lights your lantern. A Husk sees it from far away.": "F zapala twoją latarnię. Skorupa widzi ją z daleka.",
@@ -5262,5 +5260,11 @@
  "Follow the chalk from the north gate.": "Idź za kredą od północnej bramy.",
  "Follow the chalk from the east gate.": "Idź za kredą od wschodniej bramy.",
  "Follow the chalk from the south gate.": "Idź za kredą od południowej bramy.",
- "Follow the chalk from the west gate.": "Idź za kredą od zachodniej bramy."
+ "Follow the chalk from the west gate.": "Idź za kredą od zachodniej bramy.",
+ "The gates are closing. The chase test was not done.": "Bramy się zamykają. Test pościgu się nie odbył.",
+ "Sol keeps his eyes on the ground. Not a word.": "Sol nie odrywa wzroku od ziemi. Ani słowa.",
+ "{name} is deleted.": "{name}: usunięto.",
+ "Pick a place on the map": "Wybierz miejsce na mapie",
+ "Back where it belongs.": "Z powrotem na swoim miejscu.",
+ "It won't start. It needs a wheel and a battery.": "Nie odpala. Potrzebuje koła i akumulatora."
 }

@@ -1961,7 +1961,6 @@
  "standing with him at the council": "как ты стоишь рядом с ним на совете",
  "I'll come by tomorrow.": "Зайду завтра.",
  "Sol looks straight through you, and says nothing.": "Sol смотрит сквозь тебя и молчит.",
- "Sol keeps his eyes on the ashes. Not a word.": "Sol не сводит глаз с золы. Ни слова.",
  "Sol turns his shoulder to you before you can speak.": "Sol отворачивается прежде, чем ты успеваешь заговорить.",
  "You went out after him, {name}. I didn't think anyone here still would.": "Вылазка за ним — твоя, {name}. Я думал, здесь на такое уже никто не пойдёт.",
  "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.": "Я давно не разговаривал. Не то чтобы не мог. Однажды я рассказал кое-кому, что видел, и толку не было, так что я перестал.",
@@ -5211,7 +5210,6 @@
  "Seen before. It may have changed.": "Уже видано. Могло измениться.",
  "That is its name. It walks with you now.": "Это её имя. Теперь она идёт с тобой.",
  "That is not its name. It is running at you!": "Это не её имя. Она бежит на тебя!",
- "The gates are shut. The chase test was not done.": "Ворота закрыты. Тест погони не сделан.",
  "The bell. The work can wait until tomorrow.": "Колокол. Работа подождёт до завтра.",
  "Or lie down in your room to pass the time.": "Или приляг в своей комнате, чтобы время прошло быстрее.",
  "F lights your lantern. A Husk sees it from far away.": "F зажигает твой фонарь. Оболочка видит его издалека.",
@@ -5262,5 +5260,11 @@
  "Follow the chalk from the north gate.": "Иди по меловым меткам от северных ворот.",
  "Follow the chalk from the east gate.": "Иди по меловым меткам от восточных ворот.",
  "Follow the chalk from the south gate.": "Иди по меловым меткам от южных ворот.",
- "Follow the chalk from the west gate.": "Иди по меловым меткам от западных ворот."
+ "Follow the chalk from the west gate.": "Иди по меловым меткам от западных ворот.",
+ "The gates are closing. The chase test was not done.": "Ворота закрываются. Тест погони не сделан.",
+ "Sol keeps his eyes on the ground. Not a word.": "Sol не поднимает глаз от земли. Ни слова.",
+ "{name} is deleted.": "{name}: удалено.",
+ "Pick a place on the map": "Выберите место на карте",
+ "Back where it belongs.": "Снова на своём месте.",
+ "It won't start. It needs a wheel and a battery.": "Не заводится. Нужны колесо и аккумулятор."
 }

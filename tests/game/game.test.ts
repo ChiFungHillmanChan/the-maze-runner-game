@@ -321,6 +321,9 @@ const fakes = vi.hoisted(() => {
     notify(text: string): void {
       this.toasts.push(text);
     }
+    notifyWords(text: string): void {
+      this.toasts.push(text);
+    }
     /** The duty board's panel (GameUi.openDutyBoard): the words it was last opened on. */
     dutyRead: unknown = null;
     openDutyBoard(words: unknown): void {
@@ -7306,6 +7309,8 @@ describe("beta 15e: the delete tool on `_cut/`'s sleepers", () => {
     g.story.tool.taken = true;
     const bed = bedsOf([])[0], at = pathCentre(bed.cell);
     Object.assign(g.player, { x: at.x, z: at.z, yaw: Math.atan2(bed.spot.x - at.x, -(bed.spot.z - at.z)), pitch: 0 });
+    g.view.camera.position.set(at.x, 1.7, at.z); // the ring is the drawn camera's: this rig's draws place none
+    g.view.camera.rotation.set(0, 0 - g.player.yaw, 0);
     r.input.next = { tool: true };
     r.tick();
     r.input.next = { fire: true };

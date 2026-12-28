@@ -10,7 +10,8 @@ describe('askOption', () => {
     expect(ASK_IDS).toEqual(['mara.lena', 'pell.todo', 'hollis.camp', 'lio.drive', 'sol.leaves']);
     expect(askOption('pell', 0, {})).toEqual({ id: 'pell.todo', text: "Where's the exit?", answer: S9['pell.todo'], flag: 'asked.pell' });
     expect(askOption('hollis', 0, {})?.answer).toBe("There's an old camp by the Duskmere wall. Older than us. There's a list of names there.");
-    expect(askOption('lio', 0, {})?.text).toBe('Can you teach me to drive?');
+    expect(askOption('lio', 0, {})).toBeNull(); // nothing to drive until she is mended
+    expect(askOption('lio', 0, { 'm.truck': 4 })?.text).toBe('Can you teach me to drive?');
     expect(askOption('sol', 0, {})?.answer).toBe(S9['sol.leaves']);
     expect(askOption('mara', 69, {})).toBeNull();
     expect(askOption('mara', 70, {})?.answer).toBe(S9['mara.lena']);

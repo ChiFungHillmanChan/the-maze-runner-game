@@ -1961,7 +1961,6 @@
  "standing with him at the council": "être à ses côtés au conseil",
  "I'll come by tomorrow.": "Je repasserai demain.",
  "Sol looks straight through you, and says nothing.": "Sol regarde à travers toi, sans rien dire.",
- "Sol keeps his eyes on the ashes. Not a word.": "Sol garde les yeux sur les cendres. Pas un mot.",
  "Sol turns his shoulder to you before you can speak.": "Sol te tourne l'épaule avant que tu puisses parler.",
  "You went out after him, {name}. I didn't think anyone here still would.": "Tu as couru le chercher, {name}. Je ne pensais pas que quelqu'un ici le ferait encore.",
  "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.": "Je n'ai pas parlé depuis longtemps. Ce n'est pas que je ne peux pas. J'ai dit à quelqu'un ce que j'avais vu, une fois, et ça n'a servi à rien, alors j'ai arrêté.",
@@ -5211,7 +5210,6 @@
  "Seen before. It may have changed.": "Déjà vu. Ça a peut-être changé.",
  "That is its name. It walks with you now.": "C'est bien son nom. Elle marche avec toi maintenant.",
  "That is not its name. It is running at you!": "Ce n'est pas son nom. Elle fonce sur toi !",
- "The gates are shut. The chase test was not done.": "Les portails sont fermés. Le test de poursuite n'a pas été fait.",
  "The bell. The work can wait until tomorrow.": "La cloche. Le travail peut attendre demain.",
  "Or lie down in your room to pass the time.": "Ou allonge-toi dans ta chambre pour passer le temps.",
  "F lights your lantern. A Husk sees it from far away.": "F allume ta lanterne. Une Carcasse la voit de très loin.",
@@ -5262,5 +5260,11 @@
  "Follow the chalk from the north gate.": "Suis la craie depuis le portail nord.",
  "Follow the chalk from the east gate.": "Suis la craie depuis le portail est.",
  "Follow the chalk from the south gate.": "Suis la craie depuis le portail sud.",
- "Follow the chalk from the west gate.": "Suis la craie depuis le portail ouest."
+ "Follow the chalk from the west gate.": "Suis la craie depuis le portail ouest.",
+ "The gates are closing. The chase test was not done.": "Les portails se ferment. Le test de poursuite n'a pas été fait.",
+ "Sol keeps his eyes on the ground. Not a word.": "Sol garde les yeux au sol. Pas un mot.",
+ "{name} is deleted.": "{name} : supprimé.",
+ "Pick a place on the map": "Choisissez un endroit sur la carte",
+ "Back where it belongs.": "De retour à sa place.",
+ "It won't start. It needs a wheel and a battery.": "Il ne démarre pas. Il lui faut une roue et une batterie."
 }

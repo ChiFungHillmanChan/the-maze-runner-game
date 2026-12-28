@@ -1961,7 +1961,6 @@
  "standing with him at the council": "beim Rat an seiner Seite stehen",
  "I'll come by tomorrow.": "Ich komm morgen vorbei.",
  "Sol looks straight through you, and says nothing.": "Sol schaut durch dich hindurch und sagt nichts.",
- "Sol keeps his eyes on the ashes. Not a word.": "Sol hält den Blick auf der Asche. Kein Wort.",
  "Sol turns his shoulder to you before you can speak.": "Sol dreht dir die Schulter zu, bevor du etwas sagen kannst.",
  "You went out after him, {name}. I didn't think anyone here still would.": "Du bist ihm hinterher, {name}. Ich hätte nicht gedacht, dass das hier noch jemand tut.",
  "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.": "Ich hab lange nicht geredet. Nicht, weil ich nicht kann. Ich hab einmal jemandem erzählt, was ich gesehen hatte, und es hat nichts genützt, also hab ich aufgehört.",
@@ -5211,7 +5210,6 @@
  "Seen before. It may have changed.": "Früher gesehen. Kann sich geändert haben.",
  "That is its name. It walks with you now.": "Das ist ihr Name. Sie geht jetzt mit dir.",
  "That is not its name. It is running at you!": "Das ist nicht ihr Name. Sie rennt auf dich zu!",
- "The gates are shut. The chase test was not done.": "Die Tore sind zu. Der Verfolgungstest wurde nicht gemacht.",
  "The bell. The work can wait until tomorrow.": "Die Glocke. Die Arbeit kann bis morgen warten.",
  "Or lie down in your room to pass the time.": "Oder leg dich in deinem Zimmer hin, damit die Zeit vergeht.",
  "F lights your lantern. A Husk sees it from far away.": "F zündet deine Laterne an. Eine Hülle sieht sie von Weitem.",
@@ -5262,5 +5260,11 @@
  "Follow the chalk from the north gate.": "Folge der Kreide vom Nordtor aus.",
  "Follow the chalk from the east gate.": "Folge der Kreide vom Osttor aus.",
  "Follow the chalk from the south gate.": "Folge der Kreide vom Südtor aus.",
- "Follow the chalk from the west gate.": "Folge der Kreide vom Westtor aus."
+ "Follow the chalk from the west gate.": "Folge der Kreide vom Westtor aus.",
+ "The gates are closing. The chase test was not done.": "Die Tore schließen sich. Der Verfolgungstest wurde nicht gemacht.",
+ "Sol keeps his eyes on the ground. Not a word.": "Sol hält den Blick auf dem Boden. Kein Wort.",
+ "{name} is deleted.": "{name} ist gelöscht.",
+ "Pick a place on the map": "Wähle einen Ort auf der Karte",
+ "Back where it belongs.": "Wieder da, wo es hingehört.",
+ "It won't start. It needs a wheel and a battery.": "Er springt nicht an. Er braucht ein Rad und eine Batterie."
 }

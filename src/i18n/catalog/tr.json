@@ -1961,7 +1961,6 @@
  "standing with him at the council": "mecliste onun yanında durmak",
  "I'll come by tomorrow.": "Yarın uğrarım.",
  "Sol looks straight through you, and says nothing.": "Sol içinden geçip bakıyor ve hiçbir şey demiyor.",
- "Sol keeps his eyes on the ashes. Not a word.": "Sol gözlerini küllerden ayırmıyor. Tek kelime yok.",
  "Sol turns his shoulder to you before you can speak.": "Sol sen konuşamadan omzunu dönüyor.",
  "You went out after him, {name}. I didn't think anyone here still would.": "Onun peşinden dışarı çıktın, {name}. Burada hâlâ bunu yapacak biri olduğunu düşünmüyordum.",
  "I haven't talked in a long time. It isn't that I can't. I told somebody what I'd seen once, and it did no good, so I stopped.": "Uzun zamandır konuşmadım. Konuşamadığımdan değil. Bir keresinde birine gördüğümü anlattım, hiçbir işe yaramadı, ben de bıraktım.",
@@ -5211,7 +5210,6 @@
  "Seen before. It may have changed.": "Daha önce görüldü. Değişmiş olabilir.",
  "That is its name. It walks with you now.": "Adı bu. Artık seninle yürüyor.",
  "That is not its name. It is running at you!": "Adı bu değil. Sana doğru koşuyor!",
- "The gates are shut. The chase test was not done.": "Kapılar kapandı. Kovalamaca testi yapılmadı.",
  "The bell. The work can wait until tomorrow.": "Çan çaldı. İş yarına kalabilir.",
  "Or lie down in your room to pass the time.": "Ya da zaman geçsin diye odanda uzan.",
  "F lights your lantern. A Husk sees it from far away.": "F fenerini yakar. Bir Kabuk onu çok uzaktan görür.",
@@ -5262,5 +5260,11 @@
  "Follow the chalk from the north gate.": "Kuzey kapısından başlayan tebeşir izlerini takip et.",
  "Follow the chalk from the east gate.": "Doğu kapısından başlayan tebeşir izlerini takip et.",
  "Follow the chalk from the south gate.": "Güney kapısından başlayan tebeşir izlerini takip et.",
- "Follow the chalk from the west gate.": "Batı kapısından başlayan tebeşir izlerini takip et."
+ "Follow the chalk from the west gate.": "Batı kapısından başlayan tebeşir izlerini takip et.",
+ "The gates are closing. The chase test was not done.": "Kapılar kapanıyor. Kovalamaca testi yapılmadı.",
+ "Sol keeps his eyes on the ground. Not a word.": "Sol gözlerini yerden ayırmıyor. Tek kelime yok.",
+ "{name} is deleted.": "{name} silindi.",
+ "Pick a place on the map": "Haritada bir yer seç",
+ "Back where it belongs.": "Yeniden ait olduğu yerde.",
+ "It won't start. It needs a wheel and a battery.": "Çalışmıyor. Bir tekerlek ve bir akü gerekiyor."
 }
