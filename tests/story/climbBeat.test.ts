@@ -394,6 +394,43 @@ describe('on a top (spec §9.4)', () => {
     expect(r.logs()).toContain(`climb e${edgeOfSide(worldToCell(r.player.x, r.player.z), 'S')}`);
   });
 
+  test("down the yard's side beside Kit's marks it is her stones that answer, the next one lit: a look at each did nothing for 100 s (blind play, round 7)", () => {
+    for (const off of [-1.5, 0, 1.5]) {
+      const r = upTop();
+      r.player.x += off;
+      Object.assign(r.player, { yaw: Math.PI, pitch: -1 });
+      r.step();
+      r.use('wallDown');
+      const route = kitRoute();
+      for (let at = topOf(route); at >= 0; at--) {
+        Object.assign(r.player, lookAt(at, at - 1, route));
+        r.step();
+        expect(r.last!.uses, `from mark ${at}, ${off} m off`).toEqual([expect.objectContaining({ use: 'wallDown' })]);
+        expect(r.last!.props.find((p) => p.id === 'route')!.state).toBe(at > 1 ? `next${at - 1}` : 'chalked');
+        r.use('wallDown');
+        r.wait(1);
+      }
+      r.step();
+      expect(r.last!.rules).toEqual({});
+    }
+  });
+
+  test('on a bare face any look well down is the way down, at every hold: there is no stone to look at', () => {
+    const r = upTop();
+    Object.assign(r.player, { yaw: 0, pitch: -1 }); // the far side, where nothing is drawn
+    r.step();
+    r.use('wallDown');
+    for (let at = topOf(kitRoute()); at >= 0; at--) {
+      for (const [yaw, pitch] of [[Math.PI, -1.48], [Math.PI - 0.9, -0.7], [Math.PI + 0.9, -0.7]]) {
+        Object.assign(r.player, { yaw, pitch });
+        r.step();
+        expect(r.last!.uses, `hold ${at}, ${yaw.toFixed(1)} ${pitch}`).toEqual([expect.objectContaining({ use: 'wallDown' })]);
+      }
+      r.use('wallDown');
+      r.wait(1);
+    }
+  });
+
   test('wherever on the top the way down is offered, it is climbed: at a wall end over the open gate too', () => {
     // A top reaches 0.3 m past its last cell, over the gate's: the wall at the foot there is none, and one press put a
     // player on the ground 30 m below in a blink (blind play, round 6).

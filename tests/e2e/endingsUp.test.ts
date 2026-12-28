@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { rig, type Rig } from './gameRig';
+import { CONFIG } from '../../src/config';
 import { BASE_PROPS, TREES } from '../../src/core/baseLayout';
 import { worldToCell } from '../../src/core/grid';
 import { tpAt } from '../../src/core/hours';
@@ -73,8 +74,8 @@ function walkTop(r: Rig): void {
 
 /**
  * Down from the top into the yard, as a player climbs down: stand, look down over the yard's side (south), Use; then on
- * the wall, each mark below looked at and stepped down to (a rest on each ledge), to the ground. The column down is the
- * one the beat lays from where it puts you (climbRoute.columnRoute: its foot is where you hang from).
+ * the wall, each mark below looked at and stepped down to (a rest on each ledge), to the ground: by Kit's marks beside
+ * them, else by the column the beat lays from where it puts you (climbRoute.columnRoute: its foot is where you hang from).
  */
 function climbDown(r: Rig): void {
   const g = r.game;
@@ -85,7 +86,9 @@ function climbDown(r: Rig): void {
   expect(r.use()).toMatchObject({ use: 'wallDown' });
   r.tick();
   expect(g.storySystem.rules().perch).toBeDefined();
-  const route = columnRoute('down', { x: g.player.x, z: g.player.z - HANG_OFF }, 0, 1, 0, rim);
+  // Beside Kit's marks the way down is by them, the next one lit.
+  const lit = g.storySystem.props().find((p) => p.id === 'route')?.state.includes('next');
+  const route = lit ? kitRoute(rim > CONFIG.WALL_H) : columnRoute('down', { x: g.player.x, z: g.player.z - HANG_OFF }, 0, 1, 0, rim);
   for (let at = topOf(route); at >= 0; at--) {
     Object.assign(g.player, lookAt(at, at === 0 ? FOOT : at - 1, route));
     r.tick();

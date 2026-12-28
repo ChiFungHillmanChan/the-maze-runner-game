@@ -167,6 +167,8 @@ export class GuideCoach {
   private lift = false;
   private gate = false;
   private left = false;
+  /** They have stood on a wall's top: back at the marks' foot the climb is done, and not to do again. */
+  private topped = false;
 
   run(g: Guide, tp: TimePoint, i: CoachFrame, card: TodoCard | null): Guide {
     return onWall(this.card(g, tp, i, card), i);
@@ -182,6 +184,7 @@ export class GuideCoach {
     this.lift ||= dist(player, lift) < 6;
     this.gate ||= dist(player, north) < 8;
     this.left ||= !inRoom(player.x, player.z);
+    this.topped ||= i.wall === 'top';
     if (g.source === 'story' || g.source === 'task' || g.source === 'run') return g;
     const { day, phase } = tp;
     const cell = worldToCell(player.x, player.z), yard = cell >= 0 && isYard(cell);
@@ -215,7 +218,7 @@ export class GuideCoach {
     // Then the wall: the best thing in the game was found by whoever was lost and pressed H (blind play, 2026-12-27).
     // Out in the maze too, where the card leads back by the gate (guide wayIn): offered in the Yard alone, the day's task
     // changed to a door and back each time the player crossed the gate line (blind play, round 6).
-    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || ((yard || i.wall) && dist(player, routeFoot()) < ON_THE_WALL)) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
+    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || ((i.wall || (yard && !this.topped)) && dist(player, routeFoot()) < ON_THE_WALL)) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
         steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
@@ -253,7 +256,7 @@ export class GuideCoach {
     else if (first) lead = undefined;
     // What it costs, and before the roster's own question: a player did as "Choose Wait to keep everyone" said, talked to
     // the one named an hour after dusk, and lost them with not a word of why (blind play, round 7).
-    else if (risk && !choice && !lead) lead = `Talk to ${npcDef(risk).name} by 18:00, or the dev cuts them tonight.`;
+    else if (risk && !choice && (!lead || lead === OR_PASS_TIME)) lead = `Talk to ${npcDef(risk).name} by 18:00, or the dev cuts them tonight.`;
     else if (marked && !lead) lead = `Too late for ${npcDef(marked).name}. The dev decided at 18:00.`;
     else if (rosterOf(people).waiting) lead = 'Roster full. The duty board has a question.';
     else if (phase === 'day' && !h.knows && axedDue(dev, day, 100)) lead = 'Do a task today or risk being shelved.';

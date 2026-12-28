@@ -154,6 +154,9 @@ const fakes = vi.hoisted(() => {
     constructor(_root: unknown, readonly run: unknown, readonly panelWon: () => void, readonly panelWrong: () => void) {
       Ui.last = this;
     }
+    notifyWords(text: string): void {
+      this.notify(text);
+    }
     notify(text: string): void {
       this.toasts.push(text);
     }
@@ -379,7 +382,16 @@ vi.mock('../../src/render/scene', async (orig) => {
       return {
         keepSkyFog() {}, showSky() {}, renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() },
         sunDir: new THREE.Vector3(), start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {},
-        followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {}, placeEye() {}, placeCamera() {}, dimLights() {},
+        followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {}, dimLights() {},
+        // The real kit's (render/scene), without its shake: the delete tool's ring is the middle of the picture drawn.
+        placeEye: (p: { x: number; z: number; yaw: number; pitch: number }, _shake: number, _seconds: number, eye: number) => {
+          camera.position.set(p.x, eye, p.z);
+          camera.rotation.set(p.pitch, -p.yaw, 0, 'YXZ');
+        },
+        placeCamera: (c: { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number }) => {
+          camera.position.set(c.x, c.y, c.z);
+          camera.lookAt(c.lookX, c.lookY, c.lookZ);
+        },
         mountLantern() {}, scaleLantern() {}, lanternEye: (out: { x: number; y: number; z: number }) => Object.assign(out, { x: camera.position.x, y: camera.position.y, z: camera.position.z }),
         placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
         dispose() {}, draw: () => renderer.render(scene, camera), compile: () => renderer.compileAsync(scene, camera),

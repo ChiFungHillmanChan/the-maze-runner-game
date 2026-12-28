@@ -241,6 +241,22 @@ test("a later day with only the evening's test left: the button nobody pressed c
   expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
   i.wall = 'top';
   expect(show(2, 'day', waiting()).steps[0]).toMatchObject({ text: "Climb the wall by Kit's marks.", state: 'done' });
+  // Down again it is done: the card asked a player at once to climb it a second time (blind play, round 7).
+  i.wall = null;
+  i.player = { x: routeFoot().x, z: routeFoot().z + 3 };
+  expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
+});
+
+test('whom the dev cuts tonight comes before how to pass the time: said on the way into the maze alone, it was gone at home (blind play, round 7)', () => {
+  const { i } = start();
+  for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin') appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 100 }, 'talk', id));
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 40 }, 'setpiece', 'button', 'press'));
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 60 }, 'wall', 'kit'));
+  for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin') appendEntry(i.dev, entryAt(i.dev, { day: 3, phase: 'day', t: 50 }, 'talk', id));
+  i.player = { x: -10, z: 0 };
+  const g: Guide = { source: 'todo', title: 'Today', label: 'Today', steps: [{ text: PASS_TIME, state: 'now' }], target: null, how: null, mission: null, lead: OR_PASS_TIME };
+  const card = new GuideCoach().run(g, { day: 3, phase: 'day', t: 60 }, i, null);
+  expect(card.lead).toBe('Talk to Tamsin by 18:00, or the dev cuts them tonight.');
 });
 
 test('on a wall the card says what the hands do, and up on its top how to get down; no arrow leads off it', () => {

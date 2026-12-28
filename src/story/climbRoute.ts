@@ -45,6 +45,8 @@ export const ROUTE = Object.freeze({
   rest: 1,
   /** A mark is looked at when the look is within this of it: 17 degrees. */
   aim: 0.3,
+  /** On a face with no holds drawn on it, any look this far under the level is the way down: 34 degrees. */
+  down: -0.6,
   /**
    * The next mark's aim under a thumb (a coarse look, on a touch screen): 23 degrees. Still under the 27 the look
    * rests from it after a reach (NG-1), so the look must turn toward it each time.
@@ -90,6 +92,8 @@ export interface Route {
   readonly foot: Readonly<Spot>;
   readonly base: Readonly<{ x: number; y: number; z: number }>;
   readonly rim: number;
+  /** Its holds are drawn on the face (Kit's chalk, the shaft's rungs): on a bare one there is nothing to aim at. */
+  readonly drawn: boolean;
 }
 
 /** The rim of `r`: the last reach, one past its last mark. */
@@ -102,7 +106,7 @@ const ledgesFor = (marks: number): number[] => (marks < 6 ? [] : [Math.round(mar
  * A route of `n` holds and the rim, from `first` m up to `rim`, zigzagging ROUTE.zig either side of the line along the
  * face's tangent (`tx`, `tz`), on the face at (`fx`, `fz`); you hang at `foot`, `ground` m being its floor.
  */
-function buildRoute(id: string, foot: Readonly<Spot>, fx: number, fz: number, tx: number, tz: number, ground: number, first: number, rim: number, n: number, ledges: readonly number[]): Route {
+function buildRoute(id: string, foot: Readonly<Spot>, fx: number, fz: number, tx: number, tz: number, ground: number, first: number, rim: number, n: number, ledges: readonly number[], drawn: boolean): Route {
   const rise = (rim - first) / n;
   const marks = Object.freeze(Array.from({ length: n + 1 }, (_, i): Mark => {
     const side = i % 2 === 0 ? -ROUTE.zig : ROUTE.zig;
@@ -111,7 +115,7 @@ function buildRoute(id: string, foot: Readonly<Spot>, fx: number, fz: number, tx
   const perches = Object.freeze(Array.from({ length: n + 2 }, (_, i): Readonly<Perch> => Object.freeze({
     x: foot.x, z: foot.z, y: i === 0 ? ground : marks[i - 1].y - ROUTE.eyeUnder - EYE,
   })));
-  return Object.freeze({ id, marks, perches, ledges: Object.freeze([...ledges]), foot, base: Object.freeze({ x: fx, y: ground, z: fz }), rim });
+  return Object.freeze({ id, marks, perches, ledges: Object.freeze([...ledges]), foot, base: Object.freeze({ x: fx, y: ground, z: fz }), rim, drawn });
 }
 
 /** Kit's route by the walls' height: 11 marks to the 30 m rim, then (the ladder's first fix, raised) 13 to 32 m. */
@@ -127,7 +131,7 @@ export function kitRoute(raised = false): Route {
   if (known) return known;
   const site = routeFoot(), face = insideGate(gateLines()[0], 0).z + CONFIG.WALL_T / 2;
   const n = raised ? RAISED_MARKS : ROUTE.marks;
-  const r = buildRoute(raised ? 'kit.raised' : 'kit', site, site.x, face, 1, 0, 0, ROUTE.first, CONFIG.WALL_H + (raised ? RAISE : 0), n, raised ? ledgesFor(n) : ROUTE.ledges);
+  const r = buildRoute(raised ? 'kit.raised' : 'kit', site, site.x, face, 1, 0, 0, ROUTE.first, CONFIG.WALL_H + (raised ? RAISE : 0), n, raised ? ledgesFor(n) : ROUTE.ledges, true);
   kitRoutes[k] = r;
   return r;
 }
@@ -147,7 +151,7 @@ export function columnRoute(id: string, at: { x: number; z: number }, nx: number
   const foot: Spot = Object.freeze({ x: fx + nx * HANG_OFF, z: fz + nz * HANG_OFF, yaw: Math.atan2(-nx, nz) });
   const height = rim - ground, first = Math.min(ROUTE.first, height / 2) + ground;
   const n = Math.max(1, Math.round((rim - first) / COLUMN_RISE));
-  return buildRoute(id, foot, fx, fz, -nz, nx, ground, first, rim, n, ledgesFor(n));
+  return buildRoute(id, foot, fx, fz, -nz, nx, ground, first, rim, n, ledgesFor(n), false);
 }
 
 /** The shaft's rungs, and the two lamps' ledges (stage 07's lift shaft, spec §9.2). */
@@ -159,7 +163,7 @@ export const SHAFT = Object.freeze({ rungs: 32, lamps: Object.freeze([11, 22]) a
  */
 export function shaftRoute(foot: Readonly<Spot>, nx: number, nz: number, depth: number): Route {
   const fx = foot.x - nx * HANG_OFF, fz = foot.z - nz * HANG_OFF, n = SHAFT.rungs - 1;
-  return buildRoute('shaft', foot, fx, fz, -nz, nx, -depth, -depth + ROUTE.first, 0, n, SHAFT.lamps);
+  return buildRoute('shaft', foot, fx, fz, -nz, nx, -depth, -depth + ROUTE.first, 0, n, SHAFT.lamps, true);
 }
 
 let foot: Readonly<Spot> | null = null;
@@ -238,7 +242,8 @@ function onShelf(r: Route, to: number): boolean {
  * touch screen) widens that aim alone, from ROUTE.aim to ROUTE.wide. Then the mark below, or from the first mark the
  * ground: the way down. Then a mark two away, within ROUTE.arm of the eye: a stray, which is never offered, and a
  * reach for it a fumble. Null with none, and on the ground. At the rim there is no mark above, only the way down (beta
- * stage 01: the rim is no ending now, so you climb down from it as from any mark).
+ * stage 01: the rim is no ending now, so you climb down from it as from any mark). On a face with no holds drawn, any
+ * look well down is the way down: straight down was 19 degrees off a hold nobody could see (blind play, round 7).
  */
 export function aimAt(at: number, yaw: number, pitch: number, coarse = false, route: Route = kitRoute()): Aim | null {
   const top = topOf(route);
@@ -251,7 +256,7 @@ export function aimAt(at: number, yaw: number, pitch: number, coarse = false, ro
   LOOK.ey = p.y + EYE;
   LOOK.ez = p.z;
   if (at < top && (on(route, at + 1, Infinity) > (coarse ? COS_WIDE : COS_AIM) || onShelf(route, at + 1))) return 'reach';
-  if (on(route, at - 1, Infinity) > COS_AIM) return 'down';
+  if (on(route, at - 1, Infinity) > COS_AIM || (!route.drawn && pitch <= ROUTE.down)) return 'down';
   if (at + 2 <= top && on(route, at + 2, ROUTE.arm) > COS_AIM) return 'stray';
   if (at - 2 >= 0 && on(route, at - 2, ROUTE.arm) > COS_AIM) return 'stray';
   return null;
