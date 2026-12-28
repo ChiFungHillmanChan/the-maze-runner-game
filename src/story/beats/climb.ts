@@ -221,7 +221,7 @@ export function climbBeat(): Beat {
   /**
    * The way down from top `t`, on the side looked over: by Kit's marks beside them, else a column from its rim, or null
    * with no ground there. A column laid over her marks had its holds left where hers are right: a player looked at each
-   * chalked stone and nothing answered, and hung there for 100 s (blind play, round 7).
+   * chalked stone and nothing answered, for over a minute (blind play, round 7).
    */
   const wayDown = (c: StoryCtx, t: Top): Site | null => {
     const { nx, nz } = sideOff(t, c.player.yaw), x = c.player.x, z = c.player.z;

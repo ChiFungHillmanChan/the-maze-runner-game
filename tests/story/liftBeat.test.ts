@@ -6,7 +6,7 @@ import type { RunState } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { FELL_ORDER } from '../../src/people/duties';
 import { rescuedFlag } from '../../src/people/husks';
-import { rosterOf } from '../../src/people/roster';
+import { dropFromRoster, rosterOf } from '../../src/people/roster';
 import { livePeople, newPeople } from '../../src/people/state';
 import type { HuskView, StoryCtx, StoryCue, StoryHud, StoryInput, StoryUse, StoryUseKind, PropView } from '../../src/story/beat';
 import { AXE_SPOT, CASE_SPOT, liftBeat } from '../../src/story/beats/lift';
@@ -107,6 +107,16 @@ describe('the axes (§8.2, §8.3)', () => {
 });
 
 describe('the chain (§8.2, §8.3)', () => {
+  test('Rook, cut, has nothing to say about it: his voice came to a player the night he was removed (blind play, round 7)', () => {
+    const r = rig();
+    r.at = { ...CHAIN_AT };
+    r.story.lift.axes = ['bram'];
+    dropFromRoster(r.people, 'rook', 1, 'rule');
+    const heard = Array.from({ length: LIFT.strikes }, () => r.step(0.1, use('chainCut')).cues).flat();
+    expect(heard).toContainEqual({ kind: 'log', log: 'chain1' });
+    expect(heard.some((q) => q.kind === 'say')).toBe(false);
+  });
+
   test('no axe: chained shut; Bram\'s axe cuts the first chain in five, Rook −8 and his line', () => {
     const r = rig();
     r.at = { ...CHAIN_AT };

@@ -2654,10 +2654,10 @@ export class Game {
 
   /**
    * Whether `id` gets a name tag this frame: someone you have talked with at least once (knownByName: you have heard
-   * their name), whose figure is drawn (in, and not culled). A stranger has none.
+   * their name) or brought home by their name, whose figure is drawn (in, and not culled). A stranger has none.
    */
   private readonly tagged = (id: NpcId): boolean =>
-    (knownByName(this.people, id) || this.cast.isUnnamed(id)) && this.peopleSystem.view.figure(id)?.root.visible === true; // the unnamed's "Unnamed" plate, met or not
+    (knownByName(this.people, id) || hasFlag(this.people, rescuedFlag(id)) || this.cast.isUnnamed(id)) && this.peopleSystem.view.figure(id)?.root.visible === true; // the unnamed's "Unnamed" plate, met or not
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);

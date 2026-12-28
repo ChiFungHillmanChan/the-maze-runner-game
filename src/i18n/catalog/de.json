@@ -5267,6 +5267,7 @@
  "It won't start. It needs a wheel and a battery.": "Er springt nicht an. Er braucht ein Rad und eine Batterie.",
  "When night falls, go out by any gate. They stay open until 01:00.": "Geh bei Einbruch der Nacht durch irgendein Tor raus. Sie bleiben bis 01:00 offen.",
  "Talk to {name} by 18:00, or the dev cuts them tonight.": "Sprich bis 18:00 mit {name}, sonst streicht der Dev die Figur heute Nacht.",
+ "Talk to {names} by 18:00, or the dev cuts one of them tonight.": "Sprich bis 18:00 mit {names}, sonst streicht der Dev heute Nacht eine der Figuren.",
  "Too late for {name}. The dev decided at 18:00.": "Zu spät für {name}. Der Dev hat um 18:00 entschieden.",
  "Roster full. The duty board has a question.": "Liste voll. Das Dienstbrett hat eine Frage.",
  "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (0 Interaktionen bis 18:00, 2 Tage)",

@@ -5267,6 +5267,7 @@
  "It won't start. It needs a wheel and a battery.": "Çalışmıyor. Bir tekerlek ve bir akü gerekiyor.",
  "When night falls, go out by any gate. They stay open until 01:00.": "Gece çökünce herhangi bir kapıdan çık. 01:00'e kadar açık kalırlar.",
  "Talk to {name} by 18:00, or the dev cuts them tonight.": "18:00'e kadar {name} ile konuş, yoksa geliştirici bu gece onu siler.",
+ "Talk to {names} by 18:00, or the dev cuts one of them tonight.": "18:00'e kadar konuş · {names}. Yoksa geliştirici bu gece içlerinden birini siler.",
  "Too late for {name}. The dev decided at 18:00.": "{name} için artık çok geç. Geliştirici 18:00'de karar verdi.",
  "Roster full. The duty board has a question.": "Liste dolu. Görev panosunda bir soru var.",
  "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (18:00'e kadar 0 etkileşim, 2 gün)",

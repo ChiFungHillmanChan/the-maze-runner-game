@@ -27,7 +27,7 @@ import { newRun } from '../../src/core/rules';
 import { findInteraction, storyAnchors } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StoryCtx } from '../../src/story/beat';
-import { GATES_UNTIL, northGateBeat } from '../../src/story/beats/loop';
+import { ANY_GATE_OPEN, GATES_UNTIL, northGateBeat } from '../../src/story/beats/loop';
 
 const world = createWorld(875);
 function start() {
@@ -309,6 +309,32 @@ test('whom the dev cuts tonight: what it costs by day, over the roster\'s own qu
   expect(show(3, 'dusk', NO_CARD).lead).toBe('Too late for Tamsin. The dev decided at 18:00.');
   appendEntry(i.dev, entryAt(i.dev, { day: 3, phase: 'day', t: 200 }, 'talk', 'tamsin'));
   expect(show(3).lead).toBe('Roster full. The duty board has a question.');
+});
+
+test('all whom the dev may cut tonight are named at once; at dusk that it is too late comes before the open gates (blind play, round 7)', () => {
+  const { i } = start();
+  i.player = { x: -10, z: 0 };
+  for (const day of [2, 3]) for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin' && id !== 'lio') appendEntry(i.dev, entryAt(i.dev, { day, phase: 'day', t: 100 }, 'talk', id));
+  const g: Guide = { source: 'todo', title: 'Today', label: 'Today', steps: [{ text: 'Stand still', state: 'now' }], target: null, how: null, mission: null };
+  const run = (phase: 'day' | 'dusk', t: number, lead?: string): string | undefined => new GuideCoach().run({ ...g, lead }, { day: 3, phase, t }, i, null).lead;
+  const both = run('day', 60)!;
+  expect(both).toMatch(/^Talk to (Lio, Tamsin|Tamsin, Lio) by 18:00, or the dev cuts one of them tonight\.$/);
+  expect(run('dusk', 5, ANY_GATE_OPEN)).toMatch(/^Too late for (Lio|Tamsin)\. The dev decided at 18:00\.$/);
+  expect(run('dusk', CONFIG.DUSK - 5, ANY_GATE_OPEN)).toBe(ANY_GATE_OPEN);
+});
+
+test('the one brought home is the step to do, with the way to them, and the day comes under it', () => {
+  const { i } = start();
+  const { owner } = firstLost(world);
+  if (owner === 'you') throw new Error('the first lost is somebody');
+  i.player = { x: -10, z: 0 };
+  setFlag(i.people, BACK_TOLD, 4);
+  const at = { x: 3, z: 4 };
+  i.poses = [{ ...poseAt(npcDef('rook'), { day: 4, phase: 'day', t: 60 }, 875), id: owner, onStage: true, ...at }];
+  const g: Guide = { source: 'todo', title: 'Today', label: 'Today', steps: [{ text: 'Put five back', state: 'now' }], target: { x: 50, z: 50, label: 'far' }, how: null, mission: null, lead: 'Look southeast of the landmark.' };
+  const card = new GuideCoach().run(g, { day: 4, phase: 'day', t: 60 }, i, null);
+  expect(card.steps.map((s) => `${s.state}:${s.text}`)).toEqual([`now:${huskName(owner)} is back. Say hello.`, 'todo:Put five back']);
+  expect([card.target?.x, card.target?.z, card.how]).toEqual([at.x, at.z, 'E']);
 });
 
 test('the morning the first of them is home, the card says to go and say hello, until you have', () => {

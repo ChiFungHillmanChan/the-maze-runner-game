@@ -394,7 +394,7 @@ describe('on a top (spec §9.4)', () => {
     expect(r.logs()).toContain(`climb e${edgeOfSide(worldToCell(r.player.x, r.player.z), 'S')}`);
   });
 
-  test("down the yard's side beside Kit's marks it is her stones that answer, the next one lit: a look at each did nothing for 100 s (blind play, round 7)", () => {
+  test("down the yard's side beside Kit's marks it is her stones that answer, the next one lit: a look at each did nothing for over a minute (blind play, round 7)", () => {
     for (const off of [-1.5, 0, 1.5]) {
       const r = upTop();
       r.player.x += off;

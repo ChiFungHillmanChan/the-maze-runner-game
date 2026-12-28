@@ -226,7 +226,7 @@ export class PeopleSystem implements RunSystem {
       });
     }, () => {});
     host.dialogue.onChoose = (shown) => this.choose(shown);
-    host.dialogue.onClose = () => this.walkAway();
+    host.dialogue.onClose = (back) => this.walkAway(back);
   }
 
   /**
@@ -541,13 +541,14 @@ export class PeopleSystem implements RunSystem {
   }
 
   /**
-   * Leaving the talk, × or Esc: it ends with nothing applied (Review Focus 4). In touch mode the same tap takes the run
-   * back to play (ruling P2-R42); on a desktop Esc dropped the pointer lock, so the run lands on its pause menu.
+   * Leaving the talk, X, × or Esc: it ends with nothing applied (Review Focus 4). In touch mode the same tap takes the run
+   * back to play (ruling P2-R42), and so does X on a desktop (`back`: it paused the game as Esc does, blind play, round 7);
+   * Esc dropped the pointer lock, so there the run lands on its pause menu.
    */
-  private walkAway(): void {
+  private walkAway(back = false): void {
     if (!this.talk) return;
     this.end();
-    if (this.host.touch()) this.host.requestLock();
+    if (back || this.host.touch()) this.host.requestLock();
   }
 
   /** A toast for each live special these trust changes unlocked (specialNews), as one: a hook's says nothing. */

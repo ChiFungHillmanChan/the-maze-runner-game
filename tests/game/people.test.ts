@@ -31,7 +31,7 @@ class FakePanel implements TalkPanel {
   shown: { name: string; view: TalkView; touch: boolean } | null = null;
   opened = 0;
   onChoose: (shown: number) => void = () => {};
-  onClose: () => void = () => {};
+  onClose: (back?: boolean) => void = () => {};
   open(name: string, view: TalkView, touch: boolean): void {
     this.isOpen = true;
     this.shown = { name, view, touch };
@@ -445,6 +445,17 @@ test('a talk: E on Rook opens his intro, holds time and frees the pointer; a pic
   people.dispose();
   expect(h.panel.isOpen).toBe(false);
   expect(people.holding()).toBe(false);
+});
+
+test('X on a desktop goes straight back to play in that press: it paused the game as Esc does (blind play, round 7)', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(people.holding()).toBe(true);
+  h.panel.onClose(true);
+  expect(people.holding()).toBe(false);
+  expect(h.requestLock).toHaveBeenCalledTimes(1);
 });
 
 test('leaving a talk (P2-R42): × on touch goes straight back to play in the same tap; Esc on a desktop lands on the pause menu', () => {

@@ -186,7 +186,7 @@ export function liftBeat(run: LiftRun): Beat {
     if (lift.chain === 'thin') {
       lift.chain = 'none';
       out.push({ kind: 'log', log: 'chain1' });
-      if (isAlive(c.people, 'rook')) {
+      if (isAlive(c.people, 'rook') && onRoster(rosterOf(c.people), 'rook')) {
         applyTrust(c.people, 'rook', 'smash', c.tp.day);
         out.push({ kind: 'say', who: 'rook', text: S9['rook.chain'] });
       }

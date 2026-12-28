@@ -26,7 +26,7 @@ test('while you walk along it the dev is asked, at once and then every few secon
   expect(onto.mock.calls.length).toBeGreaterThanOrEqual(3);
   expect(onto.mock.calls.length).toBeLessThanOrEqual(5);
   onto.mockClear();
-  lost = { stage: 'call', title: '', text: '', chalk };
+  lost = { stage: 'call', title: '', text: '', gate: { x: 0, z: 0, label: '' }, chalk };
   run(5);
   lost = undefined;
   run(5);

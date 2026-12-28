@@ -16,7 +16,7 @@ const at = (day: number, phase: TimePoint['phase'], t: number): TimePoint => ({ 
 const seek = (onChalk = false): LostHud => ({
   stage: 'seek', title: 'NPC_01', text: 'had a name', follow: 'follow', gate: { x: 0, z: 40, label: 'south gate' }, onChalk, chalk: null,
 });
-const call: LostHud = { stage: 'call', title: 'NPC_01', text: 'call him', chalk: null };
+const call: LostHud = { stage: 'call', title: 'NPC_01', text: 'call him', gate: { x: 0, z: 40, label: 'the south gate' }, chalk: null };
 const base = { label: 'Today', how: null, target: null, mission: null } as const;
 const room = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
 const waiting: Guide = { ...base, title: 'Free time', source: 'free', target: room, steps: [{ text: PASS_TIME, state: 'now' }, { text: 'Stand in the centre', state: 'todo' }] };
@@ -77,8 +77,11 @@ describe('its name known', () => {
 
   test("at night it is the card, after the centre's eight seconds, until the gates shut", () => {
     expect(texts(withLost(centre, call, at(3, 'night', 4), YARD))).toEqual(['now:Stand still', 'todo:call him']);
-    const c = withLost(NO_CARD, call, at(3, 'night', 12), { x: 50, z: 5 });
-    expect([texts(c), c.label, c.target?.label]).toEqual([['now:call him'], 'Now', 'east gate']); // the nearest: all are open
+    // All are open, and it is the one they know, wherever they stand: the nearest changed in mid-walk (blind play, round 7).
+    for (const from of [{ x: 50, z: 5 }, { x: 0, z: -40 }, YARD]) {
+      const c = withLost(NO_CARD, call, at(3, 'night', 12), from);
+      expect([texts(c), c.label, c.target?.label]).toEqual([['now:call him'], 'Now', 'south gate']);
+    }
     expect(withLost(NO_CARD, call, at(3, 'night', 30), MAZE).target).toBe(null);
     expect(withLost(NO_CARD, call, at(3, 'night', GATES_UNTIL), YARD)).toBe(NO_CARD);
     // Shut out after 01:00: the name can still be called, over the night's own card (blind play, round 7).

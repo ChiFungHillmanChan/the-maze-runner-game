@@ -5267,6 +5267,7 @@
  "It won't start. It needs a wheel and a battery.": "发动不了。它需要一个车轮和一块电池。",
  "When night falls, go out by any gate. They stay open until 01:00.": "入夜后从任何一道闸门出去。它们会开到 01:00。",
  "Talk to {name} by 18:00, or the dev cuts them tonight.": "18:00 前和 {name} 聊聊，不然开发者今晚就会删掉这个人。",
+ "Talk to {names} by 18:00, or the dev cuts one of them tonight.": "18:00 前和 {names} 聊聊，不然开发者今晚就会删掉其中一个人。",
  "Too late for {name}. The dev decided at 18:00.": "{name} 来不及了。开发者 18:00 就决定了。",
  "Roster full. The duty board has a question.": "名册满了。告示板上有个问题。",
  "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}。（18:00 前 0 次互动，2 天）",

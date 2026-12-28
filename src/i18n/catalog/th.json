@@ -5267,6 +5267,7 @@
  "It won't start. It needs a wheel and a battery.": "สตาร์ตไม่ติด ต้องใช้ล้อหนึ่งล้อกับแบตเตอรี่",
  "When night falls, go out by any gate. They stay open until 01:00.": "เมื่อฟ้ามืด ออกไปทางประตูไหนก็ได้ ประตูเปิดถึง 01:00",
  "Talk to {name} by 18:00, or the dev cuts them tonight.": "คุยกับ {name} ก่อน 18:00 ไม่งั้นคืนนี้ผู้พัฒนาจะตัดออก",
+ "Talk to {names} by 18:00, or the dev cuts one of them tonight.": "คุยกับ {names} ก่อน 18:00 ไม่งั้นคืนนี้ผู้พัฒนาจะตัดออกหนึ่งคน",
  "Too late for {name}. The dev decided at 18:00.": "สายเกินไปสำหรับ {name} ผู้พัฒนาตัดสินใจไปแล้วตอน 18:00",
  "Roster full. The duty board has a question.": "รายชื่อเต็มแล้ว กระดานงานมีคำถาม",
  "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person} (โต้ตอบ 0 ครั้งก่อน 18:00, 2 วัน)",

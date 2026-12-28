@@ -63,7 +63,7 @@ export class DialoguePanel {
   /** A reply was picked: its place on screen, view.replies[shown]. Called inside the click or keydown. */
   onChoose: (shown: number) => void = () => {};
   /** Esc closed the panel, with no reply picked. */
-  onClose: () => void = () => {};
+  onClose: (back: boolean) => void = () => {};
   private readonly root: HTMLElement;
   private readonly lines: HTMLElement;
   private readonly replies: HTMLElement;
@@ -89,7 +89,7 @@ export class DialoguePanel {
     this.leave.hidden = true;
     this.leave.addEventListener('click', () => {
       this.leave.blur();
-      if (this.isOpen) this.walkAway();
+      if (this.isOpen) this.walkAway(true);
     });
     uiRoot.append(this.root);
     doc.addEventListener('keydown', this.onKeyDown);
@@ -161,13 +161,16 @@ export class DialoguePanel {
     const key = replyKey(e, this.shown);
     if (key === null) return;
     e.preventDefault();
-    if (key === 'close') this.walkAway();
+    if (key === 'close') this.walkAway(e.code !== 'Escape');
     else this.onChoose(key);
   };
 
-  /** Esc, or the close control: the panel closes with no reply picked, and onClose says so. */
-  private walkAway(): void {
+  /**
+   * X, Esc or the close control: the panel closes with no reply picked, and onClose says so. `back`: the run may take
+   * the mouse again in that press, which the browser refuses after Esc.
+   */
+  private walkAway(back: boolean): void {
     this.close();
-    this.onClose();
+    this.onClose(back);
   }
 }

@@ -5267,6 +5267,7 @@
  "It won't start. It needs a wheel and a battery.": "시동이 걸리지 않는다. 바퀴와 배터리가 필요하다.",
  "When night falls, go out by any gate. They stay open until 01:00.": "밤이 되면 아무 문으로나 나가기. 01:00까지 열려 있다.",
  "Talk to {name} by 18:00, or the dev cuts them tonight.": "18:00 전에 대화하세요 · {name}. 아니면 오늘 밤 개발자가 삭제합니다.",
+ "Talk to {names} by 18:00, or the dev cuts one of them tonight.": "18:00 전에 대화하세요 · {names}. 아니면 오늘 밤 개발자가 이 중 한 명을 삭제합니다.",
  "Too late for {name}. The dev decided at 18:00.": "이미 늦었다 · {name}. 개발자가 18:00에 결정했다.",
  "Roster full. The duty board has a question.": "명단이 가득 찼다. 당번 게시판에 질문이 있다.",
  "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (18:00까지 상호작용 0회, 2일)",

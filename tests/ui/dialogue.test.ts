@@ -115,6 +115,15 @@ test('1 to 4 pick a reply on screen and Esc walks away; a held key or one with A
   expect(replyKey(key('Digit1', { metaKey: true }), 3)).toBeNull();
 });
 
+test('X leaves the talk and gives the run back; Esc leaves it to the pause menu', () => {
+  const { p, doc, close } = panel();
+  for (const [code, back] of [['KeyX', true], ['Escape', false]] as const) {
+    p.open('Rook', VIEW, false);
+    doc.dispatchEvent(Object.assign(new Event('keydown'), key(code)));
+    expect([code, p.isOpen, close.mock.lastCall]).toEqual([code, false, [back]]);
+  }
+});
+
 test('in touch mode a close control, "Leave", walks away as Esc does: the panel closes and nothing is picked', () => {
   const { p, choose, close, find } = panel();
   p.open('Rook', VIEW, false);
@@ -129,7 +138,7 @@ test('in touch mode a close control, "Leave", walks away as Esc does: the panel 
   expect(leave.getAttribute('aria-label')).toBe('Leave');
   expect(find('dialogue-reply').map((e) => e.text)).toEqual(['Where am I?', 'Later.']);
   leave.click();
-  expect(close).toHaveBeenCalledTimes(1);
+  expect(close.mock.calls).toEqual([[true]]); // the run may go on in that tap
   expect(choose).not.toHaveBeenCalled();
   expect(p.isOpen).toBe(false);
   expect(find('dialogue')[0].shown).toBe(false);

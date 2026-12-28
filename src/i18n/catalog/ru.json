@@ -5267,6 +5267,7 @@
  "It won't start. It needs a wheel and a battery.": "Не заводится. Нужны колесо и аккумулятор.",
  "When night falls, go out by any gate. They stay open until 01:00.": "Когда наступит ночь, выйди через любые ворота. Они открыты до 01:00.",
  "Talk to {name} by 18:00, or the dev cuts them tonight.": "Поговори до 18:00 с персонажем {name}, иначе разработчик вырежет его сегодня ночью.",
+ "Talk to {names} by 18:00, or the dev cuts one of them tonight.": "Поговори до 18:00 с персонажами: {names}. Иначе разработчик вырежет одного из них сегодня ночью.",
  "Too late for {name}. The dev decided at 18:00.": "Слишком поздно: {name}. Разработчик всё решил в 18:00.",
  "Roster full. The duty board has a question.": "Список полон. На доске объявлений есть вопрос.",
  "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (0 взаимодействий до 18:00, 2 дня)",

@@ -318,7 +318,7 @@ export type LostHud =
     readonly follow: string; readonly gate: PlaceStep['target']; readonly onChalk: boolean; readonly chalk: Chalk | null;
   }
   /** `chalk`: still on the floor for the rest of the day it led to the name. */
-  | { readonly stage: 'call'; readonly title: string; readonly text: string; readonly chalk: Chalk | null }
+  | { readonly stage: 'call'; readonly title: string; readonly text: string; readonly gate: PlaceStep['target']; readonly chalk: Chalk | null }
   /** `opens`: the gates' word once they are shut to everybody else; `door`: what still keeps the lift's door shut, in the order it is done. */
   | { readonly stage: 'home'; readonly title: string; readonly text: string; readonly opens: string; readonly door: readonly PlaceStep[] };
 

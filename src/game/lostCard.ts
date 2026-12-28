@@ -40,7 +40,7 @@ export function withLost(g: Guide, lost: LostHud | undefined, tp: TimePoint, pla
       // comes under it (blind play, round 7: at 01:00 the name went off the card, and was called at 01:47).
       if (t >= GATES_UNTIL) return inMaze ? card([{ text: lost.text, state: 'now' }, ...g.steps.filter((s) => s.state !== 'done').map((s) => todo(s.text))], null) : g;
       if (day === CENTRE_NIGHT && t <= CENTRE_HOLD_SECONDS + 1 && g.source === 'todo') return second();
-      return card([{ text: lost.text, state: 'now' }], inMaze ? null : homeTarget(cell)); // every gate is open: the nearest
+      return card([{ text: lost.text, state: 'now' }], inMaze ? null : plain(lost.gate)); // every gate is open: the one they know. The nearest changed as they walked (blind play, round 7)
     }
     const out = g.target !== null && !isYard(worldToCell(g.target.x, g.target.z));
     if (phase === 'day' && inMaze && g.source !== 'home' && !out) return card([{ text: lost.text, state: 'now' }], homeTarget(cell), { label: 'Today', viaGate: true });

@@ -66,15 +66,15 @@ export function lostNameBeat(): Beat {
   function say(c: StoryCtx): LostHud | null {
     if (stage === null) return null;
     const first = firstLost(c.world), name = huskName(first.owner), plate = plateOf(first.husk);
+    const g = gateTarget(gateLines().find((l) => l.gate === first.gate)!), gate = { x: g.x, z: g.z, label: g.label };
     switch (stage) {
       case 'seek': {
-        const g = gateTarget(gateLines().find((l) => l.gate === first.gate)!);
         const at = worldToCell(c.player.x, c.player.z);
-        return { stage, title: plate, text: lostText(first, LOST.seek), follow: LOST_FOLLOW[first.gate], gate: { x: g.x, z: g.z, label: g.label },
+        return { stage, title: plate, text: lostText(first, LOST.seek), follow: LOST_FOLLOW[first.gate], gate,
           onChalk: chalk !== null && at >= 0 && byChalk(chalk.cells, at), chalk };
       }
       case 'call':
-        return { stage, title: plate, text: callText(first), chalk };
+        return { stage, title: plate, text: callText(first), gate, chalk };
       case 'home':
         return { stage, title: name, text: lostText(first, LOST.home), opens: lostText(first, LOST.opens), door: doorSteps(c.story.lift, c.dev, c.tp) };
     }
