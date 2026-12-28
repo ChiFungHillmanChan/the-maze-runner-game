@@ -267,12 +267,13 @@ It has passed: four did the first (three needed), two the second (two needed), a
 | Esc to leave a talk pauses the game. X, added for it, did too (1) | X leaves the talk and the game goes on |
 | The one brought home: no way to them, no name over them, a minute's search (1) | The first step of the morning, with the footprints, and the name over them |
 | At night the card's gate changed in mid-walk (1) | It is the gate the chalk started from, all night |
+| Fen, brought home, does not know who called her, and cannot be told (1) | Ivo, Cass, Oren and Fen each have a first talk of their own once they are home |
 | The camera jumps over your head at a wall (4 of 4) | Later, slower, and slow to come down: 43 m of travel a minute for 71 on the same walk. The fourth player had this and still said it. **Open** |
 
 **Still open after round 7**
 
 - The camera at walls and in corners, and at the moment a name is called, when the wall and your own head hide who is called.
-- Fen says nothing of the night before, and cannot be told. No one says a word of somebody the dev cut, but Rook if asked.
+- No one says a word of somebody the dev cut, but Rook if asked.
 - A cut person still stands there after the note says REMOVED.
 - What a memento, a vault and the box's code are. The memento is a small dark thing on a plate, with no word of whose it was.
 - Kit, Tove and Mara are hard to tell apart; people sleep standing.
