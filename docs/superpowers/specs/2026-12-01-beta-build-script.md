@@ -514,7 +514,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | cr.roster | `Roster` heading; rows `{person}: {relation} ({n})` |
 | cr.best | `your best friend` (most interactions, ties: earliest) |
 | cr.v02 | (20+) Rook `your headmaster` · Mara `your ex` · Pell `your old colleague` · Kit `your little sister` · Hollis `the one who fixed things` · Lio `your driving teacher` · Tamsin `your old boss` · Sol `your old boss's husband` · Dace `the one who listened` · Tove `the one who copied you` |
-| cr.job | (1–19) Rook `read you the board` · Mara `patched you up` · Pell `drew maps with you` · Kit `showed you the wall` · Hollis `fixed things for you` · Lio `drove with you` · Tamsin `made your lunch` · Sol `grew your food` · Dace `heard the builds with you` · Tove `followed you around` |
+| cr.job | (1–19) Rook `read you the board` · Mara `patched you up` · Pell `drew maps with you` · Kit `showed you the wall` · Hollis `fixed things for you` · Lio `looked after the truck` · Tamsin `made your lunch` · Sol `grew your food` · Dace `heard the builds with you` · Tove `followed you around` |
 | cr.zero | `forgotten (0)` |
 | cr.v01 | If page 1 was read and Mara trust ≥ 70: Mara's row is `your sister (v0.1 restored)` |
 | cr.cut | grey row `{person}: cut on day {day}` |
