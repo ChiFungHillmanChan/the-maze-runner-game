@@ -89,6 +89,9 @@ test('six puzzles, mementos and personal sight count independently. Solving C re
   appendEntry(dev, entryAt(dev, tpAt(3, '07:00'), 'setpiece', 'button', 'press', 2));
   expect(chart(3).zones[0]!.secret).toBe(true);
   expect(chart(3).marks.find(m => m.id === 'memory1')!.label).toContain('Oren');
+  // The clue is had on day 1, with the button: the place it names is on that day's map too, and no other zone's is.
+  expect(chart(1).marks.find(m => m.id === 'memory1')!.label).toContain('Oren');
+  expect(chart(1).marks.some(m => m.id === 'memory4')).toBe(false);
   dev.pass++;
   expect(chart().zones[2]!.secret).toBe(false);
 });

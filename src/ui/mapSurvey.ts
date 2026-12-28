@@ -142,8 +142,10 @@ export function surveyChart(w: World, own: MapMemory, run: RunState, tp: TimePoi
       if (s.launch && !progress.secret) add('pad' + z.id, s.cell, '↑', tr('Jump'), tr(s.id === 'desk' ? 'Sit at the desk' : 'Read the note'), z.id);
       if (s.passage !== undefined && pieces.open.includes(s.passage)) add('pass' + z.id, edgeCells(s.passage)[0], '↔', tr('Door'), secret, z.id);
     }
-    if (tp.day >= 2 || own.seen[cell] >= 0) {
-      const clue = clues[z.id], who = clue && zones[PIECE_ZONE[clue[1]]]!.secret ? clue[0] : '';
+    const clue = clues[z.id], told = !!clue && zones[PIECE_ZONE[clue[1]]]!.secret;
+    // From day 2, or once a secret has named it: "Oren marked the fountain", and day 1's map had none (blind play, round 7).
+    if (tp.day >= 2 || told || own.seen[cell] >= 0) {
+      const who = clue && told ? clue[0] : '';
       const done = people.story.flags[`survey.memory.${z.id}`] === tp.day;
       add('memory' + z.id, cell, done ? '✓' : '◇', join(z.letter, tr(name), who), done ? '✓' : tr('Put the memento back'), z.id);
     }
