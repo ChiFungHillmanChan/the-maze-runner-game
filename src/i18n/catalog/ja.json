@@ -5266,5 +5266,6 @@
  "{name} is deleted.": "{name}は削除された。",
  "Pick a place on the map": "地図の上で場所を選ぶ",
  "Back where it belongs.": "あるべき場所に戻った。",
- "It won't start. It needs a wheel and a battery.": "エンジンがかからない。車輪とバッテリーが必要だ。"
+ "It won't start. It needs a wheel and a battery.": "エンジンがかからない。車輪とバッテリーが必要だ。",
+ "When night falls, go out by any gate. They stay open until 01:00.": "夜になったら、どの門からでも外へ出る。01:00 まで開いている。"
 }

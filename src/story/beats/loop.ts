@@ -97,6 +97,8 @@ export function stirBeat(): Beat {
 export const GATES_UNTIL = ctOf(tpAt(CHASE_NIGHT, '01:00')) - PHASE_START.night;
 /** The chase at dusk, as the card says it: what comes next, and until when. */
 export const GATES_OPEN = 'When night falls, go out the north gate. It stays open until 01:00.';
+/** The same on the nights the first name can be called, when every gate is held (beats/lostName). */
+export const ANY_GATE_OPEN = 'When night falls, go out by any gate. They stay open until 01:00.';
 /** The chase, as the card says it while its gates are open: what to do, and until when. */
 export const CHASE_NOW = 'Go out, let a Husk see you, run back. The gates shut at 01:00.';
 /** The chase once a Husk has seen you: the card's step, and the word on screen the moment it does. */

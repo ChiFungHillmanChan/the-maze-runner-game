@@ -5266,5 +5266,6 @@
  "{name} is deleted.": "{name} silindi.",
  "Pick a place on the map": "Haritada bir yer seç",
  "Back where it belongs.": "Yeniden ait olduğu yerde.",
- "It won't start. It needs a wheel and a battery.": "Çalışmıyor. Bir tekerlek ve bir akü gerekiyor."
+ "It won't start. It needs a wheel and a battery.": "Çalışmıyor. Bir tekerlek ve bir akü gerekiyor.",
+ "When night falls, go out by any gate. They stay open until 01:00.": "Gece çökünce herhangi bir kapıdan çık. 01:00'e kadar açık kalırlar."
 }

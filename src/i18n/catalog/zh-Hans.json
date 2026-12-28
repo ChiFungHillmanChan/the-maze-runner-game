@@ -5266,5 +5266,6 @@
  "{name} is deleted.": "{name}已删除。",
  "Pick a place on the map": "在地图上选一个地方",
  "Back where it belongs.": "回到了它该在的地方。",
- "It won't start. It needs a wheel and a battery.": "发动不了。它需要一个车轮和一块电池。"
+ "It won't start. It needs a wheel and a battery.": "发动不了。它需要一个车轮和一块电池。",
+ "When night falls, go out by any gate. They stay open until 01:00.": "入夜后从任何一道闸门出去。它们会开到 01:00。"
 }

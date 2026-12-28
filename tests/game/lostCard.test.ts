@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { MID, cellCenter, cellIdx } from '../../src/core/grid';
 import { ROOM_WAKE } from '../../src/core/baseLayout';
-import { GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
+import { ANY_GATE_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
 import type { LostHud } from '../../src/story/beat';
 import { NO_CARD, OR_PASS_TIME, PASS_TIME, type Guide } from '../../src/game/guide';
 import { withLost } from '../../src/game/lostCard';
@@ -72,7 +72,7 @@ describe('its name known', () => {
   test('by day and at dusk it is the second line, whatever else there is; at dusk the card says how long the gate is open', () => {
     expect(texts(withLost(waiting, call, at(3, 'day', 300), YARD))).toEqual([`now:${PASS_TIME}`, 'todo:call him', 'todo:Stand in the centre']);
     const dusk = withLost(centre, call, at(3, 'dusk', 20), YARD);
-    expect([texts(dusk).at(-1), dusk.lead]).toEqual(['todo:call him', GATES_OPEN]);
+    expect([texts(dusk).at(-1), dusk.lead]).toEqual(['todo:call him', ANY_GATE_OPEN]);
   });
 
   test("at night it is the card, after the centre's eight seconds, until the gates shut", () => {

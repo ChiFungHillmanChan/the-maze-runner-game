@@ -2,7 +2,7 @@ import type { TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import type { LostHud } from '../story/beat';
-import { GATES_OPEN, GATES_UNTIL } from '../story/beats/loop';
+import { ANY_GATE_OPEN, GATES_UNTIL } from '../story/beats/loop';
 import { CHAIN_AT, LIFT } from '../story/lift';
 import { homeTarget } from '../story/targets';
 import { CENTRE_HOLD_SECONDS, CENTRE_NIGHT } from '../story/todos';
@@ -43,7 +43,7 @@ export function withLost(g: Guide, lost: LostHud | undefined, tp: TimePoint, pla
     const out = g.target !== null && !isYard(worldToCell(g.target.x, g.target.z));
     if (phase === 'day' && inMaze && g.source !== 'home' && !out) return card([{ text: lost.text, state: 'now' }], homeTarget(cell), { label: 'Today', viaGate: true });
     const next = second();
-    return phase === 'dusk' && next !== g && !g.lead ? { ...next, lead: GATES_OPEN } : next;
+    return phase === 'dusk' && next !== g && !g.lead ? { ...next, lead: ANY_GATE_OPEN } : next;
   }
 
   if (phase !== 'day' || t >= CONFIG.DAY - HOME_WARN) return g;

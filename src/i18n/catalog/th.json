@@ -5266,5 +5266,6 @@
  "{name} is deleted.": "{name} ถูกลบแล้ว",
  "Pick a place on the map": "เลือกตำแหน่งบนแผนที่",
  "Back where it belongs.": "กลับไปอยู่ในที่ของมันแล้ว",
- "It won't start. It needs a wheel and a battery.": "สตาร์ตไม่ติด ต้องใช้ล้อหนึ่งล้อกับแบตเตอรี่"
+ "It won't start. It needs a wheel and a battery.": "สตาร์ตไม่ติด ต้องใช้ล้อหนึ่งล้อกับแบตเตอรี่",
+ "When night falls, go out by any gate. They stay open until 01:00.": "เมื่อฟ้ามืด ออกไปทางประตูไหนก็ได้ ประตูเปิดถึง 01:00"
 }

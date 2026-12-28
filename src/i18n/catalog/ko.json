@@ -5266,5 +5266,6 @@
  "{name} is deleted.": "{name} 삭제됨.",
  "Pick a place on the map": "지도에서 위치를 고르세요",
  "Back where it belongs.": "제자리로 돌아왔다.",
- "It won't start. It needs a wheel and a battery.": "시동이 걸리지 않는다. 바퀴와 배터리가 필요하다."
+ "It won't start. It needs a wheel and a battery.": "시동이 걸리지 않는다. 바퀴와 배터리가 필요하다.",
+ "When night falls, go out by any gate. They stay open until 01:00.": "밤이 되면 아무 문으로나 나가기. 01:00까지 열려 있다."
 }
