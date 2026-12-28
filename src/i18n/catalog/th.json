@@ -4958,8 +4958,6 @@
  "Stay above ground until dawn.": "อยู่บนพื้นดินจนถึงรุ่งเช้า",
  "Still there? The test will restart.": "ยังอยู่ไหม การทดสอบจะเริ่มใหม่",
  "Waiting for input…": "รอคำสั่ง…",
- "Roster full. Choose Wait to keep everyone.": "รายชื่อเต็มแล้ว เลือก “รอ” เพื่อให้ทุกคนอยู่ต่อ",
- "Talk to {name} before dusk.": "คุยกับ {name} ก่อนพลบค่ำ",
  "Do a task today or risk being shelved.": "ทำงานสักอย่างวันนี้ ไม่งั้นอาจถูกขึ้นหิ้ง",
  "Visit the board at 21:00.": "ไปที่กระดานงานเวลา 21:00 น.",
  "Can you read this? Leave a message.": "อ่านออกไหม ฝากข้อความไว้หน่อย",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "เลือกตำแหน่งบนแผนที่",
  "Back where it belongs.": "กลับไปอยู่ในที่ของมันแล้ว",
  "It won't start. It needs a wheel and a battery.": "สตาร์ตไม่ติด ต้องใช้ล้อหนึ่งล้อกับแบตเตอรี่",
- "When night falls, go out by any gate. They stay open until 01:00.": "เมื่อฟ้ามืด ออกไปทางประตูไหนก็ได้ ประตูเปิดถึง 01:00"
+ "When night falls, go out by any gate. They stay open until 01:00.": "เมื่อฟ้ามืด ออกไปทางประตูไหนก็ได้ ประตูเปิดถึง 01:00",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "คุยกับ {name} ก่อน 18:00 ไม่งั้นคืนนี้ผู้พัฒนาจะตัดออก",
+ "Too late for {name}. The dev decided at 18:00.": "สายเกินไปสำหรับ {name} ผู้พัฒนาตัดสินใจไปแล้วตอน 18:00",
+ "Roster full. The duty board has a question.": "รายชื่อเต็มแล้ว กระดานงานมีคำถาม",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person} (โต้ตอบ 0 ครั้งก่อน 18:00, 2 วัน)",
+ "The gates open for {name}.": "ประตูเปิดให้ {name}",
+ "{name} is back. Say hello.": "{name} กลับมาแล้ว ไปทักทายหน่อย",
+ "Are those your chalk arrows in the maze?": "ลูกศรชอล์กในเขาวงกตนั่นของเธอเหรอ",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "ของฉันเอง มีตัวหนึ่งกลับไปที่เดิมทุกคืน เหมือนทำอะไรหล่นไว้ตรงนั้น ฉันเลยทำเครื่องหมายทางไว้ ส่วนชอล์ก วันหนึ่งมันก็อยู่ในกระเป๋าฉันเฉยๆ",
+ "{who} is back.": "{who} กลับมาแล้ว",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "รู้แล้ว วันนี้นับแล้วเกินมาหนึ่งคน ฉันมองสองรอบ คราวนี้มีคนอยู่ตรงนั้นจริงๆ",
+ "There was somebody called {who}.": "เคยมีคนชื่อ {who}",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who} เหรอ ฉันไม่รู้จัก ทั้งที่ควรรู้ …{who} นั่นละ พูดออกมาดังๆ หนึ่งครั้ง เราจะเก็บที่ไว้ให้"
 }

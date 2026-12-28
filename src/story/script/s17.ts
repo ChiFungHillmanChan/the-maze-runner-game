@@ -15,6 +15,7 @@ export const S17 = Object.freeze({
   'patch.shortcut': 'FIXED    {zone} shortcut too easy. Sealed.',
   'patch.lines': 'ADDED    {person}: 3 more lines. ({n} interactions)',
   'patch.cut': 'REMOVED  {person}. (0 interactions, 2 days)',
+  'patch.cut_late': 'REMOVED  {person}. (0 interactions by 18:00, 2 days)', // talked to since: the cut was fixed at dusk
   'patch.cut_board': 'REMOVED  {person}. (cut from the roster)',
   'patch.unnamed': 'ADDED    Unnamed character ×1',
   'patch.husk_speed': 'FIXED    Husks too slow. +10%.',

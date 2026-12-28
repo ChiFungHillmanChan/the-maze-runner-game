@@ -4958,8 +4958,6 @@
  "Stay above ground until dawn.": "Şafağa kadar yer üstünde kal.",
  "Still there? The test will restart.": "Hâlâ orada mısın? Test yeniden başlayacak.",
  "Waiting for input…": "Girdi bekleniyor…",
- "Roster full. Choose Wait to keep everyone.": "Kadro dolu. Herkesi tutmak için “Bekle”yi seç.",
- "Talk to {name} before dusk.": "Hava kararmadan {name} ile konuş.",
  "Do a task today or risk being shelved.": "Bugün bir görev yapmazsan rafa kaldırılabilirsin.",
  "Visit the board at 21:00.": "21:00’de görev panosuna git.",
  "Can you read this? Leave a message.": "Bunu okuyabiliyor musun? Mesaj bırak.",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "Haritada bir yer seç",
  "Back where it belongs.": "Yeniden ait olduğu yerde.",
  "It won't start. It needs a wheel and a battery.": "Çalışmıyor. Bir tekerlek ve bir akü gerekiyor.",
- "When night falls, go out by any gate. They stay open until 01:00.": "Gece çökünce herhangi bir kapıdan çık. 01:00'e kadar açık kalırlar."
+ "When night falls, go out by any gate. They stay open until 01:00.": "Gece çökünce herhangi bir kapıdan çık. 01:00'e kadar açık kalırlar.",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "18:00'e kadar {name} ile konuş, yoksa geliştirici bu gece onu siler.",
+ "Too late for {name}. The dev decided at 18:00.": "{name} için artık çok geç. Geliştirici 18:00'de karar verdi.",
+ "Roster full. The duty board has a question.": "Liste dolu. Görev panosunda bir soru var.",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (18:00'e kadar 0 etkileşim, 2 gün)",
+ "The gates open for {name}.": "Kapılar {name} için açılır.",
+ "{name} is back. Say hello.": "{name} geri döndü. Selam ver.",
+ "Are those your chalk arrows in the maze?": "Labirentteki tebeşir oklar senin mi?",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "Benim. İçlerinden biri her gece aynı yere dönüyor, sanki orada bir şey düşürmüş gibi. Ben de yolu işaretledim. Tebeşir bir gün öylece cebimdeydi.",
+ "{who} is back.": "{who} geri döndü.",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "Biliyorum. Bugün sayım bir fazla çıktı. İki kere baktım. Bu sefer orada biri vardı.",
+ "There was somebody called {who}.": "Burada {who} adında biri vardı.",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who} mi? Tanımıyorum. Tanımam gerekirdi. …{who}. İşte, bir kez, yüksek sesle söylendi. Yerini saklarız."
 }

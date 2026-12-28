@@ -4958,8 +4958,6 @@
  "Stay above ground until dawn.": "Оставайся на поверхности до рассвета.",
  "Still there? The test will restart.": "Ты ещё здесь? Тест скоро начнётся заново.",
  "Waiting for input…": "Ожидание ввода…",
- "Roster full. Choose Wait to keep everyone.": "Список полон. Выбери «Ждать», чтобы оставить всех.",
- "Talk to {name} before dusk.": "До сумерек поговори с персонажем {name}.",
  "Do a task today or risk being shelved.": "Выполни сегодня задание, иначе тест могут отложить.",
  "Visit the board at 21:00.": "Подойди к доске объявлений в 21:00.",
  "Can you read this? Leave a message.": "Ты можешь это прочесть? Оставь сообщение.",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "Выберите место на карте",
  "Back where it belongs.": "Снова на своём месте.",
  "It won't start. It needs a wheel and a battery.": "Не заводится. Нужны колесо и аккумулятор.",
- "When night falls, go out by any gate. They stay open until 01:00.": "Когда наступит ночь, выйди через любые ворота. Они открыты до 01:00."
+ "When night falls, go out by any gate. They stay open until 01:00.": "Когда наступит ночь, выйди через любые ворота. Они открыты до 01:00.",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "Поговори до 18:00 с персонажем {name}, иначе разработчик вырежет его сегодня ночью.",
+ "Too late for {name}. The dev decided at 18:00.": "Слишком поздно: {name}. Разработчик всё решил в 18:00.",
+ "Roster full. The duty board has a question.": "Список полон. На доске объявлений есть вопрос.",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (0 взаимодействий до 18:00, 2 дня)",
+ "The gates open for {name}.": "Ворота открываются: {name}.",
+ "{name} is back. Say hello.": "{name} снова здесь. Поздоровайся.",
+ "Are those your chalk arrows in the maze?": "Это твои стрелки мелом в лабиринте?",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "Мои. Один из них каждую ночь возвращается на одно и то же место, будто что-то там обронил. Вот я и отметила дорогу. А мел однажды просто оказался у меня в кармане.",
+ "{who} is back.": "{who} снова здесь.",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "Знаю. Сегодня при счёте вышел один лишний. Я посмотрела дважды. На этот раз там кто-то был.",
+ "There was somebody called {who}.": "Здесь был кто-то по имени {who}.",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who}? Не знаю такого имени. А должен бы. …{who}. Вот, сказано вслух, один раз. Место мы сохраним."
 }

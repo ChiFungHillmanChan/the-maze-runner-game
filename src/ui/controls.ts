@@ -255,7 +255,7 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
     rows: [
       { caps: ['E'], how: 'facing someone', title: 'Talk', detail: TALKING, of: ['E'] },
       { caps: ['1–4'], how: 'or click', title: 'Pick a reply', of: ['1–4 or click'] },
-      { caps: ['Esc'], how: 'in a talk', title: 'Walk away', detail: 'Leave the talk with nothing said.' },
+      { caps: ['X'], how: 'in a talk', title: 'Walk away', detail: 'Leave the talk with nothing said.' },
     ],
   },
   {

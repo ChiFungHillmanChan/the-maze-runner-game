@@ -5036,8 +5036,6 @@
  "Stay above ground until dawn.": "Fique na superfície até o amanhecer.",
  "Still there? The test will restart.": "Ainda está aí? O teste vai reiniciar.",
  "Waiting for input…": "Aguardando comando…",
- "Roster full. Choose Wait to keep everyone.": "Elenco cheio. Escolha “Esperar” para manter todos.",
- "Talk to {name} before dusk.": "Fale com {name} antes do anoitecer.",
  "Do a task today or risk being shelved.": "Cumpra uma tarefa hoje ou você pode ir parar na gaveta.",
  "Visit the board at 21:00.": "Vá ao quadro de avisos às 21:00.",
  "Can you read this? Leave a message.": "Consegue ler isto? Deixe uma mensagem.",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "Escolha um lugar no mapa",
  "Back where it belongs.": "De volta ao seu lugar.",
  "It won't start. It needs a wheel and a battery.": "Não dá partida. Precisa de uma roda e de uma bateria.",
- "When night falls, go out by any gate. They stay open until 01:00.": "Quando a noite cair, saia por qualquer portão. Eles ficam abertos até a 01:00."
+ "When night falls, go out by any gate. They stay open until 01:00.": "Quando a noite cair, saia por qualquer portão. Eles ficam abertos até a 01:00.",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "Fale com {name} até as 18:00, ou o dev corta o personagem hoje à noite.",
+ "Too late for {name}. The dev decided at 18:00.": "Tarde demais para {name}. O dev decidiu às 18:00.",
+ "Roster full. The duty board has a question.": "Lista cheia. O quadro de avisos tem uma pergunta.",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (0 interações até as 18:00, 2 dias)",
+ "The gates open for {name}.": "Os portões se abrem para {name}.",
+ "{name} is back. Say hello.": "{name} voltou. Vá dizer oi.",
+ "Are those your chalk arrows in the maze?": "Aquelas setas de giz no labirinto são suas?",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "São minhas. Um deles volta pro mesmo lugar toda noite, como se tivesse deixado cair alguma coisa ali. Aí eu marquei o caminho. O giz um dia simplesmente estava no meu bolso.",
+ "{who} is back.": "{who} voltou.",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "Eu sei. Hoje a contagem deu um a mais. Olhei duas vezes. Dessa vez tinha alguém lá.",
+ "There was somebody called {who}.": "Tinha alguém aqui chamado {who}.",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who}? Não conheço. Deveria. …{who}. Pronto, dito em voz alta, uma vez. A gente guarda o lugar."
 }

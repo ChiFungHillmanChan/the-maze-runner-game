@@ -5036,8 +5036,6 @@
  "Stay above ground until dawn.": "夜明けまで地上にいよう。",
  "Still there? The test will restart.": "まだいる？ テストをやり直すよ。",
  "Waiting for input…": "入力待ち…",
- "Roster full. Choose Wait to keep everyone.": "名簿がいっぱい。「待つ」を選ぶと全員残せる。",
- "Talk to {name} before dusk.": "夕暮れ前に{name}と話そう。",
  "Do a task today or risk being shelved.": "今日中に仕事をしないと、お蔵入りになるかも。",
  "Visit the board at 21:00.": "21:00に掲示板を見に行こう。",
  "Can you read this? Leave a message.": "これ、読める？ メッセージを残して。",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "地図の上で場所を選ぶ",
  "Back where it belongs.": "あるべき場所に戻った。",
  "It won't start. It needs a wheel and a battery.": "エンジンがかからない。車輪とバッテリーが必要だ。",
- "When night falls, go out by any gate. They stay open until 01:00.": "夜になったら、どの門からでも外へ出る。01:00 まで開いている。"
+ "When night falls, go out by any gate. They stay open until 01:00.": "夜になったら、どの門からでも外へ出る。01:00 まで開いている。",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "18:00 までに{name}と話そう。話さないと、今夜、開発者に消される。",
+ "Too late for {name}. The dev decided at 18:00.": "{name}はもう間に合わない。開発者は 18:00 に決めた。",
+ "Roster full. The duty board has a question.": "名簿がいっぱいだ。掲示板に質問が出ている。",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}。（18:00 までの会話 0 回、2 日間）",
+ "The gates open for {name}.": "門は{name}のために開く。",
+ "{name} is back. Say hello.": "{name}が帰ってきた。声をかけよう。",
+ "Are those your chalk arrows in the maze?": "迷路のチョークの矢印、きみの？",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "わたしの。あいつらのひとりが、毎晩おなじ場所へ戻るの。何か落としたみたいに。だから道に印をつけた。チョークは、ある日ポケットに入ってた。",
+ "{who} is back.": "{who}が帰ってきたよ。",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "知ってる。今日は数えたらひとり多かった。二度見たの。今度は、ちゃんと誰かがいた。",
+ "There was somebody called {who}.": "{who}という人がいたんだ。",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who}？ 知らない名だ。知っているはずなのにな。…{who}。これでいい、声に出して、一度。席は空けておく。"
 }

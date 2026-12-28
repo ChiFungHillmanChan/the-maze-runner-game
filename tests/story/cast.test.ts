@@ -123,7 +123,7 @@ describe("P5's note", () => {
     talkAllBut(d, [2, 3], 'kit');
     appendEntry(d, entryAt(d, dusk(3, 2), 'said', 'dusk.cut', 'o:Kit'));
     talk(d, dusk(3, 20), 'kit');
-    expect(night(s, d, 3)[0]).toBe('REMOVED  Kit. (0 interactions, 2 days)');
+    expect(night(s, d, 3)[0]).toBe('REMOVED  Kit. (0 interactions by 18:00, 2 days)'); // and the note does not deny the talk (blind play, round 7)
     // Not said (the dev has no new words for it): cut all the same, and the board has stamped the card since 18:00.
     const s2 = base(), d2 = newDev();
     talkAllBut(d2, [2, 3], 'kit');
@@ -131,7 +131,7 @@ describe("P5's note", () => {
     expect(markedCut(d2, s2, 3, absOf(3, 599))).toBeNull();
     expect(markedCut(d2, s2, 3, absOf(3, 600))).toBe('kit');
     expect(markedCut(d2, s2, 3, absOf(3, 659))).toBe('kit');
-    expect(night(s2, d2, 3)[0]).toBe('REMOVED  Kit. (0 interactions, 2 days)');
+    expect(night(s2, d2, 3)[0]).toBe('REMOVED  Kit. (0 interactions by 18:00, 2 days)');
     expect(markedCut(d2, s2, 3, buildTime(3, 1))).toBeNull(); // the build has cut them: the slot has its own stamp
     // A talk before 18:00 still counts.
     const s3 = base(), d3 = newDev();

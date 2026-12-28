@@ -123,7 +123,7 @@ export function cutHandler(host: CutHost): PatchHandler {
       if (who !== null) {
         host.cut(who, ctx.day);
         ids.push(who);
-        lines.push(patchLine('patch.cut', { person: host.nameOf(who) }, { rule: 'P5', changed: [`cut:${who}`] }));
+        lines.push(patchLine(interactionsOn(dev, who, ctx.day) > 0 ? 'patch.cut_late' : 'patch.cut', { person: host.nameOf(who) }, { rule: 'P5', changed: [`cut:${who}`] }));
       }
     }
     for (const id of ids) if (leftEmpty(r, id)) lines.push(patchLine('patch.unnamed', {}, { rule: 'P5', changed: ['unnamed'] }));

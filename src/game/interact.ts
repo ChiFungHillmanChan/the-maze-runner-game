@@ -131,12 +131,31 @@ export function findInteraction(
   // room as it, or both outside, so no station indoors is used, or anyone talked to, through a wall. Someone seen through
   // the doorway answers (it stands open with either of you this near), so they are offered and not the door they stand at.
   const room = roomAt(p.x, p.z);
+  // Of the people in view, the one looked at, not whoever stands nearest at the side (blind play, round 7: in a crowd E
+  // took somebody else eleven times).
+  let person = -1, least = Infinity;
   for (let i = 0; i < extra.length; i++) {
     const a = extra[i];
+    if (a.target.kind !== 'talk' || a.priority !== 0) continue;
+    const n = asideFrom(a.x - p.x, a.z - p.z, b.fx, b.fz);
+    if (n >= least || Math.hypot(a.x - p.x, a.z - p.z) > a.reach || (a.walled === true && roomAt(a.x, a.z) !== room && !throughDoorway(p, a))) continue;
+    person = i;
+    least = n;
+  }
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (person >= 0 && i !== person && a.target.kind === 'talk' && a.priority === 0) continue;
     if (a.walled === true && roomAt(a.x, a.z) !== room && !(a.target.kind === 'talk' && throughDoorway(p, a))) continue;
     if (better(a.x, a.z, a.reach, a.priority, a.around)) best = a.target;
   }
   return best;
+}
+
+/** How far off someone at (dx, dz) is for a look along (fx, fz): metres, and one and a half more for each metre to the side; Infinity out of view. */
+function asideFrom(dx: number, dz: number, fx: number, fz: number): number {
+  const d = Math.hypot(dx, dz), ahead = dx * fx + dz * fz;
+  if (d <= 1e-6) return 0;
+  return ahead / d < COS_VIEW ? Infinity : d + 1.5 * Math.abs(dx * fz - dz * fx);
 }
 
 /** Whether `a`, in its reach of `p`, is seen from there past every house's walls: through a doorway. */
@@ -195,19 +214,19 @@ export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
 }
 
 /**
- * The nearest person E would talk to from where `p` stands, upright: they stop for it (people/sim `heeds`). Null for a
+ * The person E would talk to from where `p` stands, upright: they stop for it (people/sim `heeds`). Null for a
  * player crouched, who is creeping after them. Every step: no garbage.
  */
 export function faced(p: Pick<PlayerState, 'x' | 'z' | 'yaw' | 'crouched'>, poses: readonly NpcPose[]): NpcId | null {
   if (p.crouched) return null;
   const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw), room = roomAt(p.x, p.z);
-  let id: NpcId | null = null, near: number = CONFIG.PEOPLE.talkReach;
+  let id: NpcId | null = null, least = Infinity;
   for (let i = 0; i < poses.length; i++) {
     const q = poses[i];
     if (!q.onStage || q.activity === 'away') continue;
-    const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
-    if (d > near || (d > 1e-6 && (dx * fx + dz * fz) / d < COS_VIEW) || roomAt(q.x, q.z) !== room) continue;
-    near = d;
+    const dx = q.x - p.x, dz = q.z - p.z, n = asideFrom(dx, dz, fx, fz);
+    if (n >= least || Math.hypot(dx, dz) > CONFIG.PEOPLE.talkReach || roomAt(q.x, q.z) !== room) continue;
+    least = n;
     id = q.id;
   }
   return id;

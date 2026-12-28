@@ -5036,8 +5036,6 @@
  "Stay above ground until dawn.": "留在地面上直到天亮。",
  "Still there? The test will restart.": "还在吗？测试即将重启。",
  "Waiting for input…": "等待输入…",
- "Roster full. Choose Wait to keep everyone.": "名册满了。选择“等待”就能留下所有人。",
- "Talk to {name} before dusk.": "黄昏前和 {name} 聊聊。",
  "Do a task today or risk being shelved.": "今天做个任务，否则可能会被搁置。",
  "Visit the board at 21:00.": "21:00 去看告示板。",
  "Can you read this? Leave a message.": "你能读懂吗？留个言吧。",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "在地图上选一个地方",
  "Back where it belongs.": "回到了它该在的地方。",
  "It won't start. It needs a wheel and a battery.": "发动不了。它需要一个车轮和一块电池。",
- "When night falls, go out by any gate. They stay open until 01:00.": "入夜后从任何一道闸门出去。它们会开到 01:00。"
+ "When night falls, go out by any gate. They stay open until 01:00.": "入夜后从任何一道闸门出去。它们会开到 01:00。",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "18:00 前和 {name} 聊聊，不然开发者今晚就会删掉这个人。",
+ "Too late for {name}. The dev decided at 18:00.": "{name} 来不及了。开发者 18:00 就决定了。",
+ "Roster full. The duty board has a question.": "名册满了。告示板上有个问题。",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}。（18:00 前 0 次互动，2 天）",
+ "The gates open for {name}.": "闸门会为{name}打开。",
+ "{name} is back. Say hello.": "{name}回来了。去打个招呼。",
+ "Are those your chalk arrows in the maze?": "迷宫里那些粉笔箭头是你画的吗？",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "是我画的。它们当中有一个每晚都回到同一个地方，像是在那儿掉了什么东西。所以我标了路。粉笔嘛，有一天就在我口袋里了。",
+ "{who} is back.": "{who}回来了。",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "我知道。今天数人多了一个。我看了两遍。这次真的有人在那儿。",
+ "There was somebody called {who}.": "以前有个人叫{who}。",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who}？我不认得这个名字。我应该认得的。……{who}。好了，大声说过一次了。位子我们留着。"
 }

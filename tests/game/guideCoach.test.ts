@@ -4,6 +4,10 @@ import { ROOM_WAKE } from '../../src/core/baseLayout';
 import { cellCenter } from '../../src/core/grid';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { npcDef } from '../../src/people/cast';
+import { rosterOf, rosterPeople } from '../../src/people/roster';
+import { BACK_TOLD } from '../../src/story/beats/lostName';
+import { huskName } from '../../src/story/huskNames';
+import { firstLost } from '../../src/story/lostName';
 import { poseAt } from '../../src/people/routine';
 import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
 import { pieceSites } from '../../src/story/setPieces';
@@ -277,4 +281,37 @@ test("nobody asks who drew the marks of someone who has climbed by them", () => 
   expect(show(2).mystery).toBe('Who drew those chalk marks by the north gate?');
   appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'night', t: 60 }, 'wall', 'kit'));
   expect(show(2).mystery).not.toBe('Who drew those chalk marks by the north gate?');
+});
+
+test('whom the dev cuts tonight: what it costs by day, over the roster\'s own question; at dusk, that it is too late (blind play, round 7)', () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  for (const day of [2, 3]) for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin') appendEntry(i.dev, entryAt(i.dev, { day, phase: 'day', t: 100 }, 'talk', id));
+  expect(show(3).lead).toBe('Talk to Tamsin by 18:00, or the dev cuts them tonight.');
+  rosterOf(i.people).waiting = 'fen';
+  expect(show(3).lead).toBe('Talk to Tamsin by 18:00, or the dev cuts them tonight.');
+  expect(show(3, 'dusk', NO_CARD).lead).toBe('Too late for Tamsin. The dev decided at 18:00.');
+  appendEntry(i.dev, entryAt(i.dev, { day: 3, phase: 'day', t: 200 }, 'talk', 'tamsin'));
+  expect(show(3).lead).toBe('Roster full. The duty board has a question.');
+});
+
+test('the morning the first of them is home, the card says to go and say hello, until you have', () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  const { owner } = firstLost(world), hello = `${huskName(owner)} is back. Say hello.`;
+  const has = (day: number): boolean => show(day).steps.some((s) => s.text === hello);
+  expect(has(4)).toBe(false);
+  setFlag(i.people, BACK_TOLD, 4);
+  expect(has(4)).toBe(true);
+  expect(has(5)).toBe(false);
+  setFlag(i.people, `met.${owner}`, 4);
+  expect(has(4)).toBe(false);
+});
+
+test("the woodpile's riddle goes once its axe is in hand", () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  expect(show(5).mystery).toBe('The woodpile holds a clue to the chain.');
+  i.learned = ['bram'];
+  expect(show(5).mystery).toBeUndefined();
 });

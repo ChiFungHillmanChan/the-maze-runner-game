@@ -319,8 +319,8 @@ export type LostHud =
   }
   /** `chalk`: still on the floor for the rest of the day it led to the name. */
   | { readonly stage: 'call'; readonly title: string; readonly text: string; readonly chalk: Chalk | null }
-  /** `door`: what still keeps the lift's door shut, in the order it is done. */
-  | { readonly stage: 'home'; readonly title: string; readonly text: string; readonly door: readonly PlaceStep[] };
+  /** `opens`: the gates' word once they are shut to everybody else; `door`: what still keeps the lift's door shut, in the order it is done. */
+  | { readonly stage: 'home'; readonly title: string; readonly text: string; readonly opens: string; readonly door: readonly PlaceStep[] };
 
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */
 export interface StoryHud {

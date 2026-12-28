@@ -394,6 +394,12 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 | hollis.camp_ask | Talk option | Hollis, until asked (asks about the old camp) | "Anything out there older than the base?" (added by gaps-loop) |
 | lio.drive_ask | Talk option | Lio, until asked (asks to drive) | "Can you teach me to drive?" (added by gaps-loop) |
 | sol.leaves_ask | Talk option | Sol, until asked (asks about trees) | "Know anything about the trees out there?" (added by gaps-loop) |
+| kit.arrows_ask | Talk option | Kit, once you have stood by her chalk, until asked | "Are those your chalk arrows in the maze?" (added 2026-12-28, blind round 7, like the next five) |
+| kit.arrows | Kit | Asked that | "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day." |
+| kit.back_ask | Talk option | Kit, once the first name is home, until told | "{who} is back." |
+| kit.back | Kit | Told that | "I know. The count was one over today. I looked twice. This time there was somebody there." |
+| rook.missing_ask | Talk option | Rook, once for each person cut by the rule and each lost name you know | "There was somebody called {who}." |
+| rook.missing | Rook | Told that | "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place." |
 | tove.arrive | Tove | Day 2, out of the lift | "Hi. I'm Tove. I think. Is that right?" |
 | tove.copy | Tove | Copies yesterday's top action | climb: "I tried the wall. Like you." · doors: "I broke a door. Like you." · sunset: "I sat and watched it go down. Like you." · talk: "I talked to everyone. Like you." |
 | bram.wood | Bram (Husk) | Swing the axe near NPC_05 | "Wood…" |
@@ -550,6 +556,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | patch.shortcut | `FIXED    {zone} shortcut too easy. Sealed.` |
 | patch.lines | `ADDED    {person}: 3 more lines. ({n} interactions)` |
 | patch.cut | `REMOVED  {person}. (0 interactions, 2 days)` |
+| patch.cut_late | `REMOVED  {person}. (0 interactions by 18:00, 2 days)` (they were talked to after 18:00, when the cut was already fixed; added 2026-12-28) |
 | patch.cut_board | `REMOVED  {person}. (cut from the roster)` (the day-6 cut, or a cut for a waiting arrival, made on the board; added by cast) |
 | patch.unnamed | `ADDED    Unnamed character ×1` |
 | patch.husk_speed | `FIXED    Husks too slow. +10%.` |

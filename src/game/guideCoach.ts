@@ -12,9 +12,12 @@ import { rosterOf, rosterPeople } from '../people/roster';
 import type { NpcPose } from '../people/routine';
 import { hasFlag, type PeopleState } from '../people/state';
 import type { Pt, StoryHud } from '../story/beat';
-import { cutTonight, stayedBoth } from '../story/cast';
-import { interactionsByPerson, todayEvents, type DevSave } from '../story/devlog';
+import { cutTonight, markedCut, stayedBoth } from '../story/cast';
+import { absOf, ctOf, interactionsByPerson, todayEvents, type DevSave } from '../story/devlog';
+import { BACK_TOLD } from '../story/beats/lostName';
 import { humanityOf } from '../story/humanity';
+import { huskName } from '../story/huskNames';
+import { firstLost } from '../story/lostName';
 import { routeFoot } from '../story/climbRoute';
 import { SITE_REACH } from '../story/deepSites';
 import { kitChalked, ladderStep } from '../story/ladder';
@@ -132,7 +135,7 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   if (phase === 'dusk') return 'Face west. Stay still for 30 seconds.';
   if (day === 2 || day === 4 || day === 6) return 'Vaults open at midnight. Check the map.';
   if (day === 3) return 'Why do the Husks speak?';
-  if (day >= 5 && !dev.log.some(e => e.kind === 'cutdown')) return 'The woodpile holds a clue to the chain.';
+  if (day >= 5 && !dev.log.some(e => e.kind === 'cutdown') && !i.learned.includes('bram')) return 'The woodpile holds a clue to the chain.';
   return undefined;
 }
 
@@ -185,6 +188,7 @@ export class GuideCoach {
     const choice = pickedChoice(people.story.flags);
     const h = humanityOf(dev);
     const risk = phase === 'day' && day >= 3 ? cutTonight(dev, rosterOf(people), day, id => stayedBoth(people, id, day)) : null;
+    const marked = phase === 'dusk' ? markedCut(dev, people, day, absOf(day, ctOf(tp))) : null;
     const urgent = phase !== 'day' || tp.t >= CONFIG.DAY - HOME_WARN || !yard || !!i.pin;
     const lesson = nextLesson({ day, urgent, replay: i.replay, inside: !this.left, talked: hasFlag(people, 'met.rook') || !!interactionsByPerson(dev, 1).rook,
       listed: doneOn(dev, 'todo.1.a', 1), board: hasFlag(people, BOARD_READ), journal: this.journal, lift: this.lift, gate: this.gate });
@@ -216,6 +220,12 @@ export class GuideCoach {
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
         steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
     }
+    // The morning they are home, somebody to go and see: one small line on screen was all there was of it (blind play, round 7).
+    const back = phase === 'day' && people.story.flags[BACK_TOLD] === day ? firstLost(i.world).owner : 'you';
+    if (back !== 'you' && !hasFlag(people, `met.${back}`)) {
+      const name = huskName(back), text = `${name} is back. Say hello.`;
+      guide = guide.source === 'none' ? once(text, personTarget({ poses }, back, targetSlot()), use) : { ...guide, steps: [...guide.steps, { text, state: 'todo' }] };
+    }
     if (i.pin && (guide.source !== 'home' || phase === 'night')) {
       // The arrow is the pin's, the words under it still the day's: a pin of day 1 hid all of day 2's (blind play, round 7).
       const day = guide.steps.filter((s) => s.state !== 'done' && s.text !== PASS_TIME).slice(0, PIN_STEPS).map((s) => ({ text: s.text, state: 'todo' as const }));
@@ -241,11 +251,14 @@ export class GuideCoach {
     // The clock waits for the first input: said at once on a later day, where a player waits for it to run.
     if (i.idle >= (first ? 30 : 3)) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';
     else if (first) lead = undefined;
-    else if (rosterOf(people).waiting) lead = 'Roster full. Choose Wait to keep everyone.';
-    else if (risk && !choice && !lead) lead = `Talk to ${npcDef(risk).name} before dusk.`;
+    // What it costs, and before the roster's own question: a player did as "Choose Wait to keep everyone" said, talked to
+    // the one named an hour after dusk, and lost them with not a word of why (blind play, round 7).
+    else if (risk && !choice && !lead) lead = `Talk to ${npcDef(risk).name} by 18:00, or the dev cuts them tonight.`;
+    else if (marked && !lead) lead = `Too late for ${npcDef(marked).name}. The dev decided at 18:00.`;
+    else if (rosterOf(people).waiting) lead = 'Roster full. The duty board has a question.';
     else if (phase === 'day' && !h.knows && axedDue(dev, day, 100)) lead = 'Do a task today or risk being shelved.';
     else if (!lead && day === 6 && h.knows && !choice) lead = 'Visit the board at 21:00.';
-    else if (!lead && h.stage === 's') lead = 'Can you read this? Leave a message.';
+    else if (!lead && h.stage === 's' && phase === 'day') lead = 'Can you read this? Leave a message.';
     else if (!lead && i.learned.length && day <= 6) lead = `Names · ${i.learned.length} / 10`;
     return { ...guide, lead, mystery: note, tip: first ? undefined : tip };
   }

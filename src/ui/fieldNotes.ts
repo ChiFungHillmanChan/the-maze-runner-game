@@ -43,7 +43,7 @@ export function fieldNotes(doc: Document, view: FieldReport, touch: boolean): HT
         entry(doc, 'field-state', STATUS[bed.state]));
       rows.append(row);
     }
-    const lead = view.waiting ? 'Roster full. Choose Wait to keep everyone.'
+    const lead = view.waiting ? 'Roster full. The duty board has a question.'
       : view.cuts || view.deleted ? 'Someone was removed. Everyone needs a fresh test.'
       : view.choice === 'all' ? 'Keep everyone safe until dawn.'
       : view.day > 6 || view.choice ? 'The rescue deadline has passed.'

@@ -5036,8 +5036,6 @@
  "Stay above ground until dawn.": "留喺地面直到天光。",
  "Still there? The test will restart.": "仲喺度嗎？測試就嚟重新開始。",
  "Waiting for input…": "等緊你操作…",
- "Roster full. Choose Wait to keep everyone.": "名冊滿咗。揀「等待」就可以留低所有人。",
- "Talk to {name} before dusk.": "黃昏前同 {name} 傾偈。",
  "Do a task today or risk being shelved.": "今日要做件差事，否則可能會畀人擱置。",
  "Visit the board at 21:00.": "21:00 去睇告示板。",
  "Can you read this? Leave a message.": "你睇到嗎？留句說話畀我。",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "在地圖上選一個地方",
  "Back where it belongs.": "回到了它該在的地方。",
  "It won't start. It needs a wheel and a battery.": "發動不了。它需要一個車輪和一顆電池。",
- "When night falls, go out by any gate. They stay open until 01:00.": "入夜後從任何一道閘門出去。它們會開到 01:00。"
+ "When night falls, go out by any gate. They stay open until 01:00.": "入夜後從任何一道閘門出去。它們會開到 01:00。",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "18:00 前同 {name} 傾偈，唔係開發者今晚就會刪走呢個人。",
+ "Too late for {name}. The dev decided at 18:00.": "{name} 趕唔切喇。開發者 18:00 已經決定咗。",
+ "Roster full. The duty board has a question.": "名冊滿咗。告示板有個問題。",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}。（18:00 前 0 次互動，2 天）",
+ "The gates open for {name}.": "閘門會為{name}打開。",
+ "{name} is back. Say hello.": "{name} 返嚟咗。去打個招呼。",
+ "Are those your chalk arrows in the maze?": "迷宮入面啲粉筆箭嘴係咪你畫㗎？",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "我畫㗎。佢哋其中一隻每晚都返去同一個地方，好似喺嗰度跌咗嘢咁。所以我畫低條路。啲粉筆呢，有一日就喺我個袋度。",
+ "{who} is back.": "{who} 返嚟咗。",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "我知。今日數人多咗一個。我望咗兩次。今次真係有人喺度。",
+ "There was somebody called {who}.": "以前有個人叫 {who}。",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who}？我唔識呢個名。我應該識㗎。……{who}。好，大聲講咗一次。個位我哋留住。"
 }

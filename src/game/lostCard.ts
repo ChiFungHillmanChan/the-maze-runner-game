@@ -27,7 +27,7 @@ export function withLost(g: Guide, lost: LostHud | undefined, tp: TimePoint, pla
   const under = (text: string): Guide => (g.source === 'none' || g.source === 'home' ? g : { ...g, steps: [...g.steps, todo(text)] });
 
   if (lost.stage === 'home') {
-    if (inMaze) return card([{ text: lost.text, state: 'now' }], homeTarget(cell), { source: 'home' }); // the footprints lead in
+    if (inMaze) return card([{ text: lost.text, state: 'now' }], homeTarget(cell), { source: 'home', lead: phase === 'night' && t >= GATES_UNTIL ? lost.opens : undefined }); // the footprints lead in
     const [first, ...rest] = [...lost.door, { text: lost.text, target: { ...CHAIN_AT, label: 'Lift', reach: LIFT.chainReach } }]; // the door: they walk in by themselves
     return card([{ text: first.text, state: 'now' }, ...rest.map((s) => todo(s.text))], plain(first.target));
   }
@@ -36,7 +36,9 @@ export function withLost(g: Guide, lost: LostHud | undefined, tp: TimePoint, pla
     const [head, ...others] = g.steps;
     const second = (): Guide => (g.source === 'none' || !head ? g : { ...g, steps: [head, todo(lost.text), ...others] });
     if (phase === 'night') {
-      if (t >= GATES_UNTIL) return g; // the gates are shut: tomorrow night
+      // The gates are shut. Out there with it, the name can still be called, and brings a way in; the night's own card
+      // comes under it (blind play, round 7: at 01:00 the name went off the card, and was called at 01:47).
+      if (t >= GATES_UNTIL) return inMaze ? card([{ text: lost.text, state: 'now' }, ...g.steps.filter((s) => s.state !== 'done').map((s) => todo(s.text))], null) : g;
       if (day === CENTRE_NIGHT && t <= CENTRE_HOLD_SECONDS + 1 && g.source === 'todo') return second();
       return card([{ text: lost.text, state: 'now' }], inMaze ? null : homeTarget(cell)); // every gate is open: the nearest
     }

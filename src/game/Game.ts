@@ -24,7 +24,8 @@ import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
 import { huskIdsOut, type HuskOwner } from '../people/husks';
 import { becomeRunner, copyRunner, grantForecast, hasMap, runnerStatusOn, type RunnerSave } from '../people/runner';
-import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
+import { hasFlag, livePeople, setFlag, snapshotPeople, type PeopleState } from '../people/state';
+import { CHALK_SEEN } from '../story/askLines';
 import { REACH } from '../people/work';
 import { cycleSeconds } from '../people/routine';
 import type { Comer } from '../render/base/doors';
@@ -1155,6 +1156,7 @@ export class Game {
       this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView?.hud, () => { // S23: Kit's chalk to the first name
         // "I never gave her any chalk": at her first arrow, not at the first of her words on a wall, on the way home (blind play, round 7).
         if (!this.heard.has(REPLIES['live.kit.chalk'])) narrator.notice('note', 'kit');
+        if (!hasFlag(this.people, CHALK_SEEN)) setFlag(this.people, CHALK_SEEN, this.clock.timePoint().day); // from now on she can be asked about them
       }));
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the

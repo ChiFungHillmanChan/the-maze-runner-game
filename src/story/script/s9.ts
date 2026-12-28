@@ -41,6 +41,13 @@ export const S9 = Object.freeze({
   'hollis.camp_ask': 'Anything out there older than the base?',
   'lio.drive_ask': 'Can you teach me to drive?',
   'sol.leaves_ask': 'Know anything about the trees out there?',
+  // Kit's chalk to the first name, that name home again, and a missing name told to Rook (blind play, round 7).
+  'kit.arrows_ask': 'Are those your chalk arrows in the maze?',
+  'kit.arrows': 'Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.',
+  'kit.back_ask': '{who} is back.',
+  'kit.back': 'I know. The count was one over today. I looked twice. This time there was somebody there.',
+  'rook.missing_ask': 'There was somebody called {who}.',
+  'rook.missing': "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.",
   'tove.arrive': "Hi. I'm Tove. I think. Is that right?",
   'tove.copy.climb': 'I tried the wall. Like you.',
   'tove.copy.doors': 'I broke a door. Like you.',

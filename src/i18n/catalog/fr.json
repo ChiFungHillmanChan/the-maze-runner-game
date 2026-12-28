@@ -5036,8 +5036,6 @@
  "Stay above ground until dawn.": "Reste à la surface jusqu’à l’aube.",
  "Still there? The test will restart.": "Tu es encore là ? Le test va redémarrer.",
  "Waiting for input…": "En attente d’une action…",
- "Roster full. Choose Wait to keep everyone.": "Effectif complet. Choisis « Attendre » pour garder tout le monde.",
- "Talk to {name} before dusk.": "Parle à {name} avant le crépuscule.",
  "Do a task today or risk being shelved.": "Fais une tâche aujourd’hui ou tu risques de finir au placard.",
  "Visit the board at 21:00.": "Va au tableau des corvées à 21:00.",
  "Can you read this? Leave a message.": "Tu arrives à lire ça ? Laisse un message.",
@@ -5267,5 +5265,17 @@
  "Pick a place on the map": "Choisissez un endroit sur la carte",
  "Back where it belongs.": "De retour à sa place.",
  "It won't start. It needs a wheel and a battery.": "Il ne démarre pas. Il lui faut une roue et une batterie.",
- "When night falls, go out by any gate. They stay open until 01:00.": "À la tombée de la nuit, sors par n'importe quel portail. Ils restent ouverts jusqu'à 01:00."
+ "When night falls, go out by any gate. They stay open until 01:00.": "À la tombée de la nuit, sors par n'importe quel portail. Ils restent ouverts jusqu'à 01:00.",
+ "Talk to {name} by 18:00, or the dev cuts them tonight.": "Parle à {name} avant 18:00, sinon le dev supprime ce personnage ce soir.",
+ "Too late for {name}. The dev decided at 18:00.": "Trop tard pour {name}. Le dev a décidé à 18:00.",
+ "Roster full. The duty board has a question.": "Liste complète. Le tableau des corvées a une question.",
+ "REMOVED  {person}. (0 interactions by 18:00, 2 days)": "REMOVED  {person}. (0 interaction avant 18:00, 2 jours)",
+ "The gates open for {name}.": "Les portails s'ouvrent pour {name}.",
+ "{name} is back. Say hello.": "{name} est de retour. Va dire bonjour.",
+ "Are those your chalk arrows in the maze?": "C'est toi, les flèches à la craie dans le labyrinthe ?",
+ "Mine. One of them goes back to the same place every night, like it dropped something there. So I marked the way. The chalk was just in my pocket one day.": "Oui. L'un d'eux retourne au même endroit chaque nuit, comme s'il y avait perdu quelque chose. Alors j'ai marqué le chemin. La craie était dans ma poche, un jour, comme ça.",
+ "{who} is back.": "{who} est de retour.",
+ "I know. The count was one over today. I looked twice. This time there was somebody there.": "Je sais. Aujourd'hui, il y en avait un de trop au compte. J'ai regardé deux fois. Cette fois, il y avait quelqu'un.",
+ "There was somebody called {who}.": "Il y avait quelqu'un qui s'appelait {who}.",
+ "{who}? I don't know that one. I should. …{who}. There, said aloud, once. We keep the place.": "{who} ? Ça ne me dit rien. Ça devrait. …{who}. Voilà, dit à voix haute, une fois. On garde la place."
 }
