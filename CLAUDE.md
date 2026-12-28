@@ -37,7 +37,7 @@ Proceed independently within the authorized scope. Keep the following production
 A cloud session is a fresh Ubuntu VM with a clone of this repo and nothing from anyone's computer. Use the **Default** environment. No secret and no extra domain is needed.
 
 - **Start one** at claude.ai/code or in the mobile app: pick this repo and a branch. From a terminal in a checkout of this repo: push the branch, then `claude --cloud "<task>"`.
-- **It prepares itself.** `.claude/hooks/cloud-session-start.sh` puts Node 24 on the PATH, gives Node the 4 GB heap that the suite needs, sets `CHROME` and runs `npm ci`. If it says that it failed, read `/tmp/cloud-session-start.log` first.
+- **It prepares itself.** `.claude/hooks/cloud-session-start.sh` puts Node 24 on the PATH, gives Node the 4 GB heap that the suite needs, sets `CI` (a test then gets 20 s, as on GitHub, not 5 s) and `CHROME`, and runs `npm ci`. If it says that it failed, read `/tmp/cloud-session-start.log` first.
 - **Checks:** `npm run typecheck`, `npm test`, `npm run build`. The full suite takes over 20 minutes, so run it in the background, wait for its exit code and quote the counts. While you work, run the files you touched: `npx vitest run <path>`.
 - **The VM has no graphics card.** The game draws in software there, so `scripts/smoke.mjs` can time out with nothing broken. Check looks and speed on a computer with a graphics card.
 - **Finish on a branch.** Push `claude/…` or a feature branch and open a draft PR with `gh api repos/{owner}/{repo}/pulls -f title=… -f head=… -f base=main -f body=… -F draft=true`, because `gh pr` does not work there. `.claude/hooks/cloud-guard.py` refuses a push to `main`, a force-push, a deploy, and a merge that the owner did not ask for.
