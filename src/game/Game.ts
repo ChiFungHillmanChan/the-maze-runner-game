@@ -22,7 +22,7 @@ import { createWorld, type World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
-import { huskIdsOut, type HuskOwner } from '../people/husks';
+import { huskIdsOut, type HuskOwner, rescuedFlag } from '../people/husks';
 import { becomeRunner, copyRunner, grantForecast, hasMap, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { hasFlag, livePeople, setFlag, snapshotPeople, type PeopleState } from '../people/state';
 import { CHALK_SEEN } from '../story/askLines';
