@@ -60,8 +60,17 @@ describe('by day, its name not known', () => {
 describe('its name known', () => {
   const centre: Guide = { ...base, title: 'Day 3', source: 'todo', steps: [{ text: 'Stand still', state: 'now' }] };
 
-  test('by day and at dusk it waits under the rest; at dusk the card says how long the gate is open', () => {
-    expect(texts(withLost(waiting, call, at(3, 'day', 300), YARD)).at(-1)).toBe('todo:call him');
+  test('the find is the card all the way home, with the footprints; not over a test out there', () => {
+    const c = withLost(duty, call, at(3, 'day', 200), MAZE);
+    expect([c.title, c.label, texts(c), c.target?.label.endsWith('gate'), c.viaGate]).toEqual(['NPC_01', 'Today', ['now:call him'], true, true]);
+    const mementos: Guide = { ...base, title: 'Day 4', source: 'todo', target: { ...MAZE, label: 'Take the memento' }, steps: [{ text: 'Put five back', state: 'now' }] };
+    expect(texts(withLost(mementos, call, at(4, 'day', 200), MAZE))).toEqual(['now:Put five back', 'todo:call him']);
+    const back: Guide = { ...base, label: 'Now', title: 'Get back inside', source: 'home', steps: [{ text: 'Reach a gate', state: 'now' }] };
+    expect(texts(withLost(back, call, at(3, 'day', CONFIG.DAY - 30), MAZE))).toEqual(['now:Reach a gate', 'todo:call him']);
+  });
+
+  test('by day and at dusk it is the second line, whatever else there is; at dusk the card says how long the gate is open', () => {
+    expect(texts(withLost(waiting, call, at(3, 'day', 300), YARD))).toEqual([`now:${PASS_TIME}`, 'todo:call him', 'todo:Stand in the centre']);
     const dusk = withLost(centre, call, at(3, 'dusk', 20), YARD);
     expect([texts(dusk).at(-1), dusk.lead]).toEqual(['todo:call him', GATES_OPEN]);
   });

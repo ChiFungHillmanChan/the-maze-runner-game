@@ -3,7 +3,7 @@ import type { Beat, PropView, StoryUse } from '../beat';
 import { learnedFlag, sourceOwner } from '../huskNames';
 import { KEEPSAKE_PRIORITY } from '../memories';
 import {
-  MEMENTOS, MEMENTOS_BACK, MEMENTO_REACH, canPutBack, mementoDay, mementoItem, mementoSpots, mementoToTake, mementoWalk, mementosBack,
+  MEMENTOS, MEMENTOS_BACK, MEMENTO_KEEP, MEMENTO_REACH, canPutBack, mementoDay, mementoItem, mementoSpots, mementoToTake, mementoWalk, mementosBack,
   newMementoRun,
 } from '../mementos';
 import { LOOP_UI } from '../script/s18loop';
@@ -22,6 +22,7 @@ export function mementosBeat(): Beat {
       mementoDay(run, c.tp.day);
       const spots = mementoSpots(c.world);
       if (run.carried !== null) {
+        if (c.tp.day !== 4 && run.held < MEMENTO_KEEP) return [];
         const p = spots[run.carried].place;
         return [{ use: 'mementoPut', x: p.x, z: p.z, reach: MEMENTO_REACH, priority: KEEPSAKE_PRIORITY, ...LOOP_UI.put }];
       }
@@ -48,6 +49,7 @@ export function mementosBeat(): Beat {
           run.back[run.carried] = true;
           setFlag(c.people, `survey.memory.${run.carried}`, c.tp.day);
           run.carried = null;
+          if (c.tp.day !== 4) out.push({ kind: 'toast', text: LOOP_UI.back });
           if (c.tp.day === 4 && mementosBack(run) === MEMENTOS_BACK && (c.dev === undefined || !doneOn(c.dev, 'todo.4.a', 4))) {
             out.push({ kind: 'log', log: 'todo', subject: 'todo.4.a' });
             if (!run.stopped) out.push({ kind: 'log', log: 'todo_fast', subject: 'todo.4.a' });

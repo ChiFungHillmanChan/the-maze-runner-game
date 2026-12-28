@@ -11,7 +11,8 @@ import { CONFIG } from '../config';
 
 // The first name on the Today card (story/lostName; design 2026-12-27): something to do for whoever wants it, never one
 // of the day's tests. By day it takes the place of lying down to wait for the evening, and stands under anything else
-// the day asks; the nights the name can be called it is the card; and with them behind you it is the card until they are
+// the day asks. Its name learned, the card says so all the way home and keeps it second from then on (blind play, round 7:
+// the day's herbs took the card in the moment of the find, and the name was the fourth line); the nights the name can be called it is the card; and with them behind you it is the card until they are
 // in the lift. Put on guideFor's card before the coach's own (game/guideCoach). Pure.
 
 const plain = (t: { x: number; z: number; label: string; reach?: number }): GuideTarget => ({ ...t, label: bare(t.label) });
@@ -32,12 +33,16 @@ export function withLost(g: Guide, lost: LostHud | undefined, tp: TimePoint, pla
   }
 
   if (lost.stage === 'call') {
+    const [head, ...others] = g.steps;
+    const second = (): Guide => (g.source === 'none' || !head ? g : { ...g, steps: [head, todo(lost.text), ...others] });
     if (phase === 'night') {
       if (t >= GATES_UNTIL) return g; // the gates are shut: tomorrow night
-      if (day === CENTRE_NIGHT && t <= CENTRE_HOLD_SECONDS + 1 && g.source === 'todo') return under(lost.text);
+      if (day === CENTRE_NIGHT && t <= CENTRE_HOLD_SECONDS + 1 && g.source === 'todo') return second();
       return card([{ text: lost.text, state: 'now' }], inMaze ? null : homeTarget(cell)); // every gate is open: the nearest
     }
-    const next = under(lost.text);
+    const out = g.target !== null && !isYard(worldToCell(g.target.x, g.target.z));
+    if (phase === 'day' && inMaze && g.source !== 'home' && !out) return card([{ text: lost.text, state: 'now' }], homeTarget(cell), { label: 'Today', viaGate: true });
+    const next = second();
     return phase === 'dusk' && next !== g && !g.lead ? { ...next, lead: GATES_OPEN } : next;
   }
 

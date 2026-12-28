@@ -1,3 +1,4 @@
+import { LOOP_UI } from '../../src/story/script/s18loop';
 import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { SECTORS } from '../../src/core/sectors';
@@ -8,7 +9,7 @@ import { makeBeats } from '../../src/story/beats/index';
 import { mementosBeat } from '../../src/story/beats/mementos';
 import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { learnedFlag, nameSpots } from '../../src/story/huskNames';
-import { MEMENTOS, MEMENTOS_BACK, MEMENTO_STOP, mementoSpots } from '../../src/story/mementos';
+import { MEMENTOS, MEMENTOS_BACK, MEMENTO_KEEP, MEMENTO_STOP, mementoSpots } from '../../src/story/mementos';
 
 // Beta 15d: TODO 4, the landmark mementos (story/mementos, beats/mementos).
 
@@ -55,11 +56,13 @@ describe('the landmark mementos', () => {
     expect(r.beat.uses!(r.ctx(0)).filter((u) => u.use === 'mementoTake')).toHaveLength(6);
     r.at(SPOTS[2].lies, TAKE);
     expect(r.beat.hud!(r.ctx(0))).toEqual({ items: `Memento (${SECTORS[2].name})` });
+    expect(r.beat.uses!(r.ctx(0))).toEqual([]); // the find first: the next press is not to undo it
+    r.at(SPOTS[2].lies, null, MEMENTO_KEEP);
     expect(r.beat.uses!(r.ctx(0))).toEqual([expect.objectContaining({ use: 'mementoPut', x: SPOTS[2].place.x, z: SPOTS[2].place.z, prompt: 'Put the memento back' })]);
     expect(r.beat.props!(r.ctx(0)).map((p) => p.key)).not.toContain('memento.2');
     r.at(SPOTS[4].place, PUT); // not its landmark
     expect(r.beat.hud!(r.ctx(0))).toEqual({ items: `Memento (${SECTORS[2].name})` });
-    r.at(SPOTS[2].place, PUT);
+    expect(r.at(SPOTS[2].place, PUT)).toEqual([{ kind: 'toast', text: LOOP_UI.back }]);
     expect(r.beat.hud!(r.ctx(0))).toEqual({});
     expect(r.beat.props!(r.ctx(0)).find((p) => p.key === 'memento.2')).toMatchObject({ id: 'keepsake', x: SPOTS[2].place.x, z: SPOTS[2].place.z });
     expect(r.beat.uses!(r.ctx(0)).filter((u) => u.use === 'mementoTake')).toHaveLength(5);
@@ -73,6 +76,13 @@ describe('the landmark mementos', () => {
     r.at(SPOTS[4].place, PUT);
     setFlag(r.people, learnedFlag('oren'), 2);
     expect(r.at(SPOTS[1].lies, TAKE)).toEqual([]);
+  });
+
+  test('on day 4, whose test it is, it goes back at once and the card counts it', () => {
+    const r = rig(4);
+    r.at(SPOTS[2].lies, TAKE);
+    expect(r.beat.uses!(r.ctx(0)).map((u) => u.use)).toEqual(['mementoPut']);
+    expect(r.at(SPOTS[2].place, PUT)).toEqual([]);
   });
 
   test('five back on day 4: the line done, and todo_fast with no stop on the way; with a stop, done alone', () => {

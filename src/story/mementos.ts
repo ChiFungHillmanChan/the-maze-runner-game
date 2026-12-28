@@ -36,6 +36,11 @@ export const MEMENTOS_BACK = 5;
 export const MEMENTO_REACH = 1.8;
 /** Game seconds standing still between the first taken and the fifth put back that count as a stop (no todo_fast). */
 export const MEMENTO_STOP = 3;
+/**
+ * Game seconds one is carried before putting it back is offered, but on day 4, whose test that is: the press after "A name,
+ * remembered" undid the find (blind play, round 7).
+ */
+export const MEMENTO_KEEP = 8;
 /** Under this speed (m/s) you are standing still. */
 export const MEMENTO_STILL = 0.3;
 /** Where a memento lies knocked off: this far from its landmark's centre, in its cell. */
@@ -70,6 +75,8 @@ export interface MementoRun {
   day: number;
   carried: number | null;
   back: boolean[];
+  /** Game seconds the one carried has been carried. */
+  held: number;
   /** Taken at least one today: the stops count from the first. */
   started: boolean;
   /** Game seconds standing still now, and whether a stop came between the first taken and now. */
@@ -81,7 +88,7 @@ export interface MementoRun {
 }
 
 export const newMementoRun = (): MementoRun => ({
-  day: -1, carried: null, back: MEMENTOS.map(() => false), started: false, still: 0, stopped: false, lastX: NaN, lastZ: NaN,
+  day: -1, carried: null, back: MEMENTOS.map(() => false), held: 0, started: false, still: 0, stopped: false, lastX: NaN, lastZ: NaN,
 });
 
 /** A new day knocks them all off again; what you carried is dropped where it lay. */
@@ -97,6 +104,7 @@ export function mementoDay(r: MementoRun, day: number): void {
 
 /** One step of you at (x, z), `dt` game seconds on: a stop is MEMENTO_STOP s still once the first is taken. */
 export function mementoWalk(r: MementoRun, x: number, z: number, dt: number): void {
+  r.held = r.carried === null ? 0 : r.held + dt;
   const moved = Number.isNaN(r.lastX) ? 0 : Math.hypot(x - r.lastX, z - r.lastZ);
   r.lastX = x;
   r.lastZ = z;
