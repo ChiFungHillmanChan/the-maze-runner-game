@@ -36,7 +36,7 @@ export function fieldReport(people: PeopleState, dev: DevSave, tp: TimePoint, fo
     trust: people.trust[id], talked: !!talks[id] || got.includes('talk.' + id),
     meal: got.includes('meal.' + id), helped: got.includes('duty.' + id), invited: invited.includes(id),
     eligible: onRoster(roster, id) && strikeOffered(id, people.trust[id], tp.phase, people.story.flags, day),
-    atRisk: id === atRisk,
+    atRisk: tp.phase === 'day' && id === atRisk,
   });
   const contacts = Object.fromEntries(CAST.map(({ id }) => [id, contact(id)])) as Record<NpcId, ReturnType<typeof contact>>;
   const h = humanityOf(dev);

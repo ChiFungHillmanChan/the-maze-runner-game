@@ -131,14 +131,14 @@ Read the four diaries next to each other. What three of them trip over is a prob
 
 Each player gave the game 0 to 10 for fun, for following the story, for knowing what to do, and for wanting to come back.
 
-| | Round 1: the shipped game | Round 2: the continuing story | Round 3: three small batches of fixes | Round 4: the fair chase | Round 5: the story as shipped | Round 6: three branches of fixes |
-|---|---|---|---|---|---|---|
-| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 | 4 / 5 / 5 / 3, quit at 11.8; 4 / 4 / 6 / 3, quit at 15.7; 6 / 7 / 5 / 7, no quit point by 20.3 | 6 / 7 / 7 by day and 4 at night / 7, no quit point by 22.2 | 7 / 6 / 5 / 8, no quit point by 18.5 | |
-| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point | | | 7 / 6 / 5 / 7, quit at 19.7 min: stuck on the wall, a bug | 8 / 7 / 6 / 8, no quit point by 22.7 |
-| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point | | | 8 / 6 / 5 / 8, no quit point by 15.9 | |
-| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point | | 7 / 7 / 4 / 8, no quit point by 23.4 | 6 / 5 / 3 / 6, quit at 21.3 min: lost in the maze | 6 / 6 / 5 / 7, no quit point by 21.0 |
+| | Round 1: the shipped game | Round 2: the continuing story | Round 3: three small batches of fixes | Round 4: the fair chase | Round 5: the story as shipped | Round 6: three branches of fixes | Round 7: call its name |
+|---|---|---|---|---|---|---|---|
+| Follower | 5 / 4 / 5 / 4, quit at 9.7 min | 5 / 6 / 4 / 6, quit at 11.1 | 4 / 5 / 5 / 3, quit at 11.8; 4 / 4 / 6 / 3, quit at 15.7; 6 / 7 / 5 / 7, no quit point by 20.3 | 6 / 7 / 7 by day and 4 at night / 7, no quit point by 22.2 | 7 / 6 / 5 / 8, no quit point by 18.5 | | 7 / 7 / 7 / 8, no quit point by 31.4 |
+| Messer | 7 / 5 / 3 / 7, no quit point | 7 / 7 / 4 / 7, no quit point | | | 7 / 6 / 5 / 7, quit at 19.7 min: stuck on the wall, a bug | 8 / 7 / 6 / 8, no quit point by 22.7 | 8 / 7 / 5 / 8, no quit point by 35.2 |
+| Analyser | 7 / 6 / 4 / 7, no quit point | 8 / 6 / 4 / 9, no quit point | | | 8 / 6 / 5 / 8, no quit point by 15.9 | | 8 / 8 / 6 / 9, no quit point by 52.2 |
+| Lost one | 5 / 4 / 3 / 4, quit at 9.6 min | 7 / 6 / 6 / 8, no quit point | | 7 / 7 / 4 / 8, no quit point by 23.4 | 6 / 5 / 3 / 6, quit at 21.3 min: lost in the maze | 6 / 6 / 5 / 7, no quit point by 21.0 | 8 / 7 / 5 / 9, no quit point by 41.8 |
 
-Round 1 was on 2026-12-26, the others on 2026-12-27. Only the types that had left were sent again in rounds 3, 4 and 6; round 5 sent all four.
+Round 1 was on 2026-12-26, rounds 2 to 6 on 2026-12-27, round 7 on 2026-12-27 and 28. Only the types that had left were sent again in rounds 3, 4 and 6; rounds 5 and 7 sent all four.
 
 Four agents a round is far too few for a percentage, and each round had new agents. What it shows: the two types that left before ten minutes now stay for about twenty, they can tell the story, and "knowing what to do" is still the weakest.
 
@@ -245,6 +245,38 @@ Round 7 has passed when, of the four players:
 - three go more than 100 m into the maze on day 3 without being told to;
 - two call the first name right before night 3 ends;
 - all four can say what a Husk is.
+
+**What round 7 answered**
+
+| | Follower | Messer | Analyser | Lost one |
+|---|---|---|---|---|
+| Over 100 m into the maze on day 3 | yes | yes, 280 m | yes, about 200 m | yes, about 110 m |
+| The first name called right on night 3 | not reached | no | yes, at 01:47 | yes, at 23:56 |
+| Can say what a Husk is | yes | yes, not sure of it | yes | yes |
+
+It has passed: four did the first (three needed), two the second (two needed), all four the third. Nobody would have closed the tab in 31 to 52 minutes. The two who called the name brought Fen home by the lift, and to see her at breakfast was the best moment of the game for both. "Knowing what to do" is still the weakest.
+
+**What round 7 tripped over, and what was done** (branch `fix/blind-round-7`)
+
+| Found | Done |
+|---|---|
+| The way down beside Kit's marks: a look at each stone did nothing, for over a minute (1, the strongest wish to stop of the round, 7 of 10) | It was an undrawn column, its holds left where her stones are right. It is her route now, the next stone lit |
+| "Choose Wait to keep everyone", done, and somebody was cut (1). One name after another to talk to, taken for a shopping list; Rook was let go (1) | The card names all who are at risk, the hour and the cost, and at dusk that it is too late |
+| Somebody brought home could be cut the evening after | Not that day |
+| The delete tool shot over the head its ring was on (1) | It hits what the ring is on |
+| Esc to leave a talk pauses the game. X, added for it, did too (1) | X leaves the talk and the game goes on |
+| The one brought home: no way to them, no name over them, a minute's search (1) | The first step of the morning, with the footprints, and the name over them |
+| At night the card's gate changed in mid-walk (1) | It is the gate the chalk started from, all night |
+| Fen, brought home, does not know who called her, and cannot be told (1) | Ivo, Cass, Oren and Fen each have a first talk of their own once they are home |
+| The camera jumps over your head at a wall (4 of 4) | Later, slower, and slow to come down: 43 m of travel a minute for 71 on the same walk. The fourth player had this and still said it. Then the owner picked one of five views from pictures: 1.9 m up for 2.8, tilted to 42° for 60°, and 10° wider. No blind player has had that one yet |
+
+**Still open after round 7**
+
+- The camera at the moment a name is called, when the wall and your own head hide who is called; and whether the new view at walls still reads as a jump.
+- No one says a word of somebody the dev cut, but Rook if asked.
+- A cut person still stands there after the note says REMOVED.
+- What a memento, a vault and the box's code are. The memento is a small dark thing on a plate, with no word of whose it was.
+- Kit, Tove and Mara are hard to tell apart; people sleep standing.
 
 **Two traps in the seat itself.** They cost round 5 two false reports, so look for them first when a key "does nothing":
 

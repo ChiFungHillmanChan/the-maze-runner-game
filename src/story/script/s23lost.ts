@@ -12,6 +12,8 @@ export const LOST = {
   callHer: '{plate} is {name}. Tonight, call her by her name.',
   /** While they follow you. */
   home: 'Take {name} to the lift.',
+  /** The same after 01:00, when the gates are shut to everybody else (lostNameBeat gates). */
+  opens: 'The gates open for {name}.',
   /** As the lift takes them down: nothing more to see of them that night. */
   taken: '{name} is in the lift. Wait for the morning.',
   /** The morning after. */

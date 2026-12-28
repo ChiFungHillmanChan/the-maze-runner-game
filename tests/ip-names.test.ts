@@ -118,8 +118,8 @@ test('the dialogue files are in the scan', () => {
   const files = allFiles('src');
   const dir = join('src', 'people', 'lines');
   const lines = readdirSync(dir).filter((n) => n.endsWith('.ts'));
-  // One file for each of the cast, and the index.
-  expect(lines.sort()).toEqual(['index.ts', ...CAST.map((d) => `${d.id}.ts`)].sort());
+  // One file for each of the cast, the first talks of those brought home, and the index.
+  expect(lines.sort()).toEqual(['index.ts', 'home.ts', ...CAST.map((d) => `${d.id}.ts`)].sort());
   for (const n of lines) expect(files, n).toContain(join(dir, n));
 });
 

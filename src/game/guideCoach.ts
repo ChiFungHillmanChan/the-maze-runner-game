@@ -12,9 +12,12 @@ import { rosterOf, rosterPeople } from '../people/roster';
 import type { NpcPose } from '../people/routine';
 import { hasFlag, type PeopleState } from '../people/state';
 import type { Pt, StoryHud } from '../story/beat';
-import { cutTonight, stayedBoth } from '../story/cast';
-import { interactionsByPerson, todayEvents, type DevSave } from '../story/devlog';
+import { atRiskTonight, markedCut, stayedBoth } from '../story/cast';
+import { absOf, ctOf, interactionsByPerson, todayEvents, type DevSave } from '../story/devlog';
+import { BACK_TOLD } from '../story/beats/lostName';
 import { humanityOf } from '../story/humanity';
+import { huskName } from '../story/huskNames';
+import { firstLost } from '../story/lostName';
 import { routeFoot } from '../story/climbRoute';
 import { SITE_REACH } from '../story/deepSites';
 import { kitChalked, ladderStep } from '../story/ladder';
@@ -28,7 +31,7 @@ import { sunsetRun } from '../story/sunset';
 import type { ZoneProgress } from '../story/survey';
 import { gateTarget, homeTarget, personTarget, targetSlot } from '../story/targets';
 import { doorChoice } from '../story/beats/door';
-import { GATES_UNTIL } from '../story/beats/loop';
+import { ANY_GATE_OPEN, GATES_UNTIL } from '../story/beats/loop';
 import { BUTTON_REACH } from '../story/beats/setPieces';
 import { pieceFixed, pieceSites } from '../story/setPieces';
 import { HELLOS, doneOn, type TodoCard } from '../story/todos';
@@ -66,6 +69,8 @@ const fire = at(BASE_PROPS.find(p => p.id === 'campfire')!, 'Campfire');
 const board: GuideTarget = { ...at(DUTY_BOARD_FACE, 'the duty board'), reach: CONFIG.DUTIES.reach }; // `here` only where E reads it
 const north = gateTarget(gateLines().find(g => g.gate === 'N')!);
 const lift = at(CHAIN_AT, 'Lift');
+/** The day's steps that stay under the player's own pin. */
+const PIN_STEPS = 2;
 const once = (text: string, target: GuideTarget | null = null, how: string | null = null): Guide =>
   ({ title: '', label: 'Now', source: 'story', steps: [{ text, state: 'now' }], how, target, mission: null });
 
@@ -130,7 +135,7 @@ function mystery(i: CoachFrame, tp: TimePoint, cell: number): string | undefined
   if (phase === 'dusk') return 'Face west. Stay still for 30 seconds.';
   if (day === 2 || day === 4 || day === 6) return 'Vaults open at midnight. Check the map.';
   if (day === 3) return 'Why do the Husks speak?';
-  if (day >= 5 && !dev.log.some(e => e.kind === 'cutdown')) return 'The woodpile holds a clue to the chain.';
+  if (day >= 5 && !dev.log.some(e => e.kind === 'cutdown') && !i.learned.includes('bram')) return 'The woodpile holds a clue to the chain.';
   return undefined;
 }
 
@@ -162,6 +167,8 @@ export class GuideCoach {
   private lift = false;
   private gate = false;
   private left = false;
+  /** They have stood on a wall's top: back at the marks' foot the climb is done, and not to do again. */
+  private topped = false;
 
   run(g: Guide, tp: TimePoint, i: CoachFrame, card: TodoCard | null): Guide {
     return onWall(this.card(g, tp, i, card), i);
@@ -177,12 +184,14 @@ export class GuideCoach {
     this.lift ||= dist(player, lift) < 6;
     this.gate ||= dist(player, north) < 8;
     this.left ||= !inRoom(player.x, player.z);
+    this.topped ||= i.wall === 'top';
     if (g.source === 'story' || g.source === 'task' || g.source === 'run') return g;
     const { day, phase } = tp;
     const cell = worldToCell(player.x, player.z), yard = cell >= 0 && isYard(cell);
     const choice = pickedChoice(people.story.flags);
     const h = humanityOf(dev);
-    const risk = phase === 'day' && day >= 3 ? cutTonight(dev, rosterOf(people), day, id => stayedBoth(people, id, day)) : null;
+    const risks = phase === 'day' && day >= 3 ? atRiskTonight(dev, rosterOf(people), day, id => stayedBoth(people, id, day)) : [], risk = risks[0] ?? null;
+    const marked = phase === 'dusk' ? markedCut(dev, people, day, absOf(day, ctOf(tp))) : null;
     const urgent = phase !== 'day' || tp.t >= CONFIG.DAY - HOME_WARN || !yard || !!i.pin;
     const lesson = nextLesson({ day, urgent, replay: i.replay, inside: !this.left, talked: hasFlag(people, 'met.rook') || !!interactionsByPerson(dev, 1).rook,
       listed: doneOn(dev, 'todo.1.a', 1), board: hasFlag(people, BOARD_READ), journal: this.journal, lift: this.lift, gate: this.gate });
@@ -209,12 +218,28 @@ export class GuideCoach {
     // Then the wall: the best thing in the game was found by whoever was lost and pressed H (blind play, 2026-12-27).
     // Out in the maze too, where the card leads back by the gate (guide wayIn): offered in the Yard alone, the day's task
     // changed to a door and back each time the player crossed the gate line (blind play, round 6).
-    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || ((yard || i.wall) && dist(player, routeFoot()) < ON_THE_WALL)) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
+    else if (day > 1 && kitChalked(ladderStep(dev)) && (!climbed(dev) || ((i.wall || (yard && !this.topped)) && dist(player, routeFoot()) < ON_THE_WALL)) && (guide.lead === OR_PASS_TIME || guide.steps[0]?.text === PASS_TIME)) {
       const tonight = guide.steps.filter(s => s.state === 'todo');
       guide = { ...guide, title: 'Free time', source: 'todo', how: use, target: { ...at(routeFoot(), 'Marks on the wall'), reach: SITE_REACH }, lead: OR_PASS_TIME,
         steps: [{ text: CLIMB_STEP, state: 'now' }, ...tonight] };
     }
-    if (i.pin && (guide.source !== 'home' || phase === 'night')) guide = { ...once('Map pin', i.pin), mapPin: true };
+    // The morning they are home, somebody to go and see: one small line on screen was all there was of it (blind play, round 7).
+    const back = phase === 'day' && people.story.flags[BACK_TOLD] === day ? firstLost(i.world).owner : 'you';
+    if (back !== 'you' && !hasFlag(people, `met.${back}`)) {
+      const name = huskName(back), text = `${name} is back. Say hello.`;
+      // The step to do now, with the way to them: a line under the day's work, it took a player a minute to find the one
+      // they had brought home (blind play, round 7). Not over the bell, nor while they are out of the Yard.
+      const to = personTarget({ poses }, back, targetSlot());
+      if (guide.source === 'none') guide = once(text, to, use);
+      else if (!to || guide.source === 'home') guide = { ...guide, steps: [...guide.steps, { text, state: 'todo' }] };
+      else guide = { ...guide, steps: [{ text, state: 'now' }, ...guide.steps.filter((s) => s.state !== 'done').map((s): GuideStep => ({ text: s.text, state: 'todo' }))], target: to, how: use, lead: undefined, viaGate: undefined };
+    }
+    if (i.pin && (guide.source !== 'home' || phase === 'night')) {
+      // The arrow is the pin's, the words under it still the day's: a pin of day 1 hid all of day 2's (blind play, round 7).
+      const day = guide.steps.filter((s) => s.state !== 'done' && s.text !== PASS_TIME).slice(0, PIN_STEPS).map((s) => ({ text: s.text, state: 'todo' as const }));
+      const pin = once('Map pin', i.pin);
+      guide = { ...pin, steps: [...pin.steps, ...day], mapPin: true };
+    }
     if (day === 6 && h.knows && !choice && phase === 'night') guide = once('Read the duty board', board, use);
     if (day === 7 && choice === 'coop') guide = once('Use the desk in your room after 21:00.', at(ROOM_WAKE, 'Your room'), phase === 'night' ? use : null);
     if (day === 7 && choice === 'all') guide = once('Keep everyone safe until dawn.', board);
@@ -234,11 +259,20 @@ export class GuideCoach {
     // The clock waits for the first input: said at once on a later day, where a player waits for it to run.
     if (i.idle >= (first ? 30 : 3)) lead = i.idle >= 90 ? 'Still there? The test will restart.' : 'Waiting for input…';
     else if (first) lead = undefined;
-    else if (rosterOf(people).waiting) lead = 'Roster full. Choose Wait to keep everyone.';
-    else if (risk && !choice && !lead) lead = `Talk to ${npcDef(risk).name} before dusk.`;
+    // What it costs, and before the roster's own question: a player did as "Choose Wait to keep everyone" said, talked to
+    // the one named an hour after dusk, and lost them with not a word of why (blind play, round 7).
+    else if (risk && !choice && (!lead || lead === OR_PASS_TIME)) {
+      // Every name at once: one at a time a new one came with each talk, and the last was let go as one more on a list
+      // (blind play, round 7).
+      const names = risks.map((id) => npcDef(id).name).join(', ');
+      lead = risks.length > 1 ? `Talk to ${names} by 18:00, or the dev cuts one of them tonight.` : `Talk to ${npcDef(risk).name} by 18:00, or the dev cuts them tonight.`;
+    }
+    // Before how long the gates are open, for the first half of dusk: that hid it (blind play, round 7).
+    else if (marked && (!lead || (lead === ANY_GATE_OPEN && tp.t < CONFIG.DUSK / 2))) lead = `Too late for ${npcDef(marked).name}. The dev decided at 18:00.`;
+    else if (rosterOf(people).waiting) lead = 'Roster full. The duty board has a question.';
     else if (phase === 'day' && !h.knows && axedDue(dev, day, 100)) lead = 'Do a task today or risk being shelved.';
     else if (!lead && day === 6 && h.knows && !choice) lead = 'Visit the board at 21:00.';
-    else if (!lead && h.stage === 's') lead = 'Can you read this? Leave a message.';
+    else if (!lead && h.stage === 's' && phase === 'day') lead = 'Can you read this? Leave a message.';
     else if (!lead && i.learned.length && day <= 6) lead = `Names · ${i.learned.length} / 10`;
     return { ...guide, lead, mystery: note, tip: first ? undefined : tip };
   }

@@ -23,6 +23,8 @@ export const TOOL_UI = Object.freeze({
   fire: { hint: 'Click to delete', touch: 'Delete' },
   /** S18 tool.miss: a shot at a thing: it is names that the tool deletes. */
   miss: 'Nothing here has a name to delete.',
+  /** A name deleted, said at once: `{name}` is boxes by then (ui/scrub). */
+  gone: '{name} is deleted.',
   /** S18 tool.keys: the Settings key table's two rows. */
   keys: { raise: 'Raise or lower the delete tool', fire: 'Delete what the ring is on' },
   /** S18 deleted.name: one of these for each letter of a deleted name. */

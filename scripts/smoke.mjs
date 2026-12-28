@@ -1308,7 +1308,15 @@ function steps(S, G) {
       const spoke = await S.wait(`(window.__devVoice?.said ?? []).includes(${q(said.template)}) || null`, 10, `"${said.noon}" said aloud`);
       G.check(spoke === true, `and the dev says "${said.noon}" aloud (dev voice; said so far: ${JSON.stringify(await S.eval('window.__devVoice?.said ?? []'))})`);
       await G.both('caption-lunch');
-      await G.clock(past(17 * 60 + 58), 40, 120);
+      // The afternoon run fast leaves the dev with its lines still to say, one after another, and nothing cuts a line
+      // short: the dusk line waited for "Three hellos, bot…" and stood in full at 18:30 (2026-12-28). In play they have
+      // five minutes for them. So the clock is all but stopped at 17:58 until the dev has been silent for three seconds.
+      await G.clock(past(17 * 60 + 25), 40, 120);
+      await G.clock(past(17 * 60 + 58), 4, 60);
+      await G.clock(`(() => { const c = document.querySelector('.dev-caption'), w = window.__hush ??= { since: 0 };
+        if (c && __smoke.shown(c) && (c.querySelector('.dev-caption-text')?.textContent ?? '').trim()) w.since = 0;
+        else w.since ||= performance.now();
+        return w.since > 0 && performance.now() - w.since > 3000; })()`, 0.01, 90);
       const dusk = await S.wait(caption(said.dusk, 'editor'), 60, `"${said.dusk}" beside the editor`);
       G.check(/^18:0\d$/.test(dusk), `at ${dusk} the dev's dusk caption types out "${said.dusk}" beside the editor`);
       await G.both('caption-dusk');

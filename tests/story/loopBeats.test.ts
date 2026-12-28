@@ -5,9 +5,12 @@ import { createWorld } from '../../src/core/world';
 import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { CONFIG } from '../../src/config';
 import { cellCenter, edgeCenter } from '../../src/core/grid';
-import { GATES_UNTIL, GATE_CLEAR, MEET_AFTER, MEET_EVERY, STIR_R, chaseGatesBeat, chaseMeetBeat, northGateBeat, stirBeat } from '../../src/story/beats/loop';
+import { GATES_UNTIL, GATE_CLEAR, MEET_AFTER, MEET_EVERY, MEET_OUT, STIR_R, chaseGatesBeat, chaseMeetBeat, nightMeetBeat, northGateBeat, stirBeat } from '../../src/story/beats/loop';
 import { PHASE_START, appendEntry, entryAt, newDev } from '../../src/story/devlog';
 import { CHASE_NIGHT } from '../../src/story/todos';
+import { livePeople, newPeople, setFlag } from '../../src/people/state';
+import { learnedFlag } from '../../src/story/huskNames';
+import { firstLost } from '../../src/story/lostName';
 import { GATE_PAIRS, GATE_TURN, WHEEL_REACH, wheelSpot } from '../../src/story/northGate';
 
 // Beta 15d: the daily loop's beats (story/beats/loop).
@@ -173,5 +176,35 @@ describe("the chase's Husk comes to meet you (day 2's night)", () => {
     expect(met({ t: 0 }, 10)).toBe(0);
     expect(met({ t: GATES_UNTIL }, 30)).toBe(0);
     expect(met({ day: 3 }, 30)).toBe(0);
+  });
+});
+
+describe('whoever is out by night for nothing meets one too', () => {
+  const W = createWorld(4), OUTSIDE = cellCenter(0), first = firstLost(W);
+  const met = (over: { day?: number; t?: number; at?: { x: number; z: number }; mode?: string; knows?: boolean }, secs: number): number => {
+    const b = nightMeetBeat(), out: StoryCue[] = [], people = livePeople(newPeople());
+    if (over.knows) setFlag(people, learnedFlag(first.owner), 3);
+    for (let s = 0; s < secs; s += 0.5) {
+      const tp: TimePoint = { day: over.day ?? 1, phase: 'night', t: (over.t ?? 20) + s };
+      b.step({ world: W, people, tp, dt: 0.5, player: over.at ?? OUTSIDE, husks: over.mode ? [{ id: 0, x: 0, z: 0, mode: over.mode }] : [] } as unknown as StoryCtx, [], out);
+    }
+    return out.filter((c) => c.kind === 'meet').length;
+  };
+
+  test('after a while out, on night 1 as on any other, and no more once one has given chase', () => {
+    expect(met({}, MEET_OUT - 1)).toBe(0);
+    expect(met({}, MEET_OUT)).toBe(1);
+    expect(met({}, MEET_OUT + MEET_EVERY)).toBe(2);
+    expect(met({ day: 5 }, MEET_OUT)).toBe(1);
+    expect(met({ mode: 'chase' }, 60)).toBe(0);
+  });
+
+  test("not in the Yard, nor over the chase's own meeting, the first name's, or with one following you home", () => {
+    expect(met({ at: { x: 0, z: 0 } }, 60)).toBe(0);
+    expect(met({ day: 2 }, MEET_OUT)).toBe(0);
+    expect(met({ day: 2, t: GATES_UNTIL }, MEET_OUT)).toBe(1); // the chase not done: still out there after 01:00
+    expect(met({ day: 3, knows: true }, MEET_OUT)).toBe(0);
+    expect(met({ day: 3 }, MEET_OUT)).toBe(1);
+    expect(met({ mode: 'called' }, 60)).toBe(0);
   });
 });

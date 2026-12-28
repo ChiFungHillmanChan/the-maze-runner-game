@@ -15,7 +15,7 @@ export interface TruckPose {
  * What a use of the truck does: drive her yourself, ride beside Lio, take the lesson, get out, or only look; and on a
  * wreck day, load the wreck's crates onto her or set them down at the store (SP-7).
  */
-export type TruckAct = 'drive' | 'ride' | 'lesson' | 'out' | 'look' | 'load' | 'unload';
+export type TruckAct = 'drive' | 'ride' | 'lesson' | 'out' | 'look' | 'broken' | 'load' | 'unload';
 export type Seat = 'driver' | 'passenger';
 
 /** Half her length: the nose is at +3.0 along. */

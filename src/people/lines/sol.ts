@@ -18,7 +18,7 @@ export const SOL: Script = {
     when: { notFlag: 'rescue' },
     lines: [
       'Sol looks straight through you, and says nothing.',
-      'Sol keeps his eyes on the ashes. Not a word.',
+      'Sol keeps his eyes on the ground. Not a word.',
       'Sol turns his shoulder to you before you can speak.',
     ],
   },

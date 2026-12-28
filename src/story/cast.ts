@@ -1,5 +1,6 @@
 import { BASE_PROPS } from '../core/baseLayout';
 import type { NpcId } from '../people/cast';
+import { rescuedFlag } from '../people/husks';
 import { aliveOn, arrived } from '../people/lives';
 import { DROPPED_FLAG, rosterOf, rosterPeople, type RosterCut, type RosterSave } from '../people/roster';
 import type { PeopleSave } from '../people/state';
@@ -28,7 +29,7 @@ export const LIFT_SPOT: { readonly x: number; readonly z: number } = Object.free
  * without a word. Tove before she came, or someone dead, never is.
  */
 export function stayedBoth(s: PeopleSave, id: NpcId, day: number): boolean {
-  return arrived(s, id, day - 1) && aliveOn(s, id, day);
+  return arrived(s, id, day - 1) && aliveOn(s, id, day) && s.story.flags[rescuedFlag(id)] !== day - 1;
 }
 
 /** `id`'s interactions on `day` of this pass before its dusk. */
@@ -46,18 +47,19 @@ const totalByDusk = (d: DevSave, id: string, day: number): number => interaction
  * this morning: beta 15d).
  */
 export function cutTonight(d: DevSave, r: RosterSave, day: number, stayed: (id: NpcId) => boolean): NpcId | null {
-  if (day < CUT_FROM_DAY) return null;
-  let best: NpcId | null = null, fewest = Infinity;
+  return atRiskTonight(d, r, day, stayed)[0] ?? null;
+}
+
+/** Everybody rule P5 could cut tonight, whom it takes first of them first: a word with that one alone moves it to the next. */
+export function atRiskTonight(d: DevSave, r: RosterSave, day: number, stayed: (id: NpcId) => boolean): NpcId[] {
+  if (day < CUT_FROM_DAY) return [];
+  const all: { id: NpcId; n: number }[] = [];
   for (const id of rosterPeople(r)) {
     if (!stayed(id) || talksByDusk(d, id, day) > 0 || interactionsOn(d, id, day - 1) > 0) continue;
     if (r.slots.some((s) => s.who === id && s.since >= day)) continue; // back from `_cut/` today: not two days in yet (beta 15d)
-    const n = totalByDusk(d, id, day);
-    if (n < fewest) {
-      best = id;
-      fewest = n;
-    }
+    all.push({ id, n: totalByDusk(d, id, day) });
   }
-  return best;
+  return all.sort((a, b) => a.n - b.n).map((p) => p.id); // the earlier slot on a tie: the sort keeps the order
 }
 
 /**
@@ -123,7 +125,7 @@ export function cutHandler(host: CutHost): PatchHandler {
       if (who !== null) {
         host.cut(who, ctx.day);
         ids.push(who);
-        lines.push(patchLine('patch.cut', { person: host.nameOf(who) }, { rule: 'P5', changed: [`cut:${who}`] }));
+        lines.push(patchLine(interactionsOn(dev, who, ctx.day) > 0 ? 'patch.cut_late' : 'patch.cut', { person: host.nameOf(who) }, { rule: 'P5', changed: [`cut:${who}`] }));
       }
     }
     for (const id of ids) if (leftEmpty(r, id)) lines.push(patchLine('patch.unnamed', {}, { rule: 'P5', changed: ['unnamed'] }));

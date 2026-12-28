@@ -289,12 +289,18 @@ describe('extra use anchors (run systems)', () => {
   const pose = (id: NpcId, at: { x: number; z: number }, over: Partial<NpcPose> = {}): NpcPose =>
     ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'fields', onStage: true, ...over });
 
-  test('the nearest NPC in reach and view is the talk target; a nearer page still wins', () => {
+  test('the NPC looked at, the nearer of two in a line, is the talk target; a nearer page still wins', () => {
     const p = atPage();
     expect(CONFIG.PEOPLE.talkReach).toBe(2);
-    const anchors = talkAnchors([pose('bram', off(p, 1.2)), pose('fen', off(p, 0.9, 20))]);
+    const anchors = talkAnchors([pose('bram', off(p, 1.2)), pose('fen', off(p, 0.9, 5))]);
     expect(anchors.map((a) => [a.reach, a.priority])).toEqual([[CONFIG.PEOPLE.talkReach, 0], [CONFIG.PEOPLE.talkReach, 0]]);
     expect(findInteraction(p, only({}), newRun(), day, anchors)).toEqual({ kind: 'talk', npc: 'fen' });
+    // In a crowd, not whoever stands nearer at the side (blind play, round 7), in either order.
+    const crowd = [pose('fen', off(p, 0.9, 45)), pose('bram', off(p, 1.5))];
+    for (const c of [crowd, [...crowd].reverse()]) {
+      expect(findInteraction(p, only({}), newRun(), day, talkAnchors(c))).toEqual({ kind: 'talk', npc: 'bram' });
+      expect(faced({ ...p, crouched: false }, c)).toBe('bram'); // who stops for you is who answers
+    }
     // Past REACH but within talkReach, someone still answers.
     expect(findInteraction(p, only({}), newRun(), day, talkAnchors([pose('bram', off(p, 1.9))]))).toEqual({ kind: 'talk', npc: 'bram' });
     // Past talkReach, behind the player, outside the view cone or off stage (asleep, out past the gate): nobody.

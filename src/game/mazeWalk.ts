@@ -8,7 +8,7 @@ import type { World } from '../core/world';
 import { MazeNotesView } from '../render/mazeNotes';
 import type { DevSave } from '../story/devlog';
 import type { Heard } from '../story/heard';
-import { NoteTrail, READ_WITHIN, type HungNote } from '../story/mazeNotes';
+import { NoteTrail, READ_WITHIN, SEEN_WITHIN, type HungNote } from '../story/mazeNotes';
 import type { LiveTrigger } from '../story/script/s19live';
 import { BEHIND } from '../story/script/s22maze';
 import type { RunSystem, StepFrame } from './system';
@@ -111,10 +111,13 @@ export class MazeWalk implements RunSystem {
   /** The note the player looks at, once they have looked long enough: it is that wall's from now on. */
   private read(dt: number, walls: Walls): void {
     const p = this.d.player, fx = Math.sin(p.yaw), fz = 0 - Math.cos(p.yaw);
-    const n = this.up.find((k) => {
+    let n: HungNote | undefined;
+    for (const k of this.up) {
       const dx = k.x - p.x, dz = k.z - p.z, r = Math.hypot(dx, dz), c = cellCenter(k.cell);
-      return r <= READ_WITHIN && r > 0.01 && (dx * fx + dz * fz) / r >= READ_FACING && 0 - (dx * k.nx + dz * k.nz) > 0.2 && segmentClear(walls, p.x, p.z, c.x, c.z);
-    });
+      if (r > SEEN_WITHIN || r <= 0.01 || (dx * fx + dz * fz) / r < READ_FACING || 0 - (dx * k.nx + dz * k.nz) <= 0.2 || !segmentClear(walls, p.x, p.z, c.x, c.z)) continue;
+      this.trail.keep(k);
+      if (r <= READ_WITHIN) n ??= k;
+    }
     if (!n || n.cell !== this.look.cell) {
       this.look = { cell: n?.cell ?? -1, for: 0 };
       return;

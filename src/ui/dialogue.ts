@@ -16,8 +16,12 @@ export function namePlate(npc: NpcId, cast: readonly Pick<NpcDef, 'id' | 'name' 
   return { name: d?.name ?? String(npc), job: d?.dutyLabel?.trim() || null };
 }
 
-/** The walk-away hint on a desktop: the key, then what it does. Touch mode has the close control instead. */
-export const WALK_AWAY = { key: 'Esc', text: 'Walk away' } as const;
+/**
+ * The walk-away hint on a desktop: the key, then what it does. Touch mode has the close control instead. X and not Esc,
+ * which closes it too: a browser lets the mouse go on every Esc, and the pause menu came up after each talk (blind play,
+ * round 7).
+ */
+export const WALK_AWAY = { key: 'X', text: 'Walk away' } as const;
 
 /** A reply's label: its key and two spaces, then its text. Touch mode has no keys, so no digit. */
 export function replyLabel(shown: number, text: string, touch: boolean): string {
@@ -28,13 +32,13 @@ export function replyLabel(shown: number, text: string, touch: boolean): string 
 const DIGIT = /^(?:Digit|Numpad)([1-4])$/;
 
 /**
- * What a keydown does to an open panel with `shown` replies on screen: Esc closes it, 1 to 4 picks that reply if it is
+ * What a keydown does to an open panel with `shown` replies on screen: X or Esc closes it, 1 to 4 picks that reply if it is
  * there, and anything else does nothing. A held key's repeats do nothing, so a key held through one node never picks on
  * the next, and neither does a key with Alt (the debug time keys), Ctrl or Cmd (the browser's).
  */
 export function replyKey(e: Pick<KeyboardEvent, 'code' | 'repeat' | 'altKey' | 'ctrlKey' | 'metaKey'>, shown: number): number | 'close' | null {
   if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return null;
-  if (e.code === 'Escape') return 'close';
+  if (e.code === 'Escape' || e.code === 'KeyX') return 'close';
   const digit = DIGIT.exec(e.code);
   if (!digit) return null;
   const pick = Number(digit[1]) - 1;
@@ -49,7 +53,7 @@ const span = (doc: Document, className: string, text = ''): HTMLSpanElement =>
 
 /**
  * The talk panel, one layer of a run's UI. While it is open its own keydown listener takes 1 to 4 (the reply shown
- * there) and Esc (it closes, then onClose), as replyKey says; a click or tap on a reply takes that one, and in touch
+ * there) and X or Esc (it closes, then onClose), as replyKey says; a click or tap on a reply takes that one, and in touch
  * mode a tap on its close control does as Esc does. As tall as the talk needs, up to the screen (the bottom 40% in the
  * compact layout): the lines scroll inside it when they do not fit, and in touch mode the replies do too (except in the
  * compact layout, where they are two columns that all show).
@@ -59,13 +63,13 @@ export class DialoguePanel {
   /** A reply was picked: its place on screen, view.replies[shown]. Called inside the click or keydown. */
   onChoose: (shown: number) => void = () => {};
   /** Esc closed the panel, with no reply picked. */
-  onClose: () => void = () => {};
+  onClose: (back: boolean) => void = () => {};
   private readonly root: HTMLElement;
   private readonly lines: HTMLElement;
   private readonly replies: HTMLElement;
   /** Touch mode's Esc (ruling P2-R17): it walks away, with nothing picked. Hidden on a desktop, where Esc does it. */
   private readonly leave: HTMLButtonElement;
-  /** A desktop's walk-away hint, "Esc Walk away", always in sight there; hidden in touch mode, where the close control is. */
+  /** A desktop's walk-away hint, "X Walk away", always in sight there; hidden in touch mode, where the close control is. */
   private readonly foot: HTMLElement;
   /** Replies on screen now. */
   private shown = 0;
@@ -85,7 +89,7 @@ export class DialoguePanel {
     this.leave.hidden = true;
     this.leave.addEventListener('click', () => {
       this.leave.blur();
-      if (this.isOpen) this.walkAway();
+      if (this.isOpen) this.walkAway(true);
     });
     uiRoot.append(this.root);
     doc.addEventListener('keydown', this.onKeyDown);
@@ -93,7 +97,7 @@ export class DialoguePanel {
 
   /**
    * Shows `view` from `name`: open, or the next node of a talk already open. The name plate, the name and the job,
-   * heads the first line. On a desktop each reply leads with its key and "Esc Walk away" shows under them. In touch mode
+   * heads the first line. On a desktop each reply leads with its key and "X Walk away" shows under them. In touch mode
    * the replies have no digit, the close control shows in a gutter of its own instead of the hint, and the rows are tall
    * enough for a thumb (the replies scroll when they do not all fit).
    */
@@ -157,13 +161,16 @@ export class DialoguePanel {
     const key = replyKey(e, this.shown);
     if (key === null) return;
     e.preventDefault();
-    if (key === 'close') this.walkAway();
+    if (key === 'close') this.walkAway(e.code !== 'Escape');
     else this.onChoose(key);
   };
 
-  /** Esc, or the close control: the panel closes with no reply picked, and onClose says so. */
-  private walkAway(): void {
+  /**
+   * X, Esc or the close control: the panel closes with no reply picked, and onClose says so. `back`: the run may take
+   * the mouse again in that press, which the browser refuses after Esc.
+   */
+  private walkAway(back: boolean): void {
     this.close();
-    this.onClose();
+    this.onClose(back);
   }
 }

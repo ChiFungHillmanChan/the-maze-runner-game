@@ -45,6 +45,8 @@ export interface HuskParts {
   player: PlayerState;
   timePoint(): TimePoint;
   notify(text: string): void;
+  /** The same, kept up as long as a person's words. */
+  notifyWords?(text: string): void;
   /** The dev's log (game/betaLog): calls and catches go in with the Husk's owner as subject. */
   log: { logEvent(kind: LogKind, subject?: string, place?: string, n?: number): void };
   /** The dev's memory (BetaLog.dev): P6's fixes make each night's Husks faster, and the day's tests done. */
@@ -142,7 +144,7 @@ export class HuskSystem implements RunSystem {
       this.book = book;
       saveNames(this.p.kv, book);
     }
-    if (fresh) this.p.notify(NAME_LEARNED.replace('{name}', huskName(owner)));
+    if (fresh) (this.p.notifyWords ?? this.p.notify)(NAME_LEARNED.replace('{name}', huskName(owner)));
     return fresh;
   }
 

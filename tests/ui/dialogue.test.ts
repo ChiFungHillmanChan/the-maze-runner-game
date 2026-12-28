@@ -106,12 +106,22 @@ test('1 to 4 pick a reply on screen and Esc walks away; a held key or one with A
   expect(replyKey(key('Digit5'), 4)).toBeNull();
   expect(replyKey(key('KeyE'), 3)).toBeNull();
   expect(replyKey(key('Escape'), 2)).toBe('close');
+  expect(replyKey(key('KeyX'), 2)).toBe('close'); // the one the panel names: Esc lets the mouse go too, and pauses
   // A key held through one node never picks on the next.
   expect(replyKey(key('Digit2', { repeat: true }), 3)).toBeNull();
   // Alt+1..3 are the debug time keys; Ctrl and Cmd belong to the browser.
   expect(replyKey(key('Digit1', { altKey: true }), 3)).toBeNull();
   expect(replyKey(key('Digit1', { ctrlKey: true }), 3)).toBeNull();
   expect(replyKey(key('Digit1', { metaKey: true }), 3)).toBeNull();
+});
+
+test('X leaves the talk and gives the run back; Esc leaves it to the pause menu', () => {
+  const { p, doc, close } = panel();
+  for (const [code, back] of [['KeyX', true], ['Escape', false]] as const) {
+    p.open('Rook', VIEW, false);
+    doc.dispatchEvent(Object.assign(new Event('keydown'), key(code)));
+    expect([code, p.isOpen, close.mock.lastCall]).toEqual([code, false, [back]]);
+  }
 });
 
 test('in touch mode a close control, "Leave", walks away as Esc does: the panel closes and nothing is picked', () => {
@@ -128,7 +138,7 @@ test('in touch mode a close control, "Leave", walks away as Esc does: the panel 
   expect(leave.getAttribute('aria-label')).toBe('Leave');
   expect(find('dialogue-reply').map((e) => e.text)).toEqual(['Where am I?', 'Later.']);
   leave.click();
-  expect(close).toHaveBeenCalledTimes(1);
+  expect(close.mock.calls).toEqual([[true]]); // the run may go on in that tap
   expect(choose).not.toHaveBeenCalled();
   expect(p.isOpen).toBe(false);
   expect(find('dialogue')[0].shown).toBe(false);
@@ -184,16 +194,16 @@ test("the unnamed character's plate has no job: their actor's old one would give
   expect((find('dialogue-lines')[0].kids[0] as El).kids.map((k) => (k as El).text)).toEqual(['Bram', 'Woodcutter']);
 });
 
-test('Walk away is always shown: "Esc Walk away" on a desktop, the × close control in touch mode', () => {
+test('Walk away is always shown: "X Walk away" on a desktop, the × close control in touch mode', () => {
   const { p, find } = panel();
   const ways = () => [...find('dialogue-foot'), ...find('dialogue-close')].filter((e) => e.shown).map((e) => [e.className, e.text]);
   p.open('Rook', VIEW, false);
-  expect(ways()).toEqual([['dialogue-foot', 'Esc Walk away']]);
-  expect(find('dialogue-key').map((e) => e.text)).toEqual(['Esc']);
+  expect(ways()).toEqual([['dialogue-foot', 'X Walk away']]);
+  expect(find('dialogue-key').map((e) => e.text)).toEqual(['X']);
   p.open('Rook', VIEW, true);
   expect(ways()).toEqual([['dialogue-close', '×']]);
   p.open('Rook', VIEW, false); // the next talk on a desktop
-  expect(ways()).toEqual([['dialogue-foot', 'Esc Walk away']]);
+  expect(ways()).toEqual([['dialogue-foot', 'X Walk away']]);
 });
 
 test('on a desktop a reply leads with its key in a cap of its own, then its text', () => {

@@ -375,7 +375,7 @@ describe('Nobody Left (`clear`, §12.4): the box opened (LICO) and ten deleted',
     for (let k = 0; k < 8 && aim() !== huskName(id as HuskOwner); k++) {
       const p = g.peopleSystem.poses.find((q) => q.id === id)!, a = (k * Math.PI) / 4;
       Object.assign(g.player, { x: p.x + 1.5 * Math.sin(a), z: p.z - 1.5 * Math.cos(a), yaw: a + Math.PI });
-      r.tick();
+      r.run(2); // the ring is on the picture last drawn: one step to draw it from here, one to read it
     }
     expect(aim(), `the ring on ${id}`).toBe(huskName(id as HuskOwner));
     r.input.next = { fire: true };

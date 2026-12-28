@@ -4,6 +4,10 @@ import { ROOM_WAKE } from '../../src/core/baseLayout';
 import { cellCenter } from '../../src/core/grid';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { npcDef } from '../../src/people/cast';
+import { rosterOf, rosterPeople } from '../../src/people/roster';
+import { BACK_TOLD } from '../../src/story/beats/lostName';
+import { huskName } from '../../src/story/huskNames';
+import { firstLost } from '../../src/story/lostName';
 import { poseAt } from '../../src/people/routine';
 import { appendEntry, entryAt, newDev } from '../../src/story/devlog';
 import { pieceSites } from '../../src/story/setPieces';
@@ -23,7 +27,7 @@ import { newRun } from '../../src/core/rules';
 import { findInteraction, storyAnchors } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StoryCtx } from '../../src/story/beat';
-import { GATES_UNTIL, northGateBeat } from '../../src/story/beats/loop';
+import { ANY_GATE_OPEN, GATES_UNTIL, northGateBeat } from '../../src/story/beats/loop';
 
 const world = createWorld(875);
 function start() {
@@ -157,6 +161,17 @@ test('map pins yield to work and the dusk warning, and can guide back into the y
   const work: Guide = { ...NO_CARD, source: 'task' };
   expect(show(4, 'day', work)).toBe(work);
 });
+
+test("a pin takes the arrow, not the day's words: two of them stay under it, but none to lie down and wait", () => {
+  const { i, show } = start();
+  i.player = cellCenter(world.vaults[0].cell);
+  i.pin = { x: 0, z: 0, label: 'Lift' };
+  const day: Guide = { ...NO_CARD, title: 'Day 4', label: 'Today', source: 'todo', steps: [
+    { text: 'one', state: 'done' }, { text: PASS_TIME, state: 'now' }, { text: 'two', state: 'now' }, { text: 'three', state: 'todo' }, { text: 'four', state: 'todo' }] };
+  const card = show(4, 'day', day);
+  expect(card.steps).toEqual([{ text: 'Map pin', state: 'now' }, { text: 'two', state: 'todo' }, { text: 'three', state: 'todo' }]);
+  expect([card.target, card.mapPin]).toEqual([i.pin, true]);
+});
 test('an ending pin and a below-ground follower both stay legible without covering the wake meter', () => {
   const { i, show } = start();
   i.clue = 'Find the last empty bed.';
@@ -226,6 +241,22 @@ test("a later day with only the evening's test left: the button nobody pressed c
   expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
   i.wall = 'top';
   expect(show(2, 'day', waiting()).steps[0]).toMatchObject({ text: "Climb the wall by Kit's marks.", state: 'done' });
+  // Down again it is done: the card asked a player at once to climb it a second time (blind play, round 7).
+  i.wall = null;
+  i.player = { x: routeFoot().x, z: routeFoot().z + 3 };
+  expect(show(2, 'day', waiting()).steps[0].text).toBe(PASS_TIME);
+});
+
+test('whom the dev cuts tonight comes before how to pass the time: said on the way into the maze alone, it was gone at home (blind play, round 7)', () => {
+  const { i } = start();
+  for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin') appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 100 }, 'talk', id));
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 40 }, 'setpiece', 'button', 'press'));
+  appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'day', t: 60 }, 'wall', 'kit'));
+  for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin') appendEntry(i.dev, entryAt(i.dev, { day: 3, phase: 'day', t: 50 }, 'talk', id));
+  i.player = { x: -10, z: 0 };
+  const g: Guide = { source: 'todo', title: 'Today', label: 'Today', steps: [{ text: PASS_TIME, state: 'now' }], target: null, how: null, mission: null, lead: OR_PASS_TIME };
+  const card = new GuideCoach().run(g, { day: 3, phase: 'day', t: 60 }, i, null);
+  expect(card.lead).toBe('Talk to Tamsin by 18:00, or the dev cuts them tonight.');
 });
 
 test('on a wall the card says what the hands do, and up on its top how to get down; no arrow leads off it', () => {
@@ -266,4 +297,63 @@ test("nobody asks who drew the marks of someone who has climbed by them", () => 
   expect(show(2).mystery).toBe('Who drew those chalk marks by the north gate?');
   appendEntry(i.dev, entryAt(i.dev, { day: 2, phase: 'night', t: 60 }, 'wall', 'kit'));
   expect(show(2).mystery).not.toBe('Who drew those chalk marks by the north gate?');
+});
+
+test('whom the dev cuts tonight: what it costs by day, over the roster\'s own question; at dusk, that it is too late (blind play, round 7)', () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  for (const day of [2, 3]) for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin') appendEntry(i.dev, entryAt(i.dev, { day, phase: 'day', t: 100 }, 'talk', id));
+  expect(show(3).lead).toBe('Talk to Tamsin by 18:00, or the dev cuts them tonight.');
+  rosterOf(i.people).waiting = 'fen';
+  expect(show(3).lead).toBe('Talk to Tamsin by 18:00, or the dev cuts them tonight.');
+  expect(show(3, 'dusk', NO_CARD).lead).toBe('Too late for Tamsin. The dev decided at 18:00.');
+  appendEntry(i.dev, entryAt(i.dev, { day: 3, phase: 'day', t: 200 }, 'talk', 'tamsin'));
+  expect(show(3).lead).toBe('Roster full. The duty board has a question.');
+});
+
+test('all whom the dev may cut tonight are named at once; at dusk that it is too late comes before the open gates (blind play, round 7)', () => {
+  const { i } = start();
+  i.player = { x: -10, z: 0 };
+  for (const day of [2, 3]) for (const id of rosterPeople(rosterOf(i.people))) if (id !== 'tamsin' && id !== 'lio') appendEntry(i.dev, entryAt(i.dev, { day, phase: 'day', t: 100 }, 'talk', id));
+  const g: Guide = { source: 'todo', title: 'Today', label: 'Today', steps: [{ text: 'Stand still', state: 'now' }], target: null, how: null, mission: null };
+  const run = (phase: 'day' | 'dusk', t: number, lead?: string): string | undefined => new GuideCoach().run({ ...g, lead }, { day: 3, phase, t }, i, null).lead;
+  const both = run('day', 60)!;
+  expect(both).toMatch(/^Talk to (Lio, Tamsin|Tamsin, Lio) by 18:00, or the dev cuts one of them tonight\.$/);
+  expect(run('dusk', 5, ANY_GATE_OPEN)).toMatch(/^Too late for (Lio|Tamsin)\. The dev decided at 18:00\.$/);
+  expect(run('dusk', CONFIG.DUSK - 5, ANY_GATE_OPEN)).toBe(ANY_GATE_OPEN);
+});
+
+test('the one brought home is the step to do, with the way to them, and the day comes under it', () => {
+  const { i } = start();
+  const { owner } = firstLost(world);
+  if (owner === 'you') throw new Error('the first lost is somebody');
+  i.player = { x: -10, z: 0 };
+  setFlag(i.people, BACK_TOLD, 4);
+  const at = { x: 3, z: 4 };
+  i.poses = [{ ...poseAt(npcDef('rook'), { day: 4, phase: 'day', t: 60 }, 875), id: owner, onStage: true, ...at }];
+  const g: Guide = { source: 'todo', title: 'Today', label: 'Today', steps: [{ text: 'Put five back', state: 'now' }], target: { x: 50, z: 50, label: 'far' }, how: null, mission: null, lead: 'Look southeast of the landmark.' };
+  const card = new GuideCoach().run(g, { day: 4, phase: 'day', t: 60 }, i, null);
+  expect(card.steps.map((s) => `${s.state}:${s.text}`)).toEqual([`now:${huskName(owner)} is back. Say hello.`, 'todo:Put five back']);
+  expect([card.target?.x, card.target?.z, card.how]).toEqual([at.x, at.z, 'E']);
+});
+
+test('the morning the first of them is home, the card says to go and say hello, until you have', () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  const { owner } = firstLost(world), hello = `${huskName(owner)} is back. Say hello.`;
+  const has = (day: number): boolean => show(day).steps.some((s) => s.text === hello);
+  expect(has(4)).toBe(false);
+  setFlag(i.people, BACK_TOLD, 4);
+  expect(has(4)).toBe(true);
+  expect(has(5)).toBe(false);
+  setFlag(i.people, `met.${owner}`, 4);
+  expect(has(4)).toBe(false);
+});
+
+test("the woodpile's riddle goes once its axe is in hand", () => {
+  const { i, show } = start();
+  i.player = { x: -10, z: 0 };
+  expect(show(5).mystery).toBe('The woodpile holds a clue to the chain.');
+  i.learned = ['bram'];
+  expect(show(5).mystery).toBeUndefined();
 });

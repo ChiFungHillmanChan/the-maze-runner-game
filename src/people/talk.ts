@@ -221,8 +221,27 @@ function viewOf(s: Script, node: string, ctx: TalkCtx, lead: string | null, open
     npc: s.npc,
     node,
     lines: (lead === null ? [...own] : [lead, ...own]).map((l) => withName(l, ctx.name)),
-    replies: n.replies.flatMap((r, index) => (holds(r.when, ctx) ? [{ text: withName(r.text, ctx.name), index }] : [])),
+    replies: repliesOf(s, n, ctx).map(({ r, index }) => ({ text: withName(r.text, ctx.name), index })),
   };
+}
+
+/**
+ * The replies of `n` that hold, without those that lead only to words heard in full already: the same question had the
+ * same answer, word for word, on three days running (blind play, round 7). All of them when none is left.
+ */
+function repliesOf(s: Script, n: TalkNode, ctx: TalkCtx): { r: Reply; index: number }[] {
+  const open = n.replies.flatMap((r, index) => (holds(r.when, ctx) ? [{ r, index }] : []));
+  const fresh = open.filter(({ r }) => r.next === 'end' || leadsOn(s, r, ctx, new Set()));
+  return fresh.length > 0 ? fresh : open;
+}
+
+/** Whether `r` does something, or leads, by any reply that holds, to words not heard yet or to one that does something. */
+function leadsOn(s: Script, r: Reply, ctx: TalkCtx, seen: Set<string>): boolean {
+  if ((r.effects?.length ?? 0) > 0 || r.last !== undefined) return true;
+  if (r.next === 'end' || seen.has(r.next)) return false;
+  seen.add(r.next);
+  const n = nodeOf(s, r.next);
+  return n.lines.some((l) => !wasHeard(l, ctx)) || n.replies.some((x) => holds(x.when, ctx) && leadsOn(s, x, ctx, seen));
 }
 
 /**

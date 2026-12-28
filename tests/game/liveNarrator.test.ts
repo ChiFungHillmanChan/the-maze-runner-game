@@ -38,9 +38,9 @@ function rig(start = tpAt(1, '13:00')) {
       },
     },
   });
-  const step = (tp: TimePoint, jumped = false): void => {
+  const step = (tp: TimePoint, jumped = false, input: Partial<StepFrame['input']> = {}): void => {
     st.tp = tp;
-    n.step({ dt: 1 / 60, tp, jumped, input: {} as StepFrame['input'], player: {} as StepFrame['player'], target: null });
+    n.step({ dt: 1 / 60, tp, jumped, input: input as StepFrame['input'], player: {} as StepFrame['player'], target: null });
   };
   const run = (seconds: number): void => {
     for (let i = 0; i < Math.round(seconds * 10); i++) n.draw(0.1, 0.1);
@@ -417,6 +417,16 @@ describe('the live narrator', () => {
     r.player.x += 1;
     r.run(2 * GAP);
     expect(night()).toHaveLength(1);
+  });
+
+  test('nor is turning the gate wheel over and over', () => {
+    const r = rig();
+    r.step(r.st.tp);
+    for (let i = 0; i < 12; i++) {
+      r.run(10);
+      r.step(r.st.tp, false, { interact: true });
+    }
+    expect(r.said.filter((l) => l.id.startsWith('live.still.'))).toEqual([]);
   });
 
   test('standing at work is not standing still', () => {

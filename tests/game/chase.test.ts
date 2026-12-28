@@ -42,7 +42,7 @@ beforeEach(() => {
 test('out in the maze a wall close behind sends the camera up it, looking down over your head: never first person', () => {
   const O = CONFIG.CHASE.over, eye = CONFIG.PLAYER.eye;
   const follow = (r: ChaseRig, boxes: WallBox[], p = P0): boolean => r.follow(p, eye, boxes, dt, 0, Infinity, null, true);
-  for (const z of [0.36, 0.5, 0.75]) {
+  for (const z of [0.36, 0.5, 0.65]) {
     const r = fresh();
     let last = { ...r.cam }, first = true;
     for (let i = 0; i < 60; i++) {
@@ -53,14 +53,16 @@ test('out in the maze a wall close behind sends the camera up it, looking down o
     }
     expect(r.cam.y).toBeCloseTo(PIVOT_Y + Math.sin(chaseDown(0)) * r.arm + O.lift, 6);
     expect(r.cam.z).toBeLessThanOrEqual(z - CONFIG.CHASE.clear + 1e-9); // this side of the wall
-    expect(downOf(r.cam) / DEG).toBeCloseTo(O.down, 6);
+    const head = Math.atan2(r.cam.y - 1.75, r.cam.z) / DEG;
+    expect(downOf(r.cam) / DEG, 'tilted as far as keeps your head in the frame, no further').toBeCloseTo(Math.min(O.down, head - O.head), 6);
     expect(yawOf(r.cam)).toBeCloseTo(0, 6);
     expect(r.bodyShown).toBe(true);
     expect(r.reach, 'far enough that the body is drawn whole').toBeGreaterThan(CONFIG.CHASE.bodyArm + 0.8);
-    // Its head and the ground from its feet to 9 m ahead are in a 70° frame.
-    for (const [y, ahead] of [[1.75, 0], [0, 0], [0, 9]] as const) {
-      const off = Math.atan2(r.cam.y - y, ahead + r.cam.z) - downOf(r.cam);
-      expect(Math.abs(off) / DEG, `y ${y}, ${ahead} m ahead`).toBeLessThan(35);
+    expect(r.cam.fov, 'the view opens with it').toBeCloseTo(70 + O.wide, 6);
+    // The ground from a metre before you to 9 m ahead is in the frame.
+    for (const ahead of [1, 9]) {
+      const off = Math.atan2(r.cam.y, ahead + r.cam.z) - downOf(r.cam);
+      expect(Math.abs(off) / DEG, `${ahead} m ahead`).toBeLessThan(r.cam.fov / 2 - 2);
     }
     // Room again: back to the plain chase, exactly.
     for (let i = 0; i < 120; i++) follow(r, []);
@@ -68,18 +70,40 @@ test('out in the maze a wall close behind sends the camera up it, looking down o
     plain.follow(P0, eye, [], dt);
     for (const f of FIELDS) expect(r.cam[f], f).toBeCloseTo(plain.cam[f], 9);
   }
+  // Your head is in the frame unless your back is flat to the wall, and a wall brushed past does not throw the camera up
+  // and back (blind play, round 7: four of four called it a jump).
+  for (let z = 0.7; z < 1.5; z += 0.05) {
+    const r = fresh();
+    for (let i = 0; i < 90; i++) follow(r, [wallAt(z)]);
+    expect((Math.atan2(r.cam.y - 1.75, r.cam.z) - downOf(r.cam)) / DEG, `wall ${z}`).toBeLessThan(r.cam.fov / 2);
+  }
+  const brush = fresh();
+  let highest = 0;
+  for (let i = 0; i < 9; i++) follow(brush, [wallAt(0.36)]); // 0.15 s of it
+  for (let i = 0; i < 90; i++) {
+    follow(brush, []);
+    highest = Math.max(highest, brush.cam.y);
+  }
+  expect(highest - (PIVOT_Y + Math.sin(chaseDown(0)) * ARM), 'metres over the plain chase').toBeLessThan(1.1);
   // Across a corridor from its middle there is room enough: the plain chase.
   const mid = fresh(), old = fresh();
   follow(mid, [wallAt(1.7)]);
   old.follow(P0, eye, [wallAt(1.7)], dt);
   expect(mid.cam).toEqual(old.cam);
+  // A new run starts with the plain view.
+  const again = fresh();
+  for (let i = 0; i < 60; i++) follow(again, [wallAt(0.4)]);
+  again.reset(0);
+  follow(again, []);
+  expect(again.cam.fov).toBe(70);
   // Looking up lowers the tilt, looking down never passes straight down.
-  const a = fresh(), b = fresh();
+  const a = fresh(), b = fresh(), level = fresh();
   for (let i = 0; i < 60; i++) {
+    follow(level, [wallAt(0.4)]);
     follow(a, [wallAt(0.4)], { ...P0, pitch: 20 * DEG });
     follow(b, [wallAt(0.4)], { ...P0, pitch: -1.2 });
   }
-  expect(downOf(a.cam) / DEG).toBeCloseTo(O.down - 20, 6);
+  expect(downOf(a.cam)).toBeLessThan(downOf(level.cam) - 15 * DEG);
   expect(downOf(b.cam) / DEG).toBeLessThanOrEqual(80 + 1e-6);
   expect(yawOf(b.cam)).toBeCloseTo(0, 6);
 });

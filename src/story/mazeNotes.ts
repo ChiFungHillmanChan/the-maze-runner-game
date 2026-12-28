@@ -23,8 +23,10 @@ export const KEEP_WITHIN = 14;
 const POP_NEAR = 34;
 /** The most notes up at once: the view keeps this many (render/mazeNotes). */
 export const MAX_UP = 8;
-/** From this near (m), looked at, a note is read. */
-export const READ_WITHIN = 6;
+/** From this near (m), looked at, a note is read: also by whoever runs past one on a side wall (at 6 m that was not long enough). */
+export const READ_WITHIN = 10;
+/** Looked at from this near (m) it was seen, read or not: it stays on its wall (blind play, round 7: one text on two walls). */
+export const SEEN_WITHIN = 24;
 
 /** A note on its wall: where its middle is, and the way it faces, out from the wall. */
 export interface HungNote {
@@ -85,6 +87,8 @@ const OFF_IVY = 0.45;
 export class NoteTrail {
   /** The words given out and not read yet, by cell. */
   private given = new Map<number, MazeNoteId>();
+  /** The cells of the given ones that were seen (keep). */
+  private readonly seen = new Set<number>();
   private readonly read: Map<number, MazeNoteId>;
   private readonly spots: ReadonlyMap<number, Dir>;
   private readonly behind: ReturnType<typeof behindNote>;
@@ -102,7 +106,7 @@ export class NoteTrail {
   near(cell: number, walls: Walls): readonly HungNote[] {
     if (cell < 0) return [];
     const d = bfsDistances(walls, [cell], KEEP_WITHIN), here = cellCenter(cell);
-    for (const at of [...this.given.keys()]) if (d[at] < 0) this.given.delete(at);
+    for (const at of [...this.given.keys()]) if (d[at] < 0 && !this.seen.has(at)) this.given.delete(at);
     const used = new Set([...this.read.values(), ...this.given.values()]);
     const fresh = NOTE_ORDER.filter((id) => !used.has(id) && !this.heard.has(S22[id]));
     const close = [...this.spots.keys()].filter((c) => d[c] >= 0).sort((a, b) => d[a] - d[b] || a - b);
@@ -121,6 +125,11 @@ export class NoteTrail {
       if (id !== undefined && up.length < MAX_UP) up.push(hang(id, c, this.spots.get(c)!));
     }
     return up;
+  }
+
+  /** `n` was seen, if not read: its words stay on that wall, and are given to no other. */
+  keep(n: HungNote): void {
+    if (this.given.get(n.cell) === n.id) this.seen.add(n.cell);
   }
 
   /** `n` was read now: it stays there. False when it had been read before. */

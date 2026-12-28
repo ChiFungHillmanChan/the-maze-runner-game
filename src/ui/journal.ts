@@ -593,6 +593,7 @@ export class Journal {
     this.chartClear!.hidden = !this.mapPin;
     this.chartToggle!.textContent = tr(this.mapPin?.cell === f.cell ? 'Pinned' : 'Pin');
     this.chartPick!.classList.toggle('active', this.mapPick);
+    this.chartPick!.textContent = tr(this.mapPick ? 'Pick a place on the map' : 'Pin on map');
     this.mapWrap.classList.toggle('picking', this.mapPick);
   }
 

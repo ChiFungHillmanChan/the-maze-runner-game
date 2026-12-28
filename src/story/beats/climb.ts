@@ -65,6 +65,8 @@ const KIT_HEARD = 6;
  * under the chase camera, which looks 13° lower than you do, and the card says to look down (blind play, round 6).
  */
 const LOOK_DOWN = -0.3;
+/** This near (m) the line of Kit's marks along the top, the way down is by them. */
+const KIT_SIDE = 2;
 /** The pace on a top: a balance beam. */
 const TOP_PACE = 0.6;
 /** Within this of Mara she can be asked for gloves; within this of the workshop a log can be taken. */
@@ -216,9 +218,17 @@ export function climbBeat(): Beat {
     return true;
   };
 
-  /** The way down from top `t`, on the side looked over: a column from its rim, or null with no ground there. */
+  /**
+   * The way down from top `t`, on the side looked over: by Kit's marks beside them, else a column from its rim, or null
+   * with no ground there. A column laid over her marks had its holds left where hers are right: a player looked at each
+   * chalked stone and nothing answered, for over a minute (blind play, round 7).
+   */
   const wayDown = (c: StoryCtx, t: Top): Site | null => {
     const { nx, nz } = sideOff(t, c.player.yaw), x = c.player.x, z = c.player.z;
+    const step = stepOf(c), kit = kitRoute(isRaised(step));
+    if (kitChalked(step) && t.finished && nz === 1 && t.y === kit.rim && Math.abs(x - kit.base.x) <= KIT_SIDE && Math.abs(z + CONFIG.WALL_T / 2 - kit.base.z) < CONFIG.WALL_T) {
+      return { kind: 'kit', route: kit, finished: true, white: false, subject: 'north', cell: t.cell, down: true, nx, nz, upN: up?.upN ?? null, logged: up?.logged ?? false };
+    }
     const r = columnRoute('down', { x, z }, nx, nz, faceOff(t, x, z, nx, nz), t.y);
     if (worldToCell(r.foot.x, r.foot.z) < 0) return null; // never down the outside of the outer wall
     return {
@@ -599,7 +609,9 @@ export function climbBeat(): Beat {
       const step = stepOf(c), out: PropView[] = [];
       if (kitChalked(step)) {
         const raised = isRaised(step), r = kitRoute(raised);
-        const next = climb && site?.kind === 'kit' && climb.at >= 0 && climb.at < topOf(r) ? climb.at + 1 : 0;
+        // On the way down the lit one is the one below: none from the first, whose next is the ground.
+        const on = climb && site?.kind === 'kit' && climb.at >= 0 ? climb.at : null;
+        const next = on === null ? 0 : site!.down ? Math.max(0, on - 1) : on < topOf(r) ? on + 1 : 0;
         out.push({ id: 'route', state: raised ? (next === 0 ? 'raised' : `rnext${next}`) : next === 0 ? 'chalked' : `next${next}`, x: routeFoot().x, z: r.marks[0].z, yaw: 0 });
       }
       for (const s of c.story.climb.stacks) {

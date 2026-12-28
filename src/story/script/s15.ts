@@ -36,7 +36,7 @@ export const V02: Readonly<Record<CreditPerson, string>> = Object.freeze({
 /** S15 cr.job: what someone with 1–19 interactions did with you. */
 export const JOBS: Readonly<Record<CreditPerson, string>> = Object.freeze({
   rook: 'read you the board', mara: 'patched you up', pell: 'drew maps with you', kit: 'showed you the wall', hollis: 'fixed things for you',
-  lio: 'drove with you', tamsin: 'made your lunch', sol: 'grew your food', dace: 'heard the builds with you', tove: 'followed you around',
+  lio: 'looked after the truck', tamsin: 'made your lunch', sol: 'grew your food', dace: 'heard the builds with you', tove: 'followed you around',
 });
 
 /** Whether `id` is one of the ten the credits name a relation for. */

@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { MID, cellCenter, cellIdx } from '../../src/core/grid';
 import { ROOM_WAKE } from '../../src/core/baseLayout';
-import { GATES_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
+import { ANY_GATE_OPEN, GATES_UNTIL } from '../../src/story/beats/loop';
 import type { LostHud } from '../../src/story/beat';
 import { NO_CARD, OR_PASS_TIME, PASS_TIME, type Guide } from '../../src/game/guide';
 import { withLost } from '../../src/game/lostCard';
@@ -16,7 +16,7 @@ const at = (day: number, phase: TimePoint['phase'], t: number): TimePoint => ({ 
 const seek = (onChalk = false): LostHud => ({
   stage: 'seek', title: 'NPC_01', text: 'had a name', follow: 'follow', gate: { x: 0, z: 40, label: 'south gate' }, onChalk, chalk: null,
 });
-const call: LostHud = { stage: 'call', title: 'NPC_01', text: 'call him', chalk: null };
+const call: LostHud = { stage: 'call', title: 'NPC_01', text: 'call him', gate: { x: 0, z: 40, label: 'the south gate' }, chalk: null };
 const base = { label: 'Today', how: null, target: null, mission: null } as const;
 const room = { x: ROOM_WAKE.x, z: ROOM_WAKE.z, label: 'Your room' };
 const waiting: Guide = { ...base, title: 'Free time', source: 'free', target: room, steps: [{ text: PASS_TIME, state: 'now' }, { text: 'Stand in the centre', state: 'todo' }] };
@@ -60,24 +60,40 @@ describe('by day, its name not known', () => {
 describe('its name known', () => {
   const centre: Guide = { ...base, title: 'Day 3', source: 'todo', steps: [{ text: 'Stand still', state: 'now' }] };
 
-  test('by day and at dusk it waits under the rest; at dusk the card says how long the gate is open', () => {
-    expect(texts(withLost(waiting, call, at(3, 'day', 300), YARD)).at(-1)).toBe('todo:call him');
+  test('the find is the card all the way home, with the footprints; not over a test out there', () => {
+    const c = withLost(duty, call, at(3, 'day', 200), MAZE);
+    expect([c.title, c.label, texts(c), c.target?.label.endsWith('gate'), c.viaGate]).toEqual(['NPC_01', 'Today', ['now:call him'], true, true]);
+    const mementos: Guide = { ...base, title: 'Day 4', source: 'todo', target: { ...MAZE, label: 'Take the memento' }, steps: [{ text: 'Put five back', state: 'now' }] };
+    expect(texts(withLost(mementos, call, at(4, 'day', 200), MAZE))).toEqual(['now:Put five back', 'todo:call him']);
+    const back: Guide = { ...base, label: 'Now', title: 'Get back inside', source: 'home', steps: [{ text: 'Reach a gate', state: 'now' }] };
+    expect(texts(withLost(back, call, at(3, 'day', CONFIG.DAY - 30), MAZE))).toEqual(['now:Reach a gate', 'todo:call him']);
+  });
+
+  test('by day and at dusk it is the second line, whatever else there is; at dusk the card says how long the gate is open', () => {
+    expect(texts(withLost(waiting, call, at(3, 'day', 300), YARD))).toEqual([`now:${PASS_TIME}`, 'todo:call him', 'todo:Stand in the centre']);
     const dusk = withLost(centre, call, at(3, 'dusk', 20), YARD);
-    expect([texts(dusk).at(-1), dusk.lead]).toEqual(['todo:call him', GATES_OPEN]);
+    expect([texts(dusk).at(-1), dusk.lead]).toEqual(['todo:call him', ANY_GATE_OPEN]);
   });
 
   test("at night it is the card, after the centre's eight seconds, until the gates shut", () => {
     expect(texts(withLost(centre, call, at(3, 'night', 4), YARD))).toEqual(['now:Stand still', 'todo:call him']);
-    const c = withLost(NO_CARD, call, at(3, 'night', 12), { x: 50, z: 5 });
-    expect([texts(c), c.label, c.target?.label]).toEqual([['now:call him'], 'Now', 'east gate']); // the nearest: all are open
+    // All are open, and it is the one they know, wherever they stand: the nearest changed in mid-walk (blind play, round 7).
+    for (const from of [{ x: 50, z: 5 }, { x: 0, z: -40 }, YARD]) {
+      const c = withLost(NO_CARD, call, at(3, 'night', 12), from);
+      expect([texts(c), c.label, c.target?.label]).toEqual([['now:call him'], 'Now', 'south gate']);
+    }
     expect(withLost(NO_CARD, call, at(3, 'night', 30), MAZE).target).toBe(null);
     expect(withLost(NO_CARD, call, at(3, 'night', GATES_UNTIL), YARD)).toBe(NO_CARD);
+    // Shut out after 01:00: the name can still be called, over the night's own card (blind play, round 7).
+    const hide: Guide = { ...base, label: 'Now', title: 'Get back inside', source: 'home', steps: [{ text: 'Hide', state: 'now' }] };
+    expect(texts(withLost(hide, call, at(3, 'night', GATES_UNTIL), MAZE))).toEqual(['now:call him', 'todo:Hide']);
   });
 
   test('with them behind you: home, then what the lift needs, then the lift', () => {
-    const home = (door: Extract<LostHud, { stage: 'home' }>['door']): LostHud => ({ stage: 'home', title: 'Ivo', text: 'take him', door });
+    const home = (door: Extract<LostHud, { stage: 'home' }>['door']): LostHud => ({ stage: 'home', title: 'Ivo', text: 'take him', opens: 'they open', door });
     const out = withLost(NO_CARD, home([]), at(3, 'night', 60), MAZE);
     expect([out.source, texts(out), out.target?.label.endsWith('gate')]).toEqual(['home', ['now:take him'], true]);
+    expect([out.lead, withLost(NO_CARD, home([]), at(3, 'night', GATES_UNTIL), MAZE).lead]).toEqual([undefined, 'they open']);
     const chained = withLost(duty, home([{ text: 'Take the axe', target: { x: 5, z: 6, label: 'the woodpile' } }, { text: 'Cut the chain', target: { x: 1, z: 1, label: 'Lift' } }]), at(4, 'day', 60), YARD);
     expect(texts(chained)).toEqual(['now:Take the axe', 'todo:Cut the chain', 'todo:take him']);
     expect(chained.target).toEqual({ x: 5, z: 6, label: 'woodpile' });

@@ -4,6 +4,7 @@ import { clockJumped, type TimePoint } from '../core/clock';
 import { npcDef, type NpcId } from '../people/cast';
 import { coverOf } from '../people/cover';
 import { scriptFor } from '../people/lines';
+import { homeScript } from '../people/lines/home';
 import { PLACE_IDS, PLACE_SLOTS, placeSpot, type PlaceId } from '../people/places';
 import { PeopleSim } from '../people/sim';
 import { applyTrust, hasFlag, peopleAtDawn, setFlag, specialNews, type PeopleState, type TrustChange } from '../people/state';
@@ -226,7 +227,7 @@ export class PeopleSystem implements RunSystem {
       });
     }, () => {});
     host.dialogue.onChoose = (shown) => this.choose(shown);
-    host.dialogue.onClose = () => this.walkAway();
+    host.dialogue.onClose = (back) => this.walkAway(back);
   }
 
   /**
@@ -368,7 +369,7 @@ export class PeopleSystem implements RunSystem {
       this.host.notify(gunToast(npcDef(npc).name));
       return false;
     }
-    const st = this.host.people, script = scriptFor(npc), day = tp.day, at = placeAt(pose);
+    const st = this.host.people, script = homeScript(npc, st.story.flags) ?? scriptFor(npc), day = tp.day, at = placeAt(pose);
     /** The talk's context, read from the people state as it stands when called. */
     const ctxNow = (): TalkCtx => ({
       npc, trust: st.trust[npc], day, act: st.story.act, phase: tp.phase, flags: st.story.flags, carrying: st.hands,
@@ -541,13 +542,14 @@ export class PeopleSystem implements RunSystem {
   }
 
   /**
-   * Leaving the talk, × or Esc: it ends with nothing applied (Review Focus 4). In touch mode the same tap takes the run
-   * back to play (ruling P2-R42); on a desktop Esc dropped the pointer lock, so the run lands on its pause menu.
+   * Leaving the talk, X, × or Esc: it ends with nothing applied (Review Focus 4). In touch mode the same tap takes the run
+   * back to play (ruling P2-R42), and so does X on a desktop (`back`: it paused the game as Esc does, blind play, round 7);
+   * Esc dropped the pointer lock, so there the run lands on its pause menu.
    */
-  private walkAway(): void {
+  private walkAway(back = false): void {
     if (!this.talk) return;
     this.end();
-    if (this.host.touch()) this.host.requestLock();
+    if (back || this.host.touch()) this.host.requestLock();
   }
 
   /** A toast for each live special these trust changes unlocked (specialNews), as one: a hook's says nothing. */

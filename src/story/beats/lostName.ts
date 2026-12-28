@@ -17,8 +17,8 @@ import { doorSteps } from './lift';
 // gates held open and that Husk come to meet you, as on the chase's; the way home with them; and, the morning after, a
 // word that they are back. The card's part of it goes out on the HUD (LostHud) and is drawn by game/lostCard.
 
-/** On the run once the morning's word was said. */
-const TOLD = 'lost.back';
+/** On the run once the morning's word was said: the day. */
+export const BACK_TOLD = 'lost.back';
 /**
  * Seconds between two looks at whether a wall now stands across the chalk: the first to ask for the walls in a step has
  * the whole maze's built (game/storyHost buildCtx), and by day a wall takes longer than this to slide shut.
@@ -66,17 +66,17 @@ export function lostNameBeat(): Beat {
   function say(c: StoryCtx): LostHud | null {
     if (stage === null) return null;
     const first = firstLost(c.world), name = huskName(first.owner), plate = plateOf(first.husk);
+    const g = gateTarget(gateLines().find((l) => l.gate === first.gate)!), gate = { x: g.x, z: g.z, label: g.label };
     switch (stage) {
       case 'seek': {
-        const g = gateTarget(gateLines().find((l) => l.gate === first.gate)!);
         const at = worldToCell(c.player.x, c.player.z);
-        return { stage, title: plate, text: lostText(first, LOST.seek), follow: LOST_FOLLOW[first.gate], gate: { x: g.x, z: g.z, label: g.label },
+        return { stage, title: plate, text: lostText(first, LOST.seek), follow: LOST_FOLLOW[first.gate], gate,
           onChalk: chalk !== null && at >= 0 && byChalk(chalk.cells, at), chalk };
       }
       case 'call':
-        return { stage, title: plate, text: callText(first), chalk };
+        return { stage, title: plate, text: callText(first), gate, chalk };
       case 'home':
-        return { stage, title: name, text: lostText(first, LOST.home), door: doorSteps(c.story.lift, c.dev, c.tp) };
+        return { stage, title: name, text: lostText(first, LOST.home), opens: lostText(first, LOST.opens), door: doorSteps(c.story.lift, c.dev, c.tp) };
     }
   }
 
@@ -104,8 +104,8 @@ export function lostNameBeat(): Beat {
         wait = MEET_EVERY;
         out.push({ kind: 'meet', id: first.husk });
       }
-      if (phase === 'day' && t >= BACK_AFTER && hasFlag(c.people, rescuedFlag(first.owner)) && !hasFlag(c.people, TOLD)) {
-        setFlag(c.people, TOLD, day);
+      if (phase === 'day' && t >= BACK_AFTER && hasFlag(c.people, rescuedFlag(first.owner)) && !hasFlag(c.people, BACK_TOLD)) {
+        setFlag(c.people, BACK_TOLD, day);
         out.push({ kind: 'toast', text: lostText(first, LOST.back) });
       }
     },

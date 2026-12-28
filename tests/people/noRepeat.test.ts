@@ -84,3 +84,20 @@ test('after a Reinstall each of them meets you again in other words, once; a New
     expect(openTalk(s, { ...ctxOf(st, id, 3, 'day', heard), heard: NOTHING_HEARD })).toEqual(first);
   }
 });
+
+test("a question answered in full is not offered again: Rook is not tired in the same words three days running (blind play, round 7)", () => {
+  const s = SCRIPTS.rook!, heard = new Heard(), st = livePeople(newPeople()), asked = 'How are you holding up?';
+  setFlag(st, 'met.rook', 1);
+  setFlag(st, 'rook.rules', 1);
+  st.trust.rook = 30;
+  const texts = (day: number): string[] => {
+    const o = openTalk(s, ctxOf(st, 'rook', day, 'day', heard));
+    return o?.kind === 'talk' ? o.view.replies.map((r) => r.text) : [];
+  };
+  expect(texts(3)).toContain(asked);
+  const talk = new TalkSession(s, ctxOf(st, 'rook', 3, 'day', heard), 0);
+  talk.press(talk.view!.replies.findIndex((r) => r.text === asked), 99);
+  heard.add(...talk.view!.lines);
+  expect(texts(4)).not.toContain(asked);
+  expect(texts(4).length).toBeGreaterThan(0); // there is always a way out of a talk
+});

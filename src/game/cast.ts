@@ -23,7 +23,7 @@ import {
   askView, decorateOpening, isAskPick, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, strikeFlag, strikeOffered, strikeView,
   unnamedTalk, zonesTonight,
 } from '../story/castLines';
-import { askOption } from '../story/askLines';
+import { askOption, nameTold, type AskOption } from '../story/askLines';
 import { p4Line } from '../story/patchEffects';
 import type { TalkBeta } from './people';
 import type { PatchRegistry } from '../story/patches';
@@ -122,7 +122,7 @@ export class CastSystem implements RunSystem {
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
         idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
       })) ?? fresh(p4Line(h.log.dev, id, this.nameOf(id), tp.day));
-      const name = nameOption(id, st.story.flags, h.log.dev), ask = askOption(id, trust, st.story.flags);
+      const name = nameOption(id, st.story.flags, h.log.dev), ask = this.askOf(id);
       return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null, ask?.text ?? null);
     },
     pick: (id, view, shown) => {
@@ -142,7 +142,7 @@ export class CastSystem implements RunSystem {
         return nameView(id, name.answer);
       }
       if (isAskPick(view, shown)) {
-        const ask = askOption(id, this.host.people.trust[id] ?? 0, this.host.people.story.flags);
+        const ask = this.askOf(id);
         if (ask === null) return null;
         setFlag(this.host.people, ask.flag, this.host.timePoint().day);
         return askView(id, ask.answer);
@@ -153,6 +153,12 @@ export class CastSystem implements RunSystem {
     },
     silent: (id) => this.host.log.logEvent('talk', id),
   };
+
+  /** What a talk with `id` offers to ask, or to tell: a name first (story/askLines). */
+  private askOf(id: NpcId): AskOption | null {
+    const { story: { flags }, trust } = this.host.people;
+    return nameTold(id, flags, this.roster) ?? askOption(id, trust[id] ?? 0, flags);
+  }
 
   constructor(private readonly host: CastHost) {
     this.todos = new TodoWatch({ ...host, log: host.log, roster: () => this.roster, absent: (id, day, cs) => host.sim.absent(id, day, cs) });

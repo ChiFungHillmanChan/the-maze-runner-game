@@ -22,9 +22,10 @@ import { createWorld, type World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
-import { huskIdsOut, type HuskOwner } from '../people/husks';
+import { huskIdsOut, type HuskOwner, rescuedFlag } from '../people/husks';
 import { becomeRunner, copyRunner, grantForecast, hasMap, runnerStatusOn, type RunnerSave } from '../people/runner';
-import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
+import { hasFlag, livePeople, setFlag, snapshotPeople, type PeopleState } from '../people/state';
+import { CHALK_SEEN } from '../story/askLines';
 import { REACH } from '../people/work';
 import { cycleSeconds } from '../people/routine';
 import type { Comer } from '../render/base/doors';
@@ -125,6 +126,7 @@ import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { DevVoice, type SpeechPort } from './devVoice';
 import { LiveNarrator } from './liveNarrator';
+import { REPLIES } from '../story/script/s19live';
 import { newPieceRun, type PieceRun } from '../story/beats/setPieces';
 import { fixedEdits } from '../story/setPieces';
 
@@ -549,6 +551,8 @@ export class Game {
   private readonly lastCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
   /** A third-person talk or scene frame's camera, its fov widened for a narrow screen (widened, R26). */
   private readonly wideCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
+  /** Which way the drawn camera looks: the delete tool's ring (written in place). */
+  private readonly ringTo = new Vector3();
   /** The chase placed this frame framed a talk (placeChase): that frame is drawn widened, the plain chase never. */
   private talkFramed = false;
   /** The duty's work your body shows in this frame's chase (placeChase), or null: read only in a frame the chase drew. */
@@ -818,7 +822,7 @@ export class Game {
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.husks = new HuskSystem({
         seed: this.seed, kv, story: this.story, people: this.people, night: this.night, player: this.player, timePoint: () => this.clock.timePoint(),
-        notify: (text) => this.ui.notify(text), log: this.betaLog, dev: () => this.betaLog.dev, uiRoot: this.ui.root, touch: () => this.control.touch,
+        notify: (text) => this.ui.notify(text), notifyWords: (text) => this.ui.notifyWords(text), log: this.betaLog, dev: () => this.betaLog.dev, uiRoot: this.ui.root, touch: () => this.control.touch,
         smash: (piece) => this.breaks.smash(piece),
       });
       this.systems.push(this.husks);
@@ -1069,6 +1073,10 @@ export class Game {
         log: (kind, subject) => this.betaLog.logEvent(kind, subject), rosterChanged: () => this.cast.refresh(),
         sound: (at) => this.audio.story('shot', at), reachEnding: (id) => this.reachEnding(id), uiRoot: this.ui.root, touch: () => this.control.touch,
         notify: (text) => this.ui.notify(text),
+        ring: () => {
+          const { position: at, quaternion } = this.view.camera, to = this.ringTo.set(0, 0, -1).applyQuaternion(quaternion);
+          return { x: at.x, y: at.y, z: at.z, dx: to.x, dy: to.y, dz: to.z };
+        },
         blocked: () => this.cutscene.filming() || this.systems.some((s) => s.holding?.() ?? false) || this.ui.journal.isOpen || this.ui.board.isOpen
           || this.ui.missionBoard.isOpen || this.husks.ringOpen || this.keypad.isOpen || this.storySystem.rules().armed,
       });
@@ -1145,7 +1153,11 @@ export class Game {
         away: () => this.taken() || this.story.climb.up != null || !!this.storySystem.rules().perch || this.truck?.seated === true
           || this.duties.runner.run !== null || isBelow(this.player.x, this.player.z) || this.airborne,
       }));
-      this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView?.hud)); // S23: Kit's chalk to the first name
+      this.systems.push(new ChalkTrail(this.view.scene, () => this.ui.storyView?.hud, () => { // S23: Kit's chalk to the first name
+        // "I never gave her any chalk": at her first arrow, not at the first of her words on a wall, on the way home (blind play, round 7).
+        if (!this.heard.has(REPLIES['live.kit.chalk'])) narrator.notice('note', 'kit');
+        if (!hasFlag(this.people, CHALK_SEEN)) setFlag(this.people, CHALK_SEEN, this.clock.timePoint().day); // from now on she can be asked about them
+      }));
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
@@ -2642,10 +2654,10 @@ export class Game {
 
   /**
    * Whether `id` gets a name tag this frame: someone you have talked with at least once (knownByName: you have heard
-   * their name), whose figure is drawn (in, and not culled). A stranger has none.
+   * their name) or brought home by their name, whose figure is drawn (in, and not culled). A stranger has none.
    */
   private readonly tagged = (id: NpcId): boolean =>
-    (knownByName(this.people, id) || this.cast.isUnnamed(id)) && this.peopleSystem.view.figure(id)?.root.visible === true; // the unnamed's "Unnamed" plate, met or not
+    (knownByName(this.people, id) || hasFlag(this.people, rescuedFlag(id)) || this.cast.isUnnamed(id)) && this.peopleSystem.view.figure(id)?.root.visible === true; // the unnamed's "Unnamed" plate, met or not
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);

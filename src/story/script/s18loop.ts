@@ -14,6 +14,8 @@ export const LOOP_UI = Object.freeze({
   /** S18 memento.take / memento.put: a landmark memento taken, and put back at its place. */
   take: { prompt: 'Take the memento', verb: 'Take' },
   put: { prompt: 'Put the memento back', verb: 'Put back' },
+  /** S18 memento.back: said as it goes back (not on day 4, whose card counts them). */
+  back: 'Back where it belongs.',
   /** S18 memento.item: the memento carried, on the HUD's items line; `{zone}` is its zone's name. */
   item: 'Memento ({zone})',
 } as const);
