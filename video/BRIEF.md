@@ -15,6 +15,15 @@ Record seven clips of real play of this game, in first person, for a 58-second t
 - `title` and `jump` in `takes.mjs` belong to an older plan: leave them, and do not record them. `steer` (the way home, followed with the mouse) is there for `night` and can serve `maze` with a slower turn. Write the takes of the README's table. The steps `newgame`, `door`, `build` and `climb` in `scripts/smoke.mjs` already get to most of these places. The dev's live lines are in `src/story/script/s19live.ts` and `s20.ts`, and `src/game/liveNarrator.ts` and `src/story/liveLines.ts` pick them. For the Husks see `src/game/nightFlow.ts` (`meet`, `debugSpawn`, the first stare).
 - Run long recordings in the background and wait for their exit.
 
+## What an earlier session found (its fixes were never pushed: make them again)
+
+- The recorder works: picture, cutting and sound came out of the probe. At `high` a frame of the yard took about 2.3 s on its own, and far more with three browsers at once. Chrome used about one core of four.
+- The game sees a software graphics chip, shows a warning about it, and does not keep the chosen preset. Hide the chip's name from the page (`UNMASKED_RENDERER_WEBGL`, in `vt.js`) so that `--preset` really applies. Check it by reading the live settings.
+- Off camera there is no need to draw. Make the WebGL draw calls do nothing in `vt.js` while a flag is set, so that set-up runs fast; then draw a second or so of frames before `roll()`, so that shaders and textures are ready.
+- A new game picks a random maze (`crypto.getRandomValues` in `src/main.ts`). Give the page a fixed value, so that a place found while scouting is there in the take, and change it to get the narrator's line that a take wants.
+- The sound can end a few hundredths of a second before the picture: allow for it when the clip is joined.
+- Mesa's software Vulkan (`mesa-vulkan-drivers`, `--use-angle=vulkan`, `VK_ICD_FILENAMES` set to `lvp_icd.json`) may draw faster than SwiftShader. It was not measured. Try it once, and keep the faster one.
+
 ## A clip passes when
 
 - You have opened its stills in `video/out/<take>/` and looked at one for each second. What happens is in frame and large enough to read on a phone; no camera in a wall, no jerk in a turn, no black frame, nothing missing, and the HUD and captions are whole.
@@ -25,6 +34,8 @@ Record seven clips of real play of this game, in first person, for a 58-second t
 
 ## Limits
 
+- **Nobody is there to approve a command, and a permission prompt stops the whole session.** The last one stopped on an `rm` with a wildcard after a `cd`. Never use a wildcard, `-r` or `-f` with `rm`: write to a new folder name instead, or delete one file by its full path. If a command is refused, go another way.
+- Push the recorder's fixes as soon as the probe passes, and each clip as soon as it passes.
 - Change files under `video/` only, never the game, its tests or its workflows. Work round a game bug in the take, and report it.
 - No full test run or build. No push to `main`, no force-push, merge, deploy or pull request.
 - No secret, local path or username in a commit. Keep `video/out/` uncommitted. Commit each finished clip to `video/clips/`, under 40 MB, with a contact sheet `video/clips/<take>.jpg` of one frame a second, and push after each one.
