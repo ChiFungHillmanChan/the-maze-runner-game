@@ -22,7 +22,7 @@
 
   // --- the sound: an offline context that says it runs, rendered a frame at a time
   const Offline = window.OfflineAudioContext, RATE = 48000, Q = 128;
-  const SECONDS = window.__vtSeconds ?? 300;
+  const SECONDS = window.__vtSeconds ?? 900; // the whole play's sound, its set-up too: past this it is silent
   const proto = Offline.prototype;
   const A = { ctx: null, started: false, frame: 0, done: null };
   vt.audio = A;

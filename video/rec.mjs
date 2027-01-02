@@ -68,7 +68,7 @@ const rec = globalThis.__rec = {
   sleep: (ms) => (rec.on ? new Promise((r) => rec.waits.push({ at: rec.t + Math.max(ms, 1), r })) : realSleep(ms)),
   attach(S, run) { rec.S = S; rec.on = true; rec.spawn = run; rec.pump = rec.loop(); },
   stop() { rec.on = false; },
-  /** Called before every frame with the page's seconds since the take's camera started; set by a take to steer. */
+  /** Called before every frame with the seconds since the camera started and the step's length (ms); set by a take to steer. */
   each: null,
   async loop() {
     const S = rec.S;
@@ -77,7 +77,7 @@ const rec = globalThis.__rec = {
       const recording = rec.recording;
       // Off camera the game goes on in longer steps (the most it takes in one is 0.1 s), to get there sooner.
       const d = recording ? dt : dt * rec.skip;
-      if (rec.each) await rec.each(recording ? recording.n * dt / 1000 : 0);
+      if (rec.each) await rec.each(recording ? recording.n * dt / 1000 : 0, d);
       let r = null;
       try { r = await S.eval(`window.__vt ? __vt.step(${d}) : null`); } catch { /* between two pages */ }
       if (!r) await realSleep(20);

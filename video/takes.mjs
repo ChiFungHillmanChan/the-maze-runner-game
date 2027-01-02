@@ -42,7 +42,7 @@ async function steer(S, rec, to, { ahead = 5, most = 3.2, pitch = -0.05 } = {}) 
     if (!this.path) return; g.pointAhead(this.path, p, ${ahead}, this.out);
     const want = Math.atan2(this.out.x - p.x, -(this.out.z - p.z)), y = Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw)), k = Math.max(-${most} * dt, Math.min(${most} * dt, y * Math.min(1, 7 * dt)));
     const rate = 0.0022 * game.opts.settings.sensitivity; __smoke.look(k / rate, -((${pitch}) - p.pitch) * Math.min(1, 4 * dt) / rate); } }; })()`);
-  rec.each = async () => { await S.eval('window.game && __steer.turn(1 / 30)').catch(() => {}); };
+  rec.each = async (t, dt) => { await S.eval(`window.game && __steer.turn(${dt / 1000})`).catch(() => {}); };
   return () => { rec.each = null; };
 }
 
@@ -87,9 +87,9 @@ export const TAKES = {
     await G.start();
     await G.begin();
     await S.wait(`${said(q, 'open.moved')} && !game.voice.pending`, 60, 'the wake lines');
+    await rec.roll('jump'); // before the first hop: his line is logged only once his voice has begun
     await S.key('Space');
     await S.wait(said(q, 'live.jump.listen'), 25, 'the invitation to jump twice');
-    await rec.roll('jump');
     await sleep(3400);
     await S.key('Space');
     await sleep(1150);
